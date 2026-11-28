@@ -534,6 +534,14 @@
                     layout (panes-window-keys layout))
               (panes-panes layout)))))
 
+(define (panes--require-buffer! buf)
+  "BUF must name a buffer the editor knows. A chat renames itself to its
+   title, so a name kept from earlier is no address: a stale one is an
+   error here, never a window of its own."
+  (unless (and (string? buf) (buffer-known? buf))
+    (error (string-append "panes: no buffer " (value->string buf)
+                          "; reach a chat by its ref, not by a name"))))
+
 (define (panes-apply! layout)
   "The frame follows LAYOUT and it becomes this group's model. In
    order: each buffer goes to one window, the frame is drawn
@@ -545,7 +553,7 @@
   ;; a buffer is in one window, whatever made this layout. Only the
   ;; layout's own windows are drawn: a member of the group with no window
   ;; stays without one until the user opens it
-  (let ((layout (panes--draw! (panes-unique-buffers (panes--own-keys layout)))))
+  (let ((layout (panes--draw! (panes-unique-buffers (panes--own-keys (panes-validate layout buffer-known?))))))
     (panes-layout-set! layout)
     (window-state-changed!)
     (pane-home--redraw!)
@@ -658,6 +666,7 @@
    pane's window takes it. The focus stays. NOTE goes to the window log.
    From an empty pane, BUF fills that pane instead (panes--fill-empty!).
    Answers the window's handle."
+  (panes--require-buffer! buf)
   (or (panes--fill-empty! buf) (panes--show-in-pane-by-mode! to buf note stay)))
 
 (define (panes--show-in-pane-by-mode! to buf note &optional stay)

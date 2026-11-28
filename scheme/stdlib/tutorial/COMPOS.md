@@ -64,6 +64,31 @@ When you type a character in a buffer that you can edit, the window goes into ed
 
 > Type `ESC` or `C-g` to stop editing. Keep the focus on the practice page.
 
+### Swap the two panes
+
+The screen is in **panes**: its columns and rows. A pane can hold more than one window, one behind the other. You can swap two panes, or move a window into another pane. These keys work in focus, not in editing.
+
+| Key | What it does |
+| --- | --- |
+| `s-S-<left>` | Swap this pane with the pane on the left |
+| `s-S-<right>` | Swap this pane with the pane on the right |
+| `S-<left>` | Move this window to the previous pane |
+| `S-<right>` | Move this window to the next pane |
+
+> With the focus on the practice page, type `s-S-<left>` to swap it with the slide.
+
+### Swap them back
+
+> Type `s-S-<right>` to swap them back.
+
+### Move the window to the other pane
+
+> Type `S-<left>`, the key of `window-previous-pane`. The practice page goes in front of the slide, and hides it.
+
+### Move it back
+
+> Type `S-<right>`, the key of `window-next-pane`, to move it back.
+
 ### Move back
 
 > Type `s-<left>` to move the focus back to the lesson.

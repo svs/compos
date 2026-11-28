@@ -599,36 +599,36 @@ async function renderScene(send, slug, duration) {
   const ff = spawn(FFMPEG, [
     '-y',
     '-f', 'image2pipe',
-    '-vcodec', 'mjpeg',
-    '-framerate', String(FPS),
-    '-i', '-',
+    '-c:v', 'mjpeg',
+    '-r', String(FPS),
+    '-i', 'pipe:0',
     '-c:v', 'libvpx',
-    '-b:v', '750k',
-    '-crf', '20',
-    '-qmin', '10',
-    '-qmax', '36',
+    '-b:v', '420k',
     '-auto-alt-ref', '0',
-    '-pix_fmt', 'yuv420p',
     outPath,
   ], { stdio: ['pipe', 'ignore', 'pipe'] });
 
   let ffErr = '';
+  let ffCode = null;
+  const ffDone = new Promise((resolve) => ff.on('exit', (code) => { ffCode = code; resolve(code); }));
   ff.stderr.on('data', (c) => ffErr += c.toString());
+  ff.stdin.on('error', () => {});
 
   console.error('Rendering', slug, frames, 'frames...');
   for (let i = 0; i < frames; i++) {
+    if (ffCode !== null) break;
     const t = (i / FPS);
     await send('Runtime.evaluate', { expression: `window.renderAt(${JSON.stringify(slug)}, ${t.toFixed(4)})` });
-    const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 92 });
+    const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, optimizeForSpeed: true });
+    if (i === 0) console.error('frame 0 captured:', data.length, 'b64');
     const buf = Buffer.from(data, 'base64');
     if (!ff.stdin.write(buf)) {
       await new Promise((r) => ff.stdin.once('drain', r));
     }
   }
   ff.stdin.end();
-  await new Promise((resolve, reject) => {
-    ff.on('exit', (code) => code === 0 ? resolve() : reject(new Error(`ffmpeg exited ${code}: ${ffErr}`)));
-  });
+  const code = await ffDone;
+  if (code !== 0) throw new Error(`ffmpeg exited ${code}: ${ffErr}`);
   const stat = fs.statSync(outPath);
   console.log(`${slug}.webm  ${frames} frames  ${(stat.size / 1024).toFixed(1)} KB`);
 }

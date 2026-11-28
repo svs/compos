@@ -109,3 +109,60 @@
            (bufs (mine (switch-prompt-buffers "*zz-mru-c*" #f (active-window)))))
       (check-equal! rows '("*zz-mru-b*" "*zz-mru-a*" "*zz-mru-c*") "rows: recent first, here last")
       (check-equal! bufs '("*zz-mru-b*" "*zz-mru-a*" "*zz-mru-c*") "buffers: recent first, here last"))))
+
+;;; --- the modal switcher (M-x switch-to-buffer) -------------------------------
+;;; A key is the command it is bound to, run in *switch*; typing is the
+;;; query the typed keys would build.
+
+(define *sm-buf* "*switch*")
+(define *sm-names* '("*zz-ma*" "*zz-mb*" "*zz-md*" "*zz-mc*"))
+
+(define (sm-key! key)
+  (with-current-buffer *sm-buf* (lambda () (run-command (key-binding key)))))
+
+(define (sm-rows) (map car (list-entries *sm-buf*)))
+(define (sm-shown? b) (and (window-showing b) #t))
+
+;; four buffers, the last one current, then the switcher; answers its window
+(define (sm-open!)
+  (for-each buffer-create *sm-names*)
+  (test-one-window!)
+  (switch-to-buffer-here! "*zz-mc*")
+  (let ((home (active-window)))
+    (run-command "switch-to-buffer")
+    home))
+
+(define (sm-cleanup!)
+  (when (buffer-known? *sm-buf*) (buffer-kill! *sm-buf*))
+  (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) *sm-names*)
+  (set-frame-local! 'current-group #f)
+  (test-one-window!))
+
+(define (sm-has? rows part) (and (pair? (filter (lambda (r) (and (string? r) (string-contains? r part))) rows)) #t))
+
+(deftest 'switch-modal-typing-narrows-and-a-reopen-starts-wide
+  "the query narrows the rows, a shorter one widens them, and a reopen drops it"
+  (lambda ()
+    (sm-open!)
+    (list-set-query! *sm-buf* "zz-m")
+    (check-true! (sm-has? (sm-rows) "zz-ma") "zz-ma shown")
+    (check-false! (sm-has? (sm-rows) "*scratch*") "scratch narrowed away")
+    (list-set-query! *sm-buf* "zz-ma")
+    (check-false! (sm-has? (sm-rows) "zz-mb") "zz-mb narrowed away")
+    (list-set-query! *sm-buf* "zz-m")
+    (check-true! (sm-has? (sm-rows) "zz-mb") "zz-mb back")
+    (sm-key! "ESC")
+    (sm-open!)
+    (check-equal! (list-query *sm-buf*) "" "a reopen starts with no query")
+    (sm-key! "ESC")
+    (sm-cleanup!)))
+
+(deftest 'switch-modal-keys-ride-the-footer
+  "the key bar is the footer line, not a row"
+  (lambda ()
+    (sm-open!)
+    (check-true! (string-contains? (buffer-local-value 'footer-line *sm-buf*) "C-o groups") "footer")
+    (check-false! (string-contains? (buffer-text *sm-buf*) "RET switch") "not in the rows")
+    (sm-key! "ESC")
+    (sm-cleanup!)))
+

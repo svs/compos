@@ -183,7 +183,7 @@
     (check-equal! (plist-get (catalog-entry 'function "apropos") 'effects)
                   '("read" "external") "the search declares its reach; the local index spends nothing")
     (let* ((rows (apropos--rows-cached))
-           (sources (apropos--semantic-sources rows))
+           (sources (apropos--rows-all-hits rows))
            (hit (filter (lambda (h) (equal? (plist-get h 'name) "buffer-kill!")) sources)))
       (check-true! (pair? hit) "the source holds buffer-kill!")
       (when (pair? hit)
@@ -539,7 +539,7 @@
     (unwind-protect thunk
       (lambda ()
         (let ((gen (catalog-generation)))
-          (apropos--freeze! 'apropos-rows gen rows)
+          (apropos--rows-rekey! rows gen)
           (set! *apropos--rows-gen* gen))))))
 
 (deftest 'new-scheme-must-stamp-metadata-instead-of-receiving-a-safe-guess

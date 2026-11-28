@@ -743,16 +743,170 @@ a command's stamp is the stamp of the procedure it binds"
 ;; Search used to rebuild names, docs, metadata plists, and lowercase strings
 ;; on every query. Publish those rows once for the catalog generation instead:
 ;; each query then performs only word checks and ranking over immutable data.
+;;; The rows live in a SQLite file. A row is (TEXT HIT): the hit printed
+;;; again in lower case for the word scan, and frozen in persistent_term the
+;;; rows held 8 MB for the life of the daemon. In the file they hold none: a
+;;; search reads only the rows that hold its words, in a few milliseconds,
+;;; less than the scan of every row it replaces. Without the db package the
+;;; rows stay a frozen list, as before, and every reader below takes either:
+;;; ROWS is (apropos-sql DB GEN N) or the list.
+(define *apropos--store* #f)
+
+(define (apropos--sql? rows) (and (pair? rows) (eq? (car rows) 'apropos-sql)))
+(define (apropos--sql-db rows) (nth 1 rows))
+(define (apropos--sql-hit text) (car (scheme-read text)))
+
+(define (apropos--store-db)
+  (and (boundp 'sqlite-open!)
+       (ignore-errors
+         (lambda ()
+           (sqlite-open! (string-append (compos-cache-dir) "/apropos-rows.db") "apropos-rows")))))
+
+;; a column the filters read, as apropos--filter-match? reads it: a string,
+;; or NULL, which no filter value equals
+(define (apropos--col hit key)
+  (let ((v (plist-get hit key))) (and (string? v) v)))
+
+(define (apropos--effects-col hit)
+  (let ((e (plist-get hit 'effects)))
+    (string-append " " (string-join (filter string? (if (list? e) e '())) " ") " ")))
+
+;; write ROWS into the file as the rows of GEN, and answer their handle. The
+;; new rows go in beside the old and replace them in one transaction, so a
+;; reader of the old ones never sees half a table.
+(define (apropos--rows-store! gen rows)
+  (let ((db (apropos--store-db)))
+    (if (not db)
+        (apropos--freeze! 'apropos-rows gen rows)
+        (begin
+          (db-query db "drop table if exists rows_new")
+          (db-query db (string-append "create table rows_new (i integer primary key, text text not null, "
+                                      "hit text not null, name text, kind text, package text, "
+                                      "namespace text, domain text, effects text)"))
+          (db-with-transaction db
+            (lambda (tx)
+              (let loop ((rs rows) (i 0))
+                (when (pair? rs)
+                  (let ((hit (cadr (car rs))))
+                    (db-query tx "insert into rows_new values (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                              (list i (car (car rs)) (format "~s" hit) (apropos--col hit 'name)
+                                    (apropos--col hit 'kind) (apropos--col hit 'package)
+                                    (apropos--col hit 'namespace) (apropos--col hit 'domain)
+                                    (apropos--effects-col hit))))
+                  (loop (cdr rs) (+ i 1))))))
+          (db-with-transaction db
+            (lambda (tx)
+              (db-query tx "drop table if exists rows")
+              (db-query tx "alter table rows_new rename to rows")))
+          ;; the texts the vectors embed, while the hits are at hand
+          (apropos--freeze! 'apropos-texts gen (map (lambda (r) (apropos--embedding-text (cadr r))) rows))
+          (frozen-put! 'apropos-rows #f)
+          (set! *apropos--store* (list 'apropos-sql db gen (length rows)))
+          *apropos--store*))))
+
+;; the rows of GEN when they are built, else #f
+(define (apropos--rows-current gen)
+  (let ((s *apropos--store*))
+    (if (and s (equal? (nth 2 s) gen)) s (apropos--frozen 'apropos-rows gen))))
+
+;; the rows that hold every word of WORDS, or with ALL? #f any of them, as (TEXT HIT)
+(define (apropos--rows-matching rows words all?)
+  (if (apropos--sql? rows)
+      (let* ((where (cond ((pair? words)
+                           (string-append " where "
+                                          (string-join (map (lambda (w) "instr(text, ?) > 0") words)
+                                                       (if all? " and " " or "))))
+                          (all? "")
+                          (else " where 0")))
+             (r (db-query (apropos--sql-db rows) (string-append "select text, hit from rows" where " order by i") words)))
+        (map (lambda (row) (list (car row) (apropos--sql-hit (cadr row)))) (db-rows r)))
+      (filter (lambda (row)
+                (if all?
+                    (apropos--row-hit? row words)
+                    (pair? (filter (lambda (w) (string-contains? (car row) w)) words))))
+              rows)))
+
+;; the rows that hold any word of WORDS, as (TEXT NAME I), without the hits:
+;; a common word holds thousands, and reading a hit back costs more than
+;; the scoring that drops most of them
+(define (apropos--rows-named rows words)
+  (if (apropos--sql? rows)
+      (if (null? words)
+          '()
+          (db-rows (db-query (apropos--sql-db rows)
+                             (string-append "select text, coalesce(name, ''), i from rows where "
+                                            (string-join (map (lambda (w) "instr(text, ?) > 0") words) " or "))
+                             words)))
+      (let loop ((rs rows) (i 0) (acc '()))
+        (if (null? rs)
+            (reverse acc)
+            (let* ((row (car rs)) (h (car row)))
+              (loop (cdr rs) (+ i 1)
+                    (if (pair? (filter (lambda (w) (string-contains? h w)) words))
+                        (cons (list h (or (apropos--col (cadr row) 'name) "") i) acc)
+                        acc)))))))
+
+;; the hits at the row numbers IDXS, in that order
+(define (apropos--rows-hits-at rows idxs)
+  (cond ((null? idxs) '())
+        ((apropos--sql? rows)
+         (let ((by (db-rows (db-query (apropos--sql-db rows)
+                                      (string-append "select i, hit from rows where i in ("
+                                                     (string-join (map number->string idxs) ",") ")")))))
+           (map (lambda (i) (let ((p (assoc i by))) (and p (apropos--sql-hit (cadr p))))) idxs)))
+        (else (map (lambda (i) (cadr (list-ref rows i))) idxs))))
+
+(define (apropos--rows-all-hits rows)
+  (if (apropos--sql? rows)
+      (map (lambda (row) (apropos--sql-hit (car row)))
+           (db-rows (db-query (apropos--sql-db rows) "select hit from rows order by i")))
+      (map cadr rows)))
+
+;; one #t or #f for each row, in order: does its hit pass FILTERS; #t alone
+;; when there are none, so every row is eligible
+(define (apropos--rows-eligible rows filters)
+  (cond
+    ((null? filters) #t)
+    ((apropos--sql? rows)
+     (let* ((eq-cols (filter (lambda (c) (apropos--filter filters (car c)))
+                             '((kind "kind") (package "package") (namespace "namespace") (domain "domain"))))
+            (effect (apropos--filter filters 'effect))
+            (exclude (apropos--filter filters 'exclude-effect))
+            (clauses (append (map (lambda (c) (string-append (cadr c) " = ?")) eq-cols)
+                             (if effect '("instr(effects, ?) > 0") '())
+                             (if exclude '("instr(effects, ?) = 0") '())))
+            (params (append (map (lambda (c) (catalog--string (apropos--filter filters (car c)))) eq-cols)
+                            (if effect (list (string-append " " (catalog--string effect) " ")) '())
+                            (if exclude (list (string-append " " (catalog--string exclude) " ")) '())))
+            (ok (map car (db-rows (db-query (apropos--sql-db rows)
+                                            (string-append "select i from rows where "
+                                                           (if (null? clauses) "1" (string-join clauses " and "))
+                                                           " order by i")
+                                            params)))))
+       (let loop ((i 0) (ok ok) (acc '()))
+         (if (>= i (nth 3 rows))
+             (reverse acc)
+             (if (and (pair? ok) (= (car ok) i))
+                 (loop (+ i 1) (cdr ok) (cons #t acc))
+                 (loop (+ i 1) ok (cons #f acc)))))))
+    (else (map (lambda (row) (apropos--filter-match? (cadr row) filters)) rows))))
+
+;; the rows ROWS answer for GEN from now on: for a caller that knows a
+;; catalog change left them as they were
+(define (apropos--rows-rekey! rows gen)
+  (if (apropos--sql? rows)
+      (set! *apropos--store* (list 'apropos-sql (nth 1 rows) gen (nth 3 rows)))
+      (apropos--freeze! 'apropos-rows gen rows)))
+
 (define (apropos--rows-cached)
-  (or (apropos--frozen 'apropos-rows (catalog-generation))
+  (or (apropos--rows-current (catalog-generation))
       (with-scheme-lock 'apropos-cache
         (lambda ()
           (let ((gen (catalog-generation)))
-            (or (apropos--frozen 'apropos-rows gen)
+            (or (apropos--rows-current gen)
                 (let ((rows (apropos--rows (apropos--ensure-index! gen))))
-                  (apropos--freeze! 'apropos-rows gen rows)
                   (set! *apropos--rows-gen* gen)
-                  rows)))))))
+                  (apropos--rows-store! gen rows))))))))
 
 (define (apropos--bucket-key name)
   (let* ((n (catalog--string (or name "")))
@@ -1149,16 +1303,17 @@ a command's stamp is the stamp of the procedure it binds"
     (and backend (cdr backend))))
 
 (define (apropos--sources-cached rows)
-  ;; Only the texts are frozen. The hits are the ones apropos-rows already
-  ;; holds: freezing them here as well kept a second copy of every hit,
-  ;; ~4 MB of persistent_term, because each frozen-put! copies its value.
+  ;; (ROWS TEXTS): the rows answer for the hits, by row number, and only the
+  ;; texts the vectors embed are frozen. Freezing the hits as well kept a
+  ;; second copy of every one, because each frozen-put! copies its value.
+  ;; The store freezes the texts when it writes the rows; this builds them
+  ;; for rows that came some other way.
   (let* ((gen (catalog-generation))
-         (sources (apropos--semantic-sources rows))
          (texts (or (apropos--frozen 'apropos-texts gen)
-                    (let ((texts (map apropos--embedding-text sources)))
+                    (let ((texts (map apropos--embedding-text (apropos--rows-all-hits rows))))
                       (set! *apropos--sources-gen* gen)
                       (apropos--freeze! 'apropos-texts gen texts)))))
-    (list sources texts)))
+    (list rows texts)))
 
 ;; apropos-sources held the hits and the texts; a daemon that ran the old
 ;; code keeps it until this erases it.
@@ -1256,7 +1411,7 @@ a command's stamp is the stamp of the procedure it binds"
                ;; handing it over cost more than the scoring it guards
                (eligible (if (null? filters)
                              #t
-                             (map (lambda (hit) (apropos--filter-match? hit filters)) sources)))
+                             (apropos--rows-eligible sources filters)))
                ;; The catalog texts already identify themselves as editor API
                ;; candidates. A repeated instruction prefix overwhelms a short
                ;; task query and changes its meaning in embedding space.
@@ -1302,12 +1457,15 @@ a command's stamp is the stamp of the procedure it binds"
             (else (apropos--semantic-rows scores sources)))))))
 
 ;; the scores above the threshold, as catalog hits that name their lane
-(define (apropos--semantic-rows scores sources)
-  (map (lambda (score)
-         (append (nth (car score) sources)
-                 (list 'note "semantic match" 'semantic-score (nth 1 score))))
-       (filter (lambda (score) (>= (nth 1 score) apropos-semantic-threshold))
-               scores)))
+(define (apropos--semantic-rows scores rows)
+  (let* ((kept (filter (lambda (score) (>= (nth 1 score) apropos-semantic-threshold)) scores))
+         (hits (apropos--rows-hits-at rows (map car kept))))
+    (let loop ((hs hits) (ss kept) (acc '()))
+      (cond ((or (null? hs) (null? ss)) (reverse acc))
+            ((car hs)
+             (loop (cdr hs) (cdr ss)
+                   (cons (append (car hs) (list 'note "semantic match" 'semantic-score (nth 1 (car ss)))) acc)))
+            (else (loop (cdr hs) (cdr ss) acc))))))
 
 (define (apropos-rebuild-embeddings!)
   (let ((path (embedding-cache-clear!))
@@ -1593,7 +1751,7 @@ a command's stamp is the stamp of the procedure it binds"
          (filters (apropos--without-lexical filters0))
          (words (apropos--words query))
          (scan (apropos--longest-first words))
-         (literal-rows (filter (lambda (row) (apropos--row-hit? row scan)) rows))
+         (literal-rows (apropos--rows-matching rows scan #t))
          (literal-hits (map (lambda (row) (car (cdr row))) literal-rows))
          (suggestions (if (pair? literal-hits) '()
                           (apropos--name-suggestions query words index)))
@@ -1688,8 +1846,8 @@ a command's stamp is the stamp of the procedure it binds"
                            (when *apropos--warm-again* (apropos-warm!))))))))
 
 (define (apropos--rows-stale-ok)
-  (or (apropos--frozen 'apropos-rows (catalog-generation))
-      (let ((old (apropos--frozen 'apropos-rows #f)))
+  (or (apropos--rows-current (catalog-generation))
+      (let ((old (or *apropos--store* (apropos--frozen 'apropos-rows #f))))
         (if old (begin (apropos-warm!) old) (apropos--rows-cached)))))
 
 ;; A lexical apropos that never waits for a rebuild: rows from just before
@@ -1715,15 +1873,11 @@ a command's stamp is the stamp of the procedure it binds"
 (define (apropos-recall query n)
   (let* ((words (apropos--words query))
          (rows (apropos--rows-stale-ok))
-         ;; one pass: which of the words each entry holds; most hold none,
-         ;; and only the ones that hold some are scored
-         (held (let loop ((rs rows) (i 0) (acc '()))
-                 (if (null? rs)
-                     acc
-                     (let* ((h (car (car rs)))
-                            (in (filter (lambda (w) (string-contains? h w)) words)))
-                       (loop (cdr rs) (+ i 1)
-                             (if (pair? in) (cons (list in i (car rs)) acc) acc))))))
+         ;; which of the words each entry holds; most hold none, and only
+         ;; the ones that hold some come back, as (TEXT NAME I), to score
+         (held (map (lambda (r)
+                      (list (filter (lambda (w) (string-contains? (car r) w)) words) (nth 2 r) r))
+                    (apropos--rows-named rows words)))
          ;; a word most entries hold says little, a rare one says what the
          ;; query is about: "open the groups list" is about groups. Counting
          ;; words alone ranked first the longest docs, which hold every word.
@@ -1734,8 +1888,7 @@ a command's stamp is the stamp of the procedure it binds"
          ;; than one in the doc; ties go to the shorter entry
          (scored (map (lambda (x)
                         (let* ((row (nth 2 x))
-                               (nm (let ((s (plist-get (nth 1 row) 'name)))
-                                     (if (string? s) (string-downcase s) "")))
+                               (nm (string-downcase (nth 1 row)))
                                ;; a part keeps no ! or ?: id is a part of chat-stable-id!
                                (toks (map (lambda (p) (if (or (string-suffix? "!" p) (string-suffix? "?" p))
                                                           (substring p 0 (- (string-length p) 1))
@@ -1747,10 +1900,12 @@ a command's stamp is the stamp of the procedure it binds"
                                                        ((member w toks) (* 2 wt))
                                                        (else wt)))))
                                         0.0 (car x))))
-                          (list (- 0 k) (string-length (car row)) (nth 1 x) (nth 1 row))))
+                          (list (- 0 k) (string-length (car row)) (nth 1 x))))
                       held)))
-    (map (lambda (row) (apropos--public-hit (nth 3 row)))
-         (take-n (sort scored) n))))
+    ;; only the hits that rank are read back
+    (map apropos--public-hit
+         (filter (lambda (h) h)
+                 (apropos--rows-hits-at rows (map (lambda (s) (nth 2 s)) (take-n (sort scored) n)))))))
 (public! 'apropos-quick
   "(apropos-quick QUERY N) — the first N lexical apropos hits, from rows a catalog change ago if a rebuild is due")
 (public! 'apropos-warm!

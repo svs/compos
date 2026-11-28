@@ -15,6 +15,9 @@ defmodule Compos.SchemeTablesTest do
 
   use ExUnit.Case, async: false
 
+  # it kills the shared Session; test_helper.exs runs it apart
+  @moduletag :session_restart
+
   alias Compos.Core.{SchemeAPI, SchemeTables, Session}
 
   # A restart reloads the stdlib, so the interpreter comes back at its boot

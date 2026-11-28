@@ -14,6 +14,20 @@ defmodule Compos.TestHelpers do
     printed
   end
 
+  @doc """
+  A quiet editor: no prompt open (in Scheme, which owns the prompt, and in
+  the Editor), no pending keys or completion, and one window. Compos.Case
+  runs it before every test.
+  """
+  def reset_editor!(frame \\ nil) do
+    Session.eval("(when (minibuffer-active?) (run-command \"keyboard-quit\"))", frame)
+    Editor.minibuffer_close()
+    Editor.completion_dismiss()
+    Editor.set_pending([])
+    Session.eval("(test-one-window!)", frame)
+    :ok
+  end
+
   @doc "The frame shows its active window alone, through Scheme's test-one-window!: the reset a window test starts from."
   def one_window!(frame \\ nil), do: eval!("(test-one-window!)", frame)
 
@@ -122,5 +136,13 @@ defmodule Compos.Case do
     quote do
       import Compos.TestHelpers
     end
+  end
+
+  # The tests share one editor, and ExUnit runs them in a random order: a
+  # prompt one test leaves open makes the next test's keys type into it.
+  # Each test starts with no prompt, no pending keys and one window.
+  setup do
+    Compos.TestHelpers.reset_editor!()
+    :ok
   end
 end

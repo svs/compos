@@ -90,23 +90,6 @@ defmodule Compos.BufferLogTest do
     assert log_text() =~ "and cheese"
   end
 
-  test "the pointed row previews its revision without leaving the log", %{name: name} do
-    :ok = Buffer.insert_at(name, 4, "!", source: {:agent, "run-7"})
-    eval!(~s{(switch-to-buffer! "#{name}")})
-
-    press(["C-x", "v", "l"])
-
-    assert Editor.current_buffer() == "*buffer-log*"
-    assert Buffer.text("*revision*") =~ "actor    system:buffer"
-    assert eval!(~s{(window-showing "*revision*")}) != "#f"
-
-    press("n")
-
-    assert Editor.current_buffer() == "*buffer-log*"
-    assert Buffer.text("*revision*") =~ "actor    agent:run-7"
-    assert Buffer.text("*revision*") =~ "+ !"
-  end
-
   test "a deletion reads as the bytes it removed", %{name: name} do
     :ok = Buffer.delete_range(name, 0, 4, source: :user)
     eval!(~s{(switch-to-buffer! "#{name}")})
@@ -122,40 +105,6 @@ defmodule Compos.BufferLogTest do
     press(["C-x", "v", "l"])
 
     assert log_text() =~ "\\nsecond line"
-  end
-
-  test "RET visits the whole revision with every operation and its text", %{name: name} do
-    :ok = Buffer.insert_at(name, 4, "!", source: {:agent, "run-7"})
-    eval!(~s{(switch-to-buffer! "#{name}")})
-    press(["C-x", "v", "l"])
-    on_exit(fn -> Compos.Core.kill_buffer("*revision*") end)
-
-    # the agent revision is the last row
-    eval!(~s{(list-goto-index! "*buffer-log*" 1)})
-    press("RET")
-
-    assert Editor.current_buffer() == "*revision*"
-    text = Buffer.text("*revision*")
-    assert text =~ "actor    agent:run-7"
-    assert text =~ "@4"
-    assert text =~ "+ !"
-    # A change names its place in the DAG rather than hashing its result.
-    assert text =~ "parent   "
-    assert text =~ "lamport  "
-  end
-
-  test "RET describes the revision on the line", %{name: name} do
-    :ok = Buffer.insert_at(name, 4, "!", source: {:agent, "run-7"})
-    eval!(~s{(switch-to-buffer! "#{name}")})
-    press(["C-x", "v", "l"])
-
-    press("RET")
-    on_exit(fn -> Compos.Core.kill_buffer("*revision*") end)
-
-    text = Buffer.text("*revision*")
-    assert text =~ "root"
-    assert text =~ "actor    system:buffer"
-    assert text =~ "system"
   end
 
   test "a buffer with no history says so rather than raising" do

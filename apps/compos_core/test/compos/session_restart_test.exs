@@ -1,5 +1,8 @@
 defmodule Compos.SessionRestartTest do
   use Compos.Case, async: false
+
+  # it kills the shared Session; test_helper.exs runs it apart
+  @moduletag :session_restart
   alias Compos.Core.Session
 
   test "a Session restart with a chat open loads init.scm" do

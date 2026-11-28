@@ -13,6 +13,9 @@ defmodule Compos.DesktopSessionRestartTest do
 
   use ExUnit.Case
 
+  # it kills the shared Session; test_helper.exs runs it apart
+  @moduletag :session_restart
+
   alias Compos.Core.{Buffer, Desktop, Editor, Session}
 
   defp eventually(fun, tries \\ 200) do

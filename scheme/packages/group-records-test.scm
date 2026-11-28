@@ -39,9 +39,8 @@
       (check-false!
         (equal? color (group-record-color (group-record-by-id right)))
         "adjacent groups get distinct accents")
-      (check-equal! (list-cell-face (nth 1 (group-cells #f left)))
-                    (group-color-face left)
-                    "the groups board uses the group's own accent")
+      (check-equal! (nth 1 (group-cells #f left)) (group-label left)
+                    "the groups board lists the name plain, without the accent")
       (buffer-add-group! buf left)
       (let* ((face (buffer-filename-face buf))
              (candidate (car (annotate 'buffer (list buf)))))

@@ -2089,16 +2089,10 @@ is forgotten and that group falls back to creation order in the switcher."
 
 ;; the members read as the group's contents, then what the group is for
 (define (group-cells buf g)
-  (let ((members (groups--members g)))
-    (list (if (groups--dirty? g) (list "●" "warn") "")
-          (list (group-label g) (group-color-face g))
-          (list (number->string (length members)) "dim")
-          (list (group-noise g) (group-noise-face (group-noise g)))
-          (list (string-append
-                  (string-join (map buffer-short-label (take members 3)) " · ")
-                  (let ((m (group-meta g)))
-                    (if m (string-append "  —  " m) "")))
-                "faint"))))
+  "a group's row: whether it holds unsaved work, its name and how many buffers it has; no colours"
+  (list (if (groups--dirty? g) "*" "")
+        (group-label g)
+        (list (number->string (length (groups--members g))) "dim")))
 
 (define (groups-meta buf)
   (let* ((rows (remove (lambda (g) (pseudo-group-id? (group-resolve-id g)))
@@ -3609,8 +3603,8 @@ is forgotten and that group falls back to creation order in the switcher."
 (define-list-mode! "groups-mode"
   (list
     'doc (string-append
-           "Every buffer group as a table: members, companion noise, "
-           "metadata. RET switches to the group and restores its layout; "
+           "Every buffer group as a table: its name and how many buffers "
+           "it holds. RET switches to the group and restores its layout; "
            "d writes its description with the LLM; n cycles noise; "
            "x dissolves; K kills the members. `SPC` marks a group, `*` marks "
            "every one, and the verbs act on the marked groups — or on the "
@@ -3620,14 +3614,14 @@ is forgotten and that group falls back to creation order in the switcher."
     'rows (lambda (buf) (groups--index!) (list-keep buf (group-names-all)))
     'columns (lambda (buf)
                (list (list "" 1)
-                     (list "group" 24)
-                     (list "buffers" 7 'right)
-                     (list "noise" 6)
-                     (list "members" #f)))
+                     (list "group" #f)
+                     (list "buffers" 8 'right)))
     'cells group-cells
     'title (lambda (buf) "Groups")
     'meta groups-meta
     'total (lambda (buf) (length (list-entries buf)))
+    ;; one line of title and meta and no rules, as ibuffer draws
+    'compact #t
     'footer (lambda (buf)
               '(("RET" "switch") ("SPC" "mark") ("*" "all") ("r" "rename")
                 ("d" "describe") ("n" "noise") ("x" "dissolve")

@@ -439,3 +439,33 @@
       (check-equal! (list-count "*ibuffer*") 1
                     "and the chip's other number is what the narrowing shows"))
     (ibuffer-test-reset!)))
+
+;;; --- from IbufferTest (ExUnit) ---------------------------------------------
+
+(deftest 'ibuffer-is-C-x-C-b-and-the-modal-switcher-stays
+  "M-x switch-to-buffer opens the modal switcher; C-x C-b runs ibuffer"
+  (lambda ()
+    (run-command "switch-to-buffer")
+    (check-equal! (buffer-local-value 'mode-name "*switch*") "switch-mode" "the switcher")
+    (with-current-buffer "*switch*" (lambda () (run-command (key-binding "C-g"))))
+    (check-equal! (key-binding "C-x C-b") "ibuffer" "C-x C-b")
+    (run-command "ibuffer")
+    (check-equal! (buffer-local-value 'mode-name "*ibuffer*") "ibuffer-mode" "ibuffer")
+    (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) '("*ibuffer*" "*switch*"))
+    (test-one-window!)))
+
+(deftest 'ibuffer-sorts-rows-by-name
+  "ibuffer lists by name, not by recent use"
+  (lambda ()
+    (buffer-create "*zz-ibuffer-a*")
+    (buffer-create "*zz-ibuffer-b*")
+    (set-frame-local! 'current-group #f)
+    (switch-to-buffer-here! "*zz-ibuffer-a*")
+    (switch-to-buffer-here! "*zz-ibuffer-b*")
+    (run-command "ibuffer")
+    (list-set-filters! "*ibuffer*" (list (list "match" "zz-ibuffer-")))
+    (let ((text (buffer-text "*ibuffer*")))
+      (check-true! (string-contains? text "by group · name") "sorted by name")
+      (check-true! (< (string-index text "*zz-ibuffer-a*") (string-index text "*zz-ibuffer-b*")) "a before b"))
+    (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) '("*ibuffer*" "*zz-ibuffer-a*" "*zz-ibuffer-b*"))
+    (test-one-window!)))

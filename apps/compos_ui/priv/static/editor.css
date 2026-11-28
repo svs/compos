@@ -1352,6 +1352,13 @@ body.unfocused .window.active .cursor {
   border-radius: 0; padding: 9px 14px;
   background: var(--window-bg, rgba(255,255,255,0.5));
 }
+.ag-help {
+  align-self: center; flex: none;
+  border: 0; padding: 0 4px; cursor: pointer;
+  background: none; color: inherit; opacity: 0.45;
+  font-size: 0.8em; line-height: 1;
+}
+.ag-help:hover { opacity: 1; }
 .ag-input {
   flex: 1; min-width: 0; font-family: var(--font-mono); font-size: calc(var(--ag-base) * 0.92);
   white-space: pre-wrap; overflow-wrap: anywhere;

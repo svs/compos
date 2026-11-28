@@ -211,6 +211,7 @@
 
 (define (permission-outside-text? buf)
   (and buf (buffer-exists? buf)
+       (not (eq? (buffer-local-value 'chat-trusted? buf) #t))
        (eq? (buffer-local-value 'untrusted? buf) #t)))
 
 (define (permission-send-effects? fx)
@@ -618,6 +619,20 @@
 
 (define-command "agent-permission-3-turns" "Allow this kind of call for this turn and the next two"
   (lambda () (permission--answer-always! '(turns 3)))
+  'modes '(chat-mode))
+
+(define (chat-trust! buf)
+  ;; the user vouches for the chat: no event marks it untrusted again, and
+  ;; the mark it wears now goes
+  (buffer-set-local! buf 'chat-trusted? #t)
+  (buffer-set-local! buf 'untrusted? #f)
+  buf)
+(public! 'chat-trust! "(chat-trust! BUF) — the user trusts the chat BUF: no event marks it untrusted again, and its mark goes now")
+
+(define-command "agent-permission-trust-chat" "Trust this chat: allow the pending request, and no event marks the chat untrusted again"
+  (lambda ()
+    (chat-trust! (current-buffer))
+    (agent-answer-permission! (agent-slug-of (current-buffer)) "allow_once" "allow"))
   'modes '(chat-mode))
 
 (define-command "agent-permission-chat" "Allow this kind of call in this chat from now on"

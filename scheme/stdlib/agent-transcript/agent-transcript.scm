@@ -1020,6 +1020,10 @@
                                 (chat-view--button "ag-btn session" "chat-cmd:agent-permission-turn" "This turn")
                                 (chat-view--button "ag-btn session" "chat-cmd:agent-permission-3-turns" "3 turns")
                                 (chat-view--button "ag-btn session" "chat-cmd:agent-permission-chat" "This chat"))
+                          ;; an event marked the chat untrusted: the user may vouch for it
+                          (if (and (boundp (quote permission-outside-text?)) (permission-outside-text? buf))
+                              (list (chat-view--button "ag-btn session" "chat-cmd:agent-permission-trust-chat" "Trust chat"))
+                              '())
                           ;; only a chat that works an open task can grant for it
                           (if (and (boundp (quote mcp-proxy--chat-task)) (mcp-proxy--chat-task buf))
                               (list (chat-view--button "ag-btn session" "chat-cmd:agent-permission-for-task" "This task"))
@@ -1449,7 +1453,8 @@
                            (iota (length pending)))))))
     (list (chat-surface-prompt
             (list 'label (chat-view--label "YOU")
-                  'hint "RET sends · C-RET sends next, or interrupts when empty")))))
+                  ;; the keys live on M-x chat-help, behind a small ?
+                  'after (list (chat-view--button "ag-help" "chat-cmd:chat-help" "?")))))))
 
 (effects! '(write))
 
@@ -1529,6 +1534,40 @@
               *chat-view-memo*)))
 
 ;; the clicks the tree carries: a tool card, a permission verb, an answer
+;; The help behind the ? of the input row: how to talk to an agent chat.
+(define chat-help--text
+  (string-append
+    "# Agent chats\n\n"
+    "Type at the input at the foot of the chat.\n\n"
+    "## Sending\n\n"
+    "- `RET` sends the input. `S-RET` starts a new line.\n"
+    "- `<up>` and `<down>` walk what you sent in this chat.\n"
+    "- `s-RET` sends the input to a new chat in this group; this chat keeps its conversation.\n"
+    "- An input that opens with `(` runs as Scheme in the editor. An input that opens with `!` is prose that becomes Scheme first.\n"
+    "- `/NAME args` runs a skill.\n\n"
+    "## While the agent works\n\n"
+    "A message you send while the agent works waits in a queue. It shows muted above the input and runs when the turn ends, in order.\n\n"
+    "- `C-RET` sends the input as the next message, ahead of the queue. With an empty input, it interrupts the turn.\n"
+    "- **Steering:** `RET` on an empty input pushes the oldest queued message into the turn that runs now, so the agent reads it without waiting for the end. Not every backend can steer.\n"
+    "- `C-c C-d` takes the newest queued message back into the input.\n\n"
+    "## Permissions\n\n"
+    "When the agent asks for permission: `C-c C-y` allows, `C-c C-a` always allows, `C-c C-n` denies. `C-c p` cycles the chat's permission mode.\n\n"
+    "## Reading\n\n"
+    "- `M->` goes to the newest message and keeps to it, `M-<` to the first.\n"
+    "- `M-<up>` and `M-<down>` step through the messages. `TAB` folds tool output.\n"
+    "- `M-u` and `M-d` scroll the window that shows the buffer the chat opened last.\n"
+    "- `M-RET` runs the default action of a component; `C-c C-o` chooses one.\n"
+    "- `C-c C-v` switches between the rich and the plain transcript.\n\n"
+    "## The chat\n\n"
+    "- `C-c m` sets the model, `C-c b` the LLM and tools.\n"
+    "- `C-c C-t` gives the chat a title, `C-c t` shows its task.\n"
+    "- `C-c $` shows what the chat has cost.\n"
+    "- `C-c C-k` resets the chat: the transcript clears and it starts fresh.\n"
+    "- `C-c C-c` evaluates the Scheme block at point.\n"))
+
+(define-command "chat-help" "How to talk to an agent chat: sending, the queue, steering and the keys"
+  (lambda () (help-doc! "Agent chats" chat-help--text)))
+
 (add-hook! (list 'block-click 'chat)
   (lambda (buf id)
     (cond

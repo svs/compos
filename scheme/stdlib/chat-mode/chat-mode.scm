@@ -2048,6 +2048,8 @@ the chat."
     chat-derived-name
     agent-connector agent-model agent-effort
     chat-presets prompt-disabled-parts agent-env chat-permission-mode render-mode default-directory
+    ;; the user's Trust chat answer outlives a restart
+    chat-trusted?
     ;; the directory the spawner chose; group companions never override it
     chat-directory
     agent-permission-profile window-class header-line

@@ -197,6 +197,10 @@
 (define (agent-note-turn-source! buf slug raw)
   (let ((source (and buf (agent-wake-source raw))))
     (cond ((not buf) #f)
+          ;; a chat the user trusted (Trust chat on the permission card)
+          ;; never takes the mark
+          ((eq? (buffer-local-value 'chat-trusted? buf) #t)
+           (buffer-set-local! buf 'untrusted? #f))
           ;; the result of the chat's own job: is its work, not an outsider's words
           ((and (member source agent-outside-sources) (not (agent-own-job-event? raw)))
            (buffer-set-local! buf 'untrusted? #t))
@@ -284,7 +288,7 @@
 ;; envelope, "[SOURCE] ", so queues, both connectors, replay and .chat files
 ;; keep it without side-channel state. A subagent's wake is "[subagent SLUG ...]".
 (define agent-wake-sources
-  '("agent" "event" "orchestrator" "hook" "todo" "cron" "handover" "watcher" "callback"))
+  '("agent" "event" "inbox" "orchestrator" "hook" "todo" "cron" "handover" "watcher" "callback"))
 
 (define (agent-wake-source text)
   (and (string? text)

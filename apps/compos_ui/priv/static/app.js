@@ -95,9 +95,24 @@
     return keys ? keys.split(" ") : [];
   }
 
+  // An Option chord on a layout where it is a dead key (Option-x is the
+  // dot-below accent on ABC Extended) runs its M- binding, but macOS
+  // keeps the accent pending: the next letter arrives composed, M-x then
+  // b reads "ḅ". The chord marks the accent as owed; the next plain
+  // character drops the mark it gained from it.
+  let deadAfterChord = false;
+  const stripAccent = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "") || s;
+  function owedAccentFix(e, base) {
+    if ((e.altKey || e.ctrlKey) && e.key === "Dead") { deadAfterChord = true; return base; }
+    if (!deadAfterChord) return base;
+    deadAfterChord = false;
+    if (e.altKey || e.ctrlKey || e.metaKey || !base || base.length !== 1) return base;
+    return stripAccent(base);
+  }
+
   function keySpec(e) {
     if (["Control", "Meta", "Alt", "Shift"].includes(e.key)) return null;
-    const base = baseKey(e);
+    const base = owedAccentFix(e, baseKey(e));
     if (base === null) return null;
     // the claim reads the base, not e.key: Cmd-Shift-= is "+"
     if (e.metaKey && !boundCmdKeys().includes(base)) return null;
@@ -2889,6 +2904,17 @@
         this.beforeInputH = (e) => {
           const buf = editableOf(e.target);
           if (!buf) return;
+          // a letter composed with the accent an M- chord left pending
+          // (see owedAccentFix) goes in as the plain letter
+          if (deadAfterChord && e.inputType === "insertText" && e.data && e.data.length === 1 && !e.isComposing) {
+            const plain = stripAccent(e.data);
+            deadAfterChord = false;
+            if (plain !== e.data) {
+              e.preventDefault();
+              document.execCommand("insertText", false, plain);
+              return;
+            }
+          }
           // an input method owns the DOM of its run until it ends
           if (e.isComposing || e.inputType === "insertCompositionText") {
             buf.setAttribute("phx-update", "ignore");

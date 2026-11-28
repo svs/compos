@@ -67,16 +67,17 @@
 (defcustom 'todo-default-project "general"
   "The project of a task created without one.")
 
-(define *todo-states* '("inbox" "todo" "doing" "waiting" "review" "done" "cancelled"))
+(define *todo-states* '("inbox" "todo" "doing" "waiting" "blocked" "review" "done" "cancelled"))
 
 ;; The state machine: each state and the states a task may move to from it.
 ;; done and cancelled are closed; the one way out is back to todo, a reopen.
 (define *todo-moves*
   '(("inbox" "todo" "doing" "waiting" "done" "cancelled")
-    ("todo" "inbox" "doing" "waiting" "review" "done" "cancelled")
-    ("doing" "inbox" "todo" "waiting" "review" "done" "cancelled")
-    ("waiting" "inbox" "todo" "doing" "review" "done" "cancelled")
-    ("review" "inbox" "todo" "doing" "waiting" "done" "cancelled")
+    ("todo" "inbox" "doing" "waiting" "blocked" "review" "done" "cancelled")
+    ("doing" "inbox" "todo" "waiting" "blocked" "review" "done" "cancelled")
+    ("waiting" "inbox" "todo" "doing" "blocked" "review" "done" "cancelled")
+    ("blocked" "todo" "doing" "waiting" "done" "cancelled")
+    ("review" "inbox" "todo" "doing" "waiting" "blocked" "done" "cancelled")
     ("done" "todo")
     ("cancelled" "todo")))
 (define *todo-closed* '("done" "cancelled"))
@@ -605,7 +606,7 @@
 ;; within a state by priority, deadline, age
 (define (todo--sort-key t)
   "T's place in the status order: state, then priority, deadline, creation."
-  (list (todo--rank (plist-get t 'state) '("review" "doing" "todo" "inbox" "waiting" "done" "cancelled"))
+  (list (todo--rank (plist-get t 'state) '("blocked" "review" "doing" "todo" "inbox" "waiting" "done" "cancelled"))
         (todo--rank (or (plist-get t 'priority) "B") '("A" "B" "C"))
         (todo--date-num (plist-get t 'deadline))
         (or (plist-get t 'created) "")))
@@ -766,7 +767,7 @@
         (state (plist-get new 'state)))
     (when (and (string? parent) (not (todo--blank? parent))
                (not (equal? state (plist-get old 'state)))
-               (member state '("review" "done" "waiting" "cancelled"))
+               (member state '("blocked" "review" "done" "waiting" "cancelled"))
                (todo-get parent))
       (let* ((said (if (todo--blank? text) "" (car (string-split text "\n"))))
              (said (if (> (string-length said) 300) (string-append (substring said 0 300) "...") said)))
@@ -865,6 +866,12 @@
 (define (todo-review id summary &optional who)
   "(todo-review ID SUMMARY [WHO]) — hand the task to a human to approve, e.g. a draft before it is sent"
   (todo--answer (todo-update id (append (list 'state "review" 'log summary 'by (or who todo-user)) (todo--result-status summary)))))
+
+(define (todo-block id question &optional who)
+  "(todo-block ID QUESTION [WHO]) — stop the task on a question for the user: it goes to blocked, QUESTION becomes its status and its log line. The user answers, then `t` takes it back to todo"
+  (todo--answer (todo-update id (list 'state "blocked" 'log (string-append "question: " question)
+                                      'status (string-append "Blocked on your answer: " question)
+                                      'by (or who todo-user)))))
 
 (define (todo-approve id &optional text who)
   "(todo-approve ID [TEXT] [WHO]) — approve a task in review: back to todo for its assignee, logged as approved"
@@ -1010,6 +1017,7 @@
 (public! 'todo-cancel "(todo-cancel ID [REASON] [WHO]) — close the task as cancelled")
 (public! 'todo-wait "(todo-wait ID REASON [WHO]) — park the task as waiting")
 (public! 'todo-review "(todo-review ID SUMMARY [WHO]) — hand the task to a human for an OK")
+(public! 'todo-block "(todo-block ID QUESTION [WHO]) — stop the task on a question for the user; it is blocked until they answer")
 (public! 'todo-approve "(todo-approve ID [TEXT] [WHO]) — a human approves a task in review")
 
 (domain! 'writing)
@@ -1053,7 +1061,8 @@
     buf))
 
 (define *todo-views*
-  (list (list "open" '(state ("review" "doing" "todo" "waiting")))
+  (list (list "open" '(state ("blocked" "review" "doing" "todo" "waiting")))
+        (list "blocked" '(state "blocked"))
         (list "inbox" '(state "inbox"))
         (list "waiting" '(state "waiting"))
         (list "closed" '(state ("done" "cancelled")))
@@ -1252,6 +1261,7 @@
 (defface! 'todo-date 'fg "var(--faint-fg)")
 (defface! 'todo-overdue 'fg "#e0556b" 'weight "700")
 ;; a state's hue tints its pill and mixes into the text, so it reads on a dark theme and a light one
+(defface! 'todo-state-blocked 'fg "color-mix(in srgb, #e07a30 80%, var(--default-fg))" 'bg "color-mix(in srgb, #e07a30 24%, transparent)" 'weight "700")
 (defface! 'todo-state-review 'fg "color-mix(in srgb, #e0556b 75%, var(--default-fg))" 'bg "color-mix(in srgb, #e0556b 20%, transparent)" 'weight "600")
 (defface! 'todo-state-doing 'fg "color-mix(in srgb, #e0a040 75%, var(--default-fg))" 'bg "color-mix(in srgb, #e0a040 20%, transparent)" 'weight "600")
 (defface! 'todo-state-todo 'fg "color-mix(in srgb, #6b8cff 75%, var(--default-fg))" 'bg "color-mix(in srgb, #6b8cff 20%, transparent)" 'weight "600")
@@ -1270,7 +1280,7 @@
 ;; the dot before a card's title: the state's hue, without the pill's fill
 (for-each (lambda (s)
             (defface! (string->symbol (string-append "todo-dot-" s))
-                      'fg (let ((hue (assoc s '(("review" "#e0556b") ("doing" "#e0a040") ("todo" "#6b8cff")
+                      'fg (let ((hue (assoc s '(("blocked" "#e07a30") ("review" "#e0556b") ("doing" "#e0a040") ("todo" "#6b8cff")
                                                 ("waiting" "#a07ad0") ("done" "#4fa36b")))))
                             (if hue (cadr hue) "var(--faint-fg)"))))
           *todo-states*)
@@ -1495,7 +1505,7 @@
           (message "No task at point"))))
   'modes '(todo-mode))
 
-(define-command "todo-accept" "Mark the task todo: triage it, approve it from review, or reopen it"
+(define-command "todo-accept" "Mark the task todo: triage it, approve it from review, carry on once a blocked one is answered, or reopen it"
   (lambda () (todo--set-at! 'state "todo"))
   'modes '(todo-mode))
 (define-command "todo-mark-done" "Mark the task done"
@@ -1563,6 +1573,7 @@
      "- (todo-log \"" id "\" TEXT \"" chat "\") for progress\n"
      "- (todo-update \"" id "\" (list 'status TEXT 'by \"" chat "\")) when what is done or left changes; TEXT replaces the status\n"
      "- (todo-review \"" id "\" SUMMARY \"" chat "\") before anything goes out, and stop there\n"
+     "- (todo-block \"" id "\" QUESTION \"" chat "\") when you need the user's answer before you can go on, and stop there\n"
      "- (todo-wait \"" id "\" REASON \"" chat "\") when it waits on someone\n"
      "  then (agent-listen! '(topic \"whatsapp:PHONE\" kind received task \"" id "\") NOTE), so the reply wakes you; a mail:ACCOUNT topic needs 'match with the sender\n"
      "- (todo-done \"" id "\" RESULT \"" chat "\") when it is finished\n"
@@ -1995,6 +2006,7 @@
 
 (define (todo--detail-tone state)
   (cond ((equal? state "doing") "warn")
+        ((equal? state "blocked") "bad")
         ((equal? state "review") "info")
         ((equal? state "done") "good")
         ((equal? state "cancelled") "bad")
@@ -2216,6 +2228,7 @@
                      '())))
          (todo-label (cond (kids? "Accept")
                            ((member state *todo-closed*) "Reopen")
+                           ((equal? state "blocked") "Answered")
                            ((equal? state "review") "Approve")
                            ((equal? state "doing") "Stop")
                            ((equal? state "waiting") "Resume")
@@ -2418,7 +2431,7 @@
           (message "This task has no parent"))))
   'modes '(todo-detail-mode))
 
-(define-command "todo-detail-accept" "Mark the task todo: triage it, approve it from review, or reopen it; on Children, the sub-task at point"
+(define-command "todo-detail-accept" "Mark the task todo: triage it, approve it from review, say a blocked one is answered, or reopen it; on Children, the sub-task at point"
   (lambda () (todo--detail-set! 'state "todo"))
   'modes '(todo-detail-mode))
 
@@ -2549,7 +2562,7 @@
 (define-key (mode-keymap "todo-detail-mode") "/" "todo-detail-filter")
 
 (mode-doc! "todo-detail-mode"
-  "One task as its own page, in three tabs: Overview (status, notes, details), Children (the sub-tasks) and Log. Left and right step the tabs, and 6, 7 and 8 take one. `t` accepts, approves or reopens, `i` sends back to the inbox, `s` starts, `d` closes, `x` cancels and `W` parks the task, `D` sets a deadline, `P` moves it to a project, `N` adds a note, `!` cycles the priority and `T` marks it urgent or not, the same keys as the list; the buttons show only the moves the task's state allows; on Children they act on the sub-task at point, `RET` opens it, and `u` goes back up to the parent; `+` files a new sub-task under this task. `M-o` goes to that chat, the one fixing the task, not the one that filed it, and starts one in the group you are in when none is live. A task has one chat. `o` opens its source beside it (its page, the issue, the link), `e` opens the task's file, `g` reads it again, `k` dismisses the task: this page and its chats close, the state stays; `q` puts it away.")
+  "One task as its own page, in three tabs: Overview (status, notes, details), Children (the sub-tasks) and Log. Left and right step the tabs, and 6, 7 and 8 take one. `t` accepts, approves, carries on a blocked task once answered, or reopens, `i` sends back to the inbox, `s` starts, `d` closes, `x` cancels and `W` parks the task, `D` sets a deadline, `P` moves it to a project, `N` adds a note, `!` cycles the priority and `T` marks it urgent or not, the same keys as the list; the buttons show only the moves the task's state allows; on Children they act on the sub-task at point, `RET` opens it, and `u` goes back up to the parent; `+` files a new sub-task under this task. `M-o` goes to that chat, the one fixing the task, not the one that filed it, and starts one in the group you are in when none is live. A task has one chat. `o` opens its source beside it (its page, the issue, the link), `e` opens the task's file, `g` reads it again, `k` dismisses the task: this page and its chats close, the state stays; `q` puts it away.")
 
 (define (todo-spawn-chat! id group)
   "(todo-spawn-chat! ID GROUP) — hand task ID to a new chat in GROUP. File the task first with todo-create: a short title, the spec in 'notes. Nothing is shown and the focus stays: the task is the marker that comes back to the user in review. Return (ID CHAT)"
@@ -2954,7 +2967,7 @@
            (and (assoc name *todo-views*)
                 (begin (todo--view-set! buf name) #t))))))
 
-(define-command "todo-next-view" "Show the next status tab: open, inbox, waiting, closed, all"
+(define-command "todo-next-view" "Show the next status tab: open, blocked, inbox, waiting, closed, all"
   (lambda () (todo--view-step! (todo--list-buffer) 1))
   'modes '(todo-mode))
 
@@ -3092,6 +3105,7 @@
          (can? (lambda (to) (or (not state) (and (not (equal? state to)) (todo-can-move? state to)))))
          (move (lambda (to key label cmd) (if (can? to) (list (transient-suffix key label cmd)) '())))
          (accept (cond ((member state *todo-closed*) "Reopen")
+                       ((equal? state "blocked") "Answered")
                        ((equal? state "review") "Approve")
                        ((equal? state "doing") "Stop")
                        ((equal? state "waiting") "Resume")
@@ -3185,7 +3199,7 @@
             ("g" "todo-refresh")
             ("k" "todo-dismiss")
             ("q" "quit-window"))
-    'doc "The shared todo list from todo-directories, most urgent first: review, then doing, todo, inbox and waiting. `t` accepts a task (triage it, approve it from review, or reopen a done or cancelled one), `i` sends it back to the inbox, `d` closes it, `x` cancels, `W` parks it, `s` starts it. `s` also opens its chat. `M-o` goes to its chat, or hands it to a new chat in a group, `N` adds a note. `a` opens the task's action menu: every move, and the deadline, project, priority and urgent mark, which the task's page also has as `D`, `P`, `!` and `T`. With tasks marked (`SPC`, or `*` for every task the filter shows), `t`, `i`, `d`, `x`, `W`, `s`, `M-o`, `N` and the action menu act on the marked tasks after asking. imenu picks a status tab. `c` files a new task, `+` a sub-task under the task at point. The status tabs, each with its count, head the list: open, inbox, waiting, closed, all; left and right (or `v`) step them, and a click takes one. `>` cycles the order: status, urgency (urgent first), deadline, created (newest first). `<` cycles the sections: none, group, project, status. It opens on the tasks of the group you are in. `/` searches the title, notes, project, state, assignee, tags and id; words narrow further: p:project, g:group, s:state, @assignee, #tag, !priority; on a task's page `/` searches the list too. `f` filters as Emacs ibuffer's `/` does, and the filters stack: `f g` group, `f p` project, `f s` state, `f @` assignee, `f #` tag, `f i` priority, `f n` title, `f c` title or notes, `f !` negates the newest filter, `f |` ors the two newest, `f /` drops them all; `f t` picks Group, Project or Status from tabs. The status tabs count what the filters and the typed text leave. `\\` drops the newest filter. A sub-task sits under its task, indented; `TAB` folds the sub-tasks under a task, and `S-TAB` folds them all or opens them all. `RET` shows the task as its own page; `k` dismisses a task: its page and its chats close, the state stays; `e` opens the task's file."))
+    'doc "The shared todo list from todo-directories, most urgent first: blocked (a question for you), review, then doing, todo, inbox and waiting. `t` accepts a task (triage it, approve it from review, say a blocked one is answered, or reopen a done or cancelled one), `i` sends it back to the inbox, `d` closes it, `x` cancels, `W` parks it, `s` starts it. `s` also opens its chat. `M-o` goes to its chat, or hands it to a new chat in a group, `N` adds a note. `a` opens the task's action menu: every move, and the deadline, project, priority and urgent mark, which the task's page also has as `D`, `P`, `!` and `T`. With tasks marked (`SPC`, or `*` for every task the filter shows), `t`, `i`, `d`, `x`, `W`, `s`, `M-o`, `N` and the action menu act on the marked tasks after asking. imenu picks a status tab. `c` files a new task, `+` a sub-task under the task at point. The status tabs, each with its count, head the list: open, blocked, inbox, waiting, closed, all; left and right (or `v`) step them, and a click takes one. `>` cycles the order: status, urgency (urgent first), deadline, created (newest first). `<` cycles the sections: none, group, project, status. It opens on the tasks of the group you are in. `/` searches the title, notes, project, state, assignee, tags and id; words narrow further: p:project, g:group, s:state, @assignee, #tag, !priority; on a task's page `/` searches the list too. `f` filters as Emacs ibuffer's `/` does, and the filters stack: `f g` group, `f p` project, `f s` state, `f @` assignee, `f #` tag, `f i` priority, `f n` title, `f c` title or notes, `f !` negates the newest filter, `f |` ors the two newest, `f /` drops them all; `f t` picks Group, Project or Status from tabs. The status tabs count what the filters and the typed text leave. `\\` drops the newest filter. A sub-task sits under its task, indented; `TAB` folds the sub-tasks under a task, and `S-TAB` folds them all or opens them all. `RET` shows the task as its own page; `k` dismisses a task: its page and its chats close, the state stays; `e` opens the task's file."))
 
 ;; the list is an index and a task's page its detail: RET opens it beside
 ;; the list, and the detail steps to the next and previous task in place
@@ -3221,13 +3235,14 @@ The user and every agent share one todo list. Each group keeps its tasks in its 
 - Read: `(todo-list [SPEC])` gives open tasks, most urgent first. SPEC is a plist: state, project, assignee (\"none\" is unassigned), tag, text, overdue, ready. `(todo-next WHO)`, `(todo-get ID)` and `(todo-projects)` answer the rest.
 - File: `(todo-create TITLE PROPS)` gives the new id. PROPS must hold 'group: \"put a todo in X\" means group X, by name or id, not a project and not your own chat's group. Without it the call errors and lists the groups; pick one and call again. A task you find goes in as inbox, for the user to triage.
 - Kick off: when the user asks for a todo, file it and start an agent on it in the same turn with `(todo-assign-chat! ID GROUP WHO)`, GROUP being the todo's group. It starts the chat on the group's own backend and sends it the brief. Do not stop at filing, and do not ask whether to start it. When your own chat is clean, that is, the todo request is its first task, do not start a new chat: file the todo with 'assignee `(chat-stable-id! CHAT)` and 'state \"doing\", CHAT being your chat buffer, and work it in this chat.
-- Work: `(todo-claim ID WHO)`, then `(todo-done ID RESULT WHO)`, `(todo-wait ID REASON WHO)` or `(todo-review ID SUMMARY WHO)`. `(todo-log ID TEXT WHO)` records progress. RESULT and SUMMARY become the task's status and go to its parent's log by themselves. They are the handover: what is done, where, the numbers, and what is left, complete without the chat. Work after review goes in with `todo-review` again and a new summary, not as a log line.
+- Work: `(todo-claim ID WHO)`, then `(todo-done ID RESULT WHO)`, `(todo-wait ID REASON WHO)`, `(todo-block ID QUESTION WHO)` or `(todo-review ID SUMMARY WHO)`. `(todo-log ID TEXT WHO)` records progress. RESULT and SUMMARY become the task's status and go to its parent's log by themselves. They are the handover: what is done, where, the numbers, and what is left, complete without the chat. Work after review goes in with `todo-review` again and a new summary, not as a log line.
 - The task is the record, never the chat, a side file or a memory; whoever takes it next reads only the task. It has four parts. The goal is one line that says what is true when it is done; set it with `(todo-update ID (list 'goal TEXT 'by WHO))`. Notes are the brief: what to do, why, and the rules; add a finding the work must keep with `(todo-update ID (list 'note TEXT 'by WHO))`. Status is where it stands; replace it with `(todo-update ID (list 'status TEXT 'by WHO))` whenever that changes. Write it for the user first: two parts, `Done:` and `Left:`, each a few short lines in plain words that say what works now and what remains (`Left: nothing` when nothing does). Give the numbers that matter and name the main file or function the next worker needs; leave ids, raw output and step-by-step history to the log. The log is the history; `todo-log` adds to it.
 - A chat that coordinates a parent task keeps the parent's status current: when a sub-task goes to review or done, say what it changed for the goal.
 - Handover: `(todo-handover! ID WHO)` archives the chat working the task, starts a new chat in the task's group with the task as its brief, and makes it the assignee. Bring the status up to date first: the task is all the new chat gets. A chat that hands over its own task is archived when its turn ends.
 - Waiting on someone: after `todo-wait`, call `(agent-listen! '(topic \"whatsapp:PHONE\" kind received task ID) NOTE)`. The event comes to you as a message; decide whether it answers, then carry on or listen again. `mail:ACCOUNT` topics need `match` with the sender.
 - WHO, and 'by in PROPS, is `agent:` and your agent id from `(chat-context)`.
-- A task that needs the user's OK, such as a draft before it goes out, goes to review. Do not continue it until the user approves.")
+- A task that needs the user's OK, such as a draft before it goes out, goes to review. Do not continue it until the user approves.
+- A question for the user that you cannot go on without goes in with `(todo-block ID QUESTION WHO)`, not review (that approves finished work) and not wait (that is someone outside). The question becomes the status; stop there. The user answers and moves it back to todo.")
 
 (define (todo--chat-mode-hook!)
   (prompt-part-set! (current-buffer) "todo" todo-prompt))

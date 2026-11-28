@@ -126,6 +126,27 @@
           (check-equal! (length (filter (lambda (l) (string-contains? l "sub-task ")) (plist-get (todo-get parent) 'log))) 1
                         "progress without a state change stays on the sub-task"))))))
 
+(deftest 'todo-block-holds-a-question-for-the-user
+  "blocked: the question is the status, the task sorts first and shows on its own tab, and the user's answer takes it back to todo"
+  (lambda ()
+    (t--todo-in-group
+      (lambda (g parent)
+        (let ((sub (todo-create "zz blocked" (list 'group g 'project "zz" 'parent parent 'state "doing"))))
+          (todo-block sub "zz which checkout?" "agent:zz")
+          (let ((t (todo-get sub)))
+            (check-equal! (plist-get t 'state) "blocked" "todo-block parks it as blocked")
+            (check-equal! (plist-get t 'status) "Blocked on your answer: zz which checkout?" "the question is the status"))
+          (check-true! (todo-can-move? "review" "blocked") "review may go to blocked")
+          (check-true! (not (todo-can-move? "blocked" "review")) "blocked goes out only to todo, doing, waiting, done or cancelled")
+          (check-true! (not (todo-can-move? "inbox" "blocked")) "an inbox task is not blocked yet")
+          (check-equal! (plist-get (car (todo-list (list 'project "zz"))) 'id) sub "a blocked task sorts first")
+          (check-true! (assoc "blocked" *todo-views*) "blocked has its own status tab")
+          (check-true! (any (lambda (l) (string-contains? l (string-append "sub-task " sub " zz blocked -> blocked")))
+                            (plist-get (todo-get parent) 'log))
+                       "the parent hears the task is blocked")
+          (todo-update sub (list 'state "todo" 'by todo-user))
+          (check-equal! (plist-get (todo-get sub) 'state) "todo" "the answer takes it back to todo"))))))
+
 (deftest 'todo-handover-archives-the-chat-and-a-new-one-takes-the-task
   "the old chat goes, a new chat is the assignee, and the task no longer names the old one"
   (lambda ()

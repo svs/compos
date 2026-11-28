@@ -200,8 +200,9 @@
           ;; the result of the chat's own job: is its work, not an outsider's words
           ((and (member source agent-outside-sources) (not (agent-own-job-event? raw)))
            (buffer-set-local! buf 'untrusted? #t))
-          ((and (not source)
-                (not (member (agent-status slug) '(running needs_attention))))
+          ;; the user's own words clear it, also when they steer a chat
+          ;; that is still running the turn an event started
+          ((not source)
            (buffer-set-local! buf 'untrusted? #f)))))
 
 ;; a listener delivery reads "[event] ... arrived: NOTE\nTOPIC KIND\n..."; the

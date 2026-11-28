@@ -13,6 +13,8 @@
 (domain! 'code)
 (effects! '(write))
 
+(require 'todo)
+
 (defgroup 'code-health "The map of how dirty the code is.")
 
 (defcustom 'code-health-root "/Users/svs/src/compos"
@@ -26,6 +28,10 @@
 (defcustom 'code-health-warnings? #t
   "Compile the Elixir apps in a scratch build directory to count their warnings."
   'group 'code-health 'type 'boolean)
+
+(defcustom 'code-health-ignore '()
+  "Rules code-health skips, as a list of plists: ('kind ID) ignores that rule everywhere, ('rel REL 'kind ID) only in file REL, ('rel REL 'line LINE 'kind ID) only that one issue. i on an issue files one of these."
+  'group 'code-health 'type 'list)
 
 (define *code-health-buffer* "*code-health*")
 (define *code-health-id* "code-health")
@@ -164,10 +170,19 @@
 (define (code-health-file rel)
   (find (lambda (f) (equal? (plist-get f 'rel) rel)) (code-health-files)))
 
+(define (code-health--ignored? rel i)
+  (find (lambda (e)
+          (and (equal? (plist-get e 'kind) (cadr i))
+               (or (not (plist-get e 'rel)) (equal? (plist-get e 'rel) rel))
+               (or (not (plist-get e 'line)) (equal? (plist-get e 'line) (car i)))))
+        code-health-ignore))
+
 (define (code-health--all-issues f)
-  (append (plist-get f 'issues)
-          (let ((w (assoc (plist-get f 'rel) (or (plist-get *code-health* 'warnings) '()))))
-            (if w (cdr w) '()))))
+  (let ((rel (plist-get f 'rel)))
+    (filter (lambda (i) (not (code-health--ignored? rel i)))
+            (append (plist-get f 'issues)
+                    (let ((w (assoc rel (or (plist-get *code-health* 'warnings) '()))))
+                      (if w (cdr w) '()))))))
 
 (define (code-health--file-score f) (code-health--score (code-health--all-issues f) (plist-get f 'lines)))
 
@@ -458,6 +473,21 @@
                  (when code-health-warnings? (code-health--warnings! root)))
                300000)))
 
+(define (code-health--item-here buf)
+  "the issue at point in a code-health-detail-mode buffer, or #f"
+  (let* ((rel (buffer-local-value 'code-health-rel buf))
+         (f (and rel (code-health-file rel))))
+    (and f
+         (let* ((issues (code-health--worst-first (code-health--all-issues f)))
+                (n (length issues)))
+           (and (> n 0)
+                (let* ((at (buffer-line-at-point buf))
+                       (line (and at (car at)))
+                       (total (length (string-split (buffer-text buf) code-health--nl)))
+                       (first-body (+ (- total n) 1))
+                       (idx (and line (>= line first-body) (<= line total) (- line first-body))))
+                  (and idx (list 'rel rel 'f f 'issue (list-ref issues idx)))))))))
+
 ;;;; Modes, clicks, the command
 
 (effects! '(write display))
@@ -465,11 +495,11 @@
 (define-mode "code-health-mode" (lambda () (buffer-set-read-only! (current-buffer) #t)))
 (define-mode "code-health-detail-mode" (lambda () (buffer-set-read-only! (current-buffer) #t)))
 (mode-keys! "code-health-mode" '(("g" "code-health-refresh")))
-(mode-keys! "code-health-detail-mode" '(("g" "code-health-refresh")))
+(mode-keys! "code-health-detail-mode" '(("g" "code-health-refresh") ("i" "code-health-ignore-at-point")))
 (mode-doc! "code-health-mode"
   "The map of how dirty the code is. A patch is a file: its size is its lines, its red its issues per 100 lines. Click a patch for its page. g scans again.")
 (mode-doc! "code-health-detail-mode"
-  "One file's issues, worst first. Click an issue to go to its line. g scans again; C-` walks the pages you opened.")
+  "One file's issues, worst first. Click an issue to go to its line. g scans again; C-` walks the pages you opened. i ignores the rule at point, once, for this file, or everywhere. todo-from-item files the issue at point as a task.")
 
 (add-hook! (list 'block-click 'code-health)
   (lambda (buf id)
@@ -480,6 +510,35 @@
            (code-health-show-file! (substring id 12 (string-length id)))
            #t)
           (else #f))))
+
+(todo-item-register! "code-health-detail-mode"
+  (lambda (buf)
+    (let ((hit (code-health--item-here buf)))
+      (and hit
+           (let* ((f (plist-get hit 'f)) (i (plist-get hit 'issue)) (rel (plist-get hit 'rel))
+                  (kind (assoc (cadr i) *code-health-kinds*))
+                  (label (if kind (cadr kind) (cadr i))))
+             (list 'title (code-health--clip (string-append label ": " (cadddr i)) 120)
+                   'source (string-append "file:" (plist-get f 'path) ":" (number->string (car i)))
+                   'notes (string-append rel ", line " (number->string (car i)))))))))
+
+(define-command "code-health-ignore-at-point" "Ignore this issue's rule: once, in this file, or everywhere"
+  (lambda ()
+    (let ((hit (code-health--item-here (current-buffer))))
+      (if (not hit)
+          (message "No issue at point")
+          (let* ((rel (plist-get hit 'rel)) (i (plist-get hit 'issue)) (kind (cadr i)) (line (car i))
+                 (klabel (let ((k (assoc kind *code-health-kinds*))) (if k (cadr k) kind))))
+            (completing-read (string-append "Ignore \"" klabel "\": ")
+              '("this one" "this file" "everywhere")
+              (lambda (choice)
+                (customize-save! 'code-health-ignore
+                  (cons (cond ((equal? choice "this one") (list 'rel rel 'line line 'kind kind))
+                              ((equal? choice "this file") (list 'rel rel 'kind kind))
+                              (else (list 'kind kind)))
+                        code-health-ignore))
+                (code-health-refresh!))
+              'require-match #t))))))
 
 (define-command "code-health-refresh" "Scan the code again and redraw the map"
   (lambda () (code-health-refresh!)))

@@ -1160,12 +1160,24 @@ c-text.f-key, code.key { display: inline-block; text-indent: 0; font-family: var
         b
         *tutorial-buffer*)))
 
+(define *tutorial-alone-lesson* "window-navigation")
+
+(define (tutorial--alone?)
+  ;; the first lesson builds the layout itself: until its first step is done
+  ;; the tutorial is one window, the slide
+  (let ((l (tutorial--lesson-now)))
+    (and l (equal? (plist-get l 'slug) *tutorial-alone-lesson*)
+         (not (tutorial-step-done? *tutorial-alone-lesson* 0)))))
+
 (define (tutorial--arrange! work)
   ;; WORK takes the practice pane of the mode layout, the slide and the
   ;; lesson the other two
   (set! *tutorial-arranging* #t)
   (unwind-protect
-    (lambda () (apply-layout! work (mode-layout "tutorial-practice-mode")))
+    (lambda ()
+      (if (tutorial--alone?)
+          (apply-layout! *tutorial-detail-buffer* '(h 1 self))
+          (apply-layout! work (mode-layout "tutorial-practice-mode"))))
     (lambda () (set! *tutorial-arranging* #f))))
 
 (define (tutorial-close!)
@@ -1231,6 +1243,7 @@ c-text.f-key, code.key { display: inline-block; text-indent: 0; font-family: var
       (set! *tutorial-done* (alist-put *tutorial-done* (plist-get l 'slug) '()))
       (when (buffer-known? *tutorial-buffer*) (buffer-set-local! *tutorial-buffer* 'tutorial-lesson #f))
       (tutorial--go! l)
+      (when (and *tutorial-open* (tutorial--alone?)) (tutorial--arrange! *tutorial-buffer*))
       (message (string-append "Started again: " (plist-get l 'title))))))
 
 (define (tutorial-reset!)

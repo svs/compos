@@ -1062,7 +1062,7 @@
           // the Cmd chords are the editor's: the Cmd-arrows leave the
           // terminal for the next window while it has the keyboard
           const editorEntry = spec === focusKey || spec?.startsWith("s-") ||
-            ["C-x", "M-x", "C-g", "C-`", "M-`", "C-M-`"].includes(spec);
+            ["C-x", "M-x", "M-?", "C-g", "C-`", "M-`", "C-M-`"].includes(spec);
           // Shift and the page keys walk the scrollback while typing, as
           // in a terminal; typing again goes back to the prompt
           const page = { "S-<prior>": -1, "S-<next>": 1 }[spec];

@@ -24,5 +24,10 @@ addEventListener("keydown",function(e){
     e.stopImmediatePropagation();
     parent.postMessage({compos:"key",key:e.key,code:e.code,shiftKey:e.shiftKey,altKey:e.altKey,metaKey:true,ctrlKey:false},"*")
   }
+  if(e.altKey&&!e.ctrlKey&&!e.metaKey&&(e.key==="?"||(e.shiftKey&&e.code==="Slash"))){
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    parent.postMessage({compos:"key",key:"?",code:"Slash",shiftKey:true,altKey:true,metaKey:false,ctrlKey:false},"*")
+  }
 },true);
 })()

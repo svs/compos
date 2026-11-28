@@ -13,9 +13,19 @@
 ##
 ## Window navigation
 
-### Move the focus right
+### Split the window
 
-The screen has windows, and a window shows a buffer. Now you see three: the practice page, this slide, and the lesson. The **focus** is the window that your keys go to. Its title is marked.
+The screen has windows, and a window shows a buffer. Splitting adds a new window beside this one.
+
+| Key | What it does |
+| --- | --- |
+| `s-\` | Split the window in two, side by side |
+
+> Type `s-\` to split the window.
+
+### Move to the split window
+
+The **focus** is the window that your keys go to. Its title is marked.
 
 | Key | What it does |
 | --- | --- |
@@ -23,84 +33,52 @@ The screen has windows, and a window shows a buffer. Now you see three: the prac
 | `s-<right>` | Move the focus to the window on the right |
 | `C-x o` | Move the focus to the next window |
 
-> Type `s-<right>` to move the focus one window to the right.
+> Type `s-<right>` to move the focus into the window you just split off.
 
-### Move the focus back
+### Open the practice file
 
-> Then type `s-<left>` to come back.
+A window shows a buffer, and you can change which buffer it shows. The buffer that leaves the window stays open.
 
-### Go to the next window
+| Key | What it does |
+| --- | --- |
+| `C-x b` | Show another buffer in this window |
 
-> Type `C-x o` to move the focus to the next window.
+> In the new window, type `C-x b`, choose `*practice*` and press `RET`.
 
-### Type in the practice page
+### Edit it
 
-`C-x o` goes through all the windows in a circle. Use it when you do not know where a window is.
-
-**Focus and editing.** A window is in one of two states:
+A window is in one of two states:
 
 | State | What your keys do |
 | --- | --- |
 | Focus | They move the focus and the windows. |
 | Editing | They type text, move the caret and select text. |
 
-When you type a character in a buffer that you can edit, the window goes into editing. `ESC` or `C-g` stops editing, and the window goes back to focus.
+When you type a character in a buffer that you can edit, the window goes into editing.
 
-The window keys of this lesson work only in focus. In editing, `s-<right>` moves the caret to the end of the line, and `S-<right>` selects text. So when a window key does not work, type `ESC` and try again.
+> In the practice page, type a word.
 
-> Move the focus to the practice page and type a word.
+### Quit editing mode
 
-### Stop editing
+`ESC` or `C-g` stops editing, and the window goes back to focus.
 
 > Type `ESC` or `C-g` to stop editing. Keep the focus on the practice page.
 
-### Swap two panes
+### Move back
 
-**Moving windows and panes.** The screen is in **panes**: its columns and rows. A pane can hold more than one window, one behind the other. You can move a window into another pane, or swap two panes.
+> Type `s-<left>` to move the focus back to the lesson.
 
-| Key | What it does |
-| --- | --- |
-| `S-<right>` | Move this window to the next pane |
-| `S-<left>` | Move this window to the previous pane |
-| `s-S-<right>` | Swap this pane with the pane on the right |
-| `s-S-<left>` | Swap this pane with the pane on the left |
+### Start a new group
 
-> Move the focus to the practice page. If you are editing there, type `ESC`. Then type `s-S-<right>` to swap it with the slide.
-
-### Swap them back
-
-> Type `s-S-<left>` to swap them back.
-
-### Move a window to the next pane
-
-> With the focus on the practice page, and not editing, type `S-<right>`, the key of `window-next-pane`. The practice page goes in front of the slide, and hides it.
-
-### Move it back
-
-> Type `S-<left>`, the key of `window-previous-pane`, to move it back.
-
-### Try the layouts
-
-**Layouts.** A layout is the arrangement of the panes of a group: one window, two panes, equal columns, or as many panes as you open. `C-x l` shows each layout while you move through the list. `RET` keeps the one you are on, and `ESC` puts back the layout you had.
-
-> Type `C-x l` and move through the list with the arrow keys. Watch the screen change. Type `ESC` to keep the layout you have.
-
-### Show another buffer
-
-**Buffers.** A window shows a buffer, and you can change which buffer it shows. The buffer that leaves the window stays open.
+A **group** holds one task: its buffers, its chats, and the arrangement of its windows. When you switch to a group, Compos puts all of that back. The tutorial is a group too.
 
 | Key | What it does |
 | --- | --- |
-| `C-x b` | Show another buffer in this window |
-| `C-x C-b` | List every buffer in ibuffer |
+| `C-x g` | Switch to a group, go back to one, or make a new one |
 
-> In the practice page, type `C-x b`, choose `*practice*` and press `RET`.
+`C-x g` lists the groups, the most recent first. Type the name of a group that is not there, and `RET` makes it.
 
-### List the buffers
-
-`C-x C-b` opens **ibuffer**: a list of every buffer, one line each, in sections by group. `RET` goes to the buffer on the line, and `q` closes the list.
-
-> Type `C-x C-b` and find the practice page in the list. Then type `q` to close the list.
+> Type `C-x g`, type a new name, for example "practice", and press `RET`. Compos goes to the new group, with a new chat.
 
 ## Chat
 

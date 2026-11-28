@@ -697,6 +697,36 @@
                         (list (list 'tag "audio" 'class "c-audio-player" 'file path
                                     'attrs (list (list "controls" "") (list "preload" "metadata")))))))))
 
+(defcomponent 'ui/video
+  "A short video or looping animation: its title over a player. PATH is the file on disk."
+  '((path string required "the video file, a full path")
+    (title string optional "one line above the player; the file name when it is missing")
+    (sub string optional "a dim line under the title")
+    (loop boolean optional "loop continuously as a muted animation (autoplay, loop, muted, playsinline)")
+    (controls boolean optional "show player controls; defaults to #t"))
+  '(path "/tmp/demo.webm" title "Splitting panes" sub "C-x 3 · s-arrows · C-x 0" loop #t)
+  (lambda (p)
+    (let* ((path (component--get p 'path))
+           (loop? (component--get p 'loop #f))
+           (controls? (component--get p 'controls #t))
+           (attrs (append
+                    (if controls? (list (list "controls" "")) '())
+                    (if loop?
+                        (list (list "autoplay" "") (list "loop" "") (list "muted" ""))
+                        '())
+                    (list (list "playsinline" "") (list "preload" "metadata")))))
+      (list 'tag "c-group" 'class "c-video"
+            'children (append
+                        (list (list 'tag "c-group" 'class "c-video-head"
+                                    'children (append
+                                                (list (list 'tag "c-text" 'class "c-video-title"
+                                                            'text (component--get p 'title (file-name-nondirectory path))))
+                                                (if (component--has? p 'sub)
+                                                    (list (list 'tag "c-text" 'class "c-video-sub"
+                                                                'text (component--get p 'sub)))
+                                                    '()))))
+                        (list (list 'tag "video" 'class "c-video-player" 'file path 'attrs attrs)))))))
+
 (defcomponent 'ui/chips
   "A wrapping row of short tags."
   '((items list required))
@@ -743,7 +773,7 @@
                                            (if (equal? title "") "" (string-append " · " title))))))))
 
 ;; the ones whose props are plain data, so a chat reply may draw them
-(for-each component-chat! '(ui/badge ui/kv ui/table ui/stat ui/stats ui/quote ui/audio ui/chips))
+(for-each component-chat! '(ui/badge ui/kv ui/table ui/stat ui/stats ui/quote ui/audio ui/video ui/chips))
 (component-chat! 'ui/chart)
 
 (define *component-gallery-buffer* "*Components*")
@@ -900,6 +930,11 @@ c-header.c-group { padding: 10px 14px; }
 .c-action.bad { color: var(--alert-fg); border-color: var(--alert-fg); }
 .c-action.dim { color: var(--dim-fg); border-style: dashed; }
 .c-action.good .c-action-label, .c-action.bad .c-action-label, .c-action.dim .c-action-label { color: inherit; }
+.c-video { margin: .5em 0 1em; border: 1px solid var(--border-bg); background: color-mix(in srgb, var(--hl-line-bg) 55%, transparent); overflow: hidden; max-width: 660px; }
+.c-video-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; padding: 6px 10px; border-bottom: 1px solid var(--border-bg); }
+.c-video-title { font-family: var(--font-sans); font-size: .88em; font-weight: 600; color: var(--default-fg); }
+.c-video-sub { font-family: var(--font-mono); font-size: .78em; color: var(--dim-fg); }
+.c-video-player { display: block; width: 100%; max-height: 400px; background: #14161a; }
 
 ")
 

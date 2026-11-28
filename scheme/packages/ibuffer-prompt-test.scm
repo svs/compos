@@ -254,3 +254,226 @@
     (run-command "minibuffer-previous-section")
     (check-equal! (list-current " *buffers*") "*zz-ibp-b*" "and back to the first section's first row")
     (ibp-reset!)))
+
+;;; --- from IbufferPickerTest (ExUnit) -----------------------------------------
+;;; The picker is the ibuffer table in the minibuffer's dock. A key here is
+;;; the command it is bound to, in the prompt while one is up.
+
+(define (ip-setup!)
+  (test-one-window!)
+  (for-each (lambda (n) (unless (buffer-known? n) (buffer-create n))) '("*picker-home*" "*picker-target*"))
+  (switch-to-buffer-here! "*picker-home*")
+  (set! ibuffer-info #t) (set! ibuffer-pretty #t) (set! ibuffer-group-by 'group)
+  (buffer-set-local! "*picker-target*" 'mode-name "text-mode"))
+
+(define (ip-cleanup!)
+  (when (minibuffer-state) (minibuffer-cancel!))
+  (advice-remove! 'ibuffer-table-load! 'picker-test)
+  (advice-remove! 'ibuffer-format 'picker-plain-test)
+  (test-one-window!)
+  (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) '("*picker-home*" "*picker-target*" " *buffers*")))
+
+(define (ip-key! key)
+  (with-current-buffer (if (minibuffer-state) (minibuffer-buffer) (window-buffer (active-window)))
+    (lambda () (run-command (key-binding key)))))
+
+(define (ip-has? s part) (and (string? s) (string-contains? s part) #t))
+
+(deftest 'picker-opens-as-a-dock-and-format-switches-reuse-the-snapshot
+  "the picker docks with named columns; toggling info and pretty loads no new snapshot"
+  (lambda ()
+    (ip-setup!)
+    (run-command "ibuffer-prompt-pretty")
+    (check-equal! (buffer-local-value 'window-shape " *buffers*") "minibuffer" "docked")
+    (check-true! (integer? (buffer-local-value 'window-dock " *buffers*")) "a dock")
+    (check-true! (ip-has? (buffer-text " *buffers*") "Buffer") "Buffer column")
+    (check-true! (ip-has? (buffer-text " *buffers*") "Mode") "Mode column")
+    (check-equal! (ibuffer-grouping " *buffers*") 'group "grouped")
+    (let ((loads 0))
+      (advice-add! 'ibuffer-table-load! 'before 'picker-test (lambda (buf names) (set! loads (+ loads 1))))
+      (run-command "ibuffer-toggle-info")
+      (check-false! (ip-has? (buffer-text " *buffers*") "Mode") "info off")
+      (run-command "ibuffer-toggle-pretty")
+      (check-equal! loads 0 "no new snapshot"))
+    (minibuffer-cancel!)
+    (check-equal! (window-buffer (active-window)) "*picker-home*" "back home")
+    (check-false! (buffer-known? " *buffers*") "the dock is gone")
+    (ip-cleanup!)))
+
+(deftest 'picker-pretty-off-skips-rich-formatting
+  "pretty off draws with theme faces and no rich metadata"
+  (lambda ()
+    (ip-setup!)
+    (run-command "ibuffer-prompt-pretty")
+    (let ((rich 0))
+      (advice-add! 'ibuffer-format 'before 'picker-plain-test
+        (lambda (row info? &optional group?) (set! rich (+ rich 1))))
+      (ibuffer-set-render-option! " *buffers*" 'pretty #f)
+      (list-redraw! " *buffers*")
+      (check-equal! rich 0 "no rich format")
+      (let ((records (format "~s" (buffer-local-value 'render-records " *buffers*"))))
+        (check-true! (ip-has? records "f-dim") "theme faces")
+        (check-false! (ip-has? records "ibuffer-size") "no size")
+        (check-false! (ip-has? records "ibuffer-file") "no file")))
+    (ip-cleanup!)))
+
+(deftest 'picker-filters-on-metadata-and-RET-visits
+  "typing narrows to the row, the row carries its CSS ranges, RET visits it"
+  (lambda ()
+    (ip-setup!)
+    (run-command "ibuffer-prompt-pretty")
+    (minibuffer-change! "picker-target")
+    (*mb-list-flush*)
+    (check-equal! (list-current " *buffers*") "*picker-target*" "the row")
+    (let ((records (format "~s" (buffer-local-value 'render-records " *buffers*"))))
+      (check-true! (ip-has? records "ibuffer-info ibuffer-mode") "mode range")
+      (check-true! (ip-has? records "ibuffer-info ibuffer-file") "file range"))
+    (ip-key! "RET")
+    (check-equal! (window-buffer (active-window)) "*picker-target*" "visited")
+    (check-false! (buffer-known? " *buffers*") "the dock is gone")
+    (ip-cleanup!)))
+
+(deftest 'picker-grouping-and-folding-keep-members
+  "every grouping keeps the row, and a folded heading still holds its members"
+  (lambda ()
+    (ip-setup!)
+    (run-command "ibuffer-prompt-pretty")
+    (for-each (lambda (g)
+                (ibuffer-set-grouping! g " *buffers*")
+                (check-true! (and (member "*picker-target*" (filter string? (list-entries " *buffers*"))) #t)
+                             (symbol->string g)))
+              '(mode directory none group))
+    (let* ((buf " *buffers*")
+           (head (car (filter ibuffer-heading? (list-entries buf))))
+           (key (ibuffer-heading-key head)))
+      (ibuffer-toggle-fold! key buf)
+      (let ((closed (car (filter (lambda (r) (and (ibuffer-heading? r) (equal? (ibuffer-heading-key r) key)))
+                                 (list-entries buf)))))
+        (check-true! (ibuffer-heading-folded? closed) "folded")
+        (check-true! (pair? (ibuffer-heading-members closed)) "members kept")))
+    (ip-cleanup!)))
+
+(deftest 'ibuffer-management-shares-the-renderer-and-keeps-marks
+  "the management view draws like the picker and keeps its marks"
+  (lambda ()
+    (ip-setup!)
+    (run-command "ibuffer-pretty")
+    (let ((view (window-buffer (active-window))))
+      (check-equal! (buffer-local-value 'list-mode view) "ibuffer-pretty-mode" "mode")
+      (check-true! (buffer-local-value 'ibuffer-heading-rows view) "headings")
+      (check-true! (ip-has? (buffer-text view) "Buffer") "columns")
+      (list-set-query! view "picker-target")
+      (list-goto-index! view 1)
+      (with-current-buffer view (lambda () (run-command "list-toggle-mark")))
+      (check-equal! (list-mark-of view "*picker-target*") "*" "marked")
+      (list-redraw! view)
+      (check-true! (ip-has? (format "~s" (buffer-local-value 'render-records view)) "ibuffer-mode") "rich rows")
+      (buffer-kill! view))
+    (ip-cleanup!)))
+
+(deftest 'ibuffer-stays-grouped-when-the-picker-is-not
+  "C-x C-b groups its rows even with picker grouping and info off"
+  (lambda ()
+    (ip-setup!)
+    (set! ibuffer-group-by 'none) (set! ibuffer-info #f)
+    (run-command "ibuffer")
+    (let ((view (window-buffer (active-window))))
+      (check-equal! (buffer-local-value 'list-mode view) "ibuffer-mode" "mode")
+      (check-false! (minibuffer-state) "no prompt")
+      (check-equal! (ibuffer-grouping view) 'group "grouped")
+      (check-true! (ip-has? (buffer-text view) "text-mode") "info shown")
+      (check-true! (pair? (filter ibuffer-heading? (list-entries view))) "headings")
+      (buffer-kill! view))
+    (set! ibuffer-group-by 'group) (set! ibuffer-info #t)
+    (ip-cleanup!)))
+
+(deftest 'ibuffer-M-arrows-jump-groups
+  "M-<down> and M-<up> go to the next and previous heading, and stop at the first"
+  (lambda ()
+    (ip-setup!)
+    (run-command "ibuffer")
+    (let ((view (window-buffer (active-window))))
+      (buffer-set-local! view 'list-source-entries
+        (list (ibuffer-table-heading "A" "a" "separator" '("*picker-home*")) "*picker-home*"
+              (ibuffer-table-heading "B" "b" "separator" '("*picker-target*")) "*picker-target*"))
+      (list-redraw! view)
+      (list-goto-index! view 1)
+      (ip-key! "M-<down>")
+      (check-equal! (ibuffer-heading-label (list-current view)) "B" "down")
+      (ip-key! "M-<up>")
+      (check-equal! (ibuffer-heading-label (list-current view)) "A" "up")
+      (ip-key! "M-<up>")
+      (check-equal! (ibuffer-heading-label (list-current view)) "A" "stops")
+      (buffer-kill! view))
+    (ip-cleanup!)))
+
+(deftest 'C-x-b-is-plain-completion-that-previews-and-cancels
+  "C-x b completes in the minibuffer with no list pane; typing previews, C-g restores, RET visits"
+  (lambda ()
+    (ip-setup!)
+    (let ((before (map car (window-list))))
+      (run-command (key-binding "C-x b"))
+      (check-false! (mb-list-target) "no list pane")
+      (check-false! (buffer-known? " *buffers*") "no dock")
+      (check-equal! (map car (window-list)) before "the windows stay")
+      (minibuffer-change! "picker-target")
+      (check-equal! (window-buffer (active-window)) "*picker-target*" "preview")
+      (ip-key! "C-g")
+      (check-equal! (window-buffer (active-window)) "*picker-home*" "C-g restores")
+      (run-command (key-binding "C-x b"))
+      (minibuffer-change! "picker-target")
+      (ip-key! "RET")
+      (check-equal! (window-buffer (active-window)) "*picker-target*" "RET visits"))
+    (ip-cleanup!)))
+
+(deftest 'bare-candidates-use-filenames-and-disambiguate
+  "a file row shows its name, and two of a name show their paths"
+  (lambda ()
+    (check-equal! (switch-bare-candidates '("/a/one.txt" "/b/two.txt" "/c/two.txt" "*scratch*"))
+                  '(("one.txt" "/a/one.txt") ("/b/two.txt" "/b/two.txt") ("/c/two.txt" "/c/two.txt") ("*scratch*" "*scratch*"))
+                  "labels")))
+
+(deftest 'group-label-cache-reuses-and-invalidates
+  "group labels are cached, and a new icon, name or format redraws them"
+  (lambda ()
+    (let* ((id (group-record-create! ":picker-cache-icon: Cache"))
+           (saved-icons *name-icons*) (saved-format group-name-format) (renders 0))
+      (name-icon! "picker-cache-icon" "A")
+      (set! group-name-format "%n")
+      (advice-add! 'group-name-segments 'before 'picker-cache-test (lambda (id) (set! renders (+ renders 1))))
+      (ibuffer-table-group-labels)
+      (set! renders 0)
+      (ibuffer-table-group-labels)
+      (check-equal! renders 0 "reused")
+      (name-icon! "picker-cache-icon" "B")
+      (check-equal! (cadr (assoc id (ibuffer-table-group-labels))) "B Cache" "new icon")
+      (group-record-update! id 'name ":picker-cache-icon: Renamed")
+      (check-equal! (cadr (assoc id (ibuffer-table-group-labels))) "B Renamed" "new name")
+      (set! group-name-format "[%n]")
+      (check-equal! (cadr (assoc id (ibuffer-table-group-labels))) "[B Renamed]" "new format")
+      (advice-remove! 'group-name-segments 'picker-cache-test)
+      (group-record-delete! id)
+      (set! *name-icons* saved-icons)
+      (set! group-name-format saved-format))))
+
+(deftest 'group-icons-resolve-in-the-snapshot
+  "a group's icon is resolved when the table loads"
+  (lambda ()
+    (ip-setup!)
+    (let ((id (group-record-create! ":group: Picker icons")))
+      (buffer-set-local! "*picker-target*" 'group-id id)
+      (ibuffer-table-load! "*picker-home*" '("*picker-target*"))
+      (check-equal! (nth 3 (ibuffer-table-data "*picker-home*" "*picker-target*"))
+                    (string-append (mode-icon "groups-mode") " Picker icons") "label")
+      (group-record-delete! id))
+    (ip-cleanup!)))
+
+(deftest 'ibuffer-format-clips-and-counts-bytes
+  "a row formats purely, clips its columns and gives UTF-8 byte ranges"
+  (lambda ()
+    (let* ((r (list-format-template (ibuffer-format '("x" "café λ" "text-mode" "研究" #t "/x" #f 1024) #t) #t))
+           (text (car r)) (fields (cadr r)))
+      (check-true! (<= (string-length text) 128) "clipped")
+      (check-true! (string-prefix? "* " text) "modified mark")
+      (check-equal! (substring-bytes text (car (cadr fields)) (cadr (cadr fields)))
+                    (string-pad-right "café λ" 38) "the name field by bytes"))))

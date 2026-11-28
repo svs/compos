@@ -2070,7 +2070,10 @@ is forgotten and that group falls back to creation order in the switcher."
 (define (groups--index!)
   (set! groups--buckets
         (cadr (buffer-rows '(sort recent bucket group fields ()))))
-  (let ((dirty (filter caddr (cadr (buffer-rows '(fields (group modified)))))))
+  ;; dirty means a file with unsaved changes: a chat or a list is always
+  ;; "modified" and would mark nearly every group
+  (let ((dirty (filter (lambda (r) (and (caddr r) (cadddr r)))
+                       (cadr (buffer-rows '(fields (group modified path)))))))
     (set! groups--dirty-ids (map cadr dirty))
     (set! groups--dirty-names (map car dirty))))
 

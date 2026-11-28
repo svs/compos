@@ -1118,6 +1118,8 @@
 (effects! '(read))
 (public! 'chats-live-log-paths
   "(chats-live-log-paths) — the transcript path of every open chat, each in its group's chats folder")
+(public! 'agents-attention
+  "(agents-attention) — the slug of every chat whose runtime needs the user's attention")
 
 (effects! '(destroy))
 (public! 'agents-archive!

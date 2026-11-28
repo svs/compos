@@ -338,7 +338,12 @@
              (command-doc (plist-get h 'runs))))
       ((equal? kind "variable") (list "Settings" (plist-get h 'name) "" doc))
       ((equal? kind "component")
-       (list "Components" (plist-get h 'qualified-name)
+       ;; the catalog names a component by namespace and name; an older
+       ;; hit carried the joined name instead
+       (list "Components"
+             (or (plist-get h 'qualified-name)
+                 (let ((ns (plist-get h 'namespace)) (n (plist-get h 'name)))
+                   (if ns (string-append ns "/" n) n)))
              (or (plist-get h 'use) "") doc))
       ((equal? kind "mode")
        (list "Modes" (plist-get h 'name) "" doc))

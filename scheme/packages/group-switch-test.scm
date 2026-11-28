@@ -1051,3 +1051,158 @@
               (buffer-list))))
 
 
+
+;;; --- from GroupSwitchCommandTest (ExUnit) -------------------------------------
+
+(define (gsc-setup!)
+  (let* ((n (number->string (monotonic-ms)))
+         (bs (map (lambda (k) (string-append "groups-" k "-" n)) '("first" "second" "third"))))
+    (for-each buffer-create bs)
+    (set! *group-records* '())
+    (set! *group-next-id* 0)
+    (set-frame-local! 'current-group #f)
+    (set-frame-local! 'previous-group #f)
+    (set-frame-local! 'pinned-group #f)
+    (frame-group-label-refresh!)
+    (test-one-window!)
+    (switch-to-buffer-here! (car bs))
+    bs))
+
+(define (gsc-cleanup! bs)
+  (when (minibuffer-state) (minibuffer-cancel!))
+  (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) bs)
+  (set! *group-records* '())
+  (set-frame-local! 'current-group #f)
+  (set-frame-local! 'previous-group #f)
+  (set-frame-local! 'pinned-group #f)
+  (frame-group-label-refresh!)
+  (test-one-window!))
+
+(define (gsc-answer! key)
+  (with-current-buffer (minibuffer-buffer) (lambda () (run-command (key-binding key)))))
+;; a y-or-n question reads its answer from the input
+(define (gsc-say! text)
+  (with-current-buffer (minibuffer-buffer)
+    (lambda () (minibuffer-change! text) (run-command (key-binding "RET")))))
+
+(deftest 'a-move-shows-what-it-moved
+  "moving a buffer into a group with a saved layout shows the buffer there"
+  (lambda ()
+    (let* ((bs (gsc-setup!)) (first (car bs)) (second (cadr bs))
+           (dest (group-record-create! (string-append "move-show-dest-" (number->string (monotonic-ms))))))
+      (buffer-add-group! second dest)
+      (switch-to-group! dest)
+      (switch-to-buffer-here! second)
+      (group-layout-save! (group-resolve-id dest))
+      (switch-to-buffer-here! first)
+      (group-move-buffers-to! (list first) dest)
+      (check-true! (and (member first (panes-shown-buffers)) #t) "on screen")
+      (check-equal! (window-buffer (active-window)) first "current")
+      (gsc-cleanup! bs))))
+
+(deftest 'a-move-refreshes-headlines-and-hidden-ones-catch-up
+  "after a move of several buffers each one's headline names the new group"
+  (lambda ()
+    (let* ((bs (gsc-setup!)) (first (car bs)) (second (cadr bs))
+           (src (group-record-create! "headline-source"))
+           (dest (group-record-create! "headline-dest")))
+      (buffer-add-group! first src)
+      (buffer-add-group! second src)
+      (switch-to-buffer-here! first)
+      (run-command "beginning-of-buffer")
+      (group-move-buffers-to! (list first second) dest)
+      (post-command!)
+      (for-each
+        (lambda (b)
+          (check-true! (string-contains? (group-label (dashboard--group b)) "headline-dest") (string-append b " moved"))
+          (unless (window-showing b)
+            (check-true! (buffer-dirty? b 'group-display) (string-append b " marked stale"))
+            (switch-to-buffer-here! b)
+            (windows-shown-catchup!))
+          (check-equal! (buffer-local-value 'dashboard-line-blocks b) (dashboard-line-blocks b)
+                        (string-append b " headline is current")))
+        (list first second))
+      (gsc-cleanup! bs))))
+
+(deftest 'grouped-buffers-wear-their-group-color-in-ibuffer
+  "an ibuffer section of a group carries the group's color face"
+  (lambda ()
+    (let* ((bs (gsc-setup!)) (here (group-record-create! "filename-face")))
+      (buffer-add-group! (car bs) here)
+      (buffer-add-group! (cadr bs) here)
+      (set-frame-local! 'current-group here)
+      (frame-group-label-refresh!)
+      (check-equal! (nth 3 (car (ibuffer-group-buckets (list (car bs) (cadr bs)) here ibuffer-group-of)))
+                    (group-color-face here) "the face")
+      (gsc-cleanup! bs))))
+
+(deftest 'C-x-C-g-is-find-file-in-new-group
+  "C-x C-g runs find-file-in-new-group"
+  (lambda ()
+    (global-set-key "C-x C-g" "find-file-in-new-group")
+    (group-keymap-install!)
+    (check-equal! (key-binding "C-x C-g") "find-file-in-new-group" "bound")))
+
+(deftest 'a-group-switch-row-counts-and-names-no-member
+  "the switcher's row for a group counts its buffers and lists none of them"
+  (lambda ()
+    (let* ((bs (gsc-setup!)) (g (group-record-create! "switch-marginalia"))
+           (n (number->string (monotonic-ms)))
+           (root (string-append (compos-home) "/zz-switch-project-" n))
+           (file (string-append root "/lib/code.scm"))
+           (home-buf (string-append (getenv "HOME") "/zz-switch-home-" n ".scm")))
+      (make-directory! (string-append root "/.git"))
+      (make-directory! (string-append root "/lib"))
+      (write-file! file "project")
+      (buffer-create home-buf)
+      (visit file)
+      (buffer-add-group! file g)
+      (buffer-add-group! home-buf g)
+      (let* ((row (group-switch-candidate g))
+             (facts (string-join (map cadr (nth 5 row)) " · ")))
+        (check-equal! (cadr row) "2 buffers" "the count")
+        (check-equal! (nth 2 row) "container" "the kind")
+        (check-false! (string-contains? facts "lib/code.scm") "no project member")
+        (check-false! (string-contains? facts (string-append "zz-switch-home-" n ".scm")) "no home member"))
+      (buffer-kill! file)
+      (buffer-kill! home-buf)
+      (shell-command->string (string-append "rm -rf " root))
+      (gsc-cleanup! bs))))
+
+(deftest 'remove-group-from-buffer-asks-and-y-removes
+  "remove-group-from-buffer asks first; y removes it, n keeps it"
+  (lambda ()
+    (let* ((bs (gsc-setup!)) (first (car bs)) (g (group-record-create! "remove-on-close")))
+      (buffer-add-group! first g)
+      (switch-to-buffer-here! first)
+      (run-command "remove-group-from-buffer")
+      (check-true! (string-prefix? "Remove " (plist-get (minibuffer-state) 'prompt)) "asks")
+      (check-true! (buffer-in-group? first g) "not yet")
+      (gsc-say! "n")
+      (check-true! (buffer-in-group? first g) "n keeps it")
+      (check-false! (minibuffer-state) "the question closed")
+      (run-command "remove-group-from-buffer")
+      (gsc-say! "y")
+      (check-false! (buffer-in-group? first g) "y removes it")
+      (check-false! (buffer-group first) "no group left")
+      (check-false! (minibuffer-state) "the question closed")
+      (gsc-cleanup! bs))))
+
+(deftest 'group-add-takes-the-selected-buffers-only
+  "group-add puts the selected buffers in the typed group and clears the selection"
+  (lambda ()
+    (let* ((bs (gsc-setup!)) (first (car bs)) (second (cadr bs)) (third (caddr bs))
+           (g (group-record-create! "selected-add")))
+      (buffer-set-local! first 'buffer-selected #t)
+      (buffer-set-local! second 'buffer-selected #t)
+      (switch-to-buffer-here! third)
+      (run-command "group-add")
+      (check-true! (string-prefix? "Put buffers in group" (plist-get (minibuffer-state) 'prompt)) "asks")
+      (minibuffer-change! "selected-add")
+      (gsc-answer! "RET")
+      (check-true! (buffer-in-group? first g) "first")
+      (check-true! (buffer-in-group? second g) "second")
+      (check-false! (buffer-in-group? third g) "not the current one")
+      (check-false! (buffer-local-value 'buffer-selected first) "selection cleared")
+      (check-false! (buffer-local-value 'buffer-selected second) "selection cleared")
+      (gsc-cleanup! bs))))

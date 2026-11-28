@@ -36,7 +36,7 @@ defmodule Compos.Scheme.Native do
 
   # Bumped when the lowering changes, so a hot reload compiles new modules
   # instead of reusing the ones the old lowering loaded.
-  @version 3
+  @version 5
 
   # the lambdas a batch/1 queues, in the process dictionary
   @batch :compos_scheme_native_batch
@@ -60,6 +60,10 @@ defmodule Compos.Scheme.Native do
              ],
              &{&1, true}
            )
+
+  # Env fixes these names in a root frame: it must know every one
+  for {name, _arity} <- Map.keys(@inlined), not Compos.Scheme.Env.inlined_name?(name),
+      do: raise("Compos.Scheme.Env does not watch the inlined name #{name}")
 
   defmodule Unsupported do
     defexception [:message]
@@ -186,9 +190,19 @@ defmodule Compos.Scheme.Native do
 
   @doc false
   # the closure a compiled lambda node makes over ENV
-  def make({mod, fun}, env), do: apply(mod, fun, [env])
+  # ROOT is true when ENV is a root frame, where an inlined name is fixed
+  # (Env.inlined_name?/1): a call to one there skips its lookup
+  def make({mod, fun}, env, root) do
+    if function_exported?(mod, fun, 2),
+      do: apply(mod, fun, [env, root]),
+      else: apply(mod, fun, [env])
+  end
+
   # a node compiled before batches, which a live daemon may still hold
-  def make(mod, env) when is_atom(mod), do: mod.make(env)
+  def make(mod, env, _root) when is_atom(mod), do: mod.make(env)
+
+  # a caller compiled before ROOT, while a hot reload lands
+  def make(made, env), do: make(made, env, false)
 
   # Load MOD: already loaded, else from the disk cache, else compile the
   # Core Erlang BUILD answers and write the cache. BUILD runs only on a miss.
@@ -297,10 +311,11 @@ defmodule Compos.Scheme.Native do
       |> Enum.reduce({[], []}, fn {{name, params, code, place}, i}, {defs, ok} ->
         try do
           ref = var()
-          ctx = %{vars: %{}, ref: ref, place: place, inner: inner_index(code)}
+          root = var()
+          ctx = %{vars: %{}, ref: ref, root: root, place: place, inner: inner_index(code)}
           {f, def} = lambda_def(params, code, ctx)
-          make = :cerl.c_fun([ref], :cerl.c_letrec([{f, def}], closure_tuple(f, params, code, ctx)))
-          {[{:cerl.c_fname(name, 1), make} | defs], [i | ok]}
+          make = :cerl.c_fun([ref, root], :cerl.c_letrec([{f, def}], closure_tuple(f, params, code, ctx)))
+          {[{:cerl.c_fname(name, 2), make} | defs], [i | ok]}
         rescue
           e in Unsupported ->
             Logger.debug("native: #{e.message}")
@@ -526,16 +541,24 @@ defmodule Compos.Scheme.Native do
   defp lower({:call, {:gvar, name} = op, args, cname}, ctx, s)
        when is_map_key(@inlined, {name, length(args)}) or name == "list" do
     {:eff,
-     bind(lower(op, ctx, s), s, fn f, s ->
-       bind_all(args, ctx, s, [], fn vals, s ->
-         {guard, body} = inline(name, vals)
-         # a binary is no literal pattern for the BEAM compiler: the guard compares it
-         n = var()
-         pat = :cerl.c_tuple([atom(:builtin), n, var()])
-         guard = bif(:and, [bif(:"=:=", [n, lit(name)]), guard])
-         slow = call(Eval, :call_native, [f, list(vals), s, lit(cname)])
-         :cerl.c_case(f, [:cerl.c_clause([pat], guard, :cerl.c_tuple([body, s])), clause(var(), slow)])
-       end)
+     bind_all(args, ctx, s, [], fn vals, s ->
+       {guard, body} = inline(name, vals)
+       fast = :cerl.c_tuple([body, s])
+
+       # the name read and checked: it may hold something else now
+       checked =
+         bind(lower(op, ctx, s), s, fn f, s ->
+           # a binary is no literal pattern for the BEAM compiler: the guard compares it
+           n = var()
+           pat = :cerl.c_tuple([atom(:builtin), n, var()])
+           named = bif(:and, [bif(:"=:=", [n, lit(name)]), guard])
+           slow = call(Eval, :call_native, [f, list(vals), s, lit(cname)])
+           :cerl.c_case(f, [:cerl.c_clause([pat], named, fast), clause(var(), slow)])
+         end)
+
+       # over a root frame the name is fixed to its builtin: skip the read.
+       # Elsewhere a let or a parameter may shadow it.
+       :cerl.c_case(ctx.root, [:cerl.c_clause([atom(true)], guard, fast), clause(var(), checked)])
      end)}
   end
 

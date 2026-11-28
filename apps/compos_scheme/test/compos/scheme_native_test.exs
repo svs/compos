@@ -134,12 +134,44 @@ defmodule Compos.SchemeNativeTest do
     {:ok, 2, _} = Scheme.eval_string(interp, "(define (g) 2) (f)")
   end
 
-  test "an inlined builtin takes a redefinition made after the compile" do
+  test "a root frame refuses to rebind an inlined builtin" do
     Application.put_env(:compos_scheme, :native, :always)
     {:ok, _, interp} = Scheme.eval_string(Scheme.new(), "(define (f x) (car x))")
-    {:ok, 1, interp} = Scheme.eval_string(interp, "(f '(1 2))")
-    {:ok, _, interp} = Scheme.eval_string(interp, "(define (car x) 'mine)")
-    assert {:ok, {:sym, "mine"}, _} = Scheme.eval_string(interp, "(f '(1 2))")
+
+    for src <- ["(define (car x) 'mine)", "(set! + -)"] do
+      assert {:error, msg} = Scheme.eval_string(interp, src)
+      assert msg =~ "core builtin"
+    end
+
+    {:ok, wrapper, interp} = Scheme.eval_string(interp, "(lambda (orig args) 0)")
+
+    assert_raise Compos.Scheme.Eval.Error, ~r/cons is a core builtin/, fn ->
+      Compos.Scheme.Env.interpose(interp.store, interp.global, "cons", wrapper)
+    end
+
+    # an alias of the builtin itself is no rebinding
+    assert {:ok, _, interp} = Scheme.eval_string(interp, "(define car car)")
+    assert {:ok, 1, _} = Scheme.eval_string(interp, "(f '(1 2))")
+  end
+
+  test "a native lambda made below the root sees a parameter, a let and an inner define" do
+    Application.put_env(:compos_scheme, :native, :always)
+
+    src = """
+    (define (by-param list) (define y 0) (lambda () (list 1)))
+    (define (by-let) (define y 0) (let ((car cdr)) (lambda (x) (car x))))
+    (define (by-define) (define (not x) 'mine) (lambda () (not #t)))
+    """
+
+    {:ok, _, interp} = Scheme.eval_string(Scheme.new(), src)
+    assert {:ok, 10, interp} = Scheme.eval_string(interp, "((by-param (lambda (x) (* x 10))))")
+    assert {:ok, [2], interp} = Scheme.eval_string(interp, "((by-let) '(1 2))")
+    assert {:ok, {:sym, "mine"}, _} = Scheme.eval_string(interp, "((by-define))")
+  end
+
+  test "the call gate never names an inlined builtin" do
+    {refuse, _} = Eval.call_gate([["car", "no"], ["secret", "no"]], [])
+    assert Map.keys(refuse) == ["secret"]
   end
 
   describe "a file's native closures keep their place, not their source" do

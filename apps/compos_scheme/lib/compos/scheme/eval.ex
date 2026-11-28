@@ -412,11 +412,12 @@ defmodule Compos.Scheme.Eval do
     call_native(f, args, store, name)
   end
 
-  defp run({:nlambda, made}, env, store), do: {Compos.Scheme.Native.make(made, env), store}
+  defp run({:nlambda, made}, env, store),
+    do: {Compos.Scheme.Native.make(made, env, Env.root?(store, env)), store}
 
   defp run({:nnamed_let, inits, mod}, env, store) do
     {vals, store} = run_args(inits, env, store, [])
-    apply_fn(Compos.Scheme.Native.make(mod, env), vals, store)
+    apply_fn(Compos.Scheme.Native.make(mod, env, Env.root?(store, env)), vals, store)
   end
 
   defp run({:if, c, t, e}, env, store) do
@@ -533,8 +534,11 @@ defmodule Compos.Scheme.Eval do
   def call_gate([], _trust), do: nil
 
   def call_gate(refuse, trust) do
-    {Map.new(refuse, fn [n, m | _] -> {to_string(n), to_string(m)} end),
-     Map.new(trust, fn n -> {to_string(n), true} end)}
+    refuse = Map.new(refuse, fn [n, m | _] -> {to_string(n), to_string(m)} end)
+    # native code runs an inlined builtin without the gate: refusing one
+    # would hold only in interpreted code, so the gate never names them
+    refuse = Map.reject(refuse, fn {n, _} -> Env.inlined_name?(n) end)
+    {refuse, Map.new(trust, fn n -> {to_string(n), true} end)}
   end
 
   @doc "Run FUN with the call gate GATE armed in this process, restoring the old gate after."

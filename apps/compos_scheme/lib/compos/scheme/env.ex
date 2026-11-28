@@ -65,8 +65,43 @@ defmodule Compos.Scheme.Env do
     store
   end
 
+  # The core builtins native code inlines: Native's @inlined names, and
+  # list. They are fixed in a root frame, as Common Lisp and R6RS fix their
+  # standard bindings: a define, set!, interpose or unbind of one there is
+  # refused. A local shadow (a let, a parameter, an inner define) is fine.
+  # So a native call to one, made over a root frame, runs the BIF without
+  # looking the name up.
+  @inline_names ~w(list + - * = < > <= >= eq? eqv? equal? not cons car cdr
+                   null? pair? zero? number? integer? string? symbol?)
+  @inline_set Map.new(@inline_names, &{&1, true})
+
+  @doc "True when NAME is one of the builtins native code inlines."
+  def inlined_name?(name), do: is_map_key(@inline_set, name)
+
+  # a root frame's inlined name keeps its own builtin, as (define car car) does
+  defp check_fixed(_root?, name, {:builtin, name, _}), do: :ok
+
+  defp check_fixed(root?, name, _val) when is_map_key(@inline_set, name) do
+    if root?.(),
+      do: raise(Compos.Scheme.Eval.Error, message: "#{name} is a core builtin: shadow it with let, do not redefine it")
+
+    :ok
+  end
+
+  defp check_fixed(_root?, _name, _val), do: :ok
+
+  @doc "True when REF is a root frame, one without a parent."
+  def root?(%__MODULE__{tid: tid, local: local}, ref) do
+    case local do
+      %{^ref => {_vars, parent}} -> parent == nil
+      _ -> shared_parent(tid, ref) == nil
+    end
+  end
+
   @doc "Create a frame; returns {ref, store}."
   def new_frame(%__MODULE__{} = store, parent, vars \\ %{}) do
+    # a root frame's first bindings skip put_binding
+    if parent == nil, do: Enum.each(vars, fn {name, val} -> check_fixed(fn -> true end, name, val) end)
     ref = :erlang.unique_integer([:positive])
     {ref, %{store | local: Map.put(store.local, ref, {vars, parent})}}
   end
@@ -261,6 +296,8 @@ defmodule Compos.Scheme.Env do
   defp callable?(_), do: false
 
   defp put_binding(%__MODULE__{tid: tid, local: local} = store, ref, name, val) do
+    check_fixed(fn -> root?(store, ref) end, name, val)
+
     case local do
       %{^ref => {vars, parent}} ->
         %{store | local: Map.put(local, ref, {Map.put(vars, name, val), parent})}
@@ -317,6 +354,8 @@ defmodule Compos.Scheme.Env do
 
   @doc "Remove one binding from a frame (the inverse of define)."
   def unbind(%__MODULE__{tid: tid, local: local} = store, ref, name) do
+    check_fixed(fn -> root?(store, ref) end, name, :unbound)
+
     case local do
       %{^ref => {vars, parent}} ->
         %{store | local: Map.put(local, ref, {Map.delete(vars, name), parent})}

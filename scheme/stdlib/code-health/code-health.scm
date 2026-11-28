@@ -191,9 +191,40 @@
 
 ;;;; Issues
 
+(define (code-health--layer-order nodes pairs)
+  "NODES in the order that breaks the fewest of PAIRS ((A B) ...): Eades' greedy feedback order, sources first, sinks last"
+  (let loop ((left nodes) (es pairs) (s1 '()) (s2 '()))
+    (if (null? left) (append (reverse s1) s2)
+        (let* ((outs (code-health--adjacency es))
+               (ins (code-health--adjacency (map (lambda (e) (list (cadr e) (car e))) es)))
+               (deg (lambda (adj n) (let ((x (assoc n adj))) (if x (length (cdr x)) 0))))
+               (sinks (filter (lambda (n) (= 0 (deg outs n))) left))
+               (sources (filter (lambda (n) (= 0 (deg ins n))) left))
+               (drop (lambda (gone) (list (filter (lambda (n) (not (member n gone))) left)
+                                          (filter (lambda (e) (not (or (member (car e) gone) (member (cadr e) gone)))) es)))))
+          (cond ((pair? sinks) (let ((r (drop sinks))) (loop (car r) (cadr r) s1 (append sinks s2))))
+                ((pair? sources) (let ((r (drop sources))) (loop (car r) (cadr r) (append (reverse sources) s1) s2)))
+                (else
+                  (let* ((best (let pick ((l (cdr left)) (b (car left)) (bd (- (deg outs (car left)) (deg ins (car left)))))
+                                 (if (null? l) b
+                                     (let ((d (- (deg outs (car l)) (deg ins (car l)))))
+                                       (if (> d bd) (pick (cdr l) (car l) d) (pick (cdr l) b bd))))))
+                         (r (drop (list best))))
+                    (loop (car r) (cadr r) (cons best s1) s2))))))))
+
+(define (code-health-back-edges sccs edges)
+  "(code-health-back-edges SCCS EDGES) -- the edges that close the loops: inside each cycle, the ones pointing against its layer order"
+  (apply append
+    (map (lambda (c)
+           (let* ((inside (filter (lambda (e) (and (member (car e) c) (member (cadr e) c))) edges))
+                  (order (code-health--layer-order c (code-health--uniq (sort (map (lambda (e) (list (car e) (cadr e))) inside)))))
+                  (pos (let loop ((l order) (i 0) (acc '())) (if (null? l) acc (loop (cdr l) (+ i 1) (cons (cons (car l) i) acc))))))
+             (filter (lambda (e) (> (cdr (assoc (car e) pos)) (cdr (assoc (cadr e) pos)))) inside)))
+         sccs)))
+
 (define (code-health--issue line kind weight text . more) (append (list line kind weight text) more))
 
-(define (code-health--issues rel text edges scc-of reads)
+(define (code-health--issues rel text edges scc-of reads back)
   "the structural issues of file REL"
   (let* ((out (filter (lambda (e) (equal? (car e) rel)) edges))
          (in (filter (lambda (e) (equal? (cadr e) rel)) edges))
@@ -204,13 +235,16 @@
          (issues '()))
     (define (add! i) (set! issues (cons i issues)))
     (when (> n-scc 1)
-      (add! (code-health--issue 1 "cycle" (+ 4 (* 0.08 n-scc))
+      (add! (code-health--issue 1 "cycle" 0.5
               (string-append "in a cycle of " (number->string n-scc) " files"))))
     (for-each (lambda (e)
                 (when (equal? (caddr e) "compile")
                   (add! (code-health--issue 1 "compile" 1.5 (string-append "compile-time dependency on " (code-health--base (cadr e))) (cadr e))))
-                (when (member (cadr e) scc)
-                  (add! (code-health--issue 1 "loop" 0.3 (string-append "depends on " (code-health--base (cadr e)) ", which depends back on it") (cadr e))))
+                (when (member e back)
+                  (add! (code-health--issue (if (pair? (cadddr e)) (code-health--first-line text (car (cadddr e))) 1) "against" 2
+                          (string-append "depends on " (code-health--base (cadr e)) " against the layering: this edge closes loops"
+                                         (if (pair? (cadddr e)) (string-append " (" (code-health--clip-list (cadddr e) 3) ")") ""))
+                          (cadr e))))
                 (for-each (lambda (nm)
                             (when (code-health--private? nm)
                               (add! (code-health--issue (code-health--first-line text nm) "reach-in" 1.5
@@ -242,8 +276,8 @@
 (define (code-health--score issues) (exact->inexact (apply + (map caddr issues))))
 
 (define (code-health--heat score)
-  "0 for a file with no trouble, 1 at a score of 12 and over"
-  (max 0 (min 1 (/ score 12.0))))
+  "0 below a score of 3, 1 at a score of 20 and over"
+  (max 0 (min 1 (/ (- score 3) 17.0))))
 
 ;;;; Scanning the checkout
 
@@ -280,15 +314,16 @@
          (xedges (filter (lambda (e) (and (member (car e) rels) (member (cadr e) rels) (not (equal? (car e) (cadr e))))) xedges))
          (edges (append sedges xedges))
          (sccs (code-health-sccs rels edges))
-         (scc-of (apply append (map (lambda (c) (if (> (length c) 1) (map (lambda (n) (cons n c)) c) '())) sccs))))
-    (list 'edges edges
+         (scc-of (apply append (map (lambda (c) (if (> (length c) 1) (map (lambda (n) (cons n c)) c) '())) sccs)))
+         (back (code-health-back-edges (filter (lambda (c) (> (length c) 1)) sccs) edges)))
+    (list 'edges edges 'back back
           'sccs (filter (lambda (c) (> (length c) 1)) sccs)
           'files (map (lambda (r)
                         (let ((rel (plist-get r 'rel)))
                           (list 'rel rel 'path (plist-get r 'path) 'lang (plist-get r 'lang) 'area (plist-get r 'area)
                                 'lines (plist-get r 'lines)
                                 'scc (let ((s (assoc rel scc-of))) (if s (length (cdr s)) 1))
-                                'issues (code-health--issues rel (plist-get r 'text) edges scc-of sreads))))
+                                'issues (code-health--issues rel (plist-get r 'text) edges scc-of sreads back))))
                       reads))))
 
 (define (code-health-files) (plist-get *code-health* 'files))
@@ -299,59 +334,9 @@
 
 (define (code-health--file-score f) (code-health--score (plist-get f 'issues)))
 
-;;;; The treemap
+;;;; Grouping
 
 (effects! '(pure))
-
-(define (code-health--worst areas w)
-  (let ((s (apply + areas)) (mx (apply max areas)) (mn (apply min areas)))
-    (max (/ (* w w mx) (* s s)) (/ (* s s) (* w w mn)))))
-
-(define (code-health--stack row x y w h dir)
-  (let loop ((r row) (off 0) (acc '()))
-    (if (null? r) (reverse acc)
-        (let ((a (car (car r))) (n (cadr (car r))))
-          (if (eq? dir 'v)
-              (let ((hh (if (> w 0) (/ a w) 0)))
-                (loop (cdr r) (+ off hh) (cons (list n x (+ y off) w hh) acc)))
-              (let ((ww (if (> h 0) (/ a h) 0)))
-                (loop (cdr r) (+ off ww) (cons (list n (+ x off) y ww h) acc))))))))
-
-(define (code-health-squarify items x y w h)
-  "(code-health-squarify ((AREA NODE) ...) X Y W H) -- each NODE with its rectangle (NODE X Y W H); AREAs largest first, summing to W*H"
-  (if (or (null? items) (<= w 0) (<= h 0)) '()
-      (let ((short (min w h)))
-        (let loop ((row (list (car items))) (rest (cdr items)))
-          (if (and (pair? rest)
-                   (<= (code-health--worst (map car (append row (list (car rest)))) short)
-                       (code-health--worst (map car row) short)))
-              (loop (append row (list (car rest))) (cdr rest))
-              (let ((s (apply + (map car row))))
-                (if (>= w h)
-                    (let ((cw (/ s h)))
-                      (append (code-health--stack row x y cw h 'v)
-                              (code-health-squarify rest (+ x cw) y (- w cw) h)))
-                    (let ((rh (/ s w)))
-                      (append (code-health--stack row x y w rh 'h)
-                              (code-health-squarify rest x (+ y rh) w (- h rh)))))))))))
-
-(define (code-health--fit items w h)
-  "ITEMS, ((WEIGHT NODE) ...), as areas that fill W*H, largest first"
-  (let* ((indexed (let loop ((l items) (i 0) (acc '()))
-                    (if (null? l) acc (loop (cdr l) (+ i 1) (cons (list (- (car (car l))) i (car l)) acc)))))
-         (sorted (map caddr (sort indexed)))
-         (total (apply + (map car sorted))))
-    (map (lambda (i) (list (/ (* w h (car i)) total) (cadr i))) sorted)))
-
-(define (code-health--attrs . kv)
-  (let loop ((l kv) (acc '()))
-    (if (null? l) (reverse acc)
-        (loop (cddr l) (cons (list (car l) (if (number? (cadr l)) (code-health--n (cadr l)) (cadr l))) acc)))))
-
-(define (code-health--label x y size text)
-  (list 'tag "text" 'attrs (code-health--attrs "x" x "y" y "font-size" size "fill" "var(--default-fg)"
-                                               "pointer-events" "none")
-        'text text))
 
 (define (code-health--areas files)
   "FILES grouped by area, as ((AREA FILE ...) ...)"
@@ -361,277 +346,107 @@
           (loop (cdr l) (if h (cons (cons a (cons (car l) (cdr h))) (alist-delete acc a))
                             (cons (list a (car l)) acc)))))))
 
-(define (code-health--layout files width height)
-  "the regions and the patches: (REGIONS PATCHES), each region (AREA X Y W H), each patch (FILE X Y W H)"
-  (let* ((regions (code-health-squarify
-                    (code-health--fit (map (lambda (a) (list (apply + (map (lambda (f) (plist-get f 'lines)) (cdr a))) a))
-                                           (code-health--areas files))
-                                      width height)
-                    0 0 width height))
-         (patches (apply append
-                    (map (lambda (p)
-                           (let* ((x (cadr p)) (y (caddr p)) (w (cadddr p)) (h (car (cddddr p)))
-                                  (head (if (> h 40) 16 0))
-                                  (iw (max 1 (- w 4))) (ih (max 1 (- h head 3))))
-                             (code-health-squarify
-                               (code-health--fit (map (lambda (f) (list (max 1 (plist-get f 'lines)) f)) (cdr (car p))) iw ih)
-                               (+ x 2) (+ y head 1) iw ih)))
-                         regions))))
-    (list regions patches)))
+;;;; What the app reads
 
-(define (code-health--region-blocks p)
-  (let ((x (cadr p)) (y (caddr p)) (w (cadddr p)) (h (car (cddddr p))))
-    (append
-      (list (list 'tag "rect" 'attrs (code-health--attrs "x" (+ x 0.5) "y" (+ y 0.5) "width" (- w 1) "height" (- h 1)
-                                                         "fill" "none" "stroke" "var(--dim-fg)" "stroke-width" 1)))
-      (if (> h 40) (list (code-health--label (+ x 4) (+ y 12) 11 (car (car p)))) '()))))
+(effects! '(read))
 
-(define (code-health--patch-blocks q)
-  (let* ((f (car q)) (x (cadr q)) (y (caddr q)) (w (cadddr q)) (h (car (cddddr q)))
-         (score (code-health--file-score f))
-         (heat (code-health--heat score)))
-    (append
-      (list (list 'tag "rect"
-                  'attrs (code-health--attrs "x" (+ x 1) "y" (+ y 1) "width" (max 0 (- w 2)) "height" (max 0 (- h 2))
-                                             "rx" 2 "fill" (if (> heat 0) "#e5484d" "var(--dim-fg)")
-                                             "fill-opacity" (if (> heat 0) (+ 0.2 (* 0.75 heat)) 0.08)
-                                             "stroke" "var(--border-bg)" "stroke-width" 0.5 "style" "cursor:pointer")
-                  'click (string-append "code-health:" (plist-get f 'rel))
-                  'children (list (list 'tag "title"
-                                        'text (string-append (plist-get f 'rel) code-health--nl
-                                                             (number->string (plist-get f 'lines)) " lines · "
-                                                             (if (> (plist-get f 'scc) 1)
-                                                                 (string-append "in a cycle of " (number->string (plist-get f 'scc)) " · ")
-                                                                 "")
-                                                             "score " (code-health--n score))))))
-      (if (and (> w 54) (> h 15))
-          (list (code-health--label (+ x 4) (+ y 12) 10
-                  (let ((b (code-health--base (plist-get f 'rel))) (room (floor (/ (- w 8) 5.8))))
-                    (if (> (string-length b) room) (string-append (substring b 0 (max 1 (- room 1))) "…") b))))
-          '()))))
+(define (code-health--index rels)
+  (let loop ((l rels) (i 0) (acc '()))
+    (if (null? l) (reverse acc) (loop (cdr l) (+ i 1) (cons (cons (car l) i) acc)))))
 
-(define (code-health--centre q) (list (+ (cadr q) (/ (cadddr q) 2)) (+ (caddr q) (/ (car (cddddr q)) 2))))
+(define (code-health--payload)
+  "the scan as the page reads it: (state files edges cycles), edges and cycles naming files by index"
+  (let* ((files (code-health-files))
+         (idx (code-health--index (map (lambda (f) (plist-get f 'rel)) files)))
+         (ix (lambda (r) (let ((x (assoc r idx))) (if x (cdr x) -1))))
+         (sccs (or (plist-get *code-health* 'sccs) '()))
+         (back (or (plist-get *code-health* 'back) '()))
+         (cyc-of (apply append (let loop ((l sccs) (i 0) (acc '()))
+                                 (if (null? l) (reverse acc) (loop (cdr l) (+ i 1) (cons (map (lambda (r) (cons r i)) (car l)) acc)))))))
+    (list 'state (or (plist-get *code-health* 'state) "")
+          'files (map (lambda (f)
+                        (let ((c (assoc (plist-get f 'rel) cyc-of)))
+                          (list 'rel (plist-get f 'rel) 'area (plist-get f 'area) 'lang (symbol->string (plist-get f 'lang))
+                                'lines (plist-get f 'lines) 'score (code-health--file-score f) 'scc (plist-get f 'scc)
+                                'cycle (if c (cdr c) -1)
+                                'issues (map (lambda (i) (list (car i) (cadr i) (caddr i) (cadddr i) (if (> (length i) 4) (list-ref i 4) "")))
+                                             (plist-get f 'issues)))))
+                      files)
+          'edges (filter (lambda (e) (and (>= (car e) 0) (>= (cadr e) 0)))
+                         (map (lambda (e) (list (ix (car e)) (ix (cadr e)) (caddr e)
+                                                (let ((n (cadddr e))) (if (> (length n) 6) (list-head n 6) n))
+                                                (if (member e back) #t #f)))
+                              (code-health-edges)))
+          'cycles (map (lambda (c) (list 'size (length c) 'members (map ix c))) sccs))))
 
-(define (code-health--curve x1 y1 x2 y2 bend)
-  (let ((mx (+ (/ (+ x1 x2) 2) (* bend (- y2 y1)))) (my (- (/ (+ y1 y2) 2) (* bend (- x2 x1)))))
-    (list (string-append "M" (code-health--n x1) " " (code-health--n y1) " Q" (code-health--n mx) " " (code-health--n my)
-                         " " (code-health--n x2) " " (code-health--n y2))
-          mx my)))
+(define (code-health--json)
+  (or (plist-get *code-health* 'json)
+      (let ((j (json-encode (code-health--payload))))
+        (set! *code-health* (plist-put *code-health* 'json j))
+        j)))
 
-(define (code-health--path d colour opacity width)
-  (list 'tag "path" 'attrs (code-health--attrs "d" d "fill" "none" "stroke" colour "stroke-opacity" opacity
-                                               "stroke-width" width "stroke-linecap" "round" "pointer-events" "none")))
+(define (code-health--dir) (string-append code-health-root "/scheme/stdlib/code-health"))
 
-(define (code-health--cycle-edge? scc e)
-  (let ((a (assoc (car e) scc)) (b (assoc (cadr e) scc)))
-    (and a b (> (cdr a) 1) (= (cdr a) (cdr b)))))
+(define code-health--html
+  (string-append
+    "<!doctype html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<link rel='stylesheet' href='https://fonts.googleapis.com/css2?family=Spectral:wght@400;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap'>"
+    "<link rel='stylesheet' href='_compos/editor.css'><link rel='stylesheet' href='code-health.css'></head>"
+    "<body><script src='code-health.js'></script></body></html>"))
 
-(define (code-health--area-flows edges scc)
-  "the cycle edges between top directories, as ((FROM-AREA TO-AREA COUNT) ...)"
-  (let loop ((l (sort (apply append (map (lambda (e) (let ((fa (code-health--area (car e))) (ta (code-health--area (cadr e))))
-                                                       (if (and (not (equal? fa ta)) (code-health--cycle-edge? scc e)) (list (list fa ta)) '())))
-                                         edges))))
-             (acc '()))
-    (if (null? l) acc
-        (let ((h (assoc (car l) acc)))
-          (loop (cdr l) (if h (cons (list (car l) (+ 1 (cadr h))) (alist-delete acc (car l))) (cons (list (car l) 1) acc)))))))
+;;;; The index: directories, and in each the files, worst first
 
-(define (code-health--flow-blocks regions edges scc)
-  "an arc per direction between two directories caught in one cycle: wider for more edges, labelled with the count"
-  (let* ((at (map (lambda (r) (cons (car (car r)) (code-health--centre r))) regions))
-         (flows (code-health--area-flows edges scc)))
+(define (code-health--by-score files)
+  (map caddr (sort (let loop ((l files) (i 0) (acc '()))
+                     (if (null? l) acc (loop (cdr l) (+ i 1) (cons (list (- (code-health--file-score (car l))) i (car l)) acc)))))))
+
+(define (code-health-imenu buf)
+  "(code-health-imenu BUF) -- imenu rows: every directory, worst first, folding its files, worst first; a pick shows it on the map"
+  (let* ((areas (map (lambda (a) (list (car a) (code-health--by-score (cdr a))
+                                       (/ (apply + (map code-health--file-score (cdr a))) (max 1 (length (cdr a))))))
+                     (code-health--areas (code-health-files))))
+         (areas (map caddr (sort (let loop ((l areas) (i 0) (acc '()))
+                                   (if (null? l) acc (loop (cdr l) (+ i 1) (cons (list (- (caddr (car l))) i (car l)) acc))))))))
     (apply append
-      (map (lambda (f)
-             (let ((a (assoc (car (car f)) at)) (b (assoc (cadr (car f)) at)) (n (cadr f)))
-               (if (not (and a b)) '()
-                   (let* ((c (code-health--curve (cadr a) (caddr a) (cadr b) (caddr b) 0.18))
-                          (back (assoc (list (cadr (car f)) (car (car f))) flows))
-                          (w (min 16 (+ 1.5 (* 0.6 (sqrt n))))))
-                     (list (code-health--path (car c) (if back "#e5484d" "#f5a623") 0.55 w)
-                           (list 'tag "text" 'attrs (code-health--attrs "x" (cadr c) "y" (caddr c) "font-size" 12 "font-weight" "600"
-                                                                      "fill" "var(--default-fg)" "text-anchor" "middle"
-                                                                      "paint-order" "stroke" "stroke" "var(--default-bg)" "stroke-width" 3
-                                                                      "pointer-events" "none")
-                                 'text (number->string n)))))))
-           flows))))
+      (map (lambda (a)
+             (cons (list 1 "directory" (car a)
+                         (string-append (number->string (length (cadr a))) " files · mean score " (code-health--n (caddr a)))
+                         (lambda () (code-health--post! (list 'type "area" 'area (car a)))))
+                   (map (lambda (f)
+                          (list 1 "directory" (string-append "   " (code-health--base (plist-get f 'rel)))
+                                (string-append "score " (code-health--n (code-health--file-score f)) " · " (plist-get f 'rel))
+                                (lambda () (code-health--post! (list 'type "select" 'rel (plist-get f 'rel))))))
+                        (cadr a))))
+           areas))))
 
-(define (code-health--path-blocks patches edges selected)
-  "the reach-ins in amber, and the edges of the SELECTED file: red inside its cycle, grey outside it"
-  (let* ((at (map (lambda (q) (cons (plist-get (car q) 'rel) (code-health--centre q))) patches))
-         (scc (map (lambda (q) (cons (plist-get (car q) 'rel) (plist-get (car q) 'scc))) patches)))
-    (apply append
-      (map (lambda (e)
-             (let ((a (assoc (car e) at)) (b (assoc (cadr e) at))
-                   (mine? (and selected (or (equal? (car e) selected) (equal? (cadr e) selected))))
-                   (reach? (find code-health--private? (cadddr e))))
-               (if (and a b (or mine? reach?))
-                   (let ((c (code-health--curve (cadr a) (caddr a) (cadr b) (caddr b) 0.15)))
-                     (list (cond (mine? (code-health--path (car c) (if (code-health--cycle-edge? scc e) "#e5484d" "var(--default-fg)") 0.8 1.4))
-                                 (else (code-health--path (car c) "#f5a623" 0.6 0.8)))))
-                   '())))
-           edges))))
-
-(define (code-health--selected-blocks patches selected)
-  (let ((q (and selected (find (lambda (q) (equal? (plist-get (car q) 'rel) selected)) patches))))
-    (if (not q) '()
-        (list (list 'tag "rect" 'attrs (code-health--attrs "x" (cadr q) "y" (caddr q) "width" (cadddr q) "height" (car (cddddr q))
-                                                           "fill" "none" "stroke" "var(--default-fg)" "stroke-width" 2.5
-                                                           "pointer-events" "none"))))))
-
-(define (code-health-map-svg files edges width height . selected)
-  "(code-health-map-svg FILES EDGES W H [SELECTED]) -- the map as an SVG block: a region per top directory, a patch per file, the arcs between tangled directories, the reach-ins, and the paths of the SELECTED file"
-  (let* ((lay (code-health--layout files width height)) (regions (car lay)) (patches (cadr lay))
-         (sel (and (pair? selected) (car selected)))
-         (scc (map (lambda (f) (cons (plist-get f 'rel) (plist-get f 'scc))) files)))
-    (list 'tag "svg" 'class "code-health-map"
-          'attrs (code-health--attrs "viewBox" (string-append "0 0 " (number->string width) " " (number->string height))
-                                     "width" "100%" "style" "display:block;font-family:inherit")
-          'children (append (apply append (map code-health--region-blocks regions))
-                            (apply append (map code-health--patch-blocks patches))
-                            (code-health--path-blocks patches edges sel)
-                            (code-health--flow-blocks regions edges scc)
-                            (code-health--selected-blocks patches sel)))))
-
-;;;; The pages
-
-(define *code-health-kinds*
-  '(("cycle" "cycle") ("loop" "edge in the loop") ("compile" "compile-time dep") ("reach-in" "reaches into a private")
-    ("leaked" "leaks a private") ("unpublished" "unwritten interface") ("fan-out" "fan-out") ("hub" "hub")))
-
-(define (code-health--kind-label k) (let ((x (assoc k *code-health-kinds*))) (if x (cadr x) k)))
-
-(define (code-health--worst-first issues)
-  (let loop ((l issues) (i 0) (acc '()))
-    (if (null? l) (map caddr (sort acc))
-        (loop (cdr l) (+ i 1) (cons (list (- (caddr (car l))) i (car l)) acc)))))
-
-(define (code-health--count kind files)
-  (apply + (map (lambda (f) (length (filter (lambda (i) (equal? (cadr i) kind)) (plist-get f 'issues)))) files)))
-
-(define (code-health--stats files)
-  (let* ((sccs (or (plist-get *code-health* 'sccs) '()))
-         (biggest (if (null? sccs) 0 (apply max (map length sccs))))
-         (in-cycles (length (filter (lambda (f) (> (plist-get f 'scc) 1)) files))))
-    (component 'ui/stats
-      (list 'stats
-            (list (list 'label "files" 'value (number->string (length files)))
-                  (list 'label "edges" 'value (number->string (length (code-health-edges))))
-                  (list 'label "cycles" 'value (number->string (length sccs)) 'class (if (null? sccs) "good" "bad")
-                        'sub (string-append "largest " (number->string biggest) " files · " (number->string in-cycles) " files in one"))
-                  (list 'label "reach-ins" 'value (number->string (code-health--count "reach-in" files))
-                        'class "warn" 'sub "uses of another file's -- name")
-                  (list 'label "compile-time deps" 'value (number->string (code-health--count "compile" files)))
-                  (list 'label "hubs" 'value (number->string (code-health--count "hub" files))))))))
-
-(define (code-health--map-blocks)
-  (let ((files (code-health-files)) (state (plist-get *code-health* 'state)))
-    (list
-      (component 'ui/title (list 'text "Code tangles" 'badge state 'tone (if (equal? state "ready") "good" "info")))
-      (component 'ui/meta (list 'segs '(("" "size is lines") ("c-sep" "  ·  ") ("" "red is structural trouble")
-                                        ("c-sep" "  ·  ") ("c-bad" "red arcs: directories in one cycle, both ways")
-                                        ("c-sep" "  ·  ") ("c-warn" "amber: one way, and reach-ins")
-                                        ("c-sep" "  ·  ") ("c-dim" "click a patch to light its paths"))))
-      (code-health--stats files)
-      (if (null? files)
-          (component 'ui/empty '(text "Reading the dependency graph…"))
-          (code-health-map-svg files (code-health-edges) 1200 760 (plist-get *code-health* 'selected))))))
-
-(define (code-health--file-row rel extra)
-  (component 'ui/row (list 'segs (list (list "" (code-health--base rel)) (list "c-dim" (string-append "  " rel extra)))
-                           'click (string-append "code-health:" rel))))
-
-(define (code-health--page-blocks f)
-  (let* ((rel (plist-get f 'rel))
-         (issues (code-health--worst-first (plist-get f 'issues)))
-         (score (code-health--file-score f))
-         (out (filter (lambda (e) (equal? (car e) rel)) (code-health-edges)))
-         (in (filter (lambda (e) (equal? (cadr e) rel)) (code-health-edges)))
-         (cycle (find (lambda (c) (member rel c)) (or (plist-get *code-health* 'sccs) '())))
-         (names (lambda (e) (if (null? (cadddr e)) (string-append "  (" (caddr e) ")")
-                                (string-append "  · " (code-health--clip-list (cadddr e) 4))))))
-    (append
-      (list
-        (component 'ui/title (list 'text (code-health--base rel) 'badge (string-append "score " (code-health--n score))
-                                   'tone (cond ((> score 8) "bad") ((> score 2) "warn") (else "good"))))
-        (component 'ui/meta (list 'segs (list (list "c-dim" rel))))
-        (component 'ui/stats
-          (list 'stats (list (list 'label "lines" 'value (number->string (plist-get f 'lines)))
-                             (list 'label "depends on" 'value (number->string (length out)))
-                             (list 'label "used by" 'value (number->string (length in)))
-                             (list 'label "cycle" 'value (if cycle (number->string (length cycle)) "none")
-                                   'class (if cycle "bad" "good")))))
-        (component 'ui/group
-          (list 'title "Issues, worst first"
-                'body (if (null? issues)
-                          (list (component 'ui/empty '(text "No structural trouble.")))
-                          (map (lambda (i)
-                                 (component 'ui/row
-                                   (list 'segs (list (list "c-dim" (string-pad-left (number->string (car i)) 5))
-                                                     (list "c-warn" (string-append "  " (code-health--kind-label (cadr i))))
-                                                     (list "" (string-append "  " (cadddr i))))
-                                         'click (string-append "code-health-line:" (number->string (car i))))))
-                               issues)))))
-      (if cycle
-          (list (component 'ui/group
-                  (list 'title (string-append "The cycle  ·  " (number->string (length cycle)) " files")
-                        'body (map (lambda (r) (code-health--file-row r "")) (sort (filter (lambda (r) (not (equal? r rel))) cycle))))))
-          '())
-      (list
-        (component 'ui/group
-          (list 'title (string-append "Depends on  ·  " (number->string (length out)))
-                'body (map (lambda (e) (code-health--file-row (cadr e) (names e))) out)))
-        (component 'ui/group
-          (list 'title (string-append "Used by  ·  " (number->string (length in)))
-                'body (map (lambda (e) (code-health--file-row (car e) (names e))) in)))))))
-
-;;;; Drawing
+;;;; Talking to the page
 
 (effects! '(write))
+
+(define (code-health--post! data)
+  (when (buffer-known? *code-health-buffer*) (app-post! *code-health-buffer* data)))
+
+(define (code-health--draw!)
+  "the scan changed: the page reads it again"
+  (set! *code-health* (plist-put *code-health* 'json #f))
+  (code-health--post! (list 'type "data")))
 
 (define (code-health--claim! buf role)
   (let ((g (and (boundp 'group-here) (group-here))))
     (when (and g (not (equal? (buffer-group buf) g))) (buffer-move-to-group! buf g))
     (app-claim! buf *code-health-id* role)))
 
-(define (code-health--keys extra)
-  (component 'ui/keys-bar (list 'main (append '(("g" "scan again") ("click" "open")) extra))))
-
-(define (code-health--draw!)
-  (when (buffer-known? *code-health-buffer*)
-    (buffer-set-read-only! *code-health-buffer* #f)
-    (anchor-page! *code-health-buffer* (code-health--map-blocks))
-    (buffer-set-local! *code-health-buffer* 'footer-line-blocks (list (code-health--keys '())))
-    (buffer-set-read-only! *code-health-buffer* #t)))
-
-(define (code-health-detail-buffer f) (string-append "*code-health:" (plist-get f 'rel) "*"))
-
-(define (code-health--draw-page! buf f)
-  (buffer-set-read-only! buf #f)
-  (anchor-page! buf (code-health--page-blocks f))
-  (buffer-set-local! buf 'footer-line-blocks (list (code-health--keys '(("C-`" "next page")))))
-  (buffer-set-read-only! buf #t))
-
-(define (code-health--redraw-pages!)
-  (for-each (lambda (f) (let ((buf (code-health-detail-buffer f)))
-                          (when (buffer-known? buf) (code-health--draw-page! buf f))))
-            (code-health-files)))
-
-(define (code-health-show-file! rel)
-  "(code-health-show-file! REL) -- the page of file REL beside the map"
-  (let ((f (code-health-file rel)))
-    (when f
-      (let ((buf (code-health-detail-buffer f)))
-        (unless (buffer-known? buf)
-          (buffer-create buf)
-          (with-current-buffer buf (lambda () (set-mode! "code-health-detail-mode")))
-          (desktop-skip! buf 'render-blocks)
-          (desktop-skip! buf 'footer-line-blocks))
-        (code-health--claim! buf 'detail)
-        (buffer-set-local! buf 'code-health-rel rel)
-        (set! *code-health* (plist-put *code-health* 'selected rel))
-        (code-health--draw!)
-        (code-health--draw-page! buf f)
-        (display-buffer-detail! buf *code-health-buffer*)))))
+(define (code-health--fill! buf)
+  (unless (equal? (buffer-text buf) code-health--html)
+    (buffer-set-read-only! buf #f)
+    (buffer-delete-range! buf 0 (buffer-size buf))
+    (buffer-append! buf code-health--html)
+    (buffer-mark-saved! buf)
+    (buffer-set-read-only! buf #t))
+  (buffer-set-local! buf 'app-directory (list (code-health--dir)))
+  (buffer-set-local! buf 'app-allow-render #t)
+  (buffer-set-local! buf 'imenu-index-function 'code-health-imenu)
+  (buffer-set-local! buf 'render-mode "app"))
 
 (define (code-health-visit! rel line)
   "(code-health-visit! REL LINE) -- open file REL at LINE in the other window"
@@ -642,6 +457,104 @@
         (buffer-goto-line! buf line)
         (with-frame-windows (lambda () (window-set-buffer! (get-other-window) buf)))))))
 
+(define (code-health--answer method body)
+  (if (equal? method "GET")
+      (list 200 (code-health--json))
+      (let* ((b (or (json-parse body) '())) (op (plist-get b 'op)))
+        (cond ((equal? op "visit")
+               (code-health-visit! (plist-get b 'rel) (or (plist-get b 'line) 1))
+               (list 200 (json-encode '(ok #t))))
+              ((equal? op "select")
+               (buffer-set-local! *code-health-buffer* 'code-health-selected (plist-get b 'rel))
+               (buffer-set-local! *code-health-buffer* 'code-health-cycle (plist-get b 'cycle))
+               (list 200 (json-encode '(ok #t))))
+              ((equal? op "rescan")
+               (code-health-refresh!)
+               (list 200 (json-encode '(ok #t))))
+              (else (list 400 (json-encode (list 'error "unknown op"))))))))
+
+(add-hook! (list 'app-request 'code-health)
+  (lambda (buf method body)
+    (and (equal? buf *code-health-buffer*) (code-health--answer method body))))
+
+;;;; M-o: hand a tangle to an agent
+
+(effects! '(read))
+
+(define (code-health--lines . parts) (string-join parts code-health--nl))
+
+(define (code-health--edge-text e)
+  (string-append (code-health--base (cadr e)) (if (pair? (cadddr e)) (string-append " (" (code-health--clip-list (cadddr e) 4) ")") "")))
+
+(define (code-health--file-brief f)
+  (let* ((rel (plist-get f 'rel))
+         (back (filter (lambda (e) (equal? (car e) rel)) (or (plist-get *code-health* 'back) '())))
+         (issues (list-head (code-health--worst-first (plist-get f 'issues)) (min 14 (length (plist-get f 'issues))))))
+    (code-health--lines
+      (string-append "Untangle " rel ".")
+      ""
+      (string-append "code-health scores it " (code-health--n (code-health--file-score f)) " (0 is clean). "
+                     (if (> (plist-get f 'scc) 1) (string-append "It is in a dependency cycle of " (number->string (plist-get f 'scc)) " files. ") "")
+                     "Its issues, worst first:")
+      (string-join (map (lambda (i) (string-append "- line " (number->string (car i)) ", " (code-health--kind-label (cadr i)) ": " (cadddr i))) issues) code-health--nl)
+      (if (pair? back)
+          (string-append code-health--nl "These dependencies close loops (they point against the layering):" code-health--nl
+                         (string-join (map (lambda (e) (string-append "- " (code-health--edge-text e))) back) code-health--nl))
+          "")
+      ""
+      "Goal: remove the loop-closing dependencies and the reach-ins into other files' private names, without changing behaviour. Prefer moving a function down to the layer that owns it, or declaring a real interface with public! and calling that. Propose the plan first, then make the change."
+      (string-append "The data: (code-health-file " code-health--q rel code-health--q ") is the file's record and (code-health-edges) every edge. When done, run (code-health-refresh!) and report the new score."))))
+
+(define (code-health--cycle-brief i)
+  (let* ((c (list-ref (plist-get *code-health* 'sccs) i))
+         (back (filter (lambda (e) (member (car e) c)) (or (plist-get *code-health* 'back) '()))))
+    (code-health--lines
+      (string-append "Break a dependency cycle of " (number->string (length c)) " files.")
+      ""
+      (string-append "Its files: " (code-health--clip-list (sort c) 40))
+      ""
+      (string-append "code-health finds " (number->string (length back)) " edges that close its loops, against the layering:")
+      (string-join (map (lambda (e) (string-append "- " (car e) " -> " (code-health--edge-text e))) (list-head back (min 40 (length back)))) code-health--nl)
+      ""
+      "Goal: cut the cycle by removing or inverting those edges, the cheapest first, without changing behaviour. Propose the plan first, then make the changes one edge at a time. When done, run (code-health-refresh!) and report the new cycle size.")))
+
+(define (code-health--assign-key buf)
+  (let ((rel (buffer-local-value 'code-health-selected buf))
+        (cyc (buffer-local-value 'code-health-cycle buf)))
+    (cond ((string? rel) (string-append "file:" rel))
+          ((and (number? cyc) (>= cyc 0)) (string-append "cycle:" (number->string cyc)))
+          (else #f))))
+
+(define *code-health-chats* (if (boundp '*code-health-chats*) *code-health-chats* '()))
+
+(define (code-health--held key)
+  (let ((c (assoc key *code-health-chats*))) (and c (buffer-known? (cdr c)) (cdr c))))
+
+(effects! '(write display))
+
+(define (code-health-assign!)
+  "(code-health-assign!) -- the chat for what the map has selected: the file's or the cycle's own, made with a brief when new; the map's own chat when nothing is selected"
+  (let* ((buf *code-health-buffer*) (key (code-health--assign-key buf)))
+    (if (not key)
+        (run-command "llm-companion-open")
+        (let* ((rel (buffer-local-value 'code-health-selected buf))
+               (f (and (string? rel) (code-health-file rel)))
+               (cyc (buffer-local-value 'code-health-cycle buf))
+               (brief (if f (code-health--file-brief f) (code-health--cycle-brief cyc)))
+               (got (assign-chat! #f (buffer-group buf) brief (code-health--held key)))
+               (chat (car got)))
+          (when (cadr got)
+            (chat-title chat (if f (string-append "Untangle " (code-health--base rel))
+                                 (string-append "Break the " (number->string (length (list-ref (plist-get *code-health* 'sccs) cyc))) "-file cycle")))
+            (let ((named (or (find (lambda (b) (equal? (chat-stable-id! b) (chat-stable-id! chat))) (group-buffers (buffer-group buf))) chat)))
+              (set! *code-health-chats* (cons (cons key named) (alist-delete *code-health-chats* key)))
+              (set! chat named)))
+          (pop-to-buffer chat)
+          chat))))
+
+(define-command "code-health-assign" "Hand the selected file or cycle to its own agent chat, with a brief to untangle it"
+  (lambda () (code-health-assign!)))
+
 ;;;; Scanning in the background
 
 (define (code-health--xref-command apps)
@@ -651,51 +564,40 @@
                         apps))
                  "echo done"))
 
+(define (code-health--state! s)
+  (set! *code-health* (plist-put (plist-put *code-health* 'state s) 'json #f))
+  (code-health--post! (list 'type "state" 'state s)))
+
 (define (code-health--scan! root t0)
-  (set! *code-health* (plist-put *code-health* 'state "reading the code…"))
-  (code-health--draw!)
+  (code-health--state! "reading the code…")
   (task-run! (lambda () (code-health-scan root))
              (lambda (ok? r)
                (if (not ok?)
-                   (begin (set! *code-health* (plist-put *code-health* 'state "failed"))
+                   (begin (code-health--state! "failed")
                           (message (string-append "code-health: " (if (string? r) r "the scan failed"))))
                    (set! *code-health* (list 'files (plist-get r 'files) 'edges (plist-get r 'edges) 'sccs (plist-get r 'sccs)
-                                             'state "ready" 'scan-ms (- (monotonic-ms) t0))))
+                                             'back (plist-get r 'back) 'state "ready" 'scan-ms (- (monotonic-ms) t0))))
                (code-health--draw!)
-               (code-health--redraw-pages!)
                (event-publish! "code-health" 'scanned (if ok? (length (plist-get r 'files)) 0)))
              600000))
 
 (define (code-health-refresh!)
-  "(code-health-refresh!) -- run mix xref, read the Scheme graph, and redraw the map when both land"
+  "(code-health-refresh!) -- run mix xref, read the Scheme graph, and send the page the new map when both land"
   (let ((root code-health-root) (t0 (monotonic-ms)))
-    (set! *code-health* (plist-put *code-health* 'state "running mix xref…"))
-    (code-health--draw!)
+    (code-health--state! "running mix xref…")
     (shell-command->string (code-health--xref-command (code-health--apps (code-health--files root))) root
       (lambda (out) (code-health--scan! root t0)))))
 
-;;;; Modes, clicks, the command
+;;;; The mode and the command
 
 (effects! '(write display))
 
-(define-mode "code-health-mode" (lambda () (buffer-set-read-only! (current-buffer) #t)))
-(define-mode "code-health-detail-mode" (lambda () (buffer-set-read-only! (current-buffer) #t)))
-(mode-keys! "code-health-mode" '(("g" "code-health-refresh")))
-(mode-keys! "code-health-detail-mode" '(("g" "code-health-refresh")))
+(define-mode "code-health-mode" (lambda () (code-health--fill! (current-buffer))))
+(mode-keys! "code-health-mode" '(("M-o" "code-health-assign") ("g" "code-health-refresh")))
+(mode-put! "code-health-mode" 'agent-chat
+  (lambda (buf) (let ((key (code-health--assign-key buf))) (and key (code-health--held key)))))
 (mode-doc! "code-health-mode"
-  "The map of where the code is tangled. A patch is a file: its size is its lines, its red its structural trouble. Red paths join files in a cycle; amber paths are reach-ins into another file's private names. Click a patch for its page. g scans again.")
-(mode-doc! "code-health-detail-mode"
-  "One file's place in the graph: its issues, its cycle, what it depends on and what uses it. Click a file to open its page, an issue to go to its line. g scans again; C-` walks the pages you opened.")
-
-(add-hook! (list 'block-click 'code-health)
-  (lambda (buf id)
-    (cond ((string-prefix? "code-health-line:" id)
-           (let ((rel (buffer-local-value 'code-health-rel buf)))
-             (and rel (begin (code-health-visit! rel (string->number (substring id 17 (string-length id)))) #t))))
-          ((string-prefix? "code-health:" id)
-           (code-health-show-file! (substring id 12 (string-length id)))
-           #t)
-          (else #f))))
+  "Code tangles: every file a patch, green when clean, red when tangled. Scroll zooms, drag pans, double-click dives into a directory, a click on a file lights its paths and lists them in the panel. imenu lists the directories, worst first, and in each the files. M-o hands the selected file or cycle to its own agent chat with a brief to untangle it. Rescan reads the graph again; C-g gives the keyboard back.")
 
 (define-command "code-health-refresh" "Read the dependency graph again and redraw the map"
   (lambda () (code-health-refresh!)))
@@ -704,30 +606,29 @@
 (define-command "code-health" "Show where the Elixir and Scheme code is tangled, as a map"
   (lambda ()
     (let ((buf *code-health-buffer*))
-      (unless (buffer-known? buf)
-        (buffer-create buf)
-        (with-current-buffer buf (lambda () (set-mode! "code-health-mode")))
-        (desktop-skip! buf 'render-blocks)
-        (desktop-skip! buf 'footer-line-blocks))
+      (unless (buffer-known? buf) (buffer-create buf))
+      (unless (equal? (buffer-local-value 'mode-name buf) "code-health-mode")
+        (with-current-buffer buf (lambda () (set-mode! "code-health-mode"))))
       (code-health--claim! buf 'list)
-      (code-health--draw!)
+      (code-health--fill! buf)
+      (app-reload! buf)
       (app-open! buf)
-      (code-health-refresh!)
+      (when (null? (code-health-files)) (code-health-refresh!))
       buf)))
 
 (effects! '(read))
-(public! 'code-health-scan "(code-health-scan ROOT) -- the files of ROOT and their dependency graph: (files FILES edges EDGES sccs SCCS)")
+(public! 'code-health-scan "(code-health-scan ROOT) -- the files of ROOT and their dependency graph: (files FILES edges EDGES sccs SCCS back BACK)")
 (public! 'code-health-files "(code-health-files) -- the files of the last scan, each with its structural issues")
 (public! 'code-health-edges "(code-health-edges) -- the last scan's dependency edges, ((FROM TO KIND NAMES) ...)")
 (public! 'code-health-file "(code-health-file REL) -- the last scan of file REL, or #f")
+(public! 'code-health-imenu "(code-health-imenu BUF) -- imenu rows: the directories worst first, each folding its files worst first")
 (effects! '(pure))
 (public! 'code-health-sccs "(code-health-sccs NODES EDGES) -- the strongly connected parts of a graph")
-(public! 'code-health-squarify "(code-health-squarify ((AREA NODE) ...) X Y W H) -- a squarified treemap: each NODE with its rectangle")
-(public! 'code-health-map-svg "(code-health-map-svg FILES EDGES W H) -- the map as an SVG block, with the tangled paths")
+(public! 'code-health-back-edges "(code-health-back-edges SCCS EDGES) -- the edges that close the loops, against each cycle's layer order")
 (effects! '(write))
-(public! 'code-health-refresh! "(code-health-refresh!) -- run mix xref, read the Scheme graph, redraw the map")
+(public! 'code-health-refresh! "(code-health-refresh!) -- run mix xref, read the Scheme graph, send the page the new map")
 (effects! '(write display))
-(public! 'code-health-show-file! "(code-health-show-file! REL) -- the page of file REL beside the map")
+(public! 'code-health-assign! "(code-health-assign!) -- the agent chat for the selected file or cycle, briefed to untangle it")
 (public! 'code-health-visit! "(code-health-visit! REL LINE) -- open file REL at LINE in the other window")
 
 (provide 'code-health)

@@ -14,7 +14,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const OUT_DIR = path.join(__dirname, 'videos');
 const WIDTH = 640;
 const HEIGHT = 380;
-const FPS = 16;
+const FPS = 14;
+const SLOW = 1.85;
 
 function findBinary(cachePrefix, relCandidates) {
   const base = path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright');
@@ -134,24 +135,24 @@ const STAGE_HTML = `<!doctype html>
   .caret { display: inline-block; width: 7px; height: 14px; background: var(--accent); vertical-align: text-bottom; margin-left: 1px; }
   /* HUD */
   .hud {
-    position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);
-    display: flex; align-items: center; gap: 10px;
-    padding: 7px 14px; border-radius: 10px;
-    background: rgba(16,18,23,0.92);
-    border: 1px solid rgba(230,169,92,0.45);
-    box-shadow: 0 10px 30px rgba(0,0,0,0.55);
-    z-index: 40; white-space: nowrap;
+    position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 12px;
+    padding: 10px 18px; border-radius: 12px;
+    background: rgba(14,16,22,0.95);
+    border: 1.5px solid rgba(230,169,92,0.6);
+    box-shadow: 0 12px 34px rgba(0,0,0,0.68);
+    z-index: 40; white-space: nowrap; max-width: 616px;
   }
-  .keys { display: flex; align-items: center; gap: 4px; }
+  .keys { display: flex; align-items: center; gap: 6px; }
   .kbd {
     display: inline-flex; align-items: center; justify-content: center;
-    padding: 3px 8px; border-radius: 5px;
-    font-family: var(--mono); font-size: 12px; font-weight: 700;
+    padding: 5px 11px; border-radius: 6px;
+    font-family: var(--mono); font-size: 17px; font-weight: 800; letter-spacing: 0.02em;
     color: #13151a; background: var(--accent);
-    box-shadow: 0 2px 0 #a36f2c;
+    box-shadow: 0 3px 0 #a36f2c;
   }
-  .kbd.pressed { transform: translateY(1.5px); box-shadow: 0 0.5px 0 #a36f2c; background: #f7c781; }
-  .hud-label { font-size: 12px; font-weight: 500; color: var(--fg); }
+  .kbd.pressed { transform: translateY(2px); box-shadow: 0 1px 0 #a36f2c; background: #f9cf8e; }
+  .hud-label { font-size: 15px; font-weight: 600; color: #f7f4ec; letter-spacing: -0.01em; }
   .progress {
     height: 3px; background: #1c2029; width: 100%; position: relative; flex: none;
   }
@@ -198,9 +199,17 @@ const STAGE_HTML = `<!doctype html>
 <script>
 function ease(x) { x = Math.max(0, Math.min(1, x)); return x < 0.5 ? 2*x*x : 1 - Math.pow(-2*x+2, 2)/2; }
 function lerp(a, b, t) { return a + (b - a) * ease(t); }
+function sym(s) {
+  return s
+    .replace(/\bs-/g, '⌘')
+    .replace(/\bC-/g, '⌃')
+    .replace(/\bM-/g, '⌥')
+    .replace(/\bRET\b/g, '↩')
+    .replace(/\bTAB\b/g, '⇥');
+}
 function hud(keys, label, pressed) {
-  const ks = keys.map(k => '<span class="kbd' + (pressed ? ' pressed' : '') + '">' + k + '</span>').join('');
-  return '<div class="hud"><div class="keys">' + ks + '</div><div class="hud-label">' + label + '</div></div>';
+  const ks = keys.map(k => '<span class="kbd' + (pressed ? ' pressed' : '') + '">' + sym(k) + '</span>').join('');
+  return '<div class="hud"><div class="keys">' + ks + '</div><div class="hud-label">' + sym(label) + '</div></div>';
 }
 function topbar(group, right, pillClass = '') {
   return '<div class="topbar"><div class="topbar-left"><div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div><span>compos</span><span class="pill ' + pillClass + '">' + group + '</span></div><div>' + right + '</div></div>';
@@ -516,7 +525,7 @@ const SCENES = {
 
 window.renderAt = function(slug, t) {
   const s = SCENES[slug];
-  document.getElementById('app').innerHTML = s.render(t, s.duration);
+  document.getElementById('app').innerHTML = sym(s.render(t, s.duration));
 };
 window.SCENE_META = Object.fromEntries(Object.entries(SCENES).map(([k, v]) => [k, v.duration]));
 </script>
@@ -595,7 +604,7 @@ async function launchChrome() {
 
 async function renderScene(send, slug, duration) {
   const outPath = path.join(OUT_DIR, `${slug}.webm`);
-  const frames = Math.round(duration * FPS);
+  const frames = Math.round(duration * SLOW * FPS);
   const ff = spawn(FFMPEG, [
     '-y',
     '-f', 'image2pipe',
@@ -617,7 +626,7 @@ async function renderScene(send, slug, duration) {
   console.error('Rendering', slug, frames, 'frames...');
   for (let i = 0; i < frames; i++) {
     if (ffCode !== null) break;
-    const t = (i / FPS);
+    const t = (i / FPS) / SLOW;
     await send('Runtime.evaluate', { expression: `window.renderAt(${JSON.stringify(slug)}, ${t.toFixed(4)})` });
     const { data } = await send('Page.captureScreenshot', { format: 'jpeg', quality: 90, optimizeForSpeed: true });
     if (i === 0) console.error('frame 0 captured:', data.length, 'b64');

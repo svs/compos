@@ -85,6 +85,7 @@
     (workflows)
     (self-healing)
     (help-chat)
+    (help-guide)
     (events-list)
     (ai)
     (jj)

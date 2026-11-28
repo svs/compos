@@ -469,3 +469,33 @@
       (check-true! (< (string-index text "*zz-ibuffer-a*") (string-index text "*zz-ibuffer-b*")) "a before b"))
     (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) '("*ibuffer*" "*zz-ibuffer-a*" "*zz-ibuffer-b*"))
     (test-one-window!)))
+
+;;; --- from FilterNavigationTest (ExUnit) -------------------------------------
+
+(deftest 'ibuffer-query-edits-reuse-marginalia-and-skip-transcripts
+  "editing the query reads no row metadata again; ibuffer ignores chat transcript hits"
+  (lambda ()
+    (for-each (lambda (n) (test-buffer! n "body") (buffer-set-local! n 'mode-name "chat-mode"))
+              '("*zz-nav-a*" "*zz-nav-b*"))
+    (let ((reads 0) (saved *mode-list-search*))
+      (advice-add! 'ibuffer-row-match 'before 'zz-metadata-count
+        (lambda (row) (set! reads (+ reads 1))))
+      (list-mode-show! "ibuffer-mode")
+      (let ((view "*ibuffer*"))
+        (buffer-set-locals! view '(ibuffer-scope ("*zz-nav-a*" "*zz-nav-b*") ibuffer-grouping none))
+        (list-refresh! view)
+        (list-set-query! view "zz-nav")
+        (let ((before reads))
+          (list-set-query! view "zz-nav-a")
+          (list-set-query! view "zz-nav")
+          (check-equal! reads before "no metadata read again")
+          (set! *mode-list-search* '("chat-mode" "transcriptonlyneedle" (("*zz-nav-a*" "transcriptonlyneedle"))))
+          (list-refresh! view)
+          (list-set-query! view "transcriptonlyneedle")
+          (check-equal! (filter string? (list-entries view)) '() "a transcript hit is not a row")
+          (check-true! (> reads before) "a new query reads the metadata")))
+      (advice-remove! 'ibuffer-row-match 'zz-metadata-count)
+      (set! *mode-list-search* saved)
+      (when (boundp 'chat-list-search-reset!) (chat-list-search-reset!))
+      (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) '("*ibuffer*" "*zz-nav-a*" "*zz-nav-b*"))
+      (test-one-window!))))

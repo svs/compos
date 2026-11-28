@@ -531,3 +531,107 @@ between columns on the same row, and the edges do not wrap"
       (check-equal! (transient--columns prefix state groups) '(("Rows"))
                     "a menu with no columns option: one column per group"))))
 
+
+;;; --- from TransientTest (ExUnit): menus driven through transient-map -------
+
+(define (tr-key! k)
+  (let ((hit (transient-dispatch-key k)))
+    (when (equal? (car hit) "command") (run-command (cadr hit)))
+    hit))
+
+(define (tr-title)
+  (let* ((st (transient--active)) (p (and st (transient-prefix (plist-get st 'prefix)))))
+    (and p (cadr p))))
+
+(define (tr-reset!) (when (transient--active) (run-command "transient-quit-all")))
+
+(deftest 'transient-prefix-toggles-a-switch-and-runs-a-suffix
+  "a prefix keeps the source buffer, a switch toggles, a suffix sees the args and closes"
+  (lambda ()
+    (tr-reset!)
+    (let ((source (window-buffer (active-window))) (ran #f))
+      (define-command "transient-test-run" (lambda () (set! ran (transient-args "transient-test"))))
+      (transient-define-prefix "transient-test" "Test menu"
+        (list (list "Arguments" (transient-switch "v" "Verbose" "--verbose"))
+              (list "Actions" (transient-suffix "x" "Run" "transient-test-run"))))
+      (run-command "transient-test")
+      (check-equal! (window-buffer (active-window)) source "the source stays selected")
+      (check-equal! (tr-title) "Test menu" "the menu is up")
+      (check-false! (transient-value "--verbose") "off")
+      (tr-key! "v")
+      (check-true! (transient-value "--verbose") "v turns it on")
+      (tr-key! "x")
+      (check-equal! ran '("--verbose") "the suffix got the args")
+      (check-false! (transient--active) "the menu closed")
+      (check-equal! (window-buffer (active-window)) source "still the source"))))
+
+(deftest 'transient-nested-prefixes-return-with-C-g
+  "an undefined key leaves the menu up; C-g in a child returns to the parent, then closes"
+  (lambda ()
+    (tr-reset!)
+    (transient-define-prefix "transient-child" "Child"
+      (list (list "Child actions" (transient-suffix "c" "Close" "transient-quit-all"))))
+    (transient-define-prefix "transient-parent" "Parent"
+      (list (list "Menus" (transient-suffix "s" "Submenu" "transient-child"))))
+    (run-command "transient-parent")
+    (check-equal! (car (transient-dispatch-key "z")) "none" "z is not a suffix")
+    (check-equal! (tr-title) "Parent" "still the parent")
+    (tr-key! "s")
+    (check-equal! (tr-title) "Child" "the child")
+    (tr-key! "C-g")
+    (check-equal! (tr-title) "Parent" "back to the parent")
+    (tr-key! "C-g")
+    (check-false! (transient--active) "closed")))
+
+(deftest 'transient-history-suspend-and-resume-keep-values
+  "C-M-p recalls the last values; C-z suspends and transient-resume keeps them; M-RET picks a choice"
+  (lambda ()
+    (tr-reset!)
+    (define-command "transient-history-done" (lambda () #t))
+    (transient-define-prefix "transient-history-test" "History"
+      (list (list "Arguments"
+                  (transient-switch "a" "All" "--all")
+                  (transient-choice "f" "Format" "--format=" (list (list "short" "short") (list "long" "long"))))
+            (list "Actions" (transient-suffix "x" "Done" "transient-history-done"))))
+    (run-command "transient-history-test")
+    (tr-key! "a")
+    (tr-key! "x")
+    (run-command "transient-history-test")
+    (check-false! (transient-value "--all") "a fresh menu starts off")
+    (tr-key! "C-M-p")
+    (check-true! (transient-value "--all") "history recalls it")
+    (tr-key! "C-z")
+    (check-false! (transient--active) "suspended")
+    (run-command "transient-resume")
+    (check-true! (transient-value "--all") "resume keeps it")
+    (tr-key! "<down>")
+    (tr-key! "M-RET")
+    (check-equal! (transient-value "--format=") "long" "the choice moved on")
+    (tr-key! "C-q")))
+
+(define (tr-mb-ret!)
+  (with-current-buffer (minibuffer-buffer) (lambda () (run-command (key-binding "RET")))))
+
+(deftest 'llm-menu-C-g-and-ESC-close-and-apply
+  "a model picked in the LLM menu reaches the buffer only when the menu closes, by C-g or ESC"
+  (lambda ()
+    (tr-reset!)
+    (let ((buf (test-buffer! "zz-transient-llm" "")) (saved *llm-bundles*))
+      (switch-to-buffer-here! buf)
+      (set! *llm-bundles* '())
+      (for-each
+        (lambda (close)
+          (llm-config-apply! buf "codex-app-server" "gpt-5.6-terra" "high")
+          (run-command "llm-configure")
+          (tr-key! "<right>")
+          (tr-key! "m")
+          (minibuffer-change! "gpt-5.6-luna")
+          (tr-mb-ret!)
+          (check-equal! (buffer-local-value 'llm-model buf) "gpt-5.6-terra" "not yet applied")
+          (tr-key! close)
+          (check-false! (transient--active) (string-append close " closes"))
+          (check-equal! (buffer-local-value 'llm-model buf) "gpt-5.6-luna" (string-append close " applies")))
+        '("C-g" "ESC"))
+      (set! *llm-bundles* saved)
+      (buffer-kill! buf)
+      (test-one-window!))))

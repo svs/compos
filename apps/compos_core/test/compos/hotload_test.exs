@@ -31,6 +31,29 @@ defmodule Compos.HotloadTest.Recompiler do
     send(pid, :recompiled)
     {:error, "== Compilation error in file lib/x.ex ==\n** (SyntaxError) missing terminator"}
   end
+
+  @doc """
+  A compile with a save inside it, the way Mix sees one. Mix reads the
+  source's mtime in whole seconds when it starts, so the stub reports that
+  to the test. The first compile then saves the file again in that same
+  second and sends the watcher's event, as the backend would.
+  """
+  def racing(pid, path) do
+    first? = Process.get(:hotload_raced) == nil
+
+    if first?, do: File.touch!(path, System.os_time(:second))
+    {:ok, %{mtime: mtime}} = File.stat(path, time: :posix)
+    send(pid, {:compiled_mtime, mtime})
+
+    if first? do
+      Process.put(:hotload_raced, true)
+      File.write!(path, "second save\n")
+      File.touch!(path, mtime)
+      send(self(), {:file_event, self(), {path, [:modified, :closed]}})
+    end
+
+    :ok
+  end
 end
 
 defmodule Compos.HotloadTest do
@@ -170,6 +193,28 @@ defmodule Compos.HotloadTest do
 
       assert {:ok, "1"} = eventually(fn -> Session.eval("zz-hotload-quiet") end, {:ok, "1"})
       refute_received :recompiled
+    end
+
+    # Mix keeps mtimes in whole seconds. A second save of a file, in the
+    # second the running compile read it, looked unchanged to the next
+    # compile, and that save never reached the VM.
+    test "a save that lands during a compile is compiled by the next one" do
+      path = Path.join(tmp(), "zz-hotload-race-#{System.unique_integer([:positive])}.ex")
+      File.write!(path, "first save\n")
+      on_exit(fn -> File.rm(path) end)
+
+      Application.put_env(
+        :compos_core,
+        :hotload_recompile,
+        {Compos.HotloadTest.Recompiler, :racing, [self(), path]}
+      )
+
+      server = start_hotload()
+      save(server, path)
+
+      assert_receive {:compiled_mtime, first}, @settle
+      assert_receive {:compiled_mtime, second}, @settle
+      assert second > first, "the second save kept the mtime the first compile read"
     end
   end
 

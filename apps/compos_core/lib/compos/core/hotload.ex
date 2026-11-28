@@ -267,10 +267,15 @@ defmodule Compos.Core.Hotload do
   # new one, and a compile error then leaves that module gone.
   defp recompile([]), do: nil
 
-  defp recompile(_paths) do
+  defp recompile(paths) do
     case Application.get_env(:compos_core, :hotload_recompile) do
       {m, f, a} ->
-        case apply(m, f, a) do
+        restale(paths)
+        started = System.os_time(:second)
+        result = apply(m, f, a)
+        Process.put(:hotload_compiled, {started, System.os_time(:second)})
+
+        case result do
           :ok ->
             %{reloaded: reloaded, removed: removed} = Compile.swap(Compile.ebins())
             # A swap replaces the module version the Scheme primitives were
@@ -297,6 +302,27 @@ defmodule Compos.Core.Hotload do
     end
   rescue
     e -> "compile failed: #{Exception.message(e)}"
+  end
+
+  # Mix keeps each source's mtime in whole seconds, read when the compile
+  # starts, and compiles a file again only when its mtime is later. A save
+  # that lands during a compile, in the second that compile read the file,
+  # carries the same mtime: the next compile calls it unchanged and the save
+  # never reaches the VM. Push such a file one second on, the way Mix
+  # touches a source it must see again. Only a save inside the last
+  # compile's window can collide, so no other file is touched. The window
+  # lives in this process, the one every compile runs in.
+  defp restale(paths) do
+    case Process.get(:hotload_compiled) do
+      {started, finished} ->
+        for path <- paths,
+            {:ok, %{mtime: mtime}} <- [File.stat(path, time: :posix)],
+            mtime >= started and mtime <= finished,
+            do: File.touch(path, mtime + 1)
+
+      nil ->
+        :ok
+    end
   end
 
   @doc """

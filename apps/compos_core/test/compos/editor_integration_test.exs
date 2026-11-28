@@ -59,6 +59,23 @@ defmodule Compos.EditorIntegrationTest do
     assert eval!(frame, ~s|(buffer-point "#{@buf}")|) == "3"
   end
 
+  test "C-/ undoes a typed run as one step", %{frame: frame} do
+    type(frame, "one")
+    keys(frame, ["RET"])
+    type(frame, "two")
+    keys(frame, ["C-/"])
+    refute eval!(frame, ~s|(buffer-text "\#{@buf}")|) =~ "two"
+  end
+
+  test "C-s finds the next match and RET leaves point on it", %{frame: frame} do
+    type(frame, "alpha beta gamma")
+    keys(frame, ["M-<", "C-s"])
+    type(frame, "gam")
+    keys(frame, ["RET"])
+    assert eval!(frame, "(point)") == "14"
+    assert eval!(frame, "(minibuffer-active?)") == "#f"
+  end
+
   test "C-x 2 splits the pane, C-x o moves, C-x 1 joins", %{frame: frame} do
     assert eval!(frame, "(length (window-list))") == "1"
     first = eval!(frame, "(active-window)")

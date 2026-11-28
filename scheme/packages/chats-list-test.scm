@@ -361,3 +361,19 @@
                         "and says how many it hides")
           (list-fold-toggle! *chat-list* k))))
     (chats-test-reset!)))
+
+;;; --- from ModeListTest (ExUnit) ----------------------------------------------
+
+(deftest 'the-chat-list-is-the-mode-list-of-chat-mode
+  "C-x C-c's list is the mode list over chat-mode buffers"
+  (lambda ()
+    (for-each (lambda (n) (test-buffer! n "transcript") (buffer-set-local! n 'mode-name "chat-mode"))
+              '("*zz-ml-a*" "*zz-ml-b*"))
+    (run-command (key-binding "C-x C-c"))
+    (let ((view (chat-list-buffer)))
+      (check-equal! (mode-list-of view) "chat-mode" "its mode")
+      (check-equal! (buffer-local-value 'mode-name view) "chat-list-mode" "its own mode")
+      (check-true! (and (member "*zz-ml-a*" (mode-list-buffers "chat-mode")) #t) "lists the chat"))
+    (chat-list-back!)
+    (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) '("*zz-ml-a*" "*zz-ml-b*"))
+    (test-one-window!)))

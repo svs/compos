@@ -315,7 +315,7 @@
                   (mine (filter (lambda (b) (and (equal? (plist-get b 'session) sid) (equal? (plist-get b 'server) server)))
                                 *rex-blocks*))
                   (blocks (map cadr (sort (map (lambda (b) (list (plist-get b 'id) b)) mine)))))
-             (cons (list 'kind "sep" 'id (string-append "sep:" server ":" sid) 'server server 'session sid
+             (cons (list 'kind "sep" 'id (string-append "sep:" server ":" sid) 'server server 'session sid 'count (length blocks)
                          'name (string-append (if (equal? server "local") "" (string-append server " · "))
                                               (plist-get s 'label)))
                    blocks)))
@@ -323,17 +323,41 @@
 
 (define (rex--cells buf r)
   (if (rex--sep? r)
-      (list (list (plist-get r 'name) "list-section-name") "" "" "")
-      (list (rex-block-name r)
-            (car (rex-block-state r))
-            (or (plist-get r 'process) "")
-            (let ((p (plist-get r 'pwd))) (if p (abbreviate-file-name p) "")))))
+      ;; a heading as ibuffer draws one: the chevron, then the session's
+      ;; name, its kind, a rule and the tally, nothing in the fields
+      (list (list "▾" "dim") (list (rex--heading-text buf r) "list-section-name") "" "" "")
+      (let ((state (rex-block-state r)))
+        (list ""
+              (rex-block-name r)
+              (list (car state) (rex--state-face (cadr state)))
+              (or (plist-get r 'process) "")
+              (let ((p (plist-get r 'pwd))) (if p (abbreviate-file-name p) ""))))))
+
+(define (rex--state-face tone)
+  (cond ((equal? tone "warn") "warning")
+        ((equal? tone "bad") "error")
+        ((equal? tone "good") "success")
+        ((equal? tone "info") "accent")
+        (else "dim")))
+
+;; COMPOS  session ───── 3 blocks, the rule as wide as the name column
+(define (rex--heading-text buf r)
+  (let* ((n (plist-get r 'count))
+         (tally (string-append (number->string n) (if (= n 1) " block" " blocks")))
+         (head (string-append (string-upcase (plist-get r 'name)) "  session"))
+         (cols (list-columns buf))
+         (width (and (> (length cols) 1) (list-col-width (nth 1 cols))))
+         (gap (and width (- width (string-length head) (string-length tally) 2))))
+    (if (and gap (> gap 0))
+        (string-append head " " (string-repeat "─" gap) " " tally)
+        (string-append head "  " tally))))
 
 (define (rex--columns buf)
-  (list (list "BLOCK" #f 'style 'title)
-        (list "STATE" 9 'style (lambda (buf r) (if (rex--sep? r) #f (list 'badge (cadr (rex-block-state r))))))
-        (list "PROGRAM" 12 'style 'dim)
-        (list "DIRECTORY" 28 'style 'dim)))
+  (list (list "" 1)
+        (list "NAME" #f)
+        (list "STATE" 9)
+        (list "PROGRAM" 12)
+        (list "DIRECTORY" 28)))
 
 (define (rex--listing) (list-mode-group-buffer *rex-mode*))
 
@@ -350,23 +374,25 @@
            "k closes the block (its program ends), K kills the session, g loads everything again. / narrows, q quits.")
     'buffer "*rex*"
     'transient #f
-    'selection-face "select"
-    'selection-trim 1
+    ;; drawn as ibuffer draws: the grid in the list font, a heading per session
+    'composml-root (lambda (buf) (list 'tag "rex"))
+    ;; the title sits over the column labels, with no rule between
+    'compact #t
     'rows rex--rows
     'key (lambda (buf r) (plist-get r 'id))
     'markable? (lambda (buf r) #f)
     'columns rex--columns
     'cells rex--cells
     'layouts (list (list 'name 'narrow 'max-cols (lambda (buf) 60)
-                         'columns (lambda (buf) (let ((c (rex--columns buf))) (list (car c) (cadr c))))
-                         'cells (lambda (buf r) (let ((c (rex--cells buf r))) (list (car c) (cadr c)))))
+                         'columns (lambda (buf) (let ((c (rex--columns buf))) (list (car c) (cadr c) (caddr c))))
+                         'cells (lambda (buf r) (let ((c (rex--cells buf r))) (list (car c) (cadr c) (caddr c)))))
                    (list 'name 'wide 'default #t))
     'section? (lambda (buf r) (rex--sep? r))
     'separator? (lambda (buf r) (rex--sep? r))
     'preview (lambda (buf r) (rex-show-block! r))
     'title (lambda (buf)
              (let ((n (length *rex-blocks*)) (w (length (rex-waiting-blocks))))
-               (string-append "Rex   " (number->string n) (if (= n 1) " block" " blocks")
+               (string-append "Rex  " (number->string n) (if (= n 1) " block" " blocks")
                               (if (> w 0) (string-append " · " (number->string w) " waiting") ""))))
     'noun "block"
     'footer (lambda (buf) (rex--keys-card '(("/" "filter") ("q" "quit"))))

@@ -975,28 +975,56 @@
             }
           };
         };
-        this.term = new window.Terminal({
-          cursorBlink: true,
-          scrollback: 10000,
-          // Option is Meta, as in Emacs: Option-f reaches the shell as
-          // M-f, not as the character the layout composes (macOS)
-          macOptionIsMeta: true,
-          lineHeight: 1.15,
-          ...this.look()
-        });
-        // the pane carries its terminal, so a console session can read what
-        // the PTY drew: document.querySelector(".terminal-view").__term
-        this.el.__term = this.term;
-        this.fitAddon = new window.FitAddon.FitAddon();
-        this.term.loadAddon(this.fitAddon);
-        this.term.open(this.el);
-        if (window.WebglAddon) {
-          try {
-            this.webglAddon = new window.WebglAddon.WebglAddon();
-            this.webglAddon.onContextLoss(() => this.webglAddon.dispose());
-            this.term.loadAddon(this.webglAddon);
-          } catch (_) { this.webglAddon = null; }
-        }
+        // The terminal is built for an engine: xterm.js, or Ghostty's own
+        // in the browser (ghostty.js), the parser a Rex server runs. The
+        // channel's join says which one the buffer asks for; a different
+        // one replaces the first before the transcript plays.
+        this.build = (kind) => {
+          const G = window.GhosttyWeb;
+          const ghostty = kind === "ghostty" && G && G.ready;
+          if (this.term) {
+            if (this.dataSub) { this.dataSub.dispose(); this.dataSub = null; }
+            this.term.dispose();
+            this.el.replaceChildren();
+            this.webglAddon = null;
+          }
+          this.kind = ghostty ? "ghostty" : "xterm";
+          this.el.dataset.renderer = this.kind;
+          if (ghostty) {
+            this.term = new G.Terminal({ cursorBlink: true, scrollback: 10000, ...this.look() });
+            this.fitAddon = new G.FitAddon();
+          } else {
+            this.term = new window.Terminal({
+              cursorBlink: true,
+              scrollback: 10000,
+              // Option is Meta, as in Emacs: Option-f reaches the shell as
+              // M-f, not as the character the layout composes (macOS)
+              macOptionIsMeta: true,
+              lineHeight: 1.15,
+              ...this.look()
+            });
+            this.fitAddon = new window.FitAddon.FitAddon();
+          }
+          // the pane carries its terminal, so a console session can read what
+          // the PTY drew: document.querySelector(".terminal-view").__term
+          this.el.__term = this.term;
+          this.term.loadAddon(this.fitAddon);
+          this.term.open(this.el);
+          if (!ghostty && window.WebglAddon) {
+            try {
+              this.webglAddon = new window.WebglAddon.WebglAddon();
+              this.webglAddon.onContextLoss(() => this.webglAddon.dispose());
+              this.term.loadAddon(this.webglAddon);
+            } catch (_) { this.webglAddon = null; }
+          }
+          if (this.attachKeys) this.attachKeys();
+          if (this.channel) {
+            this.dataSub = this.term.onData(data => {
+              if (!this.replaying) this.channel.push("input", { data });
+            });
+          }
+        };
+        this.build("xterm");
 
         // The transcript replays into this terminal on every mount. It is raw
         // PTY bytes, wrapped at the width the PTY had when it wrote them, so
@@ -1013,20 +1041,40 @@
             const bytes = Uint8Array.from(raw, c => c.charCodeAt(0));
             this.term.write(bytes, done);
           };
-          this.channel.on("output", ({ data }) => write64(data));
+          // output that comes while the engine is being swapped waits for it
+          this.channel.on("output", ({ data }) => {
+            if (this.swapping) this.swapping.push(data); else write64(data);
+          });
           this.channel.on("exit", ({ status }) => {
             this.term.write(`\r\n\x1b[90m[process exited: ${status}]\x1b[0m\r\n`);
           });
           this.channel.join()
-            .receive("ok", ({ history, cols, rows }) => {
-              // wear the PTY's size, replay, then take the pane's size back
-              if (cols > 0 && rows > 0) this.term.resize(cols, rows);
-              // the history holds old queries (OSC 11, cursor reports);
-              // xterm answers them again, and the shell would read the
-              // answers as typed text. Send nothing while it replays.
-              this.replaying = true;
-              write64(history, () => { this.replaying = false; });
-              this.fit();
+            .receive("ok", ({ history, cols, rows, renderer }) => {
+              const play = () => {
+                // wear the PTY's size, replay, then take the pane's size back
+                if (cols > 0 && rows > 0) this.term.resize(cols, rows);
+                // the history holds old queries (OSC 11, cursor reports);
+                // the terminal answers them again, and the shell would read
+                // the answers as typed text. Send nothing while it replays.
+                this.replaying = true;
+                write64(history, () => { this.replaying = false; });
+                this.fit();
+              };
+              const G = window.GhosttyWeb;
+              if (renderer === "ghostty" && this.kind !== "ghostty" && G) {
+                // Ghostty loads once per page; until then the output waits
+                this.swapping = [];
+                const go = () => {
+                  const held = this.swapping || [];
+                  this.swapping = null;
+                  if (G.ready) this.build("ghostty");
+                  play();
+                  held.forEach((d) => write64(d));
+                };
+                G.loaded.then(go, go);
+              } else {
+                play();
+              }
             })
             .receive("error", ({ reason }) => {
               this.term.write(`\r\n[terminal unavailable: ${reason}]\r\n`);
@@ -1060,7 +1108,8 @@
           this.claim(owner === this.el.id);
         };
         window.addEventListener("compos:keyboard-owner", this.keyboardOwnerH);
-        this.term.attachCustomKeyEventHandler((e) => {
+        // true: the terminal takes the key; false: the editor or the browser does
+        this.keyH = (e) => {
           if (e.metaKey && e.key.toLowerCase() === "c" && this.term.hasSelection()) {
             copyText(this.term.getSelection());
             return false;
@@ -1107,7 +1156,33 @@
             return false;
           }
           return true;
-        });
+        };
+        // xterm.js asks whether it may take the key (false: no);
+        // ghostty-web asks whether the key was taken (true: yes). Ghostty
+        // also sends an Option chord as the character the layout composes,
+        // so a chord it would take goes out here as Meta: ESC and the key
+        // the chord is on, as xterm's macOptionIsMeta sends it.
+        this.attachKeys = () => {
+          if (this.kind !== "ghostty") {
+            this.term.attachCustomKeyEventHandler(this.keyH);
+            return;
+          }
+          this.term.attachCustomKeyEventHandler((e) => {
+            if (!this.keyH(e)) return true;
+            if (e.altKey && !e.ctrlKey && !e.metaKey) {
+              const base = baseKey(e);
+              if (base && base.length === 1) {
+                e.preventDefault();
+                if (e.type === "keydown" && !this.replaying && this.channel) {
+                  this.channel.push("input", { data: "\x1b" + base });
+                }
+                return true;
+              }
+            }
+            return false;
+          });
+        };
+        this.attachKeys();
 
         this.fit = () => {
           if (!this.term || !this.fitAddon) return;

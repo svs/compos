@@ -17,7 +17,15 @@ defmodule Compos.Ui.TerminalChannel do
         # the size rides with the transcript: it is the width the bytes wrapped at
         {cols, rows} = Terminal.size(buffer)
 
-        {:ok, %{history: Base.encode64(history), cols: cols, rows: rows},
+        # the buffer says which engine draws it: the local terminal-renderer,
+        # "ghostty" or "xterm" (the default)
+        renderer =
+          case Compos.Core.Buffer.get_local(buffer, "terminal-renderer") do
+            r when r in ["ghostty", "xterm"] -> r
+            _ -> "xterm"
+          end
+
+        {:ok, %{history: Base.encode64(history), cols: cols, rows: rows, renderer: renderer},
          assign(socket, :buffer, buffer)}
 
       {:error, reason} ->

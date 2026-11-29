@@ -17,6 +17,9 @@
 (define *rex-id* "rex")
 (define *rex-mode* "rex-mode")
 
+(defcustom 'rex-terminal-renderer "ghostty"
+  "What draws a Rex block's screen: \"ghostty\", the engine the Rex server runs, or \"xterm\". A block opened again takes a change.")
+
 (defcustom 'rex-servers '(("local" #f))
   "The Rex servers M-x rex connects to, as (NAME SOCKET). A #f SOCKET is this machine's server.")
 
@@ -93,6 +96,8 @@
   (rex--put-session! (list 'server server 'id sid 'label label))
   (rex-request server "session.list_blocks" (list 'session_id sid)
     (lambda (ok v)
+      ;; the server no longer has the session: forget it
+      (unless ok (rex--drop-session! server sid) (rex--redraw!))
       (when ok
         (let* ((listed (or (plist-get v 'blocks) '()))
                (ids (map (lambda (b) (plist-get b 'block_id)) listed)))
@@ -147,16 +152,18 @@
 ;;; ----------------------------------------------------------- connecting
 
 (effects! '(write external))
-(define (rex-server-open! name)
-  "(rex-server-open! NAME) -- connect to the Rex server NAME of rex-servers, follow every event, and load its sessions"
+(define (rex-server-open! name . k)
+  "(rex-server-open! NAME [K]) -- connect to the Rex server NAME of rex-servers, follow every event, and load its sessions; K runs once the sessions are known"
   (rex-on-event! rex--event)
   (rex-connect! name (rex-server-socket name))
   (rex-request name "session.attach_all" (list 'event_scope "all")
     (lambda (ok v)
       (if (not ok)
           (message (string-append "Rex " name ": " v))
-          (for-each (lambda (s) (rex--load-session! name (plist-get s 'session_id) (plist-get s 'label)))
-                    (or (plist-get v 'sessions) '()))))))
+          (begin
+            (for-each (lambda (s) (rex--load-session! name (plist-get s 'session_id) (plist-get s 'label)))
+                      (or (plist-get v 'sessions) '()))
+            (when (pair? k) ((car k))))))))
 
 (define (rex-server-close! name)
   "(rex-server-close! NAME) -- close the connection to NAME; its blocks keep running on the server"
@@ -207,7 +214,8 @@
            (rex--redraw!))
           ((member type '("session_view_changed" "block_created" "block_added" "block_label_changed"))
            (debounce! (string-append "rex-load:" sid) 150
-                      (lambda (s) (rex--load-session! server s (rex-session-label server s))) sid))
+                      ;; a session destroyed meanwhile stays gone
+                      (lambda (s) (when (rex-session server s) (rex--load-session! server s (rex-session-label server s)))) sid))
           (else #f))))
 
 (define (rex--block-event server sid p)
@@ -387,6 +395,7 @@
     (buffer-set-local! buf 'rex-session (plist-get b 'session))
     (buffer-set-local! buf 'rex-block (plist-get b 'id))
     (buffer-set-local! buf 'mode-name "term-mode")
+    (buffer-set-local! buf 'terminal-renderer rex-terminal-renderer)
     (with-current-buffer buf (lambda () (terminal-mode-init! buf)))
     buf))
 
@@ -555,6 +564,185 @@
       (with-current-buffer buf (lambda () (set-mode! *rex-mode*)))
       (app-open! buf)
       buf)))
+
+;;; ---------------------------------------------------------- rex-shell
+;; M-x shell, run by Rex: the shell outlives compos. Each group has a Rex
+;; session of its name; the shell rex-shell made for it is reused, and
+;; C-u starts another.
+
+(define *rex-group-shells* (if (boundp '*rex-group-shells*) *rex-group-shells* '()))
+
+(effects! '(read))
+(define (rex--group-session-id server label)
+  (let ((s (find (lambda (s) (and (equal? (plist-get s 'server) server) (equal? (plist-get s 'label) label))) *rex-sessions*)))
+    (and s (plist-get s 'id))))
+
+(effects! '(write display external))
+(define (rex--show-shell! id)
+  "show block ID's terminal in the window you are in, once the list has it"
+  (rex--when-block id
+    (lambda (b)
+      (let ((buf (rex-visit-block! b)))
+        (rex--claim! buf 'shell)
+        (switch-to-buffer! buf)))))
+
+(define (rex-shell! group fresh)
+  "(rex-shell! GROUP FRESH) -- open GROUP's Rex shell, a new one when FRESH or when it is gone"
+  (let* ((server (caar rex-servers))
+         (label (or (and group (group-name group)) "compos"))
+         (old (let ((e (assoc label *rex-group-shells*))) (and e (rex-block (cadr e)))))
+         (remember (lambda (id) (set! *rex-group-shells* (cons (list label id) (alist-delete *rex-group-shells* label))))))
+    (cond ((and old (not fresh)) (rex--show-shell! (plist-get old 'id)))
+          ((rex--group-session-id server label)
+           (rex-new-terminal! server (rex--group-session-id server label) #f (default-directory)
+             (lambda (id) (remember id) (rex--show-shell! id))))
+          (else
+           (rex-new-session! server label #f (default-directory)
+             (lambda (sid id) (when id (remember id) (rex--show-shell! id))))))))
+
+;; The prompt: a tab per Rex session (workspace) and one for all of them.
+;; The first row starts a new shell in the tab's session, the group's own
+;; on the all tab; the rest are the session's blocks.
+(define *rex-new-shell-row* "+ new shell")
+
+(effects! '(read))
+(define (rex--prompt-rows tab)
+  "(LABEL . ACTION) rows of TAB, a session id or all"
+  (let* ((blocks (filter (lambda (b) (and (rex--terminal? (plist-get b 'flavor))
+                                          (or (equal? tab "all") (equal? (plist-get b 'session) tab))))
+                         *rex-blocks*))
+         (label (lambda (b)
+                  (string-append (rex-block-name b) "   "
+                                 (rex-session-label (plist-get b 'server) (plist-get b 'session))
+                                 " · " (car (rex-block-state b))
+                                 (if (> (length (filter (lambda (x) (equal? (rex-block-name x) (rex-block-name b))) blocks)) 1)
+                                     (string-append " · " (rex--short (plist-get b 'id))) "")))))
+    (cons (cons *rex-new-shell-row* 'new)
+          (map (lambda (b) (cons (label b) b)) blocks))))
+
+(effects! '(write display external))
+(define (rex-shell-prompt! group)
+  "(rex-shell-prompt! GROUP) -- choose a Rex shell, or a new one, with a tab per Rex session"
+  (let* ((server (caar rex-servers))
+         (gsid (rex--group-session-id server (or (and group (group-name group)) "compos")))
+         (sessions (filter (lambda (s) (equal? (plist-get s 'server) server)) *rex-sessions*))
+         (tabs (cons (list "all" "all") (map (lambda (s) (list (plist-get s 'id) (plist-get s 'label))) sessions)))
+         (tab (or gsid "all"))
+         (rows (lambda () (rex--prompt-rows tab)))
+         (on-confirm
+          (lambda (label)
+            (let ((row (assoc label (rows))))
+              (cond ((not row) #f)
+                    ((eq? (cdr row) 'new)
+                     (if (equal? tab "all")
+                         (rex-shell! group #t)
+                         (rex-new-terminal! server tab #f (default-directory) rex--show-shell!)))
+                    (else (rex--show-shell! (plist-get (cdr row) 'id))))))))
+    (minibuffer-read-preview "Rex shell: " (map car (rows))
+      (lambda (label) #f)
+      on-confirm
+      (lambda () #f))
+    (minibuffer-tabbed! tabs tab
+      (lambda (next)
+        (set! tab next)
+        (minibuffer-preview-candidates! (map car (rows)) on-confirm)))))
+
+;;;###autoload
+(define-command "rex-shell" "Choose a Rex shell, or start a new one, with a tab per Rex session; with C-u, a new shell at once"
+  (lambda ()
+    (let* ((group (frame-group)) (fresh (current-prefix-arg)) (server (caar rex-servers))
+           (go (lambda () (if fresh (rex-shell! group #t) (rex-shell-prompt! group)))))
+      (if (rex-info server) (go) (rex-server-open! server go)))))
+(public! 'rex-shell! "(rex-shell! GROUP FRESH) -- open GROUP's Rex shell, a new one when FRESH")
+(public! 'rex-shell-prompt! "(rex-shell-prompt! GROUP) -- choose a Rex shell or a new one, a tab per Rex session")
+
+;;; ------------------------------------------------- agents and their MCP
+;; An agent started in a Rex block gets the MCP servers its group chose,
+;; from the servers this editor knows (M-x mcp-hub). Compos writes them as
+;; one config file per group and starts the agent with it, so every agent
+;; of a group has the same tools however it is started.
+
+(defcustom 'rex-agent-command '("claude" "--mcp-config" "{mcp}")
+  "The agent M-x rex-agent starts in a Rex block, as a list of words. {mcp} is the group's MCP config file.")
+
+(defcustom 'rex-default-mcp-servers '("compos")
+  "The MCP servers a group's agents get when the group chose none.")
+
+(effects! '(read))
+(define (rex-mcp-known)
+  "the names of every MCP server this editor knows"
+  (map (lambda (e) (value->string (car e))) *mcp-registry*))
+
+(define (rex-group-mcp group)
+  "(rex-group-mcp GROUP) -- the MCP servers GROUP's agents get, by name"
+  (or (and group (group-setting group 'mcp-servers)) rex-default-mcp-servers))
+
+(effects! '(pure))
+(define (rex--mcp-entry spec)
+  "a registered SPEC as a Claude Code mcpServers entry"
+  (let ((url (plist-get spec 'url)))
+    (if url
+        (append (list 'type "http" 'url url)
+                (if (plist-get spec 'headers) (list 'headers (plist-get spec 'headers)) '()))
+        (append (list 'command (plist-get spec 'command)
+                      'args (or (plist-get spec 'args) '()))
+                (if (plist-get spec 'env) (list 'env (plist-get spec 'env)) '())))))
+
+(effects! '(write))
+(define (rex-group-mcp-file group)
+  "(rex-group-mcp-file GROUP) -- write GROUP's MCP config for agents and answer its path"
+  (let* ((names (rex-group-mcp group))
+         (entries (apply append
+                    (map (lambda (n)
+                           (let ((e (assoc (string->symbol n) *mcp-registry*)))
+                             (if e (list (string->symbol n) (rex--mcp-entry (cadr e))) '())))
+                         names)))
+         (path (compos-temp-file (string-append "rex-mcp-" (or group "none") ".json"))))
+    (write-file! path (if (null? entries)
+                          "{\"mcpServers\": {}}"
+                          (json-encode (list 'mcpServers entries) #t)))
+    path))
+
+(define (rex-group-mcp-set! group names)
+  "(rex-group-mcp-set! GROUP NAMES) -- the MCP servers GROUP's agents get"
+  (group-setting-set! group 'mcp-servers names))
+
+(effects! '(write display))
+(define-command "rex-group-mcp" "Choose the MCP servers this group's agents get: RET adds or takes away the one chosen"
+  (lambda ()
+    (let* ((group (frame-group))
+           (on (rex-group-mcp group)))
+      (completing-read "MCP server for this group's agents: "
+        (map (lambda (n) (string-append (if (member n on) "[x] " "[ ] ") n)) (rex-mcp-known))
+        (lambda (choice)
+          (let* ((n (substring choice 4 (string-length choice)))
+                 (next (if (member n on) (filter (lambda (x) (not (equal? x n))) on) (append on (list n)))))
+            (rex-group-mcp-set! group next)
+            (message (string-append (group-name group) " agents get: "
+                                    (if (null? next) "no MCP server" (string-join next ", "))))))
+        'require-match #t))))
+
+(effects! '(write display external))
+(define (rex-agent! group . rest)
+  "(rex-agent! GROUP [COMMAND] [DIR]) -- start an agent in GROUP's Rex session with GROUP's MCP servers and show it"
+  (let* ((server (caar rex-servers))
+         (label (or (and group (group-name group)) "compos"))
+         (mcp (rex-group-mcp-file group))
+         (words (map (lambda (w) (if (equal? w "{mcp}") mcp w))
+                     (or (and (pair? rest) (car rest)) rex-agent-command)))
+         (dir (or (and (> (length rest) 1) (cadr rest)) (default-directory)))
+         (sid (rex--group-session-id server label)))
+    (if sid
+        (rex-new-terminal! server sid words dir rex--show-shell!)
+        (rex-new-session! server label words dir (lambda (s id) (when id (rex--show-shell! id)))))))
+
+;;;###autoload
+(define-command "rex-agent" "Start an agent in this group's Rex session, with the group's MCP servers"
+  (lambda ()
+    (let ((group (frame-group)) (server (caar rex-servers)))
+      (if (rex-info server)
+          (rex-agent! group)
+          (rex-server-open! server (lambda () (rex-agent! group)))))))
 
 (effects! '(read))
 (public! 'rex-sessions "(rex-sessions) -- every Rex session compos knows, as plists: server id label")

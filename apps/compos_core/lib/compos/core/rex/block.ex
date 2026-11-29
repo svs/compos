@@ -97,6 +97,8 @@ defmodule Compos.Core.Rex.Block do
       cols: 80,
       rows: 24,
       sized: nil,
+      desired: nil,
+      owned: false,
       resize_timer: nil,
       mark: 0,
       subscribers: %{},
@@ -138,6 +140,7 @@ defmodule Compos.Core.Rex.Block do
 
   @impl true
   def handle_call({:send, text}, _from, state) do
+    state = claim(state)
     method(state, "com.superlogical.terminal.write", %{data: text})
     {:reply, :ok, state}
   end
@@ -228,18 +231,45 @@ defmodule Compos.Core.Rex.Block do
     do: failed(state, "the first paint failed: #{message}")
 
   def handle_info({:settle_size, cols, rows}, state) do
-    state = %{state | resize_timer: nil}
+    # Map.put: a block opened before these keys existed has none
+    state = state |> Map.put(:resize_timer, nil) |> Map.put(:desired, {cols, rows})
 
-    if state.sized == {cols, rows} do
-      {:noreply, state}
-    else
-      method(state, "com.superlogical.terminal.resize", %{columns: cols, rows: rows})
-      {:noreply, %{state | sized: {cols, rows}}}
+    cond do
+      # the first size a pane reports takes the block: its program then
+      # draws for this pane, not for the grid of the client that owned it
+      not Map.get(state, :owned, false) ->
+        {:noreply, claim(state)}
+
+      Map.get(state, :sized) == {cols, rows} ->
+        {:noreply, state}
+
+      true ->
+        method(state, "com.superlogical.terminal.resize", %{columns: cols, rows: rows})
+        {:noreply, Map.put(state, :sized, {cols, rows})}
     end
   end
 
   def handle_info({:rex_event, _server, %{"type" => "compos_closed"}}, state),
     do: ended(state, "the Rex connection closed")
+
+  # another client took the block: the next key or size takes it back
+  def handle_info(
+        {:rex_event, _server,
+         %{
+           "payload" => %{
+             "payload" => %{
+               "event" => %{
+                 "type" => "block_owner_changed",
+                 "payload" => %{"block_id" => block, "owner" => owner}
+               }
+             }
+           }
+         }},
+        %{block: block} = state
+      ) do
+    mine = match?(%{client_id: ^owner}, Rex.info(state.server))
+    {:noreply, Map.put(state, :owned, mine)}
+  end
 
   def handle_info({:rex_event, _server, _json}, state), do: {:noreply, state}
 
@@ -502,6 +532,31 @@ defmodule Compos.Core.Rex.Block do
   defp history_trim(history, bytes) do
     {{:value, dropped}, history} = :queue.out(history)
     history_trim(history, bytes - byte_size(dropped))
+  end
+
+  # Rex sizes a block to its owner's grid; another client's size is only
+  # a wish. Showing the block in a pane, or typing in it, takes it, and
+  # the block then takes this pane's size.
+  defp claim(%{owned: true} = state), do: state
+
+  defp claim(state) do
+    state = Map.merge(%{desired: nil}, state)
+
+    Rex.request(
+      state.server,
+      "session.own_block",
+      %{session_id: state.session, block_ids: [state.block], mode: "take"},
+      fn _ -> :ok end
+    )
+
+    case state.desired do
+      {cols, rows} ->
+        method(state, "com.superlogical.terminal.resize", %{columns: cols, rows: rows})
+        state |> Map.put(:owned, true) |> Map.put(:sized, {cols, rows})
+
+      nil ->
+        Map.put(state, :owned, true)
+    end
   end
 
   defp method(state, name, args) do

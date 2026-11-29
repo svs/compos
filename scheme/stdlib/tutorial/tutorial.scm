@@ -1129,10 +1129,15 @@ c-text.f-key, code.key { display: inline-block; text-indent: 0; font-family: var
 (define (tutorial-open!)
   "Open the tutorial: practice, slide and lesson, at the step the reader is on.
    The slide has the focus: a new reader does not know buffers yet, and the
-   slide says what to do and takes its keys."
+   slide says what to do and takes its keys. Before the first lesson is done
+   the tutorial is the slide alone, and that lesson starts from its split."
   (tutorial--load!)
   (let ((panes (tutorial--panes!)))
     (tutorial--go! (or (tutorial--lesson-now) (tutorial--first-open)))
+    (when (and (tutorial--alone?) (equal? *tutorial-current* *tutorial-alone-lesson*)
+               (pair? (tutorial--done-steps *tutorial-alone-lesson*)))
+      (set! *tutorial-done* (alist-put *tutorial-done* *tutorial-alone-lesson* '()))
+      (tutorial--go! (tutorial-lesson *tutorial-alone-lesson*)))
     (set! *tutorial-open* #t)
     (set! *tutorial-frame* (selected-frame))
     (tutorial--arrange! *tutorial-buffer*)
@@ -1163,11 +1168,13 @@ c-text.f-key, code.key { display: inline-block; text-indent: 0; font-family: var
 (define *tutorial-alone-lesson* "window-navigation")
 
 (define (tutorial--alone?)
-  ;; the first lesson builds the layout itself: until its first step is done
-  ;; the tutorial is one window, the slide
-  (let ((l (tutorial--lesson-now)))
-    (and l (equal? (plist-get l 'slug) *tutorial-alone-lesson*)
-         (not (tutorial-step-done? *tutorial-alone-lesson* 0)))))
+  ;; the tutorial starts as one window, the slide, and the first lesson
+  ;; builds the layout itself: every lesson up to it opens alone until it is done
+  (let ((l (tutorial--lesson-now))
+        (a (tutorial-lesson *tutorial-alone-lesson*)))
+    (and l a
+         (<= (plist-get l 'n) (plist-get a 'n))
+         (not (tutorial-lesson-done? a)))))
 
 (define (tutorial--arrange! work)
   ;; WORK takes the practice pane of the mode layout, the slide and the

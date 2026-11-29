@@ -625,6 +625,10 @@ body {
 .terminal-view .xterm { height: 100%; }
 .terminal-view .xterm-viewport { overflow-y: auto !important; }
 .terminal-view .xterm-screen { margin: 0; }
+/* Ghostty makes the pane it opens in contenteditable to take the keys:
+   the browser's own caret then blinked beside its canvas as a white line
+   the height of the pane. The terminal draws its own cursor. */
+.terminal-view, .terminal-view textarea { caret-color: transparent; outline: none; }
 /* buffers under the ship-all threshold get every line at once
    (editor_live.ex) — the browser owns scroll position natively
    here, no server round-trip per scroll tick */

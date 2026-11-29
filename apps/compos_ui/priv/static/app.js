@@ -2538,11 +2538,15 @@
           return "";
         };
         this.handler = (e) => {
-          // The terminal's own handler answers for xterm's keyboard surface,
-          // and only for that surface. A key that lands anywhere else in the
-          // pane reached neither handler and died there, so M-x did nothing.
-          if (e.target.closest && e.target.closest(".terminal-view") &&
-              e.target.classList.contains("xterm-helper-textarea")) return;
+          // The terminal's own handler answers for its keyboard surface,
+          // and only for that surface: xterm's helper textarea, or the
+          // element Ghostty listens on. A key that lands anywhere else in
+          // the pane reached neither handler and died there, so M-x did
+          // nothing. Both handlers taking a key typed it twice.
+          const termView = e.target.closest && e.target.closest(".terminal-view");
+          const termEl = termView && termView.__term && termView.__term.element;
+          if (termView && (e.target.classList.contains("xterm-helper-textarea") ||
+                           (termEl && termEl.contains(e.target)))) return;
           const panel = document.querySelector(".which-key");
           // the filter dies with the panel it belonged to. A query
           // left standing swallowed the next chord's second key as

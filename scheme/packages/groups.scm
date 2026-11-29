@@ -3277,28 +3277,9 @@ is forgotten and that group falls back to creation order in the switcher."
                                                           'context-only #t))))))
          g)))
 
-;; A kill of the last buffer of a group asks once, and a yes kills
-;; the group with it. A no kills nothing.
-(advice-add! 'kill-buffer-confirm! 'around 'group-last-buffer
-  (lambda (next target done)
-    (let ((g (and (buffer-known? target) (group-last-buffer-of target))))
-      (if (not g)
-          (next target done)
-          (y-or-n (string-append target " is the last buffer of group "
-                                 (group-name g) ". Kill it and dissolve the group?")
-            ;; group-kill! takes the frame out of the group before its
-            ;; members die. A kill of TARGET first ran the kill repair
-            ;; inside the dying group: its stand-in window buffer joined the
-            ;; group and died with it, and the window showed a dead buffer.
-            ;; Unsaved work survives group-kill!; the plain kill then asks.
-            (lambda ()
-              (group-kill! g)
-              (if (buffer-known? target)
-                  (next target done)
-                  (when done (done #t))))
-            (lambda ()
-              (message "Not killed")
-              (when done (done #f))))))))
+;; A kill of the last buffer of a group kills the buffer only: the group
+;; stays, and its windows stay as empty panes. group-kill ends a group.
+(advice-remove! 'kill-buffer-confirm! 'group-last-buffer)
 
 (defgroup 'groups "Work contexts: groups of buffers and their layouts.")
 
@@ -3562,6 +3543,53 @@ is forgotten and that group falls back to creation order in the switcher."
         (groups--act! "killed" group-kill!)
         (let ((g (frame-group)))
           (if g (group-kill! g) (message "Not in a group"))))))
+
+;; group-clear empties a group the way desktop-clear empties the desktop:
+;; every member dies, each unsaved file asks first, and the group stays
+;; with its windows as empty panes.
+(define (group-clear--finish id kept members)
+  (let ((doomed (filter (lambda (b) (and (buffer-known? b) (not (member b kept)))) members)))
+    (for-each (lambda (b)
+                (when (process-running? b) (process-kill! b))
+                (buffer-kill! b))
+              doomed)
+    (frame-group-label-refresh!)
+    (message (string-append "Cleared group " (or (group-name id) "") ": "
+                            (number->string (length doomed)) " buffers"
+                            (if (pair? kept)
+                                (string-append "; kept " (number->string (length kept)) " unsaved")
+                                "")))
+    (list (length doomed) kept)))
+
+(define (group-clear--ask id dirty kept members)
+  (if (null? dirty)
+      (group-clear--finish id kept members)
+      (let ((b (car dirty)))
+        (read-char-choice (string-append "Save " b "? (y, n, A all, N none) ")
+          '("y" "n" "A" "N")
+          (lambda (ch)
+            (cond ((equal? ch "y") (save-buffer-named! b) (group-clear--ask id (cdr dirty) kept members))
+                  ((equal? ch "n") (group-clear--ask id (cdr dirty) (cons b kept) members))
+                  ((equal? ch "A") (for-each save-buffer-named! dirty) (group-clear--finish id kept members))
+                  ((equal? ch "N") (group-clear--finish id kept members))
+                  (else #f)))))))
+
+(define (group-clear! g)
+  "Kill every buffer of group G and keep G: its windows stay as empty
+   panes. Each unsaved file asks y, n, A (save all) or N (kill all)."
+  (let ((id (begin (group-migrate-live!) (group-resolve-id g))))
+    (if (not id)
+        (begin (message "No such group") #f)
+        ;; the live members, then the dormant ones
+        (let* ((live (group-buffers id))
+               (members (append live (remove (lambda (b) (member b live)) (group-known-buffers id))))
+               (dirty (filter (lambda (b) (and (buffer-path b) (buffer-modified? b))) members)))
+          (group-clear--ask id dirty '() members)))))
+
+(define-command "group-clear" "Kill every buffer in the current group and keep the group, its panes left empty"
+  (lambda ()
+    (let ((g (frame-group)))
+      (if g (group-clear! g) (message "Not in a group")))))
 
 ;; rename a context: every member retags, and the durable state
 ;; follows. The chat buffer keeps its NAME (there is no buffer
@@ -5242,6 +5270,7 @@ is forgotten and that group falls back to creation order in the switcher."
 
 (catalog-meta! 'command "group-describe" 'domain 'buffers 'effects '(write external spend))
 (catalog-meta! 'command "group-kill" 'domain 'buffers 'effects '(destroy))
+(catalog-meta! 'command "group-clear" 'domain 'buffers 'effects '(destroy))
 (catalog-meta! 'command "groups" 'domain 'buffers 'effects '(read))
 (catalog-meta! 'command "group-members" 'domain 'buffers 'effects '(read display))
 (for-each
@@ -5354,6 +5383,7 @@ is forgotten and that group falls back to creation order in the switcher."
 (public! 'group-layout-save! "(group-layout-save! G) — the frame's model of G becomes G's layout")
 (effects! '(write display))
 (public! 'group-kill-follow! "(group-kill-follow!) — enter the most recent group after a kill")
+(public! 'group-clear! "(group-clear! G) — kill every buffer of G and keep the group, its panes empty")
 (public! 'mode-consolidate! "(mode-consolidate!) — gather windows of one mode together")
 (effects! '(read))
 (public! 'group-pseudo-here? "(group-pseudo-here? ID) — #t when ID is a pseudo group and every pane shows a member of it")

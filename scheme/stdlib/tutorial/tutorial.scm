@@ -1177,14 +1177,14 @@ c-text.f-key, code.key { display: inline-block; text-indent: 0; font-family: var
          (not (tutorial-lesson-done? a)))))
 
 (define (tutorial--arrange! work)
-  ;; WORK takes the practice pane of the mode layout, the slide and the
-  ;; lesson the other two
+  ;; the layout grows with the reader: the slide alone until the first lesson
+  ;; is done, then the slide and the practice page that lesson made
   (set! *tutorial-arranging* #t)
   (unwind-protect
     (lambda ()
       (if (tutorial--alone?)
           (apply-layout! *tutorial-detail-buffer* '(h 1 self))
-          (apply-layout! work (mode-layout "tutorial-practice-mode"))))
+          (apply-layout! *tutorial-detail-buffer* (list 'h (/ 1 2) 'self work))))
     (lambda () (set! *tutorial-arranging* #f))))
 
 (define (tutorial-close!)

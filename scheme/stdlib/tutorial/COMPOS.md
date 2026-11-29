@@ -91,7 +91,7 @@ The screen is in **panes**: its columns and rows. A pane can hold more than one 
 
 ### Move back
 
-> Type `s-<left>` to move the focus back to the lesson.
+> Type `s-<left>` to move the focus back to the slide.
 
 ### Start a new group
 

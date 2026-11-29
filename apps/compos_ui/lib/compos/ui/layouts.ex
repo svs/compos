@@ -50,6 +50,10 @@ defmodule Compos.Ui.Layouts do
         <script src={"/fullscreen.js?v=" <> @boot_id}></script>
         <script src={"/media-stop.js?v=" <> @boot_id}></script>
         <script src={"/appearance.js?v=" <> @boot_id}></script>
+        <script src={"/keys/viewport.js?v=" <> @boot_id}></script>
+        <script src={"/keys/errors.js?v=" <> @boot_id}></script>
+        <script src={"/keys/scroll.js?v=" <> @boot_id}></script>
+        <script src={"/keys/focus.js?v=" <> @boot_id}></script>
         <script src={"/app.js?v=" <> @boot_id}></script>
       </body>
     </html>

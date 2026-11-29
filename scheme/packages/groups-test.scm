@@ -280,31 +280,31 @@
 ;; path a typed answer takes.
 (define (t--answer! key) (minibuffer-change! key))
 
-(deftest 'killing-the-last-buffer-of-a-group-asks-and-kills-the-group
-  "a yes kills the last work buffer and its group"
+(deftest 'killing-the-last-buffer-of-a-group-keeps-the-group
+  "the last work buffer dies without a question and its group stays"
   (lambda ()
-    (let ((buf (test-buffer! "*zztest-last-yes*" ""))
-          (g (t--group "last-yes")))
+    (let ((buf (test-buffer! "*zztest-last-keep*" ""))
+          (g (t--group "last-keep")))
       (buffer-add-group! buf g)
       (check-equal! (group-last-buffer-of buf) g "the buffer is the last buffer")
       (kill-buffer-confirm! buf #f)
-      (check-contains! (plist-get (minibuffer-state) 'prompt) "dissolve the group?" "it asks")
-      (t--answer! "y")
+      (check-false! (minibuffer-state) "no question")
       (check-false! (buffer-known? buf) "the buffer is gone")
-      (check-false! (group-resolve-id g) "the group is gone")
-      (t--drop! (group-resolve-id g)))))
-
-(deftest 'a-no-to-the-last-buffer-kills-nothing
-  "a no keeps the buffer and the group"
-  (lambda ()
-    (let ((buf (test-buffer! "*zztest-last-no*" ""))
-          (g (t--group "last-no")))
-      (buffer-add-group! buf g)
-      (kill-buffer-confirm! buf #f)
-      (t--answer! "n")
-      (check-true! (buffer-known? buf) "the buffer stays")
       (check-equal! (group-resolve-id g) g "the group stays")
-      (buffer-kill! buf)
+      (t--drop! g))))
+
+(deftest 'group-clear-kills-the-members-and-keeps-the-group
+  "group-clear! kills every member and keeps the group"
+  (lambda ()
+    (let ((a (test-buffer! "*zztest-clear-a*" ""))
+          (b (test-buffer! "*zztest-clear-b*" ""))
+          (g (t--group "clear")))
+      (buffer-add-group! a g)
+      (buffer-add-group! b g)
+      (group-clear! g)
+      (check-false! (buffer-known? a) "a is gone")
+      (check-false! (buffer-known? b) "b is gone")
+      (check-equal! (group-resolve-id g) g "the group stays")
       (t--drop! g))))
 
 (deftest 'a-buffer-with-company-dies-without-a-question
@@ -324,18 +324,18 @@
       (t--drop! g))))
 
 ;; The kill repair shows the group's chat when the work is gone, so the
-;; chat is often the last buffer. Its kill asks too.
-(deftest 'a-chat-that-is-the-last-buffer-asks-too
-  "killing the only chat of a group with no other buffer asks to kill the group"
+;; chat is often the last buffer. Its kill keeps the group too.
+(deftest 'a-chat-that-is-the-last-buffer-keeps-the-group
+  "killing the only chat of a group with no other buffer keeps the group"
   (lambda ()
     (let* ((g (t--group "last-chat"))
            (chat (group-chat g)))
       (check-equal! (group-last-buffer-of chat) g "the chat is the last buffer")
       (kill-buffer-confirm! chat #f)
-      (check-contains! (plist-get (minibuffer-state) 'prompt) "dissolve the group?" "it asks")
-      (t--answer! "y")
+      (check-false! (minibuffer-state) "no question")
       (check-false! (buffer-known? chat) "the chat is gone")
-      (check-false! (group-resolve-id g) "the group is gone"))))
+      (check-equal! (group-resolve-id g) g "the group stays")
+      (t--drop! g))))
 
 (deftest 'killing-the-group-you-stand-in-enters-the-most-recent-other
   "after a kill the frame enters the most recent group that is left"

@@ -65,7 +65,8 @@ defmodule Compos.Core.Session do
     Compos.Core.Endpoint.Prims,
     Compos.Core.WebServer.Prims,
     Compos.Core.Conn.Prims,
-    Compos.Core.LLMSession.Prims
+    Compos.Core.LLMSession.Prims,
+    Compos.Core.Rex.Prims
   ]
   @pt_stamp {__MODULE__, :primitive_stamp}
   # the merged doc map, derived once per primitive generation: the entries
@@ -2316,6 +2317,7 @@ defmodule Compos.Core.Session do
     |> Map.merge(Compos.Core.WebServer.Prims.entries())
     |> Map.merge(Compos.Core.Conn.Prims.entries())
     |> Map.merge(Compos.Core.LLMSession.Prims.entries())
+    |> Map.merge(Compos.Core.Rex.Prims.entries())
     |> Compos.Core.SchemeRawNames.add()
   end
 

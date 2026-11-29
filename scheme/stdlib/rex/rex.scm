@@ -156,10 +156,36 @@
 ;;; ----------------------------------------------------------- connecting
 
 (effects! '(write external))
+(define *rex-closed-on-purpose* (if (boundp '*rex-closed-on-purpose*) *rex-closed-on-purpose* '()))
+
+;; A connection that ends when nobody closed it (the server restarted, a
+;; code reload at boot ended the process) comes back: every few seconds,
+;; while the server's socket is there.
+(define (rex--reconnect-soon! name)
+  (unless (member name *rex-closed-on-purpose*)
+    (debounce! (string-append "rex-reconnect:" name) 3000
+      (lambda (_)
+        (when (and (not (rex-info name)) (file-exists? (rex-server-socket name))
+                   (not (member name *rex-closed-on-purpose*)))
+          (rex-server-open! name)))
+      #f)))
+
+(define *rex-on-ready* (if (boundp '*rex-on-ready*) *rex-on-ready* '()))
+
 (define (rex-server-open! name . k)
   "(rex-server-open! NAME [K]) -- connect to the Rex server NAME of rex-servers, follow every event, and load its sessions; K runs once the sessions are known"
+  (set! *rex-closed-on-purpose* (filter (lambda (n) (not (equal? n name))) *rex-closed-on-purpose*))
+  (when (pair? k) (set! *rex-on-ready* (alist-put *rex-on-ready* name (car k))))
   (rex-on-event! rex--event)
-  (rex-connect! name (rex-server-socket name))
+  (let ((info (rex-info name)))
+    (if (and info (eq? (plist-get info 'status) 'ready))
+        (rex--attach! name)
+        ;; the server's welcome attaches (rex--event)
+        (rex-connect! name (rex-server-socket name)))))
+
+;; Every welcome, the first one or one after the connection came back,
+;; follows the whole server and loads its sessions again.
+(define (rex--attach! name)
   (rex-request name "session.attach_all" (list 'event_scope "all")
     (lambda (ok v)
       (if (not ok)
@@ -167,10 +193,14 @@
           (begin
             (for-each (lambda (s) (rex--load-session! name (plist-get s 'session_id) (plist-get s 'label)))
                       (or (plist-get v 'sessions) '()))
-            (when (pair? k) ((car k))))))))
+            (let ((k (assoc name *rex-on-ready*)))
+              (when k
+                (set! *rex-on-ready* (alist-delete *rex-on-ready* name))
+                ((cadr k)))))))))
 
 (define (rex-server-close! name)
   "(rex-server-close! NAME) -- close the connection to NAME; its blocks keep running on the server"
+  (set! *rex-closed-on-purpose* (cons name *rex-closed-on-purpose*))
   (rex-disconnect! name)
   (rex--drop-server! name)
   (rex--redraw!))
@@ -189,7 +219,9 @@
     (cond ((not j) #f)
           ((equal? type "compos_closed")
            (rex--drop-server! server)
-           (rex--redraw!))
+           (rex--redraw!)
+           (rex--reconnect-soon! server))
+          ((equal? type "welcome") (rex--attach! server))
           ((equal? type "event") (rex--server-event server (plist-get j 'payload)))
           (else #f))))
 
@@ -399,6 +431,11 @@
     'keys (append (map (lambda (v) (list (car v) (cadr v))) rex-verbs)
                   '(("q" "quit-window")))))
 
+;; A block's buffer is the app's page: term-mode, with this minor mode on.
+(register-minor-mode! "rex-detail-mode" (lambda (buf) #f) (lambda (buf) #f))
+(minor-mode-keys! "rex-detail-mode"
+  '(("C-c C-k" "rex-close") ("C-c C-r" "rex-rename") ("C-c C-n" "rex-new-terminal")))
+
 (effects! '(write))
 (define (rex--redraw!)
   (debounce! "rex-redraw" 60
@@ -427,6 +464,7 @@
     (buffer-set-local! buf 'mode-name "term-mode")
     (buffer-set-local! buf 'terminal-renderer rex-terminal-renderer)
     (with-current-buffer buf (lambda () (terminal-mode-init! buf)))
+    (enable-minor-mode! buf "rex-detail-mode")
     (rex--remember-open! (plist-get b 'id))
     buf))
 
@@ -574,6 +612,7 @@
               rex-servers)))
 
 (effects! '(write display))
+;;;###autoload
 (define-command "rex-next-waiting" "Show the next Rex block that waits for you: blocked, failed or done"
   (lambda ()
     (let ((w (filter (lambda (b) (not (member (rex-block-buffer b) (get-visible-buffers)))) (rex-waiting-blocks))))
@@ -719,12 +758,22 @@
               ids)))
 
 (effects! '(write external))
+;; a *rex* the desktop brings back loads this package for its mode
+;;;###autoload
+(autoload-modes "rex-mode")
+
 ;;;###autoload
 (after-init
   (lambda ()
     (when (file-exists? (rex-default-socket))
-      (require 'rex)
-      (when rex-connect-at-startup (rex-open-servers!)))))
+      ;; not while rex.scm itself is loading: its own copy of this form
+      ;; runs at once after boot, and a require there recursed and failed
+      (unless (boundp 'rex-open-servers!) (require 'rex))
+      (when rex-connect-at-startup
+        (rex-open-servers!)
+        ;; boot is the one time nothing tells a failed connect: look once
+        (debounce! "rex-boot-check" 15000
+          (lambda (_) (unless (pair? (rex-connections)) (rex-open-servers!))) #f)))))
 
 ;;; ------------------------------------------------- agents and their MCP
 ;; An agent started in a Rex block gets the MCP servers its group chose,
@@ -778,6 +827,7 @@
   (group-setting-set! group 'mcp-servers names))
 
 (effects! '(write display))
+;;;###autoload
 (define-command "rex-group-mcp" "Choose the MCP servers this group's agents get: RET adds or takes away the one chosen"
   (lambda ()
     (let* ((group (frame-group))
@@ -813,6 +863,17 @@
       (if (rex-info server)
           (rex-agent! group)
           (rex-server-open! server (lambda () (rex-agent! group)))))))
+
+;; These are used from anywhere, not only in the Rex list: M-x offers them
+;; in every buffer.
+;;;###autoload
+(app-entry! "rex-shell")
+;;;###autoload
+(app-entry! "rex-agent")
+;;;###autoload
+(app-entry! "rex-group-mcp")
+;;;###autoload
+(app-entry! "rex-next-waiting")
 
 (effects! '(read))
 (public! 'rex-sessions "(rex-sessions) -- every Rex session compos knows, as plists: server id label")

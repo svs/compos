@@ -11,7 +11,9 @@ defmodule Compos.Core.Rex do
   in order, and to the processes that asked for them (`Rex.Block`).
   """
 
-  use GenServer, restart: :temporary
+  # a connection that dies comes back by itself (a stop asked for does not):
+  # its new process says hello, and Scheme attaches again on the welcome
+  use GenServer, restart: :transient
 
   require Logger
 

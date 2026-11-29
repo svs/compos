@@ -171,7 +171,14 @@
     }
     playing = true;
     const p = video.play();
-    if (p && p.catch) p.catch((err) => { playing = false; log("play refused: " + err.name + " " + err.message); });
+    if (p && p.catch) p.catch((err) => {
+      playing = false;
+      const curSrc = S && S.sources[Number(video.dataset.src)];
+      status.textContent = (curSrc && curSrc.missing)
+        ? (S.status || ("Missing source file: " + curSrc.url))
+        : ("Cannot play: " + err.message);
+      log("play refused: " + err.name + " " + err.message);
+    });
   }
   function pause() { playing = false; video.pause(); }
 
@@ -207,7 +214,13 @@
     if (pendingT != null) { video.currentTime = pendingT; pendingT = null; }
     if (playing) { const p = video.play(); if (p && p.catch) p.catch((err) => log("play refused: " + err.name)); }
   });
-  video.addEventListener("error", () => log("video error " + (video.error && video.error.code) + " " + video.currentSrc));
+  video.addEventListener("error", () => {
+    const curSrc = S && S.sources[Number(video.dataset.src)];
+    status.textContent = (curSrc && curSrc.missing)
+      ? (S.status || ("Missing source file: " + curSrc.url))
+      : ("Cannot load video: " + (curSrc ? curSrc.url : video.currentSrc));
+    log("video error " + (video.error && video.error.code) + " " + video.currentSrc);
+  });
   video.addEventListener("ended", () => { if (whole) pause(); });
   // where the playhead rests, so a cut asked for in the chat lands there
   let reported = null;
@@ -777,7 +790,7 @@
   function applyView(v) {
     const sel = v.sel;
     selTok = sel && sel.kind === "cut" ? { kind: "cut", t: sel.t } : sel && sel.kind === "dub" ? { kind: "dub", a: sel.a } : null;
-    selRange = sel && sel.kind === "range" ? { src: sel.src, a: sel.a, b: sel.b } : sel && sel.kind === "cut" ? (() => { const s = S.sources[sel.src], cs = (s.cuts || []).slice().sort((x, y) => x - y); return { src: sel.src, a: sel.t, b: cs.find((c) => c > sel.t + 0.02) ?? s.dur }; })() : null;
+    selRange = sel && sel.kind === "range" ? { src: sel.src, a: sel.a, b: sel.b } : sel && sel.kind === "cut" ? (() => { const s = S && S.sources[sel.src]; if (!s) return null; const cs = (s.cuts || []).slice().sort((x, y) => x - y); return { src: sel.src, a: sel.t, b: cs.find((c) => c > sel.t + 0.02) ?? s.dur }; })() : null;
     selPieces.clear();
     if (selRange) segs.forEach((g, k) => { if (g.src === selRange.src && g.b > selRange.a + 0.01 && g.a < selRange.b - 0.01) selPieces.add(k); });
     whole = !!v.whole;
@@ -789,7 +802,7 @@
     // a menu on what is let go of closes
     if (cutMenu && !tx.querySelector(".tok.gap.sel, .cutmark.sel")) closeCutMenu();
     // what was chosen comes into view in the transcript: a cut, a pause, else the first word of the segment
-    const chosen = tx.querySelector(".cutmark.sel, .tok.gap.sel") || (selRange && selRange.src === src && (() => { const ws = S.sources[src].words || []; const n = ws.findIndex((w) => w[0] >= selRange.a - 0.05); return n >= 0 ? tx.querySelector('.w[data-n="' + n + '"]') : null; })());
+    const chosen = tx.querySelector(".cutmark.sel, .tok.gap.sel") || (selRange && selRange.src === src && (() => { const curSrc = S && S.sources[src]; const ws = (curSrc && curSrc.words) || []; const n = ws.findIndex((w) => w[0] >= selRange.a - 0.05); return n >= 0 ? tx.querySelector('.w[data-n="' + n + '"]') : null; })());
     if (chosen && (v.seek || v.sel)) chosen.scrollIntoView({ block: "center" });
     // go to the cursor: its word comes to the middle, as C-l does
     if (v.center && caret != null) { const cw = wordSpan(caret); if (cw) cw.scrollIntoView({ block: "center" }); }

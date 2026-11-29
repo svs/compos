@@ -443,11 +443,29 @@
          (dot (string-rindex name ".")))
     (string-append (expand-file-name video-edit-export-directory) "/" (if dot (substring name 0 dot) name) "-edit.mp4")))
 
+(define (video-edit--missing-sources buf)
+  "source paths in BUF that do not exist on disk"
+  (let loop ((ss (video-edit-structure buf)) (acc '()))
+    (if (null? ss) (reverse acc)
+        (let ((p (car (car ss))))
+          (loop (cdr ss) (if (or (file-exists? p) (member p acc)) acc (cons p acc)))))))
+
+(define (video-edit--missing-message missing)
+  "one-line status for missing source files, or #f when none are missing"
+  (and (pair? missing)
+       (let ((n (length missing))
+             (first (abbreviate-file-name (car missing))))
+         (if (= n 1)
+             (string-append "Missing source file: " first)
+             (string-append "Missing " (number->string n) " source files: "
+                            first " (+" (number->string (- n 1)) " more)")))))
+
 (define (video-edit--html buf)
   (let* ((pieces (video-edit-pieces buf))
          (sel (buffer-local-value 'video-edit-selected (video-edit--page-name buf)))
          (total (apply + (map (lambda (p) (- (cadr p) (car p))) pieces)))
-         (status (buffer-local-value 'video-edit-status buf))
+         (missing (video-edit--missing-message (video-edit--missing-sources buf)))
+         (status (or missing (buffer-local-value 'video-edit-status buf)))
          (preview (video-edit--preview-path buf))
          (out (video-edit--out-path buf)))
     (string-append
@@ -868,11 +886,12 @@
   "the edit as the timeline reads it"
   (let* ((st (video-edit-structure edit))
          (pieces (video-edit-pieces edit))
+         (missing (video-edit--missing-message (video-edit--missing-sources edit)))
          (index (lambda (path) (let loop ((ss st) (i 0)) (cond ((null? ss) 0) ((equal? (car (car ss)) path) i) (else (loop (cdr ss) (+ i 1))))))))
     (list 'name (file-name-nondirectory (or (buffer-path edit) edit))
           ;; the timeline buffer's text scale: the transcript's size follows it
           'scale (let ((n (buffer-local-value 'text-scale (video-edit--timeline-name edit)))) (if (number? n) n 0))
-          'status (or (buffer-local-value 'video-edit-status edit) "")
+          'status (or missing (buffer-local-value 'video-edit-status edit) "")
           'total (apply + (map (lambda (p) (- (cadr p) (car p))) pieces))
           'pieces (map (lambda (p) (list 'a (car p) 'b (cadr p) 'src (index (caddr p)))) pieces)
           'sources
@@ -883,6 +902,7 @@
                    (list 'name (video-edit-title edit path)
                          'url (file-name-nondirectory path)
                          'dur d
+                         'missing (not (file-exists? path))
                          'strip (if (file-exists? strip) (file-name-nondirectory strip) #f)
                          'wave (let ((w (video-edit--wide-wave-path path))) (cond ((file-exists? w) (file-name-nondirectory w)) ((file-exists? wave) (file-name-nondirectory wave)) (else #f)))
                          'clips (map (lambda (c) (list 'a (car c) 'b (cadr c) 'state (symbol->string (caddr c)) 'name (or (cadddr c) ""))) (cadr s))

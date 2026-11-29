@@ -19,14 +19,14 @@ defmodule Compos.Core.Rex.Block do
 
   alias Compos.Core.{Buffer, Rex, Roots, Session}
   alias Compos.Core.Rex.Socket
-  alias Compos.Core.Terminal.Transcript
 
   @registry Compos.Core.TerminalRegistry
   @raw_flush_ms 16
-  @transcript_flush_ms 250
   @resize_settle_ms 100
   @history_limit 512 * 1024
-  @transcript_limit 512 * 1024
+  @screen_limit 512 * 1024
+  # how long the output settles before the buffer takes the screen's text
+  @screen_ms 400
   # a part of the first paint; escaped as JSON, it must stay under the
   # server's message limit of 1 MiB, so the rest comes by blob_read
   @paint_bytes 262_144
@@ -106,9 +106,6 @@ defmodule Compos.Core.Rex.Block do
       raw_timer: nil,
       history: :queue.new(),
       history_bytes: 0,
-      transcript: Transcript.new(),
-      transcript_pending: "",
-      transcript_timer: nil,
       exited: false
     }
 
@@ -275,8 +272,20 @@ defmodule Compos.Core.Rex.Block do
 
   def handle_info(:flush_raw, state), do: {:noreply, flush_raw(%{state | raw_timer: nil})}
 
-  def handle_info(:flush_transcript, state),
-    do: {:noreply, flush_transcript(%{state | transcript_timer: nil})}
+  def handle_info(:screen, state) do
+    state = Map.put(state, :screen_timer, nil)
+
+    if Map.get(state, :screen_busy),
+      do: {:noreply, Map.put(state, :screen_again, true)},
+      else: {:noreply, ask_screen(state)}
+  end
+
+  def handle_info({:screen_part, {:ok, payload}}, state), do: {:noreply, screen_part(state, payload)}
+
+  def handle_info({:screen_part, {:error, message}}, state) do
+    Logger.debug("rex block #{state.block}: the screen text failed: #{message}")
+    {:noreply, Map.put(state, :screen_busy, false)}
+  end
 
   def handle_info({:DOWN, _ref, :process, pid, _}, state),
     do: {:noreply, %{state | subscribers: Map.delete(state.subscribers, pid)}}
@@ -477,49 +486,95 @@ defmodule Compos.Core.Rex.Block do
     else
       Enum.each(Map.keys(state.subscribers), &send(&1, {:terminal_data, state.buffer, raw}))
       {history, bytes} = history_push(state.history, state.history_bytes, raw)
-      {text, transcript} = Transcript.feed(state.transcript, raw)
 
-      state = %{
-        state
-        | raw_pending: [],
-          history: history,
-          history_bytes: bytes,
-          transcript: transcript,
-          transcript_pending: state.transcript_pending <> text
-      }
-
-      if state.transcript_timer,
-        do: state,
-        else: %{
-          state
-          | transcript_timer: Process.send_after(self(), :flush_transcript, @transcript_flush_ms)
-        }
+      %{state | raw_pending: [], history: history, history_bytes: bytes}
+      |> schedule_screen()
     end
   end
 
-  defp flush_transcript(%{transcript_pending: ""} = state), do: state
-
-  defp flush_transcript(state) do
-    Buffer.append(state.buffer, state.transcript_pending, source: :process)
-    trim_transcript(state.buffer)
-    %{state | transcript_pending: "", mark: Buffer.byte_size(state.buffer)}
+  # The buffer's text is the block's screen as the server's Ghostty holds
+  # it, scrollback and all, as plain text: fetched once the output settles
+  # and put in place of the old text, never added to it. Raw output added
+  # up repeats every line a program redraws (a prompt and its command, as
+  # many times as the line was drawn).
+  defp schedule_screen(state) do
+    case Map.get(state, :screen_timer) do
+      nil -> Map.put(state, :screen_timer, Process.send_after(self(), :screen, @screen_ms))
+      _ -> state
+    end
   end
 
-  defp trim_transcript(buffer) do
-    size = Buffer.byte_size(buffer)
+  defp ask_screen(state) do
+    me = self()
 
-    if size > @transcript_limit do
-      text = Buffer.text(buffer)
-      excess = size - @transcript_limit
-      tail = binary_part(text, excess, size - excess)
+    Rex.request(
+      state.server,
+      "com.superlogical.terminal.format",
+      %{
+        session_id: state.session,
+        block_id: state.block,
+        args: %{format: "text", trim: true, unwrap: true, max_bytes: @paint_bytes}
+      },
+      &send(me, {:screen_part, &1})
+    )
 
-      cut =
-        case :binary.match(tail, "\n") do
-          {at, 1} -> excess + at + 1
-          :nomatch -> excess
-        end
+    state |> Map.put(:screen_busy, true) |> Map.put(:screen_parts, []) |> Map.put(:screen_id, nil)
+  end
 
-      Buffer.delete_range(buffer, 0, cut, source: :process)
+  defp screen_part(state, payload) do
+    part = payload["content"] || payload["data"] || ""
+    parts = [part | Map.get(state, :screen_parts, [])]
+    id = payload["id"] || Map.get(state, :screen_id)
+    done = if Map.has_key?(payload, "eof"), do: payload["eof"] == true, else: is_nil(payload["id"])
+    state = state |> Map.put(:screen_parts, parts) |> Map.put(:screen_id, id)
+
+    if done or is_nil(id) do
+      put_screen(state, parts |> Enum.reverse() |> IO.iodata_to_binary())
+    else
+      me = self()
+
+      Rex.request(
+        state.server,
+        "com.superlogical.terminal.blob_read",
+        %{
+          session_id: state.session,
+          block_id: state.block,
+          args: %{id: id, offset: IO.iodata_length(parts), max_bytes: @paint_bytes}
+        },
+        &send(me, {:screen_part, &1})
+      )
+
+      state
+    end
+  end
+
+  defp put_screen(state, text) do
+    text = bounded_tail(text, @screen_limit)
+
+    if Buffer.text(state.buffer) != text do
+      Buffer.replace_range(state.buffer, 0, Buffer.byte_size(state.buffer), text, source: :process)
+    end
+
+    state =
+      state
+      |> Map.put(:screen_busy, false)
+      |> Map.put(:screen_parts, [])
+      |> Map.put(:mark, byte_size(text))
+
+    if Map.get(state, :screen_again),
+      do: state |> Map.put(:screen_again, false) |> schedule_screen(),
+      else: state
+  end
+
+  defp bounded_tail(text, limit) when byte_size(text) <= limit, do: text
+
+  defp bounded_tail(text, limit) do
+    tail = binary_part(text, byte_size(text) - limit, limit)
+
+    # start on a whole line, so on a whole character too
+    case :binary.match(tail, "\n") do
+      {at, 1} -> binary_part(tail, at + 1, byte_size(tail) - at - 1)
+      :nomatch -> if String.valid?(tail), do: tail, else: bounded_tail(text, limit - 1)
     end
   end
 
@@ -578,7 +633,7 @@ defmodule Compos.Core.Rex.Block do
   defp failed(state, reason), do: ended(state, reason)
 
   defp ended(state, reason) do
-    state = state |> flush_raw() |> flush_transcript()
+    state = flush_raw(state)
     note = if state.exited, do: "\n[the block's program exited]\n", else: "\n[#{reason}]\n"
     Buffer.append(state.buffer, note, source: :process)
     status = if state.exited, do: 0, else: 1

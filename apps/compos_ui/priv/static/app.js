@@ -57,6 +57,12 @@
 
   const SHIFTED_DIGITS = ")!@#$%^&*(";
 
+  // after a terminal's own font: monospace fonts with wide symbol
+  // coverage, then the symbol and emoji fonts of macOS, Linux and Windows
+  const TERMINAL_FALLBACK_FONTS = ", Menlo, \"DejaVu Sans Mono\", \"Symbols Nerd Font Mono\", " +
+    "\"Apple Symbols\", \"Noto Sans Symbols 2\", \"Noto Sans Symbols\", \"Segoe UI Symbol\", " +
+    "\"Apple Color Emoji\", \"Noto Color Emoji\", monospace";
+
   function baseKey(e) {
     if (e.altKey) {
       // Option-Space arrives as a no-break space in some engines
@@ -948,7 +954,13 @@
           const ansi = (name, fallback) => v("--ansi-color-" + name + "-fg", fallback);
           const bg = v("--terminal-bg", "#111318");
           return {
-            fontFamily: v("--terminal-family", "ui-monospace, Menlo, monospace"),
+            // the theme's font first, then fonts that carry the symbols
+            // programs draw (Claude Code's arrows and boxes); without them a
+            // glyph the first font lacks drew as a missing-glyph box
+            // one line (a canvas's font string takes no line breaks), and the
+            // generic monospace moves to the end of the fallbacks
+            fontFamily: v("--terminal-family", "ui-monospace, Menlo")
+              .replace(/\s+/g, " ").replace(/,\s*monospace\s*$/i, "") + TERMINAL_FALLBACK_FONTS,
             fontSize: (parseFloat(v("--terminal-size", "13px")) || 13) * zoom,
             theme: {
               background: bg,
@@ -1010,6 +1022,22 @@
           this.el.__term = this.term;
           this.term.loadAddon(this.fitAddon);
           this.term.open(this.el);
+          // Ghostty measures its cell once, when it is made: before the
+          // web font has loaded that is the fallback's narrower cell, so it
+          // counted a column more than fits and cut a character off every
+          // wrap. Measure again once the font is in, and fit (which sizes
+          // the block on the server too).
+          if (ghostty && document.fonts) {
+            const term = this.term;
+            const look = this.look();
+            const again = () => {
+              if (this.term !== term || !term.renderer) return;
+              term.renderer.remeasureFont();
+              this.fit();
+            };
+            document.fonts.load(look.fontSize + "px " + look.fontFamily).then(again, again);
+            document.fonts.ready.then(again, again);
+          }
           if (!ghostty && window.WebglAddon) {
             try {
               this.webglAddon = new window.WebglAddon.WebglAddon();
@@ -1052,6 +1080,9 @@
             .receive("ok", ({ history, cols, rows, renderer }) => {
               const play = () => {
                 // wear the PTY's size, replay, then take the pane's size back
+                // a block shown again starts blank: nothing it drew before
+                // stays under what the history draws
+                this.term.reset();
                 if (cols > 0 && rows > 0) this.term.resize(cols, rows);
                 // the history holds old queries (OSC 11, cursor reports);
                 // the terminal answers them again, and the shell would read

@@ -2008,7 +2008,7 @@ defmodule Compos.Ui.EditorLive do
       <%= if @node.render_mode == "terminal" do %>
         <c-group
           class="terminal-view"
-          id={"terminal-#{@node.id}"}
+          id={"terminal-#{@node.id}-#{@node.buffer}"}
           phx-hook="Terminal"
           phx-update="ignore"
           data-buffer={@node.buffer}

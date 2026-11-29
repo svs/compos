@@ -20,6 +20,9 @@
 (defcustom 'rex-terminal-renderer "ghostty"
   "What draws a Rex block's screen: \"ghostty\", the engine the Rex server runs, or \"xterm\". A block opened again takes a change.")
 
+(defcustom 'rex-connect-at-startup #t
+  "Connect to the Rex servers when compos starts, if this machine runs one, and open again the blocks that had buffers.")
+
 (defcustom 'rex-servers '(("local" #f))
   "The Rex servers M-x rex connects to, as (NAME SOCKET). A #f SOCKET is this machine's server.")
 
@@ -107,7 +110,8 @@
                                  (not (member (plist-get b 'id) ids)))
                         (rex--drop-block! (plist-get b 'id))))
                     *rex-blocks*)
-          (for-each (lambda (b) (rex--take-block! server sid b)) listed))
+          (for-each (lambda (b) (rex--take-block! server sid b)) listed)
+          (rex--reopen! (map (lambda (b) (plist-get b 'block_id)) listed)))
         (rex--redraw!)))))
 
 (define (rex--take-block! server sid b)
@@ -397,6 +401,7 @@
     (buffer-set-local! buf 'mode-name "term-mode")
     (buffer-set-local! buf 'terminal-renderer rex-terminal-renderer)
     (with-current-buffer buf (lambda () (terminal-mode-init! buf)))
+    (rex--remember-open! (plist-get b 'id))
     buf))
 
 (effects! '(write display))
@@ -655,6 +660,45 @@
       (if (rex-info server) (go) (rex-server-open! server go)))))
 (public! 'rex-shell! "(rex-shell! GROUP FRESH) -- open GROUP's Rex shell, a new one when FRESH")
 (public! 'rex-shell-prompt! "(rex-shell-prompt! GROUP) -- choose a Rex shell or a new one, a tab per Rex session")
+
+;;; ------------------------------------------------------ after a restart
+;; A block's buffer does not outlive compos, but the block does: the ids
+;; of the blocks that had buffers are kept in a file, and their buffers
+;; open again when their session loads. At boot compos connects by
+;; itself when this machine runs a Rex server (the autoload below).
+
+(effects! '(read))
+(define (rex--open-file) (string-append (compos-cache-dir) "/rex-open-blocks.json"))
+
+(define (rex--open-ids)
+  "the ids of the blocks that had buffers"
+  (let* ((p (rex--open-file))
+         (ids (and (file-exists? p) (json-parse (read-file p)))))
+    (if (list? ids) (filter string? ids) '())))
+
+(effects! '(write))
+(define (rex--remember-open! id)
+  (let ((ids (rex--open-ids)))
+    (unless (member id ids)
+      (write-file! (rex--open-file) (json-encode (cons id ids))))))
+
+(define (rex--reopen! ids)
+  "open again the buffers of the blocks among IDS that had one"
+  (let ((open (rex--open-ids)))
+    (for-each (lambda (id)
+                (let ((b (rex-block id)))
+                  (when (and b (member id open) (rex--terminal? (plist-get b 'flavor))
+                             (not (process-running? (rex-block-buffer b))))
+                    (rex-visit-block! b))))
+              ids)))
+
+(effects! '(write external))
+;;;###autoload
+(after-init
+  (lambda ()
+    (when (file-exists? (rex-default-socket))
+      (require 'rex)
+      (when rex-connect-at-startup (rex-open-servers!)))))
 
 ;;; ------------------------------------------------- agents and their MCP
 ;; An agent started in a Rex block gets the MCP servers its group chose,

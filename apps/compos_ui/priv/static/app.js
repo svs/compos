@@ -978,6 +978,9 @@
         this.term = new window.Terminal({
           cursorBlink: true,
           scrollback: 10000,
+          // Option is Meta, as in Emacs: Option-f reaches the shell as
+          // M-f, not as the character the layout composes (macOS)
+          macOptionIsMeta: true,
           lineHeight: 1.15,
           ...this.look()
         });
@@ -1077,7 +1080,7 @@
           // the Cmd chords are the editor's: the Cmd-arrows leave the
           // terminal for the next window while it has the keyboard
           const editorEntry = spec === focusKey || spec?.startsWith("s-") ||
-            ["C-x", "M-x", "M-?", "C-g", "C-`", "M-`", "C-M-`"].includes(spec);
+            ["C-x", "M-x", "M-?", "C-g", "C-`", "M-`", "C-M-`", "M-<", "M->"].includes(spec);
           // Shift and the page keys walk the scrollback while typing, as
           // in a terminal; typing again goes back to the prompt
           const page = { "S-<prior>": -1, "S-<next>": 1 }[spec];

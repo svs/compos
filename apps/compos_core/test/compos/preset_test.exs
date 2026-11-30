@@ -358,7 +358,9 @@ defmodule Compos.PresetTest do
 
     # and the prompt names every registered server, so a thread that holds
     # no tool for one still knows it is a server and not a host
-    assert %{"systemPrompt" => %{"append" => note}} = np["_meta"]
+    # a string: it replaces the Claude Code preset, it does not append
+    assert %{"systemPrompt" => note} = np["_meta"]
+    assert is_binary(note)
     assert note =~ "zz-http"
     assert note =~ "mcp-call!"
 

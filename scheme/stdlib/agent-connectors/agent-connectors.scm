@@ -57,7 +57,15 @@ nonstandard install out of the built-in connector catalog."
     signin "claude"
     ;; the compos tools load up front: deferred behind ToolSearch, apropos
     ;; and eval-scheme each cost a round before the first call
-    default-env (("ENABLE_TOOL_SEARCH" "false"))
+    ;; auto memory (~/.claude/projects/*/memory) and CLAUDE.md files stay
+    ;; out: the editor's prompt and todos are the only record a thread reads
+    default-env (("ENABLE_TOOL_SEARCH" "false")
+                 ("CLAUDE_CODE_DISABLE_AUTO_MEMORY" "1")
+                 ("CLAUDE_CODE_DISABLE_CLAUDE_MDS" "1"))
+    ;; our sections replace the Claude Code preset (a string
+    ;; _meta.systemPrompt, client-system-prompt.js), so its prompt, its
+    ;; environment block and its skill list never reach the model
+    system-override #t
     ;; The editor names every tool through MCP and writes the whole
     ;; system prompt, so the adapter's own tools have no place in an
     ;; editor thread: everything goes through Scheme. settingSources and
@@ -76,7 +84,19 @@ nonstandard install out of the built-in connector catalog."
                                       "Task" "Agent" "TodoWrite"
                                       "SlashCommand" "ReportFindings"
                                       "TaskCreate" "TaskUpdate"
-                                      "TaskList" "TaskGet"))))))
+                                      "TaskList" "TaskGet" "TaskOutput"
+                                      "TaskStop" "Skill" "Workflow"
+                                      "ToolSearch" "Monitor" "LSP"
+                                      "EnterPlanMode" "EnterWorktree"
+                                      "ExitWorktree" "CronCreate"
+                                      "CronDelete" "CronList"
+                                      "ScheduleWakeup" "RemoteTrigger"
+                                      "PushNotification" "SendMessage"
+                                      "ListAgents" "McpTaskCheck"
+                                      "DesignSync" "SendToProject"
+                                      "SendToProjectContext"
+                                      "ListMcpResourcesTool"
+                                      "ReadMcpResourceTool"))))))
 
 (define *codex-app-server-connector*
   '(backend "codex-app-server" cmd "codex app-server"
@@ -308,15 +328,26 @@ You are the assistant inside the compos editor. The editor's instructions arrive
 ;; the same text in the session's first user message instead. That message
 ;; is the head of the prefix, which is what the provider caches.
 (define (agent-config-append-system conf text)
-  (if (plist-get conf 'system-in-prompt)
-      (append (list 'system (agent-system-text (or (plist-get conf 'system) "") text))
-              conf)
-      (let* ((meta (or (plist-get conf 'meta) '()))
-             (sp (or (plist-get meta 'systemPrompt) '()))
-             (had (or (plist-get sp 'append) "")))
-        (plist-put conf 'meta
-                   (plist-put meta 'systemPrompt
-                              (list 'append (agent-system-text had text)))))))
+  "Most ACP adapters read our sections from _meta.systemPrompt. DeepSeek
+drops _meta: a 'system-in-prompt connector carries them in 'system for the
+first turn. A 'system-override connector sends them as one string, which
+replaces the adapter's own prompt; the rest append to it."
+  (cond
+    ((plist-get conf 'system-in-prompt)
+     (append (list 'system (agent-system-text (or (plist-get conf 'system) "") text))
+             conf))
+    ((plist-get conf 'system-override)
+     (let* ((meta (or (plist-get conf 'meta) '()))
+            (sp (plist-get meta 'systemPrompt))
+            (had (if (string? sp) sp "")))
+       (plist-put conf 'meta (plist-put meta 'systemPrompt (agent-system-text had text)))))
+    (else
+     (let* ((meta (or (plist-get conf 'meta) '()))
+            (sp (or (plist-get meta 'systemPrompt) '()))
+            (had (or (plist-get sp 'append) "")))
+       (plist-put conf 'meta
+                  (plist-put meta 'systemPrompt
+                             (list 'append (agent-system-text had text))))))))
 
 (define (agent-config-with-mcp-note conf)
   (let ((note (if (and (boundp (quote mcp-system-note))
@@ -410,7 +441,7 @@ You are the assistant inside the compos editor. The editor's instructions arrive
 (define (codex-thread-fields meta system model mode)
   "(codex-thread-fields META SYSTEM MODEL MODE) - (APPROVAL-POLICY INSTRUCTIONS-OR-#f) for a Codex thread"
   (let* ((sp (and (list? meta) (plist-get meta 'systemPrompt)))
-         (base (and (list? sp) (plist-get sp 'append)))
+         (base (cond ((string? sp) sp) ((list? sp) (plist-get sp 'append)) (else #f)))
          (identity (and (string? model)
                         (string-append "Your exact runtime model ID is " (json-encode model)
                                        ". When asked which model you are, "

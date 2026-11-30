@@ -423,6 +423,10 @@
 
 (define (release--hot-app rel) (cadr (string-split rel "/")))
 
+;; on the host: "BASE HEAD", the commit its release was built from and
+;; the commit the last hot deploy brought it to
+(define release--hot-marker "~/.local/state/compos/hot-deploy-last")
+
 (define (release--words xs) (string-join (map sh-quote xs) " "))
 
 ;; the host's part, run there over ssh: find the release by its commit,
@@ -495,7 +499,20 @@
                                            "git diff " (sh-quote base) " HEAD -- " (sh-quote r)
                                            " | grep -E '^[-+][^-+]' | grep -v -E 'version' || true")))))))
                    (blocked (filter (lambda (r) (not (version-only? r))) (of 'release)))
-                   (scheme (of 'scheme)) (elixir (of 'elixir)) (priv (of 'priv)))
+                   (scheme (of 'scheme))
+                   ;; Elixir and priv files ship once: what the last hot deploy
+                   ;; to this release already put in it does not compile, copy
+                   ;; or restart again. Scheme ships whole each time: the
+                   ;; overlay is rebuilt from it.
+                   (last (let ((s (release--peer host (string-append
+                                    "(let ((p (expand-file-name " (release--lit release--hot-marker) "))) (and (file-exists? p) (read-file p)))"))))
+                           (and (string? s)
+                                (let ((ws (string-split (string-trim s) " ")))
+                                  (and (= (length ws) 2) (equal? (car ws) base) (cadr ws))))))
+                   (since (and last (map string-trim (string-split (string-trim (release--sh (string-append
+                                                      "git diff --name-only " (sh-quote last) " HEAD"))) "\n"))))
+                   (fresh (lambda (rs) (if since (filter (lambda (r) (member r since)) rs) rs)))
+                   (elixir (fresh (of 'elixir))) (priv (fresh (of 'priv))))
               (cond
                 ((pair? blocked) (done (string-append "only a release can ship " (string-join blocked ", "))))
                 ((and (null? scheme) (null? elixir) (null? priv)) (done (string-append host " already runs everything up to " head)))
@@ -528,6 +545,11 @@
                                     (failed (filter (lambda (r) (not (eq? (cadr r) 'ok))) loaded))
                                     (restart? (or (pair? elixir)
                                                   (pair? (filter (lambda (r) (not (string-contains? r "/priv/static/"))) priv)))))
+                               ;; what this release now holds, for the next deploy
+                               (when (null? failed)
+                                 (release--peer host (string-append
+                                   "(write-file! (expand-file-name " (release--lit release--hot-marker) ") "
+                                   (release--lit (string-append base " " head)) ")")))
                                (when restart?
                                  (release--sh (string-append "ssh " (sh-quote host) " 'systemctl --user restart compos.service'")))
                                (done (string-append host " now runs " head ": "

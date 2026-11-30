@@ -120,7 +120,8 @@
       (check-equal! (buffer-text t--md-buf) (string-append url "\n")
                     "yank restores only the source URL")
       (check-true!
-        (wait-until (lambda () (t--md-has? '(0 28 "youtube-embed"))) 2000 20)
+        ;; a hidden buffer repaints when shown (morg-when-visible!)
+        (wait-until (lambda () (buffer-refresh-pending! t--md-buf) (t--md-has? '(0 28 "youtube-embed"))) 2000 20)
         "preview mode repaints the restored URL")
       (t--md-done!))))
 

@@ -218,6 +218,8 @@
     (define-fence-kind! "zz-keyed-kind" "Keys test." 'runnable #f
       'keys '(("<f9> k" "morg-babel")))
     (t--kinds! "```zz-keyed-kind\nx\n```\n" 18)
+    ;; a hidden buffer arms its keys when shown (morg-when-visible!)
+    (buffer-refresh-pending! t--kinds-buf)
     ;; read the keymap as data, buffer-explicit: the reverse lookup
     (check-true!
       (string-index (key-for-command "morg-babel" t--kinds-buf) "<f9>")

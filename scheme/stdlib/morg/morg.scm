@@ -939,6 +939,22 @@
 ;; "locals" is the phantom change a buffer-set-local! broadcasts. This
 ;; handler writes 'morg-folds itself, so reacting to the phantom is a
 ;; feedback loop. Folds and overlays depend on the text only.
+(define (morg-when-visible! buf key thunk)
+  "run THUNK now when a window shows BUF; else once, when one does. Unlike
+buffer-when-shown!, being the current buffer is not enough: an agent's edit
+runs with BUF current and must not paint it"
+  (if (buffer-shown? buf)
+      (begin
+        (buffer-set-local! buf 'shown-thunks
+          (filter (lambda (e) (not (eq? (car e) key))) (or (buffer-local-value 'shown-thunks buf) '())))
+        (buffer-clear-dirty! buf key)
+        (thunk))
+      (begin
+        (desktop-skip! buf 'shown-thunks)
+        (buffer-set-local! buf 'shown-thunks
+          (alist-put (or (buffer-local-value 'shown-thunks buf) '()) key thunk))
+        (buffer-mark-dirty! buf key))))
+
 (define (morg-after-change buf pos inserted deleted source)
   (when (and (buffer-exists? buf) (not (equal? source "locals")))
     ;; re-anchor folds through the edit, then validation prunes the dead
@@ -951,10 +967,15 @@
           (when anchor
             (buffer-set-local! buf 'morg-narrow-anchor
               (if (>= anchor pos) (max pos (+ anchor delta)) anchor))))))
-    (morg-apply-folds! buf)
-    (morg-apply-narrow! buf)
-    (morg-refontify! buf)
-    (morg-arm-block-keys! buf)))
+    ;; folds, narrowing, faces and block keys each scan the whole buffer:
+    ;; only a buffer a window shows does them; a hidden one (an agent
+    ;; rewriting a big todos.md) does them once, when it is shown
+    (morg-when-visible! buf 'morg-paint
+      (lambda ()
+        (morg-apply-folds! buf)
+        (morg-apply-narrow! buf)
+        (morg-refontify! buf)
+        (morg-arm-block-keys! buf)))))
 
 ;;; --- the mode ----------------------------------------------------------------
 

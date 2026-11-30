@@ -600,8 +600,11 @@
     (when old (remove-on-change! (cadr old)))
     (set! *markdown-hooks* (alist-put *markdown-hooks* buf (on-change! buf
                     (lambda (pos inserted deleted source)
+                      ;; a whole-buffer repaint: a hidden buffer (an agent
+                      ;; rewriting todos.md) repaints once, when shown
                       (unless (equal? source "locals")
-                        (markdown-refontify! buf)))
+                        (morg-when-visible! buf 'markdown-fontify
+                          (lambda () (markdown-refontify! buf)))))
                     'eager)))))
 
 (define (markdown--remove-hook! buf)

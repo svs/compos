@@ -2070,7 +2070,7 @@ defmodule Compos.Core.Session do
             Compos.Core.Reactor.on_change(
               buf,
               :any,
-              {__MODULE__, :fire_change, [callback]},
+              {__MODULE__, :fire_change, [callback, to_string(buf)]},
               debounce: 30,
               sources: :all,
               eager: Enum.any?(rest, &match?({:sym, "eager"}, &1))
@@ -2323,6 +2323,21 @@ defmodule Compos.Core.Session do
 
   # debounce coalesces bursts: first pos, all inserted text, total deleted
   @doc "The Reactor's door for an `on-change!` rule: apply CALLBACK to the change args."
+  # A change callback of a buffer in a group runs on the group's lane, not
+  # :ui: a hook that repaints a big file an agent keeps editing must not hold
+  # up keystrokes and windows. Within one group the order holds. A buffer in
+  # no group (a prompt, the minibuffer) stays on :ui: isearch and completion
+  # react to its edits in step with the keys.
+  def fire_change(callback, buf, changes) do
+    lane =
+      case Lane.for_buffer(buf) do
+        {:group, _} = l -> l
+        _ -> :ui
+      end
+
+    apply_callback(callback, change_args(changes), nil, lane, buf)
+  end
+
   def fire_change(callback, changes), do: apply_callback(callback, change_args(changes))
 
   defp change_args(changes) do

@@ -386,6 +386,168 @@
 
 (effects! '(write))
 
+;;; ----------------------------------------------------------- hot deploy
+;; A release rebuilds compos for every target. A hot deploy ships only the
+;; files that changed since the commit the host runs, each the fast way:
+;; Scheme into its overlay, live; Elixir compiled on the host against its
+;; release's own libraries, the beams put in the release; priv files (the
+;; page's script and styles among them) copied in. A change only a build
+;; can carry (mix.exs, mix.lock, config, native code) refuses the deploy.
+;; What ships is the committed tree (HEAD), never a chat's unsaved work.
+
+(defcustom 'release-hot-deploy-host "vidura"
+  "The machine M-x compos-hot-deploy ships to: its peer name, which is also its ssh host."
+  'group 'release 'type 'string)
+
+(effects! '(pure))
+(define (release-hot-kind rel)
+  "(release-hot-kind REL) -- how a hot deploy ships checkout file REL: scheme, elixir, priv, skip, or release when only a release can carry it"
+  (let ((parts (string-split rel "/")))
+    (cond ((or (string-suffix? "-test.scm" rel) (string-contains? rel "/test/")
+               (string-prefix? "test/" rel))
+           'skip)
+          ((release-overlay-target rel) 'scheme)
+          ((and (>= (length parts) 4) (equal? (car parts) "apps") (equal? (caddr parts) "lib")
+                (string-suffix? ".ex" rel))
+           'elixir)
+          ((and (>= (length parts) 4) (equal? (car parts) "apps") (member (caddr parts) '("native" "c_src")))
+           'release)
+          ((and (>= (length parts) 4) (equal? (car parts) "apps") (equal? (caddr parts) "priv")
+                (not (string-prefix? "native" (cadddr parts))))
+           'priv)
+          ((or (member rel '("mix.exs" "mix.lock"))
+               (and (= (length parts) 3) (equal? (car parts) "apps") (equal? (caddr parts) "mix.exs"))
+               (string-prefix? "config/" rel))
+           'release)
+          (else 'skip))))
+
+(define (release--hot-app rel) (cadr (string-split rel "/")))
+
+(define (release--words xs) (string-join (map sh-quote xs) " "))
+
+;; the host's part, run there over ssh: find the release by its commit,
+;; check its Elixir is the one the host compiles with, compile each app's
+;; changed modules (in dependency order, so a later app sees the new
+;; beams), and copy the priv files in
+(define (release--hot-host-script stage base elixir priv)
+  (let ((order '("compos_scheme" "compos_core" "compos_rpc" "compos_ui")))
+    (string-append
+      "set -e\n"
+      "R=$(ls -d \"$HOME\"/.local/share/.burrito/compos_erts-*+" base ".* 2>/dev/null | tail -1)\n"
+      "[ -n \"$R\" ] || { echo \"ERR no installed release built from " base "\"; exit 1; }\n"
+      "RE=$(basename \"$(ls -d \"$R\"/lib/elixir-* | head -1)\" | sed 's/^elixir-//')\n"
+      "HE=$(elixir --version | tail -1 | awk '{print $2}')\n"
+      "[ \"$RE\" = \"$HE\" ] || { echo \"ERR this machine compiles with Elixir $HE, the release has $RE\"; exit 1; }\n"
+      "PA=''; for e in \"$R\"/lib/*/ebin; do PA=\"$PA -pa $e\"; done\n"
+      "cd " (sh-quote stage) "\n"
+      (apply string-append
+        (map (lambda (app)
+               (let ((files (filter (lambda (r) (equal? (release--hot-app r) app)) elixir)))
+                 (if (null? files) ""
+                     (string-append
+                       "mkdir -p beams/" app "\n"
+                       "elixirc $PA -o beams/" app " " (release--words files) " 2>&1 | grep -E '^(\\*\\* |error)' && exit 1 || true\n"
+                       "D=$(ls -d \"$R\"/lib/" app "-*/ebin | head -1); cp beams/" app "/*.beam \"$D\"/\n"
+                       "echo \"compiled " app ": $(ls beams/" app " | wc -l) modules\"\n"))))
+             order))
+      (apply string-append
+        (map (lambda (r)
+               (let* ((app (release--hot-app r))
+                      (tail (substring r (string-length (string-append "apps/" app "/priv/")) (string-length r))))
+                 (string-append "P=$(ls -d \"$R\"/lib/" app "-*/priv | head -1); mkdir -p \"$P/$(dirname " (sh-quote tail) ")\"; cp " (sh-quote r) " \"$P\"/" (sh-quote tail) "\n")))
+             priv))
+      "echo OK\n")))
+
+
+(effects! '(write execute external))
+(define (release--peer host code)
+  "CODE's value on HOST, read back; #f when HOST does not answer"
+  (let ((s (ignore-errors (lambda () (peer-eval-on host code)))))
+    (and (string? s) (let ((forms (scheme-read s))) (and (pair? forms) (car forms))))))
+
+(define (release--sh cmd) (shell-command->string cmd (expand-file-name release-checkout)))
+
+(define (release--lit x)
+  "X as Scheme source: a string, or a list of strings"
+  (if (string? x) (json-encode x) (string-append "(list " (string-join (map json-encode x) " ") ")")))
+
+(define (release-hot-deploy! host . k)
+  "(release-hot-deploy! HOST [K]) -- in a task, ship to HOST the committed files changed since the commit HOST runs: Scheme into its overlay, live; Elixir compiled there into its release; priv files copied in; a restart when Elixir or boot files changed. K gets the report; publishes release hot-deployed"
+  (task-spawn
+    (lambda ()
+      (let* ((done (lambda (r) (message r) (event-publish! "release" 'hot-deployed r) (when (pair? k) ((car k) r)) r))
+             (base (release--peer host "(release-stable-commit)"))
+             (version (release--peer host "(release-running-version)")))
+        (if (not (and (string? base) (string? version)))
+            (done (string-append host " does not answer, or runs no release"))
+            (let* ((head (string-trim (release--sh "git rev-parse --short HEAD")))
+                   (status (release--sh (string-append "git fetch -q origin 2>/dev/null; git diff --name-status " (sh-quote base) " HEAD")))
+                   (rows (filter (lambda (l) (> (string-length l) 2)) (string-split (string-trim status) "\n")))
+                   ;; a deleted file has nothing to ship; a renamed one ships under its new name
+                   (rels (map (lambda (l) (car (reverse (string-split l "\t"))))
+                              (filter (lambda (l) (not (string-prefix? "D" l))) rows)))
+                   (kinds (map (lambda (r) (list r (release-hot-kind r))) rels))
+                   (of (lambda (k) (map car (filter (lambda (x) (eq? (cadr x) k)) kinds))))
+                   ;; a mix.exs whose diff only moves the version ships nothing
+                   (version-only? (lambda (r)
+                                    (and (string-suffix? "mix.exs" r)
+                                         (equal? "" (string-trim (release--sh (string-append
+                                           "git diff " (sh-quote base) " HEAD -- " (sh-quote r)
+                                           " | grep -E '^[-+][^-+]' | grep -v -E 'version' || true")))))))
+                   (blocked (filter (lambda (r) (not (version-only? r))) (of 'release)))
+                   (scheme (of 'scheme)) (elixir (of 'elixir)) (priv (of 'priv)))
+              (cond
+                ((pair? blocked) (done (string-append "only a release can ship " (string-join blocked ", "))))
+                ((and (null? scheme) (null? elixir) (null? priv)) (done (string-append host " already runs everything up to " head)))
+                (else
+                 (let* ((stage (string-append "/tmp/compos-hot-" head))
+                        (copy (string-trim (release--sh (string-append
+                                "git archive HEAD -- " (release--words (append scheme elixir priv))
+                                " | ssh " (sh-quote host) " " (sh-quote (string-append "rm -rf " stage " && mkdir -p " stage " && tar -x -C " stage))
+                                " 2>&1")))))
+                   (if (not (equal? copy ""))
+                       (done (string-append "the copy to " host " failed: " copy))
+                       (let ((there (if (and (null? elixir) (null? priv)) "OK"
+                                        (release--sh (string-append "ssh " (sh-quote host) " bash -s <<'COMPOS_HOT'\n"
+                                                                    (release--hot-host-script stage base elixir priv) "COMPOS_HOT\n")))))
+                         (if (not (string-contains? there "OK"))
+                             (done (string-append host " refused: " (string-trim there)))
+                             (let* ((loaded
+                                     (if (null? scheme) '()
+                                         (begin
+                                           (release--peer host (string-append
+                                             "(begin (define *compos-hot* 'running) (task-spawn (lambda () (set! *compos-hot* (release-overlay-apply! "
+                                             (release--lit stage) " " (release--lit scheme) " " (release--lit base) " " (release--lit version)
+                                             ")))) 'started)"))
+                                           ;; the overlay loads on the host and says nothing back: look
+                                           (let wait ((n 0))
+                                             (let ((r (release--peer host "*compos-hot*")))
+                                               (cond ((pair? r) r)
+                                                     ((> n 90) '())
+                                                     (else (app-pause 1000) (wait (+ n 1)))))))))
+                                    (failed (filter (lambda (r) (not (eq? (cadr r) 'ok))) loaded))
+                                    (restart? (or (pair? elixir)
+                                                  (pair? (filter (lambda (r) (not (string-contains? r "/priv/static/"))) priv)))))
+                               (when restart?
+                                 (release--sh (string-append "ssh " (sh-quote host) " 'systemctl --user restart compos.service'")))
+                               (done (string-append host " now runs " head ": "
+                                                    (number->string (length scheme)) " Scheme live, "
+                                                    (number->string (length elixir)) " Elixir compiled, "
+                                                    (number->string (length priv)) " files copied"
+                                                    (if (pair? failed) (string-append "; did not load: " (string-join (map car failed) ", ")) "")
+                                                    (if restart? "; compos restarts" (if (pair? priv) "; reload its page" "")))))))))))))))))
+
+(define-command "compos-hot-deploy" "Ship the committed changes to release-hot-deploy-host without a release: Scheme live, Elixir compiled there, page files copied"
+  (lambda ()
+    (message (string-append "hot deploy to " release-hot-deploy-host "…"))
+    (release-hot-deploy! release-hot-deploy-host)))
+
+(effects! '(pure))
+(public! 'release-hot-kind "(release-hot-kind REL) -- how a hot deploy ships checkout file REL: scheme, elixir, priv, skip or release")
+(effects! '(write execute external))
+(public! 'release-hot-deploy! "(release-hot-deploy! HOST [K]) -- ship the committed changes since HOST's commit to HOST without a release; K gets the report")
+
+(effects! '(write))
 (defvar 'release--overlay-booted #f "#t once this session loaded its overlay; the overlay's own release.scm must not load it again")
 
 (define (release-overlay-boot!)

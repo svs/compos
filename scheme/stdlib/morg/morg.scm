@@ -955,6 +955,18 @@ runs with BUF current and must not paint it"
           (alist-put (or (buffer-local-value 'shown-thunks buf) '()) key thunk))
         (buffer-mark-dirty! buf key))))
 
+(define morg-paint-quiet-ms 300)
+
+(define (morg-paint-later! buf key thunk)
+  "paint BUF once its edits pause for morg-paint-quiet-ms, and only while a
+window shows it (morg-when-visible!): a burst of agent edits paints once"
+  (if (buffer-shown? buf)
+      (debounce! (string-append "morg-paint:" (symbol->string key) ":" buf) morg-paint-quiet-ms
+        (lambda (_) (when (buffer-exists? buf) (thunk)))
+        #f)
+      ;; hidden: paint at once when shown, the edits are long over by then
+      (morg-when-visible! buf key thunk)))
+
 (define (morg-after-change buf pos inserted deleted source)
   (when (and (buffer-exists? buf) (not (equal? source "locals")))
     ;; re-anchor folds through the edit, then validation prunes the dead
@@ -970,7 +982,7 @@ runs with BUF current and must not paint it"
     ;; folds, narrowing, faces and block keys each scan the whole buffer:
     ;; only a buffer a window shows does them; a hidden one (an agent
     ;; rewriting a big todos.md) does them once, when it is shown
-    (morg-when-visible! buf 'morg-paint
+    (morg-paint-later! buf 'morg-paint
       (lambda ()
         (morg-apply-folds! buf)
         (morg-apply-narrow! buf)
@@ -1249,9 +1261,11 @@ runs with BUF current and must not paint it"
           (else (loop (cdr ps))))))
 
 (define (morg-point-map! buf)
-  (let* ((b (and (buffer-exists? buf) (block-at buf (point))))
+  ;; BUF's own point: a deferred paint runs with another buffer current
+  (let* ((pt (and (buffer-exists? buf) (buffer-point buf)))
+         (b (and pt (block-at buf pt)))
          (map (or (and b (fence-kind-keymap (block-lang b)))
-                  (and (buffer-exists? buf) (morg--provided-map buf (point))))))
+                  (and pt (morg--provided-map buf pt)))))
     (unless (equal? map (buffer-at-point-map buf))
       (buffer-at-point-map! buf map))))
 

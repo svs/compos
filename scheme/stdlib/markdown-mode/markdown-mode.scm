@@ -603,7 +603,7 @@
                       ;; a whole-buffer repaint: a hidden buffer (an agent
                       ;; rewriting todos.md) repaints once, when shown
                       (unless (equal? source "locals")
-                        (morg-when-visible! buf 'markdown-fontify
+                        (morg-paint-later! buf 'markdown-fontify
                           (lambda () (markdown-refontify! buf)))))
                     'eager)))))
 

@@ -1488,6 +1488,12 @@
 ;; Write BUF's block tree when its model changed. Cheap when it did not:
 ;; one comparison of the model with the one the last build read.
 (define (chat-view-sync! buf)
+  ;; the tree of a long chat (an orchestrator at 830 KB) costs its whole
+  ;; transcript; a hidden chat builds it once, when a window shows it
+  (when (and (buffer-exists? buf) (chat-rich-view? buf))
+    (morg-when-visible! buf 'chat-view (lambda () (chat-view--sync-now! buf)))))
+
+(define (chat-view--sync-now! buf)
   (when (and (buffer-exists? buf) (chat-rich-view? buf))
     (let* ((raw (agent-blocks buf))
            (open (agent-open-cards buf))

@@ -547,9 +547,11 @@
                                                   (pair? (filter (lambda (r) (not (string-contains? r "/priv/static/"))) priv)))))
                                ;; what this release now holds, for the next deploy
                                (when (null? failed)
+                                 ;; the modeline names the commit the release now runs
                                  (release--peer host (string-append
-                                   "(write-file! (expand-file-name " (release--lit release--hot-marker) ") "
-                                   (release--lit (string-append base " " head)) ")")))
+                                   "(begin (write-file! (expand-file-name " (release--lit release--hot-marker) ") "
+                                   (release--lit (string-append base " " head)) ")"
+                                   " (when (boundp 'build-identity-publish!) (set! *build-identity* #f) (build-identity-publish!)))")))
                                (when restart?
                                  (release--sh (string-append "ssh " (sh-quote host) " 'systemctl --user restart compos.service'")))
                                (done (string-append host " now runs " head ": "

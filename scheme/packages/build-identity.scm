@@ -42,6 +42,18 @@
 (define *build-identity-pending* #f)
 (define build-identity-dev-ttl-ms 30000)
 
+;; A hot deploy (release-hot-deploy!) changes Scheme, not the version:
+;; its marker, "BASE HEAD", says which commit the release now runs
+(define (build-hot-commit commit)
+  "the commit a hot deploy put on top of the release built from COMMIT, or #f"
+  (let* ((p (expand-file-name "~/.local/state/compos/hot-deploy-last"))
+         (s (and (file-exists? p) (read-file p)))
+         (ws (and (string? s) (string-split (string-trim s) " "))))
+    (and ws (= (length ws) 2) (build--same-commit? (car ws) commit) (cadr ws))))
+
+(define (build--same-commit? a b)
+  (or (string-prefix? a b) (string-prefix? b a)))
+
 (define (build-identity-text)
   "what the modeline shows for this compos; a checkout reads itself again in a task every 30 s"
   (let ((root (compos-project-dir)))
@@ -49,8 +61,10 @@
         (or *build-identity*
             (let* ((info (build-info))
                    (commit (and info (plist-get info 'commit)))
+                   (hot (and commit (build-hot-commit commit)))
                    (text (string-append "rel " (or (build-release-version) "?")
-                                        (if commit (string-append " · " commit) ""))))
+                                        (if commit (string-append " · " commit) "")
+                                        (if hot (string-append " + " hot) ""))))
               (set! *build-identity* text)
               text))
         (begin

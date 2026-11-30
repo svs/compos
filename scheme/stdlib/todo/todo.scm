@@ -82,10 +82,10 @@
     ("cancelled" "todo")))
 (define *todo-closed* '("done" "cancelled"))
 ;; the #+ lines, in the order they are written
-(define *todo-fields* '(id state assignee chats priority urgent goal source parent depends created by group project))
+(define *todo-fields* '(id state until assignee chats priority urgent goal source parent depends created by group project))
 ;; what todo-update may change
 (define *todo-settable*
-  '(title state project assignee chats priority urgent deadline scheduled tags source parent depends goal notes status group))
+  '(title state until project assignee chats priority urgent deadline scheduled tags source parent depends goal notes status group))
 
 ;;; --- small helpers -----------------------------------------------------------
 
@@ -339,8 +339,11 @@
 ;; has not changed keeps its task and only moves, so an edit to one task
 ;; parses that task alone. Most sections stay where they were, so the walk
 ;; tries the next old one before it searches the rest.
-;; The parse caches keep the files read last, not every file ever read: each
-;; holds a whole file's sections, and a global is copied on every read.
+;; The section cache keeps the files read last, not every file ever read:
+;; it holds a whole file's sections, and a global is copied on every read.
+;; The parse cache holds every todo file: todo--all reads them all in order,
+;; so a smaller bound evicts each file before its next read and every call
+;; parses everything again.
 (define todo--cache-files 8)
 (define *todo-section-cache* '())
 
@@ -424,7 +427,7 @@
           (set! *todo-parse-cache*
                 (take-n (cons (list f key tasks)
                               (alist-delete *todo-parse-cache* f))
-                        todo--cache-files))
+                        (max todo--cache-files (length (todo--files)))))
           tasks))))
 
 (define (todo--all)
@@ -741,10 +744,38 @@
           (todo--append! (todo--group-file group) (todo--render t))
           id))))
 
+(define (todo--until-parse v)
+  ;; how long a waiting task waits: 30m, 4h, 2d or 1w becomes the time it ends,
+  ;; YYYY-MM-DD HH:MM; whatsapp, email or event is what wakes it; blank is #f;
+  ;; anything else is 'bad
+  (if (todo--blank? v)
+      #f
+      (let ((s (string-downcase (string-trim v))))
+        (cond ((member s '("whatsapp" "email" "event")) s)
+              ((equal? s "mail") "email")
+              ((re-match "^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$" s) s)
+              (else
+               (let ((g (re-groups "^[+]?([0-9]+)([mhdw])$" s 0)))
+                 (if g
+                     (let ((n (string->number (todo--sub s g 1))) (u (todo--sub s g 2)))
+                       (format-time (+ (current-time)
+                                       (* n (cond ((equal? u "m") 60) ((equal? u "h") 3600)
+                                                  ((equal? u "d") 86400) (else 604800))))
+                                    "%Y-%m-%d %H:%M"))
+                     'bad)))))))
+
+(define (todo--until-time u)
+  ;; the unix seconds a stored until ends at; #f for a channel or nothing
+  (let ((g (and (string? u) (re-groups "^([0-9]{4})-([0-9]{2})-([0-9]{2}) ([0-9]{2}):([0-9]{2})$" u 0))))
+    (and g (apply parts->time (map (lambda (i) (string->number (todo--sub u g i))) '(1 2 3 4 5))))))
+
 (define (todo--norm k v)
   (cond ((equal? k 'state) (todo--state v))
         ((equal? k 'project) (todo--slug v))
         ((member k '(deadline scheduled)) (todo-date v))
+        ((equal? k 'until)
+         (let ((u (todo--until-parse v)))
+           (if (eq? u 'bad) (todo--fail "until takes 2d, 4h, 30m, whatsapp, email or event, not " v) u)))
         ((equal? k 'tags) (todo--tags v))
         ((member k '(depends chats)) (todo--ids v))
         ((equal? k 'priority) (todo--priority v))
@@ -799,7 +830,13 @@
   "(todo-update ID PROPS) — change a task; return it. PROPS: any of title, state, project, assignee, chats, priority, urgent (#t or #f), deadline, scheduled, tags, source, parent, depends, goal (one line: what is true when it is done), notes (#f or blank clears one), status (what is done and what is left; it replaces the old), plus note (text added to the notes), log (a line for the log) and by (who). Each change is logged."
   (let* ((t (todo--must id))
          (who (or (plist-get props 'by) todo-user))
-         (props (todo--split-log props)))
+         (props (todo--split-log props))
+         ;; a task that stops waiting stops waiting for anything
+         (props (if (and (todo--has-key? props 'state) (plist-get t 'until)
+                         (not (todo--has-key? props 'until))
+                         (not (equal? (todo--norm 'state (plist-get props 'state)) "waiting")))
+                    (append props (list 'until #f))
+                    props)))
     (when (todo--has-key? props 'state)
       (todo--check-move! t (todo--norm 'state (plist-get props 'state))))
     (let loop ((ps props) (new t) (changes '()))
@@ -876,9 +913,21 @@
   "(todo-cancel ID [REASON] [WHO]) — close the task as cancelled"
   (todo-update id (list 'state "cancelled" 'log reason 'by (or who todo-user))))
 
-(define (todo-wait id reason &optional who)
-  "(todo-wait ID REASON [WHO]) — park the task: waiting on someone or something"
-  (todo--answer (todo-update id (list 'state "waiting" 'log reason 'by (or who todo-user)))))
+(define (todo-wait id reason &optional who until)
+  "(todo-wait ID REASON [WHO] [UNTIL]) — park the task: waiting on someone or something; UNTIL is 2d, 4h, 30m, whatsapp, email or event, and a time ends the wait"
+  (todo--answer (todo-update id (append (list 'state "waiting" 'log reason 'by (or who todo-user))
+                                        (if (todo--blank? until) '() (list 'until until))))))
+
+(define (todo-wake-due!)
+  "(todo-wake-due!) — send each waiting task whose until time has passed back to todo"
+  (for-each (lambda (t)
+              (let ((at (todo--until-time (plist-get t 'until))))
+                (when (and at (<= at (current-time)))
+                  (todo-update (plist-get t 'id) (list 'state "todo" 'log "the wait is over" 'by "watcher")))))
+            (filter (lambda (t) (equal? (plist-get t 'state) "waiting")) (todo-list (list 'all #t)))))
+
+(when (boundp 'cron-define!)
+  (cron-define! "todo-wake" "*/5 * * * *" 'call 'todo-wake-due! 'save #f))
 
 (define (todo-review id summary &optional who)
   "(todo-review ID SUMMARY [WHO]) — hand the task to a human to approve, e.g. a draft before it is sent"
@@ -1032,7 +1081,7 @@
 (public! 'todo-claim "(todo-claim ID WHO) — WHO takes the task and starts it")
 (public! 'todo-done "(todo-done ID [RESULT] [WHO]) — close the task as done")
 (public! 'todo-cancel "(todo-cancel ID [REASON] [WHO]) — close the task as cancelled")
-(public! 'todo-wait "(todo-wait ID REASON [WHO]) — park the task as waiting")
+(public! 'todo-wait "(todo-wait ID REASON [WHO] [UNTIL]) — park the task as waiting; UNTIL is 2d, 4h, 30m, whatsapp, email or event")
 (public! 'todo-review "(todo-review ID SUMMARY [WHO]) — hand the task to a human for an OK")
 (public! 'todo-block "(todo-block ID QUESTION [WHO]) — stop the task on a question for the user; it is blocked until they answer")
 (public! 'todo-approve "(todo-approve ID [TEXT] [WHO]) — a human approves a task in review")
@@ -1392,18 +1441,23 @@
     (list (list-ref cs 0) (list-ref cs 1) (list-ref cs 2) (list-ref cs 3))))
 
 (define (todo--left secs)
-  ;; what is left of a wait, in its biggest unit: 45m, 4h, 2d
-  (let ((s (max 0 secs)))
-    (cond ((< s 3600) (string-append (number->string (max 1 (quotient s 60))) "m"))
-          ((< s 172800) (string-append (number->string (quotient s 3600)) "h"))
-          (else (string-append (number->string (quotient s 86400)) "d")))))
+  ;; what is left of a wait, rounded up to its biggest unit: 45m, 4h, 2d
+  (let ((s (max 0 secs)) (up (lambda (s u) (number->string (quotient (+ s u -1) u)))))
+    (cond ((<= s 3600) (string-append (up (max s 60) 60) "m"))
+          ((<= s 129600) (string-append (up s 3600) "h"))
+          (else (string-append (up s 86400) "d")))))
 
 (define (todo--until t)
-  ;; what a waiting task waits until, from the listeners of its chat or task:
-  ;; the time left, or the channel (whatsapp, email, event) that wakes it
+  ;; what a waiting task waits until: its own until (the time left, or the
+  ;; channel that wakes it), then what the listeners of its chat or task add
   (if (not (equal? (plist-get t 'state) "waiting"))
       ""
-      (let* ((ls (todo--listeners t))
+      (let* ((u (plist-get t 'until))
+             (at (todo--until-time u))
+             (own (cond (at (if (> at (current-time)) (todo--left (- at (current-time))) "over"))
+                        ((todo--blank? u) #f)
+                        (else u)))
+             (ls (todo--listeners t))
              (ats (filter number? (map (lambda (l) (plist-get l 'at)) ls)))
              (kinds (fold (lambda (acc l)
                             (let* ((topic (or (plist-get l 'topic) ""))
@@ -1412,8 +1466,8 @@
                                             ((string-prefix? "mail:" topic) "email")
                                             (else "event"))))
                               (if (and k (not (member k acc))) (append acc (list k)) acc)))
-                          '() ls))
-             (time (and (pair? ats) (todo--left (- (apply min ats) (current-time))))))
+                          (if own (list own) '()) ls))
+             (time (and (not at) (pair? ats) (todo--left (- (apply min ats) (current-time))))))
         (string-join (append kinds (if time (list time) '())) " · "))))
 
 (define (todo--short-project t)
@@ -1559,8 +1613,28 @@
 (define-command "todo-mark-cancelled" "Cancel the task"
   (lambda () (todo--set-at! 'state "cancelled"))
   'modes '(todo-mode))
-(define-command "todo-mark-waiting" "Park the task as waiting"
-  (lambda () (todo--set-at! 'state "waiting"))
+(define todo--until-prompt "Wait until (2d, 4h, whatsapp, email, event; blank for none): ")
+
+(define (todo--wait-one! t until)
+  ;; park T as waiting until UNTIL; say so and answer #f when it cannot wait
+  (if (todo-can-move? (plist-get t 'state) "waiting")
+      (begin (todo-update (plist-get t 'id) (list 'state "waiting" 'until until 'by todo-user)) #t)
+      (begin (message (string-append (plist-get t 'title) ": " (plist-get t 'state) " cannot go to waiting")) #f)))
+
+(define (todo--read-until k)
+  ;; read the until, and hand K one it takes
+  (read-string todo--until-prompt
+    (lambda (s)
+      (if (eq? (todo--until-parse s) 'bad)
+          (message (string-append "Until takes 2d, 4h, 30m, whatsapp, email or event, not " s))
+          (k s)))))
+
+(define-command "todo-mark-waiting" "Park the task as waiting, until a time (2d, 4h) or a whatsapp, email or event"
+  (lambda ()
+    (if (or (todo--at) (pair? (todo--marked-tasks)))
+        (todo--read-until
+          (lambda (s) (todo--with-tasks "Park as waiting" (lambda (t) (todo--wait-one! t s)))))
+        (message "No task at point")))
   'modes '(todo-mode))
 ;; the task's chat, kept or new, shown beside OWNER; the focus stays
 (define (todo--start-chat! t owner)
@@ -2541,8 +2615,15 @@
   (lambda () (todo--detail-set! 'state "cancelled"))
   'modes '(todo-detail-mode))
 
-(define-command "todo-detail-wait" "Park the task as waiting; on Children, the sub-task at point"
-  (lambda () (todo--detail-set! 'state "waiting"))
+(define-command "todo-detail-wait" "Park the task as waiting, until a time (2d, 4h) or a whatsapp, email or event; on Children, the sub-task at point"
+  (lambda ()
+    (let ((buf (current-buffer)))
+      (todo--read-until
+        (lambda (s)
+          (let ((t (todo--detail-target buf)))
+            (if t
+                (when (todo--wait-one! t s) (todo--detail-render! buf))
+                (message "No sub-task at point")))))))
   'modes '(todo-detail-mode))
 
 (define-command "todo-detail-start" "Start the task: in progress, and open its chat; on Children, the sub-task at point"

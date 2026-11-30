@@ -267,6 +267,29 @@
               (check-true! (buffer-context-only? by-who) "WHO agent:...: hidden after the command")
               (buffer-kill! by-who))))))))
 
+(deftest 'todo-agent-max-queues-an-agents-task-and-starts-it-on-a-free-slot
+  "past todo-agent-max an agent's task waits with no chat; a person's still starts; a turn end starts the queued one"
+  (lambda ()
+    (t--todo-in-group
+      (lambda (g id)
+        (let ((full #t) (saved *todo-agent-queue*))
+          (set! *todo-agent-queue* '())
+          (with-stubs (list (list 'todo-agents-full? (lambda () full))
+                            (list 'subagent-spawner (lambda () #f)))
+            (lambda ()
+              (check-false! (todo-assign-chat! id g "agent:zz-parent") "an agent's task past the max answers #f")
+              (check-equal! (map car (todo-agent-queue)) (list id) "and waits in the queue")
+              (check-false! (plist-get (todo-get id) 'assignee) "with no chat")
+              (todo--agent-dequeue! "zz" 'idle "")
+              (check-equal! (map car (todo-agent-queue)) (list id) "a turn end with no free slot starts nothing")
+              (set! full #f)
+              (let ((started #f))
+                (with-stub 'todo-assign-chat! (lambda (i gg who) (set! started (list i who)) "zz-chat")
+                  (lambda () (todo--agent-dequeue! "zz" 'idle "")))
+                (check-equal! started (list id "agent:zz-parent") "a free slot starts it for the same agent")
+                (check-equal! (todo-agent-queue) '() "and empties the queue"))))
+          (set! *todo-agent-queue* saved))))))
+
 (deftest 'todo-source-a-returning-source-opens-the-same-task-again
   "a done task whose source comes back is the same task, in doing, its chat woken with the reason, one round counted"
   (lambda ()

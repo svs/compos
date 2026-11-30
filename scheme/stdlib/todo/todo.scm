@@ -265,7 +265,8 @@
 
 ;; an open buffer may hold unsaved edits, so it reads live
 (define (todo--text path)
-  (if (buffer-exists? path)
+  ;; the file is the record; only a buffer with unsaved edits is newer
+  (if (todo--via-buffer? path)
       (buffer-text path)
       (let ((t (read-file path))) (if (string? t) t ""))))
 
@@ -497,6 +498,19 @@
 
 (define (todo--save! path) (with-current-buffer path (lambda () (buffer-save!))))
 
+;; A task write goes to the file, not to an open buffer of it: editing a
+;; 1.6 MB todos.md buffer ran its mode's hooks on every agent's log line.
+;; Only a buffer holding the user's unsaved edits takes the write, so
+;; nothing of theirs is lost.
+(define (todo--via-buffer? path)
+  (and (buffer-exists? path) (buffer-modified? path)))
+
+;; a clean buffer of the file follows it: now when a window shows it,
+;; else once when one does
+(define (todo--file-written! path)
+  (when (buffer-exists? path)
+    (morg-when-visible! path 'todo-follow (lambda () (auto-revert-follow! path)))))
+
 ;; replace task T's lines with NEW, or delete them (and one blank after)
 ;; when NEW is #f
 (define (todo--write-span! t new)
@@ -505,7 +519,7 @@
          (from (plist-get t 'from))
          (to0 (plist-get t 'to))
          (to (if (and (not new) (< to0 (length ls)) (todo--blank? (nth to0 ls))) (+ to0 1) to0)))
-    (if (buffer-exists? path)
+    (if (todo--via-buffer? path)
         (let* ((old (string-join (list-head (list-tail ls from) (- to from)) "\n"))
                (dirty (buffer-modified? path))
                (r (if new
@@ -513,23 +527,26 @@
                       (buffer-replace! path (string-append old "\n") ""))))
           (unless (string-prefix? "edited" r) (todo--fail r))
           (unless dirty (todo--save! path)))
-        (write-file! path (string-join (append (list-head ls from)
-                                               (if new (list new) '())
-                                               (list-tail ls to))
-                                       "\n"))))
+        (begin
+          (write-file! path (string-join (append (list-head ls from)
+                                                 (if new (list new) '())
+                                                 (list-tail ls to))
+                                         "\n"))
+          (todo--file-written! path))))
   (todo--changed!))
 
 (define (todo--append! path text)
   (let ((sep (lambda (cur) (cond ((equal? cur "") "")
                                  ((string-suffix? "\n" cur) "\n")
                                  (else "\n\n")))))
-    (cond ((buffer-exists? path)
+    (cond ((todo--via-buffer? path)
            (let ((dirty (buffer-modified? path)))
              (buffer-append! path (string-append (sep (buffer-text path)) text "\n"))
              (unless dirty (todo--save! path))))
           ((file-exists? path)
            (let ((cur (todo--text path)))
-             (write-file! path (string-append cur (sep cur) text "\n"))))
+             (write-file! path (string-append cur (sep cur) text "\n"))
+             (todo--file-written! path)))
           (else
            (write-file! path (string-append "# " (if (todo--group-path? path) "todos" (todo--file-project path)) "\n\n" text "\n"))
            (set! *todo-files* (append (todo--files) (list path)))
@@ -1582,8 +1599,55 @@
      "Never end a turn while you wait on background work (tests, a task) without a wake-up: first (agent-listen! '(at \"YYYY-MM-DD HH:MM\") NOTE), or a listener on the event you wait for. Else nothing wakes you.\n"
      "When it is finished, call (chat-finish! 'done RESULT): the chat closes itself. If it cannot finish, call (chat-finish! 'blocked WHY) or (chat-finish! 'needs-user WHAT).\n")))
 
+(defcustom 'todo-agent-max 6
+  "How many todo chats an agent started may work a turn at once. Past it, an agent's todo-assign-chat! queues the task, and it starts when one of them ends a turn. A chat a person starts is never held. 0 holds none.")
+
+;; the tasks waiting for a slot, oldest first: (ID GROUP CALLER)
+(define *todo-agent-queue* '())
+
+(define (todo-agents-busy)
+  "the todo chats agents started that work a turn now, or started in the last 30 seconds"
+  (filter (lambda (b)
+            (let ((at (buffer-local-value 'todo-agent-at b)))
+              (and at
+                   (let ((slug (buffer-local-value 'agent-slug b)))
+                     (or (< (- (current-time) at) 30)
+                         (and slug (memq (agent-status slug) '(running starting))))))))
+          (buffer-list)))
+
+(define (todo-agents-full?)
+  (and (integer? todo-agent-max) (> todo-agent-max 0)
+       (>= (length (todo-agents-busy)) todo-agent-max)))
+
+(define (todo--agent-queue! id g caller)
+  (unless (assoc id *todo-agent-queue*)
+    (set! *todo-agent-queue* (append *todo-agent-queue* (list (list id g caller))))
+    (todo-log id (string-append "queued: " (number->string todo-agent-max)
+                                " agent todo chats are working; it starts when one ends a turn")
+              (string-append "agent:" caller)))
+  #f)
+
+(define (todo-agent-queue)
+  "the tasks waiting for an agent slot, oldest first: (ID GROUP CALLER)"
+  *todo-agent-queue*)
+
+(define (todo--agent-dequeue! &rest _)
+  ;; start queued tasks while slots are free; a task that was closed or
+  ;; got a chat meanwhile leaves the queue
+  (let loop ()
+    (when (and (pair? *todo-agent-queue*) (not (todo-agents-full?)))
+      (let* ((q (car *todo-agent-queue*)) (t (todo-get (car q))))
+        (set! *todo-agent-queue* (cdr *todo-agent-queue*))
+        (when (and t (member (plist-get t 'state) '("inbox" "todo" "doing"))
+                   (not (todo--chat-of t)))
+          (report-errors "todo-agent-queue"
+            (lambda () (todo-assign-chat! (car q) (cadr q) (string-append "agent:" (caddr q))))))
+        (loop)))))
+
+(add-hook! 'chat-status-hook 'todo--agent-dequeue!)
+
 (define (todo-assign-chat! id group &optional who)
-  "(todo-assign-chat! ID GROUP [WHO]) — hand the task to its chat in GROUP (assign-chat!: its live assignee chat unless that is the caller, else a new one), make that chat the assignee and send it the brief when the chat is new. A kept chat whose backend is gone, or whose connector is not the group's now, gives way to a new chat. A new chat shows in no window until someone asks for it. A chat a person starts is in the chat lists once the command ends; a chat an agent starts (the eval's agent, or WHO agent:SLUG) is its subagent with notify and stays out of the lists until . asks; return the chat"
+  "(todo-assign-chat! ID GROUP [WHO]) — hand the task to its chat in GROUP (assign-chat!: its live assignee chat unless that is the caller, else a new one), make that chat the assignee and send it the brief when the chat is new. A kept chat whose backend is gone, or whose connector is not the group's now, gives way to a new chat. A new chat shows in no window until someone asks for it. A chat a person starts is in the chat lists once the command ends; a chat an agent starts (the eval's agent, or WHO agent:SLUG) is its subagent with notify and stays out of the lists until . asks; return the chat. An agent's new chat past todo-agent-max busy todo chats waits in (todo-agent-queue) and answers #f; it starts when one of them ends a turn"
   (let* ((t (todo--must id))
          (g (or (group-resolve-id group) (group-ensure-record! group)))
          ;; the chat whose eval starts the task, else the agent WHO names
@@ -1605,10 +1669,16 @@
          (held (or (and own (not (and caller (equal? (subagent-slug own) caller)))
                         (todo--chat-current? own g) own)
                    adopted)))
+    ;; an agent past todo-agent-max busy todo chats waits for a slot; a
+    ;; person's command always starts its chat
+    (if (and caller (not held) (todo-agents-full?))
+        (todo--agent-queue! id g caller)
     (let* ((got (assign-chat! #f g
                   (lambda (chat)
                     ;; the caller hears when the new chat stops
                     (when caller (buffer-set-local! chat 'subagent-notify #t))
+                    ;; an agent's todo chat counts against todo-agent-max
+                    (when caller (buffer-set-local! chat 'todo-agent-at (current-time)))
                     (todo-update id (list 'assignee (chat-stable-id! chat)
                                           'state (if (member (plist-get t 'state) '("inbox" "todo")) "doing" (plist-get t 'state))
                                           'log (string-append "assigned to a chat in " (group-name g))
@@ -1648,7 +1718,7 @@
                 chat))
           chat)))
         (when (and (cadr got) (not caller)) (chat-quiet! named #t))
-        named))))
+        named)))))
 
 ;; the assignee of a chat-held task is the chat's stable id, since the
 ;; chat renames itself after its first answer
@@ -2565,13 +2635,14 @@
   "One task as its own page, in three tabs: Overview (status, notes, details), Children (the sub-tasks) and Log. Left and right step the tabs, and 6, 7 and 8 take one. `t` accepts, approves, carries on a blocked task once answered, or reopens, `i` sends back to the inbox, `s` starts, `d` closes, `x` cancels and `W` parks the task, `D` sets a deadline, `P` moves it to a project, `N` adds a note, `!` cycles the priority and `T` marks it urgent or not, the same keys as the list; the buttons show only the moves the task's state allows; on Children they act on the sub-task at point, `RET` opens it, and `u` goes back up to the parent; `+` files a new sub-task under this task. `M-o` goes to that chat, the one fixing the task, not the one that filed it, and starts one in the group you are in when none is live. A task has one chat. `o` opens its source beside it (its page, the issue, the link), `e` opens the task's file, `g` reads it again, `k` dismisses the task: this page and its chats close, the state stays; `q` puts it away.")
 
 (define (todo-spawn-chat! id group)
-  "(todo-spawn-chat! ID GROUP) — hand task ID to a new chat in GROUP. File the task first with todo-create: a short title, the spec in 'notes. Nothing is shown and the focus stays: the task is the marker that comes back to the user in review. Return (ID CHAT)"
+  "(todo-spawn-chat! ID GROUP) — hand task ID to a new chat in GROUP. File the task first with todo-create: a short title, the spec in 'notes. Nothing is shown and the focus stays: the task is the marker that comes back to the user in review. Return (ID CHAT); CHAT is #f when an agent's task waits for a slot (todo-agent-max)"
   (let* ((g (or (group-resolve-id group) (group-ensure-record! group)))
          ;; asleep or archived, the group's chat is still its chat
          (first? (let ((r (group-record-by-id g))) (not (and r (group-record-primary-chat-id r)))))
          (chat (todo-assign-chat! id g)))
     ;; a group made here has no chat yet: this one becomes its chat pane
-    (when first? (group-record-update! g 'primary-chat-id (chat-stable-id! chat)))
+    ;; a queued task (todo-agent-max) has no chat yet
+    (when (and first? chat) (group-record-update! g 'primary-chat-id (chat-stable-id! chat)))
     (list id chat)))
 
 (public! 'todo-spawn-chat! "(todo-spawn-chat! ID GROUP) — hand an existing task to a new chat in GROUP without showing it; answers (ID CHAT)")

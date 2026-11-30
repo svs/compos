@@ -188,3 +188,37 @@ jobs:
         with:
           files: dist/*
           generate_release_notes: true
+
+  # The svs/homebrew-compos tap: fill the formula template with this
+  # release's version and checksums (the release API gives each asset's
+  # digest) and commit it as Formula/compos.rb. HOMEBREW_TAP_TOKEN is a
+  # token with contents:write on the tap; without it the job only warns.
+  homebrew:
+    needs: release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Update the tap
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          [ -n "$TAP_TOKEN" ] || { echo "::warning::no HOMEBREW_TAP_TOKEN: the tap keeps its old formula"; exit 0; }
+          ver="${GITHUB_REF_NAME#v}"
+          sha() {
+            d=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+                  --jq ".assets[] | select(.name == \"compos-$ver-$1\") | .digest")
+            [ -n "$d" ] || { echo "no digest for compos-$ver-$1" >&2; exit 1; }
+            echo "${d#sha256:}"
+          }
+          mac=$(sha macos_arm); lin=$(sha linux); arm=$(sha linux_arm)
+          sed -e "s/@VERSION@/$ver/g" -e "s/@SHA_MACOS_ARM@/$mac/g" \
+              -e "s/@SHA_LINUX@/$lin/g" -e "s/@SHA_LINUX_ARM@/$arm/g" \
+              packaging/homebrew/compos.rb.in > compos.rb
+          if grep -q @ compos.rb; then echo "unfilled placeholder"; exit 1; fi
+          path=repos/svs/homebrew-compos/contents/Formula/compos.rb
+          old=$(GH_TOKEN="$TAP_TOKEN" gh api "$path" --jq .sha 2>/dev/null || true)
+          GH_TOKEN="$TAP_TOKEN" gh api -X PUT "$path" \
+            -f message="compos $ver" \
+            -f content="$(base64 -w0 compos.rb)" \
+            ${old:+-f sha="$old"}

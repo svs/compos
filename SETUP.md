@@ -73,7 +73,15 @@ Find the platform with `uname -sm`. Each release at `https://github.com/svs/comp
 - `compos-VERSION-linux`: Linux on x86_64 (`Linux x86_64`).
 - `compos-VERSION-linux_arm`: Linux on arm64 (`Linux aarch64`).
 
-Other platforms have no binary yet; tell the person and stop. Ask the person, then download the latest release binary into `~/.local/bin/compos` and make it executable:
+Other platforms have no binary yet; tell the person and stop. Ask the person before you install. With Homebrew, `brew install svs/compos/compos` takes the place of the download below. Link it where the next commands look:
+
+```sh
+brew install svs/compos/compos
+mkdir -p ~/.local/bin ~/.local/state/compos
+ln -sf "$(brew --prefix)/bin/compos" ~/.local/bin/compos
+```
+
+Without Homebrew, download the latest release binary into `~/.local/bin/compos` and make it executable:
 
 ```sh
 mkdir -p ~/.local/bin ~/.local/state/compos

@@ -4830,6 +4830,12 @@
 ;; (load NAME) finds NAME on load-path, stamps the catalog package and
 ;; origin from the file, evaluates it, and puts the stamps back. A nested
 ;; load therefore never changes the attribution of the file around it.
+(define (load--drop-first x lst)
+  "LST without its first X"
+  (cond ((null? lst) '())
+        ((eq? (car lst) x) (cdr lst))
+        (else (cons (car lst) (load--drop-first x (cdr lst))))))
+
 (define (load name)
   (let ((path (locate-library name)))
     (unless path
@@ -4849,7 +4855,10 @@
       (let ((result (unwind-protect
                       (lambda () (builtin-load path))
                       (lambda ()
-                        (set! *features-loading* chain)
+                        ;; pop this load's own entry, not the chain it saw:
+                        ;; two loads in different tasks interleave, and
+                        ;; restoring a snapshot put a finished one back
+                        (set! *features-loading* (load--drop-first feature *features-loading*))
                         (set! *loading-package* pkg)
                         (set! *loading-namespace* ns)
                         (set! *loading-origin* org)

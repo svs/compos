@@ -1998,6 +1998,7 @@
         });
         this.mo.observe(this.el, { childList: true });
         this.mark();
+        this.check();
         this.settle();
       },
       // Put the transcript where the reader left it. A window that
@@ -2084,6 +2085,25 @@
       updated() {
         this.follow();
         this.mark();
+        this.check();
+      },
+      // The server says how many items the list holds (data-count). A
+      // list that holds fewer lost them in a patch, and the chat shows
+      // only its newest blocks until a reload. Ask for a redraw, once
+      // for each count, so a redraw that cannot help does not loop.
+      check() {
+        const want = parseInt(this.el.dataset.count || "-1", 10);
+        const have = this.el.children.length;
+        if (want < 0 || have >= want) return;
+        const key = `${this.el.id}:${want}`;
+        if (this.resynced === key) return;
+        this.resynced = key;
+        this.pushEvent("block_list_resync", {
+          comp: this.el.dataset.comp,
+          buf: this.el.dataset.buf,
+          have: have,
+          want: want
+        });
       },
       follow() {
         // A window may show another chat without replacing the DOM

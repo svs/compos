@@ -10,7 +10,7 @@ defmodule Compos.Ui.LiveShared do
 
   alias Compos.Core.{Buffer, Editor, Events, Input, SchemeAPI, Session}
 
-  @window_events ~w(ui_cmd follow_place block_click preview_link preview_link_to_group)
+  @window_events ~w(ui_cmd follow_place block_click preview_link preview_link_to_group block_list_resync)
 
   @doc "the event names `window_event/3` answers"
   def window_events, do: @window_events
@@ -36,6 +36,16 @@ defmodule Compos.Ui.LiveShared do
       Buffer.set_local(buf, "follow-place", [not stick, top, anchor, offset])
     end
 
+    :quiet
+  end
+
+  # A block list whose page holds fewer items than the server sent lost them
+  # in a patch (a chat that comes back with only its newest blocks). Draw the
+  # whole list again, and log it so the cause can be found.
+  def window_event("block_list_resync", %{"comp" => comp} = p, _frame) when is_binary(comp) do
+    require Logger
+    Logger.warning("block list #{comp} (#{p["buf"]}) had #{p["have"]} of #{p["want"]} items; redrawn")
+    Phoenix.LiveView.send_update(Compos.Ui.BlockList, id: comp, resync: true)
     :quiet
   end
 

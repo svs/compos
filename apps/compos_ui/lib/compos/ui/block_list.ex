@@ -16,7 +16,24 @@ defmodule Compos.Ui.BlockList do
   use Phoenix.LiveComponent
   import Compos.Ui.ComposML, only: [sigil_M: 2]
 
+  # the page lost items (see the BlockFollow hook's check): draw every item
+  # of the last update again, into a new list element
   @impl true
+  def update(%{resync: true}, socket) do
+    case socket.assigns do
+      %{prev_keys: keys, prev_parts: parts, id: id} ->
+        items = Enum.map(keys, &%{id: &1, parts: Map.fetch!(parts, &1)})
+
+        {:ok,
+         socket
+         |> assign(:list_id, "#{id}-g#{System.unique_integer([:positive])}")
+         |> stream(:items, items, reset: true)}
+
+      _ ->
+        {:ok, socket}
+    end
+  end
+
   def update(assigns, socket) do
     children = Map.get(assigns, :children, [])
     base_assigns = Map.delete(assigns, :children)
@@ -59,7 +76,8 @@ defmodule Compos.Ui.BlockList do
         prev_keys: new_keys,
         prev_parts: new_parts,
         prev_buf: assigns.buf,
-        prev_tag: assigns.b.tag
+        prev_tag: assigns.b.tag,
+        count: length(items)
       )
 
     {:ok, socket}
@@ -126,6 +144,8 @@ defmodule Compos.Ui.BlockList do
       phx-hook={@follow && "BlockFollow"}
       data-buf={@buf}
       data-win={@win}
+      data-comp={@id}
+      data-count={@count}
       {if @follow, do: [{"follow-tail", to_string(@follow.stick)}], else: []}
       data-stick={@follow && to_string(@follow.stick)}
       data-scroll-top={@follow && @follow.top}

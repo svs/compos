@@ -24,6 +24,13 @@
 (domain! 'writing)
 (effects! '(read))
 
+;; a .morg file is morg text by its name, as .md is
+(effects! '(write))
+(set! *auto-mode-alist*
+      (cons (list ".morg" "morg-mode")
+            (filter (lambda (e) (not (equal? (car e) ".morg"))) *auto-mode-alist*)))
+(effects! '(read))
+
 ;;; --- line model --------------------------------------------------------------
 
 ;; -> ((start-byte line-string) ...), in buffer order

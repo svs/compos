@@ -1,11 +1,12 @@
 ;;; todo.scm --- the shared todo list every app and agent coordinates through.
 ;;;
-;;; A task is a level-2 morg heading in its group's todos.md,
-;;; groups/<id>/todos.md, found by todo-directories; its #+project: line
+;;; A task is a level-2 morg heading in its group's todos.todo,
+;;; groups/<id>/todos.todo, found by todo-directories; its #+project: line
 ;;; names its project. An older hiring/todos.md holds the tasks of project
 ;;; "hiring" until todo-move-to-groups! moves them.
-;;; The heading keyword stays TODO or DONE, so morg-todo and the agenda
-;;; read these files unchanged; the finer state is #+state.
+;;; The heading keyword stays TODO or DONE, so morg reads an older
+;;; todos.md unchanged; the finer state is #+state. A todos.todo opens in
+;;; text-mode and stays out of the morg agenda.
 ;;;
 ;;;   ## TODO Nudge Anusha on the offer :opptra:client:
 ;;;   DEADLINE: <2026-09-26>
@@ -49,10 +50,27 @@
 ;; The default follows the home of this daemon. A daemon with its own
 ;; COMPOS_HOME then does not read or write the todo files of another daemon.
 (define (todo--home-directories)
-  (list (string-append (compos-home) "/**/todos.md")))
+  (list (string-append (compos-home) "/**/todos.todo")
+        (string-append (compos-home) "/**/todos.md")
+        (string-append (compos-home) "/**/todos.morg")))
+
+;; A todo database is todos.todo: the same text as a morg file, read by
+;; the todo parser alone and opened in text-mode, so a write pays for no
+;; morg hooks and the agenda does not parse it again. A todos.md or
+;; todos.morg still counts, and morg owns it as before.
+(define (todo--file-name? n) (and (member n '("todos.todo" "todos.md" "todos.morg")) #t))
+(define (todo--db-file? p) (string-suffix? ".todo" p))
+(set! *auto-mode-alist*
+      (cons (list ".todo" "text-mode")
+            (filter (lambda (e) (not (equal? (car e) ".todo"))) *auto-mode-alist*)))
 
 (defcustom 'todo-directories (todo--home-directories)
-  "Where the todo files live: paths and patterns, where `*` matches within one name and `**` any depth of folders. The default is every todos.md under the compos home of this daemon, (compos-home). A group's tasks are in its folder, groups/<id>/todos.md, and each one names its project. An older todos.md elsewhere is the project its folder names; any other file, the project its own name gives.")
+  "Where the todo files live: paths and patterns, where `*` matches within one name and `**` any depth of folders. The default is every todos.todo, todos.md and todos.morg under the compos home of this daemon, (compos-home). A group's tasks are in its folder, groups/<id>/todos.todo, and each one names its project. An older todos.md elsewhere is the project its folder names; any other file, the project its own name gives.")
+
+;; A daemon that ran the old default (todos.md alone) takes the new one at
+;; load, or the todos.todo files its migration makes would not be found
+(when (equal? todo-directories (list (string-append (compos-home) "/**/todos.md")))
+  (set! todo-directories (todo--home-directories)))
 
 (defcustom 'todo-skip-directories
   '("node_modules" "_build" "deps" "target" "venv" "dead" "worktree-daemons" "chrome-profile" "grammars")
@@ -217,9 +235,30 @@
     (ignore-errors (lambda () (for-each todo--parsed (filter file-exists? files))))
     files))
 
+;; Each group's todos.md becomes its todos.todo, once. The old file stays
+;; beside it as todos.md.moved; a file with unsaved edits in a buffer, or
+;; one whose todos.todo is already there, stays as it is.
+(effects! '(write))
+(define (todo-migrate-to-todo-files!)
+  "(todo-migrate-to-todo-files!) — rename every groups/<id>/todos.md under the compos home to todos.todo, keeping a copy as todos.md.moved; answers the paths moved"
+  (filter string?
+    (map (lambda (md)
+           (let ((new (string-append (substring-bytes md 0 (- (string-byte-length md) 3)) ".todo")))
+             (and (not (file-exists? new))
+                  (not (and (buffer-exists? md) (buffer-modified? md)))
+                  (begin
+                    (unless (file-exists? (string-append md ".moved"))
+                      (copy-file! md (string-append md ".moved")))
+                    (rename-file! md new)
+                    new))))
+         (todo--glob (string-append (compos-home) "/groups/*/todos.md")))))
+(public! 'todo-migrate-to-todo-files! "(todo-migrate-to-todo-files!) — rename every group's todos.md to todos.todo, keeping todos.md.moved; answers the paths moved")
+(effects! '(read))
+
 ;; todo-files-hook: (FN) runs when the file list is new. A page that
 ;; shows a count of tasks and drew before the list was there draws again.
 (define (todo--rescan!)
+  (ignore-errors todo-migrate-to-todo-files!)
   (task-run! todo--resolve-and-parse
     (lambda (ok? files)
       (when ok?
@@ -243,17 +282,20 @@
 (define (todo--file-project path)
   (let* ((parts (string-split path "/"))
          (n (list-ref parts (- (length parts) 1))))
-    (if (and (equal? n "todos.md") (> (length parts) 1))
+    (if (and (todo--file-name? n) (> (length parts) 1))
         (list-ref parts (- (length parts) 2))
-        (if (string-suffix? ".md" n) (substring-bytes n 0 (- (string-byte-length n) 3)) n))))
+        (cond ((string-suffix? ".md" n) (substring-bytes n 0 (- (string-byte-length n) 3)))
+              ((string-suffix? ".todo" n) (substring-bytes n 0 (- (string-byte-length n) 5)))
+              ((string-suffix? ".morg" n) (substring-bytes n 0 (- (string-byte-length n) 5)))
+              (else n)))))
 
-;; A group keeps its tasks in its own folder, groups/<id>/todos.md, so the
+;; A group keeps its tasks in its own folder, groups/<id>/todos.todo, so the
 ;; group carries them: group-export copies the folder. There the project is
 ;; the task's #+project: line, not the folder's name.
 (define (todo--group-path? path)
   (let ((parts (string-split path "/")))
     (and (> (length parts) 2)
-         (equal? (list-ref parts (- (length parts) 1)) "todos.md")
+         (todo--file-name? (list-ref parts (- (length parts) 1)))
          (equal? (list-ref parts (- (length parts) 3)) "groups"))))
 
 (define (todo--path-project path)
@@ -261,7 +303,7 @@
 
 (define (todo--group-file g)
   ;; a group that is gone keeps a folder named for its id, as a live one has
-  (string-append (compos-home) "/groups/" (group-home-slug (or (group-resolve-id g) g)) "/todos.md"))
+  (string-append (compos-home) "/groups/" (group-home-slug (or (group-resolve-id g) g)) "/todos.todo"))
 
 ;; an open buffer may hold unsaved edits, so it reads live
 (define (todo--text path)
@@ -556,15 +598,18 @@
            (todo--agenda-sync!))))
   (todo--changed!))
 
-;; the agenda reads every project's todos.md; a new project joins it here
+;; the agenda reads every project's todos.md; a new project joins it here.
+;; A todos.todo is the todo list's own, and stays out of the agenda.
 (define (todo--agenda-sync!)
   ;; the agenda is a package (compos-agenda); without it there is no list to keep
   (if (not (boundp 'morg-agenda-files))
       '()
-      (let* ((mine (map abbreviate-file-name (todo--files)))
+      (let* ((mine (map abbreviate-file-name (filter (lambda (f) (not (todo--db-file? f))) (todo--files))))
              (others (filter (lambda (f) (let ((p (expand-path f)))
                                            (not (or (member p (todo--files))
-                                                    (and (string-suffix? "todos.md" p) (not (file-exists? p)))))))
+                                                    (todo--db-file? p)
+                                                    (and (or (string-suffix? "todos.md" p) (string-suffix? "todos.morg" p))
+                                                         (not (file-exists? p)))))))
                              morg-agenda-files))
              (want (append others mine)))
         (unless (equal? want morg-agenda-files)
@@ -865,11 +910,13 @@
                 t
                 (let ((new (plist-put new 'log (append (plist-get new 'log) lines))))
                   ;; a task lives in its group's folder: a new group moves it there,
-                  ;; and so does any change to a task still in an old project file
-                  (if (equal? (todo--group-file (plist-get new 'group)) (plist-get t 'file))
-                      (todo--write-span! t (todo--render new))
-                      (begin (todo--write-span! t #f)
-                             (todo--append! (todo--group-file (plist-get new 'group)) (todo--render new))))
+                  ;; and so does any change to a task still in an old project file.
+                  ;; A task with no group has no folder, and stays in its file.
+                  (let ((home (and (plist-get new 'group) (todo--group-file (plist-get new 'group)))))
+                    (if (or (not home) (equal? home (plist-get t 'file)))
+                        (todo--write-span! t (todo--render new))
+                        (begin (todo--write-span! t #f)
+                               (todo--append! home (todo--render new)))))
                   (todo--tell-parent! t new who text)
                   ;; a source (Linear, mail, ...) hears its task move: (FN OLD NEW WHO TEXT)
                   (unless (equal? (plist-get t 'state) (plist-get new 'state))
@@ -3410,7 +3457,7 @@
 (define todo-prompt
   "## Shared todo list
 
-The user and every agent share one todo list. Each group keeps its tasks in its own folder, groups/<id>/todos.md, under the compos home; the project is a field of the task. Use the todo calls; do not edit those files.
+The user and every agent share one todo list. Each group keeps its tasks in its own folder, groups/<id>/todos.todo, under the compos home; the project is a field of the task. Use the todo calls; do not edit those files.
 
 - Read: `(todo-list [SPEC])` gives open tasks, most urgent first. SPEC is a plist: state, project, assignee (\"none\" is unassigned), tag, text, overdue, ready. `(todo-next WHO)`, `(todo-get ID)` and `(todo-projects)` answer the rest.
 - File: `(todo-create TITLE PROPS)` gives the new id. PROPS must hold 'group: \"put a todo in X\" means group X, by name or id, not a project and not your own chat's group. Without it the call errors and lists the groups; pick one and call again. A task you find goes in as inbox, for the user to triage.

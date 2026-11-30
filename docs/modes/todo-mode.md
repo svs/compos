@@ -1,6 +1,6 @@
 # todo-mode and todo-detail-mode
 
-You and every agent share one task list stored in `todos.md` files (`todo-directories`). `todo-mode` is the list view, and `todo-detail-mode` is the per-task page.
+You and every agent share one task list stored in `todos.todo` files (`todo-directories`). `todo-mode` is the list view, and `todo-detail-mode` is the per-task page.
 
 ## Open
 
@@ -24,7 +24,7 @@ Status tabs (`open`, `inbox`, `waiting`, `closed`, `all`) sit at the top; `<left
 | `/` / `\` | Filter by Group, Project, Status tabs or syntax (`p:proj`, `s:state`, `@who`, `#tag`, `!pri`) / clear |
 | `<` / `>` | Cycle sections (`none`, `group`, `project`, `status`) / sort (`status`, `urgency`, `deadline`, `created`) |
 | `Tab` / `S-Tab` | Fold sub-tasks under a task / fold or unfold all |
-| `e` / `k` / `q` | Open `todos.md` file / dismiss page and chat (keeps state) / quit |
+| `e` / `k` / `q` | Open `todos.todo` file / dismiss page and chat (keeps state) / quit |
 
 ## Keys on the task page (`todo-detail-mode`)
 

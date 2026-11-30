@@ -37,17 +37,18 @@
   "a daemon with a home of its own finds and files its todos in that home, not in ~/.compos"
   (lambda ()
     (check-equal! (plist-get (cadr (assoc 'todo-directories *custom-vars*)) 'default)
-                  (list (string-append (compos-home) "/**/todos.md"))
+                  (list (string-append (compos-home) "/**/todos.todo") (string-append (compos-home) "/**/todos.md")
+                        (string-append (compos-home) "/**/todos.morg"))
                   "the default is the home of this daemon")
     (with-stubs (list (list 'compos-home (lambda () "/tmp/zz-todo-home")))
       (lambda ()
-        (check-equal! (todo--home-directories) '("/tmp/zz-todo-home/**/todos.md")
+        (check-equal! (todo--home-directories) '("/tmp/zz-todo-home/**/todos.todo" "/tmp/zz-todo-home/**/todos.md" "/tmp/zz-todo-home/**/todos.morg")
                       "the default follows a home that COMPOS_HOME names")
         (with-stubs (list (list 'todo-directories (todo--home-directories))
                           (list 'todo--files (lambda () '())))
           (lambda ()
             (check-equal! (todo--project-file "zz-new")
-                          "/tmp/zz-todo-home/zz-new/todos.md"
+                          "/tmp/zz-todo-home/zz-new/todos.todo"
                           "a new project's file goes under that home")))))))
 
 (deftest 'a-pane-page-counts-no-tasks-until-the-todo-files-are-found
@@ -90,7 +91,7 @@
     (lambda () (todo-assign-chat! id g))))
 
 (deftest 'a-task-lives-in-its-groups-folder
-  "a task is filed in groups/<id>/todos.md with its project on its own line, and a new group moves it"
+  "a task is filed in groups/<id>/todos.todo with its project on its own line, and a new group moves it"
   (lambda ()
     (t--todo-in-group
       (lambda (g id)
@@ -365,6 +366,59 @@
           (set! *todo-item-providers* old)
           (buffer-kill! buf))))))
 
+(deftest 'a-groups-todos-md-becomes-todos-todo
+  "each group's todos.md is renamed todos.todo once, with a copy left as todos.md.moved, and a .todo opens in text-mode"
+  (lambda ()
+    (let* ((root (string-append "/tmp/zz-todo-ext-" (number->string (current-time))))
+           (md (string-append root "/groups/grp-1-1/todos.md"))
+           (new (string-append root "/groups/grp-1-1/todos.todo"))
+           (body "# todos\n\n## TODO zz\n#+id: t-zz-ext\n"))
+      (make-directory! (string-append root "/groups/grp-1-1"))
+      (write-file! md body)
+      (with-stubs (list (list 'compos-home (lambda () root)))
+        (lambda ()
+          (unwind-protect
+            (lambda ()
+              (check-equal! (todo-migrate-to-todo-files!) (list new) "the group's file moves")
+              (check-equal! (read-file new) body "with its text")
+              (check-false! (file-exists? md) "the old name is gone")
+              (check-equal! (read-file (string-append md ".moved")) body "and a copy stays")
+              (check-equal! (todo-migrate-to-todo-files!) '() "a second run moves nothing")
+              (check-true! (todo--group-path? new) "a todos.todo is a group's file")
+              (check-true! (todo--db-file? new) "and the todo list's own")
+              (check-equal! (auto-mode-for "todos.todo") "text-mode" "it opens in text-mode"))
+            (lambda () (shell-command->string (string-append "rm -rf '" root "'") "/tmp"))))))))
+
+(deftest 'a-todo-in-a-md-or-morg-file-still-works
+  "a todos.md and a todos.morg are read as todo files, keep their morg mode and their place in the agenda; only a .todo leaves it"
+  (lambda ()
+    (let* ((root (string-append "/tmp/zz-todo-morg-" (number->string (current-time))))
+           (md (string-append root "/zz-a/todos.md"))
+           (mo (string-append root "/zz-b/todos.morg"))
+           (old-dirs todo-directories))
+      (make-directory! (string-append root "/zz-a"))
+      (make-directory! (string-append root "/zz-b"))
+      (write-file! md "# zz-a\n\n## TODO zz md task\n#+id: t-zz-md\n")
+      (write-file! mo "# zz-b\n\n## TODO zz morg task\n#+id: t-zz-morg\n")
+      (with-stubs (list (list 'compos-home (lambda () root)))
+        (lambda ()
+          (unwind-protect
+            (lambda ()
+              (set! todo-directories (todo--home-directories))
+              (set! *todo-files* (todo--resolve))
+              (check-equal! (plist-get (todo-get "t-zz-md") 'project) "zz-a" "a todos.md task is read")
+              (check-equal! (plist-get (todo-get "t-zz-morg") 'project) "zz-b" "a todos.morg task is read")
+              (todo-update "t-zz-morg" (list 'status "zz moved on"))
+              (check-true! (string-contains? (read-file mo) "zz moved on") "and written back to its .morg file")
+              (check-equal! (auto-mode-for "todos.md") "morg-mode" "a .md opens in morg")
+              (check-equal! (auto-mode-for "todos.morg") "morg-mode" "a .morg opens in morg")
+              (check-false! (todo--db-file? md) "a .md stays in the agenda")
+              (check-false! (todo--db-file? mo) "a .morg stays in the agenda"))
+            (lambda ()
+              (set! todo-directories old-dirs)
+              (set! *todo-files* #f)
+              (shell-command->string (string-append "rm -rf '" root "'") "/tmp"))))))))
+
 (deftest 'moving-to-group-folders-keeps-every-task
   "each task goes to its group's folder, a gone group's included; a task with no group stays in the old file, which is copied first"
   (lambda ()
@@ -382,13 +436,13 @@
             (lambda ()
               (unwind-protect
                 (lambda ()
-                  (set! todo-directories (list (string-append root "/**/todos.md")))
+                  (set! todo-directories (todo--home-directories))
                   (todo--rescan!)
                   (let ((r (todo-move-to-groups!))
                         (where (lambda (id) (plist-get (todo-get id) 'file))))
                     (check-equal! (plist-get r 'moved) 2 "the two grouped tasks move")
                     (check-equal! (where "t-zz-1") (todo--group-file g) "to the live group's folder")
-                    (check-equal! (where "t-zz-2") (string-append root "/groups/grp-1-1/todos.md") "a gone group keeps its own folder")
+                    (check-equal! (where "t-zz-2") (string-append root "/groups/grp-1-1/todos.todo") "a gone group keeps its own folder")
                     (check-equal! (where "t-zz-3") old "a task with no group stays")
                     (check-equal! (plist-get (todo-get "t-zz-1") 'project) "zz-proj" "the project comes along")
                     (check-true! (file-exists? (string-append old ".moved")) "the old file is copied first")))

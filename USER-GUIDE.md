@@ -211,7 +211,7 @@ Explore and extend your apps:
 
 ## Shared todos and automation
 
-You and your agents share one todo list stored in plain `todos.md` files.
+You and your agents share one todo list stored in plain `todos.todo` files.
 
 - Press `C-x t` (`M-x todo`) to open the todo list for your current group.
 - Press `c` to create a task, `t` to triage or approve a review item, `s` to start a task and spawn an agent chat on it, `d` to mark done, and `W` to park a task while waiting on someone.

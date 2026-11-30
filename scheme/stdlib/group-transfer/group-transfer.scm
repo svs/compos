@@ -154,7 +154,7 @@
              (dst (string-append to "/" name)))
         (cond ((equal? name "group.scm") (write-file! dst (read-file src)))
               ;; the tasks come in through todo-adopt-file!, under the new group's id
-              ((equal? name "todos.md") #f)
+              ((todo--file-name? name) #f)
               ;; links to the sender's skill folders: the import builds its own
               ((equal? name "skills-view") #f)
               ((file-exists? dst) #f)
@@ -170,7 +170,7 @@
       (let* ((name (if (string-suffix? "/" entry) (substring entry 0 (- (string-length entry) 1)) entry))
              (src (string-append from "/" name))
              (dst (string-append to "/" name)))
-        (cond ((equal? name "todos.md") #f)
+        (cond ((todo--file-name? name) #f)
               ;; links to the sender's skill folders: the import builds its own
               ((equal? name "skills-view") #f)
               ((file-directory? src) (group-transfer--sync-dir! src dst))
@@ -218,9 +218,11 @@
                     (write-file! conf (string-replace text from (group-transfer--home)))))))
             (group-config-load! id)
             (ignore-errors (lambda () (skills-group-forget! id) (skills-view-render! id)))
-            (let ((todos (string-append dir "/home/todos.md")))
+            ;; an export from before todos.todo holds todos.md
+            (let ((todos (todo--first file-exists? (list (string-append dir "/home/todos.todo")
+                                                        (string-append dir "/home/todos.md")))))
               ;; a group filled again already holds its tasks
-              (when (and (not old) (file-exists? todos))
+              (when (and (not old) todos)
                 (set! tasks (todo-adopt-file! todos id)))))
           (let ((want (or cwd (plist-get plist 'cwd))))
             (when (and (not old) (string? want) (file-directory? (expand-path want)))

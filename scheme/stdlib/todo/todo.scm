@@ -1377,6 +1377,7 @@
         (list "TODO" #f 'left 'end)
         (list "PROJECT" 14 'left 'end)
         (list "WHO" 24 'left 'end)
+        (list "UNTIL" 14 'left 'end)
         (list "DUE" 12)))
 
 (define (todo--narrow-columns buf)
@@ -1390,6 +1391,31 @@
   (let ((cs (todo--cells buf t)))
     (list (list-ref cs 0) (list-ref cs 1) (list-ref cs 2) (list-ref cs 3))))
 
+(define (todo--left secs)
+  ;; what is left of a wait, in its biggest unit: 45m, 4h, 2d
+  (let ((s (max 0 secs)))
+    (cond ((< s 3600) (string-append (number->string (max 1 (quotient s 60))) "m"))
+          ((< s 172800) (string-append (number->string (quotient s 3600)) "h"))
+          (else (string-append (number->string (quotient s 86400)) "d")))))
+
+(define (todo--until t)
+  ;; what a waiting task waits until, from the listeners of its chat or task:
+  ;; the time left, or the channel (whatsapp, email, event) that wakes it
+  (if (not (equal? (plist-get t 'state) "waiting"))
+      ""
+      (let* ((ls (todo--listeners t))
+             (ats (filter number? (map (lambda (l) (plist-get l 'at)) ls)))
+             (kinds (fold (lambda (acc l)
+                            (let* ((topic (or (plist-get l 'topic) ""))
+                                   (k (cond ((plist-get l 'at) #f)
+                                            ((string-prefix? "whatsapp:" topic) "whatsapp")
+                                            ((string-prefix? "mail:" topic) "email")
+                                            (else "event"))))
+                              (if (and k (not (member k acc))) (append acc (list k)) acc)))
+                          '() ls))
+             (time (and (pair? ats) (todo--left (- (apply min ats) (current-time))))))
+        (string-join (append kinds (if time (list time) '())) " · "))))
+
 (define (todo--short-project t)
   ;; "recruiting:thine" reads as "thine" in a column this narrow
   (let ((p (or (plist-get t 'project) "")))
@@ -1398,7 +1424,7 @@
 (define (todo--cells buf t)
   ;; ibuffer's look: plain text, the state in its hue, the rest dim
   (if (todo--sep? t)
-      (list "" "" (list (plist-get t 'title) "list-section-name") "" "" "")
+      (list "" "" (list (plist-get t 'title) "list-section-name") "" "" "" "")
   (let ((s (or (plist-get t 'state) "inbox")))
     (list (list s (string-append "todo-dot-" s))
           (list (if (plist-get t 'urgent) "!" "") "todo-overdue")
@@ -1408,6 +1434,7 @@
           (list (let* ((w (todo--who t)))
                   (if (string-prefix? "chat:" w) "chat closed" w))
                 (if (todo--stalled? t) "todo-overdue" "f-dim"))
+          (list (todo--until t) "todo-date")
           (todo--when t)))))
 
 (define (todo--chips parts)
@@ -1453,7 +1480,8 @@
                            (todo--chip (plist-get t 'priority) "org-priority")
                            (todo--chip project "todo-project")
                            (if (equal? group project) "" (todo--chip group "todo-group"))
-                           (if (pair? due) (list (string-append " " (car due)) (cadr due)) "")))))
+                           (if (pair? due) (list (string-append " " (car due)) (cadr due)) "")
+                           (let ((u (todo--until t))) (if (todo--blank? u) "" (list (string-append " ⏸ " u) "todo-date")))))))
         (list (list (todo--dot t) (list (plist-get t 'title) "todo-title"))
               (list "" meta (todo--tag-text t))
               (list "" (todo--chips (list (if (pair? who) (todo--chip (car who) (cadr who)) "")

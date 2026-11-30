@@ -141,7 +141,7 @@
             'exited (and old (plist-get old 'exited))))
     (when (and (not old) (rex--terminal? flavor))
       (rex-block-method server sid id "title" '()
-        (lambda (ok v) (when ok (rex--update-block! id (lambda (x) (plist-put x 'title (plist-get v 'title)))) (rex--redraw!))))
+        (lambda (ok v) (when ok (rex--update-block! id (lambda (x) (plist-put x 'title (plist-get v 'title)))) (rex--retitle! id) (rex--redraw!))))
       (rex-block-method server sid id "pwd" '()
         (lambda (ok v) (when ok (rex--update-block! id (lambda (x) (plist-put x 'pwd (rex--path (plist-get v 'pwd))))) (rex--redraw!))))
       (rex-block-method server sid id "process" '()
@@ -388,7 +388,8 @@
         (name (plist-get p 'name))
         (f (plist-get p 'payload)))
     (cond ((equal? name "title_changed")
-           (rex--update-block! id (lambda (b) (plist-put b 'title (plist-get f 'title)))))
+           (rex--update-block! id (lambda (b) (plist-put b 'title (plist-get f 'title))))
+           (rex--retitle! id))
           ((equal? name "pwd_changed")
            (rex--update-block! id (lambda (b) (plist-put b 'pwd (rex--path (plist-get f 'pwd))))))
           ((equal? name "process_changed")
@@ -463,15 +464,35 @@
 
 (effects! '(read))
 (define (rex-block-buffer b)
-  "(rex-block-buffer BLOCK) -- the buffer that shows BLOCK: *rex:SESSION/LABEL*, with the block's short id when its session has two of that label"
-  (let* ((server (plist-get b 'server))
-         (sid (plist-get b 'session))
-         (label (plist-get b 'label))
-         (twins (filter (lambda (x) (and (equal? (plist-get x 'session) sid) (equal? (plist-get x 'label) label))) *rex-blocks*))
-         (host (if (equal? server "local") "" (string-append server ":"))))
-    (string-append "*rex:" host (rex-session-label server sid) "/" label
-                   (if (> (length twins) 1) (string-append "-" (rex--short (plist-get b 'id))) "")
-                   "*")))
+  "(rex-block-buffer BLOCK) -- the buffer that shows BLOCK: the one already showing it, else a new name after its title, *rex:TITLE* (*rex:HOST:TITLE* for another machine), TITLE<2> when two blocks share a title"
+  (or (rex--block-buffer-of (plist-get b 'id))
+      (rex--unique-name (rex--title-buffer-name b))))
+
+(define (rex--block-buffer-of id)
+  "the buffer that shows block ID, found by the block it says it shows, or #f"
+  (find (lambda (buf) (equal? (buffer-local-value 'rex-block buf) id)) (buffer-list)))
+
+(define (rex--title-buffer-name b)
+  (let ((server (plist-get b 'server)))
+    (string-append "*rex:" (if (equal? server "local") "" (string-append server ":")) (rex-block-name b) "*")))
+
+(define (rex--unique-name name)
+  (if (not (buffer-known? name)) name
+      (let loop ((n 2))
+        (let ((try (string-append name "<" (number->string n) ">")))
+          (if (buffer-known? try) (loop (+ n 1)) try)))))
+
+(effects! '(write))
+(define (rex--retitle! id)
+  "rename block ID's buffer after the block's title, when it has a buffer and another name"
+  (let ((buf (rex--block-buffer-of id)) (b (rex-block id)))
+    (when (and buf b)
+      (let ((want (rex--title-buffer-name b)))
+        ;; TITLE, or TITLE<N> it took beside a twin, is already right
+        (unless (or (equal? buf want)
+                    (string-prefix? (string-append (substring want 0 (- (string-length want) 1)) "*<") buf))
+          (rename-buffer! buf (rex--unique-name want)))))))
+(effects! '(read))
 
 (define (rex-waiting-blocks)
   "(rex-waiting-blocks) -- the blocks whose program waits for you, blocked first, then failed and done"

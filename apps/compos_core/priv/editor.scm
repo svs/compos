@@ -3966,6 +3966,21 @@
 
 ;; BUF as one line: its name, its mode and the line POS is on, then what
 ;; its mode's provider adds, then its selection; with the snapshot off, the provider's text or #f
+(define (editor-context-section buf line)
+  ;; the imenu entry that holds LINE: the last one starting at or above it.
+  ;; Picking a section in imenu moves point there, so that is how the user
+  ;; points the agent at one.
+  (let* ((rows (or (ignore-errors (lambda () (imenu-rows buf))) '()))
+         (best (fold (lambda (best r)
+                       (if (and (integer? (car r)) (<= (car r) line)
+                                (or (not best) (>= (car r) (car best))))
+                           r best))
+                     #f rows)))
+    (and best (string? (caddr best))
+         (string-append ", section \"" (caddr best) "\""
+                        (if (and (string? (cadr best)) (not (equal? (cadr best) "")))
+                            (string-append " (" (cadr best) ")") "")))))
+
 (define (editor-context-line buf pos)
   (let ((ctx (buffer-context buf)))
     (if (not (editor-context-snapshot?))
@@ -3974,6 +3989,7 @@
               (sel (editor-context-selection buf)))
           (string-append "- " buf " (" (or (buffer-local-value 'mode-name buf) "fundamental-mode") ")"
                          (if line (string-append ", line " (number->string line)) "")
+                         (or (and line (editor-context-section buf line)) "")
                          (if ctx (string-append ": " ctx) "")
                          (or sel ""))))))
 

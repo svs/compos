@@ -376,6 +376,9 @@
            (rex--redraw!))
           ((equal? type "session_label_changed")
            (rex--put-session! (list 'server server 'id sid 'label (plist-get p 'label)))
+           ;; the session is in its blocks' buffer names
+           (for-each (lambda (b) (when (equal? (plist-get b 'session) sid) (rex--retitle! (plist-get b 'id))))
+                     *rex-blocks*)
            (rex--redraw!))
           ((member type '("session_view_changed" "block_created" "block_added" "block_label_changed"))
            (debounce! (string-append "rex-load:" sid) 150
@@ -464,7 +467,7 @@
 
 (effects! '(read))
 (define (rex-block-buffer b)
-  "(rex-block-buffer BLOCK) -- the buffer that shows BLOCK: the one already showing it, else a new name after its title, *rex:TITLE* (*rex:HOST:TITLE* for another machine), TITLE<2> when two blocks share a title"
+  "(rex-block-buffer BLOCK) -- the buffer that shows BLOCK: the one already showing it, else a new name after its session and title, *rex:SESSION/TITLE* (*rex:HOST:SESSION/TITLE* for another machine), TITLE<2> when two blocks share a title"
   (or (rex--block-buffer-of (plist-get b 'id))
       (rex--unique-name (rex--title-buffer-name b))))
 
@@ -473,8 +476,11 @@
   (find (lambda (buf) (equal? (buffer-local-value 'rex-block buf) id)) (buffer-list)))
 
 (define (rex--title-buffer-name b)
+  ;; the session, then the block's title: a shell's title (user@host:dir)
+  ;; says little without the session it works in, as portal-rex names them
   (let ((server (plist-get b 'server)))
-    (string-append "*rex:" (if (equal? server "local") "" (string-append server ":")) (rex-block-name b) "*")))
+    (string-append "*rex:" (if (equal? server "local") "" (string-append server ":"))
+                   (rex-session-label server (plist-get b 'session)) "/" (rex-block-name b) "*")))
 
 (define (rex--unique-name name)
   (if (not (buffer-known? name)) name

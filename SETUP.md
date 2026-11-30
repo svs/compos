@@ -77,13 +77,24 @@ Other platforms have no binary yet; tell the person and stop. Ask the person, th
 
 ```sh
 mkdir -p ~/.local/bin ~/.local/state/compos
+case "$(uname -sm)" in
+  "Darwin arm64")  target=macos_arm ;;
+  "Linux x86_64")  target=linux ;;
+  "Linux aarch64") target=linux_arm ;;
+  *) echo "no compos binary for $(uname -sm)"; exit 1 ;;
+esac
+url=$(curl -fsSL https://api.github.com/repos/svs/compos/releases/latest \
+  | grep -o "https://[^\"]*/compos-[0-9.]*-$target\"" | tr -d '"')
+curl -fL -o ~/.local/bin/compos "$url"
 chmod +x ~/.local/bin/compos
-xattr -d com.apple.quarantine ~/.local/bin/compos   # macOS only
+xattr -d com.apple.quarantine ~/.local/bin/compos 2>/dev/null || true   # macOS only
 ```
+
+The pattern matches only the binary of that platform, never the `compos-VERSION-scheme-*.tar.gz` bundle a release may also carry. With `gh`, `gh release download --repo svs/compos --pattern "compos-*-$target" -O ~/.local/bin/compos` does the same.
 
 The first run unpacks itself once and takes longer.
 
-Check: `~/.local/bin/compos --version` answers.
+Check: `~/.local/bin/compos` is an executable file of several MB. Do not run `compos --version` or any other flag: the binary has no flags and starts the daemon in the foreground, without the login shell's `PATH`. The daemon checks below prove the binary works.
 
 Start the daemon in the background through the user's login shell so it inherits the full `PATH` (including Homebrew, `~/.local/bin`, `~/.antigravity/antigravity/bin`, and version-manager shims):
 

@@ -588,10 +588,14 @@
 
 (effects! '(write))
 (define (rex--redraw!)
+  ;; every Rex list, not the current group's: an event comes in a callback
+  ;; that stands in no group, where the group's list name (*rex*, or
+  ;; *rex*<2> on another group) is not the one on screen
   (debounce! "rex-redraw" 60
     (lambda (_)
-      (let ((l (rex--listing)))
-        (when (buffer-known? l) (list-refresh! l))))
+      (for-each (lambda (b)
+                  (when (equal? (buffer-local-value 'mode-name b) *rex-mode*) (list-refresh! b)))
+                (buffer-list)))
     #f))
 
 (define (rex--claim! buf role)

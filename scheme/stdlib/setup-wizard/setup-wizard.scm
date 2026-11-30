@@ -697,22 +697,48 @@
 (define (setup--ask prompt choices k)
   (minibuffer-read prompt choices (lambda (v) (k (string-trim v)))))
 
+;; The Doppler step reads projects, configs and names through the doppler
+;; package, which a fresh install has not loaded. The step installs it
+;; first and carries on when the packages event says it loaded.
+(define *setup--doppler-then* #f)
+
+(define (setup--doppler-loaded e)
+  (when (and (equal? (plist-get e 'data) "doppler")
+             (memq (plist-get e 'kind) '(loaded failed)))
+    (event-unsubscribe! "setup-wizard-doppler")
+    (let ((k *setup--doppler-then*))
+      (set! *setup--doppler-then* #f)
+      (if (and k (eq? (plist-get e 'kind) 'loaded) (boundp 'doppler--project-candidates))
+          (k)
+          (message "The doppler package did not load: run M-x package-install doppler, then add the key again")))))
+
+(define (setup--with-doppler k)
+  (if (boundp 'doppler--project-candidates)
+      (k)
+      (begin
+        (set! *setup--doppler-then* k)
+        (event-subscribe! "setup-wizard-doppler" "packages" 'setup--doppler-loaded)
+        (message "Installing the doppler package for this step ...")
+        (package-install! "doppler"))))
+
 (define (setup-key-doppler! s ctx)
-  (let ((wanted (setup--secret-hint s)))
-    (setup--ask "Doppler project: " (doppler--project-candidates)
-      (lambda (project)
-        (setup--ask "Doppler config: " (doppler--config-candidates project)
-          (lambda (config)
-            (let* ((names (dp--secret-name-list project config))
-                   (ordered (if (member wanted names)
-                                (cons wanted (remove (lambda (n) (equal? n wanted)) names))
-                                names)))
-              (setup--ask "Doppler secret: " ordered
-                (lambda (name)
-                  (setup-key-from-form! s ctx
-                    (string-append "(doppler-secret-get " (setup--scheme-string project) " "
-                                   (setup--scheme-string config) " "
-                                   (setup--scheme-string name) ")")))))))))))
+  (setup--with-doppler
+    (lambda ()
+      (let ((wanted (setup--secret-hint s)))
+        (setup--ask "Doppler project: " (doppler--project-candidates)
+          (lambda (project)
+            (setup--ask "Doppler config: " (doppler--config-candidates project)
+              (lambda (config)
+                (let* ((names (dp--secret-name-list project config))
+                       (ordered (if (member wanted names)
+                                    (cons wanted (remove (lambda (n) (equal? n wanted)) names))
+                                    names)))
+                  (setup--ask "Doppler secret: " ordered
+                    (lambda (name)
+                      (setup-key-from-form! s ctx
+                        (string-append "(doppler-secret-get " (setup--scheme-string project) " "
+                                       (setup--scheme-string config) " "
+                                       (setup--scheme-string name) ")")))))))))))))
 
 (define (setup-key-1password! s ctx)
   (setup--ask "1Password vault: " '("Private")

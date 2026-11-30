@@ -77,12 +77,14 @@ defmodule Compos.MixProject do
     # ~/.compos/chrome-extension at boot.
     File.cp_r!("extension", Path.join([release.path, "lib", "compos_core-#{vsn}", "priv", "extension"]))
 
-    # What the modeline names as this build (scheme/packages/build-identity.scm).
+    # What the modeline names as this build (scheme/packages/build-identity.scm):
+    # the release's own version, which the binary and compos-update go by, not
+    # the app version vsn, which a release bump may leave behind.
     built = DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601()
 
     File.write!(
       Path.join([release.path, "lib", "compos_core-#{vsn}", "priv", "build-info.scm"]),
-      ~s|(version "#{vsn}" commit "#{commit()}" built "#{built}")\n|
+      ~s|(version "#{release.version}" commit "#{commit()}" built "#{built}")\n|
     )
 
     release

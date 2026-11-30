@@ -118,7 +118,10 @@ nonstandard install out of the built-in connector catalog."
     description "OpenCode — multi-provider ACP agent"
     model-config #t
     ;; opencode drops _meta.systemPrompt: our sections ride the first turn
-    system-in-prompt #t))
+    system-in-prompt #t
+    ;; the thread reads an editor-owned config home (skills.scm): none of
+    ;; the user's MCP servers, plugins or instructions, and the compos agent
+    sanitize "opencode"))
 
 ;; OpenCode Go is a subscription provider inside OpenCode, apart from the
 ;; pay-as-you-go `opencode/` models. Its own row lets Setup choose it: the
@@ -132,6 +135,9 @@ nonstandard install out of the built-in connector catalog."
     model "opencode-go/deepseek-v4.1-flash"
     ;; opencode drops _meta.systemPrompt: our sections ride the first turn
     system-in-prompt #t
+    ;; the thread reads an editor-owned config home (skills.scm): none of
+    ;; the user's MCP servers, plugins or instructions, and the compos agent
+    sanitize "opencode"
     accepts "^opencode-go/"
     signin "opencode auth login"))
 
@@ -301,6 +307,11 @@ You are the assistant inside the compos editor. The editor's instructions arrive
                      ((and (equal? (plist-get conf0 (quote sanitize)) "dsh")
                            (boundp (quote dsh-config-with-env)))
                       (dsh-config-with-env conf0))
+                     ;; an OpenCode thread reads an editor-owned config
+                     ;; home: the user's servers, plugins and prompt stay out
+                     ((and (equal? (plist-get conf0 (quote sanitize)) "opencode")
+                           (boundp (quote opencode-config-with-env)))
+                      (opencode-config-with-env conf0))
                      (else conf0))))
     ;; ACP threads get exactly the servers their presets name. The editor's
     ;; own tools are the `compos` preset, not an implicit exception. The

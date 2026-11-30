@@ -742,3 +742,77 @@
   "(dsh-config-with-env CONF) — the harness thread config with the sanitized DSH_HOME environment")
 (effects! '(pure))
 (public! 'dsh-home "(dsh-home) — the editor-owned DSH_HOME directory")
+
+;; OpenCode reads ~/.config/opencode: the user's own MCP servers, plugins,
+;; agents and instructions. An editor thread runs with XDG_CONFIG_HOME on an
+;; editor-owned directory instead, whose one opencode.json names no server,
+;; no plugin and no instruction, and whose default agent `compos` replaces
+;; the provider's system prompt with one line and grants no built-in tool:
+;; only the compos MCP server's tools (named compos_*) stay on. Sign-in
+;; lives under XDG_DATA_HOME, which stays the user's.
+(domain! 'chat)
+(effects! '(write))
+
+(defcustom 'opencode-home-sanitized #t
+  "Give OpenCode threads an editor-owned config home with the compos agent. Set #f to let OpenCode read ~/.config/opencode."
+  'group 'chat 'type 'boolean)
+
+(define (opencode-home) (string-append (compos-cache-dir) "/opencode-home"))
+
+(define opencode-agent-prompt
+  "You are the assistant inside the compos editor. The editor's instructions arrive at the head of the first message; follow them. Act only through the tools the editor's MCP server gives you.")
+
+(define (opencode-config-json)
+  (string-append
+    "{\n"
+    "  \"$schema\": \"https://opencode.ai/config.json\",\n"
+    "  \"autoupdate\": false,\n"
+    "  \"share\": \"disabled\",\n"
+    "  \"plugin\": [],\n"
+    "  \"mcp\": {},\n"
+    "  \"instructions\": [],\n"
+    "  \"default_agent\": \"compos\",\n"
+    "  \"agent\": {\n"
+    "    \"compos\": {\n"
+    "      \"mode\": \"primary\",\n"
+    "      \"description\": \"The compos editor's agent\",\n"
+    "      \"prompt\": " (json-encode opencode-agent-prompt) ",\n"
+    "      \"tools\": { \"*\": false, \"compos_*\": true }\n"
+    "    }\n"
+    "  }\n"
+    "}\n"))
+
+(define *opencode-home-ready* #f)
+
+(define (opencode-home-ensure!)
+  (unless *opencode-home-ready*
+    (let ((home (opencode-home)))
+      (write-file! (string-append home "/opencode/opencode.json") (opencode-config-json))
+      (set! *opencode-home-ready* #t)
+      home)))
+
+(define (opencode-config-with-env conf)
+  "agent-resolve-config calls this for every thread whose connector declares
+'sanitize \"opencode\": the thread reads the editor-owned config home, and
+OpenCode's Claude Code compatibility (~/.claude skills and CLAUDE.md), its
+default plugins and the project's own config stay off."
+  (if (not opencode-home-sanitized)
+      conf
+      (begin
+        (opencode-home-ensure!)
+        (append
+          (list 'env
+                (append (list (list "XDG_CONFIG_HOME" (opencode-home))
+                              (list "OPENCODE_DISABLE_CLAUDE_CODE" "1")
+                              (list "OPENCODE_DISABLE_DEFAULT_PLUGINS" "1")
+                              (list "OPENCODE_DISABLE_PROJECT_CONFIG" "1")
+                              (list "OPENCODE_DISABLE_AUTOUPDATE" "1"))
+                        (or (plist-get conf 'env) '())))
+          conf))))
+
+(public! 'opencode-home-ensure!
+  "(opencode-home-ensure!) — write the sanitized OpenCode config home: no servers, no plugins, the compos agent")
+(public! 'opencode-config-with-env
+  "(opencode-config-with-env CONF) — CONF with the env that points an OpenCode thread at the sanitized home")
+(effects! '(pure))
+(public! 'opencode-home "(opencode-home) — the editor-owned OpenCode config home")

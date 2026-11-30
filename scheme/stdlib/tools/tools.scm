@@ -1000,15 +1000,36 @@ a command's stamp is the stamp of the procedure it binds"
                 "https://openrouter.ai/api/v1/embeddings" "openai/text-embedding-3-small")
     (openai "OpenAI" "openai"
             "https://api.openai.com/v1/embeddings" "text-embedding-3-small")
-    ;; a local Ollama server: no provider, so it needs no key. Qwen3
-    ;; embeds a query best with an instruction before it, and a document
-    ;; with none; the sixth field is that query instruction.
-    (ollama "Ollama (local)" #f
+    ;; an Ollama server, on this machine or another (apropos-ollama-host,
+    ;; which overrides the endpoint here): no provider, so it needs no key.
+    ;; Qwen3 embeds a query best with an instruction before it, and a
+    ;; document with none; the sixth field is that query instruction.
+    (ollama "Ollama" #f
             "http://localhost:11434/v1/embeddings" "qwen3-embedding:0.6b"
             "Given a request to a text editor, find the editor command or function that does it")))
 
 ;; QUERY as the backend in use embeds it: with its instruction, when the
 ;; backend has one.
+(defcustom 'apropos-ollama-host "http://localhost:11434"
+  "The Ollama server the ollama embedding backend uses: this machine, or any machine on the network, as HOST, HOST:PORT or a URL."
+  'group 'discovery)
+
+(define (apropos-ollama-url)
+  (let* ((h (string-trim (or apropos-ollama-host "")))
+         (h (if (member h '("" "local")) "localhost" h))
+         (h (if (string-contains? h "://") h (string-append "http://" h)))
+         (h (re-replace "/+$" h ""))
+         (rest (re-replace "^[A-Za-z]+://" h "")))
+    (if (or (string-contains? rest ":") (string-contains? rest "/"))
+        h
+        (string-append h ":11434"))))
+
+(define (apropos-ollama-host-name)
+  (re-replace "[:/].*$" (re-replace "^[A-Za-z]+://" (apropos-ollama-url) "") ""))
+
+(define (apropos-ollama-local?)
+  (if (member (apropos-ollama-host-name) '("localhost" "127.0.0.1")) #t #f))
+
 (define (apropos--embedding-query query)
   (let* ((b (apropos-embedding-backend))
          (spec (and b (assq (car b) *apropos-embedding-backend-specs*)))
@@ -1294,7 +1315,11 @@ a command's stamp is the stamp of the procedure it binds"
         (let* ((spec (assq (car bs) *apropos-embedding-backend-specs*))
                (key (apropos-embedding-spec-key spec)))
           (if (and key (not (equal? key "")))
-              (list (car spec) key (list-ref spec 3) (list-ref spec 4))
+              (list (car spec) key
+                    (if (eq? (car spec) 'ollama)
+                        (string-append (apropos-ollama-url) "/v1/embeddings")
+                        (list-ref spec 3))
+                    (list-ref spec 4))
               (loop (cdr bs)))))))
 
 ;; What the embedding primitives take as KEY: (KEY ENDPOINT MODEL).
@@ -1917,6 +1942,15 @@ a command's stamp is the stamp of the procedure it binds"
   "(apropos-embedding-backend) — the backend semantic apropos embeds with, as (BACKEND KEY ENDPOINT MODEL): the first of apropos-embedding-backends with a key, else #f")
 (catalog-meta! 'function "apropos-embedding-backend"
   'domain 'discovery 'effects '(read))
+(public! 'apropos-ollama-url
+  "(apropos-ollama-url) — the Ollama server the ollama embedding backend uses, from apropos-ollama-host, as a URL with its port")
+(catalog-meta! 'function "apropos-ollama-url" 'domain 'discovery 'effects '(read))
+(public! 'apropos-ollama-host-name
+  "(apropos-ollama-host-name) — the machine name of apropos-ollama-url, such as localhost or gpu.local")
+(catalog-meta! 'function "apropos-ollama-host-name" 'domain 'discovery 'effects '(read))
+(public! 'apropos-ollama-local?
+  "(apropos-ollama-local?) — #t when apropos-ollama-host is this machine")
+(catalog-meta! 'function "apropos-ollama-local?" 'domain 'discovery 'effects '(read))
 
 (public! 'apropos-rebuild-embeddings!
   "(apropos-rebuild-embeddings!) — clear and rebuild the embedding cache for the current catalog")

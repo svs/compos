@@ -168,7 +168,9 @@
     (list (component 'wizard/nav
             (list 'next (list "wizard:next" "Next →" "n"))))))
 
-;; The local embedding backend: Ollama on this machine. Its state is
+;; The Ollama embedding backend: on this machine or on any machine the
+;; network reaches (apropos-ollama-host). A remote one needs no ollama
+;; command here and is only asked over HTTP. Its state is
 ;; absent, stopped, no-model or ready. A card draw asks the server off the
 ;; lane and redraws only when the answer changes.
 (define *setup-wizard--ollama-state* 'unknown)
@@ -180,14 +182,45 @@
   (list-ref (assq 'ollama *apropos-embedding-backend-specs*) 4))
 
 (define (setup-wizard--ollama-check!)
-  (if (not (setup-wizard--ollama-binary))
-      (setup-wizard--ollama-note! 'absent)
-      (http-get "http://localhost:11434/api/tags" '(timeout 2000)
-        (lambda (r)
-          (setup-wizard--ollama-note!
-            (cond ((not (plist-get r 'ok)) 'stopped)
-                  ((string-contains? (or (plist-get r 'body) "") (setup-wizard--ollama-model)) 'ready)
-                  (else 'no-model)))))))
+  (let ((local? (apropos-ollama-local?)))
+    (if (and local? (not (setup-wizard--ollama-binary)))
+        (setup-wizard--ollama-note! 'absent)
+        (http-get (string-append (apropos-ollama-url) "/api/tags") '(timeout 2000)
+          (lambda (r)
+            (setup-wizard--ollama-note!
+              (cond ((not (plist-get r 'ok)) (if local? 'stopped 'unreachable))
+                    ((string-contains? (or (plist-get r 'body) "") (setup-wizard--ollama-model)) 'ready)
+                    (else 'no-model))))))))
+
+(define (setup-wizard-ollama-host!)
+  "Ask which machine serves Ollama, save it as apropos-ollama-host and check it."
+  (minibuffer-read "Ollama on (host, host:port or URL; empty for this machine): "
+                   (append (list "localhost")
+                           (if (boundp 'models-hosts)
+                               (filter (lambda (h) (not (string-prefix? "ssh:" h))) models-hosts)
+                               '()))
+    (lambda (v)
+      (customize-save! 'apropos-ollama-host (string-trim v))
+      (set! *setup-wizard--ollama-state* 'unknown)
+      (setup-wizard--ollama-check!)
+      (setup-wizard-redraw-open!)
+      (message (string-append "Setup: Ollama embeds on " (apropos-ollama-url))))))
+
+(define (setup-wizard-pull-ollama-remote!)
+  "Pull the embedding model on the remote Ollama server, in a terminal in the other column."
+  (let ((buf "*install:ollama*"))
+    (buffer-create buf)
+    (buffer-set-local! buf 'mode-name "term-mode")
+    (buffer-set-local! buf 'terminal-command
+      (string-append "curl -fsS " (sh-quote (string-append (apropos-ollama-url) "/api/pull"))
+                     " -d " (sh-quote (string-append "{\"model\": \"" (setup-wizard--ollama-model) "\"}"))
+                     " && " setup--done-signal
+                     " && printf '\\nThe model is ready on " (apropos-ollama-host-name) ".\\n'"
+                     "; exec \"${SHELL:-/bin/sh}\" -l"))
+    (with-current-buffer buf (lambda () (terminal-mode-init! buf)))
+    (buffer-set-local! buf 'terminal-command #f)
+    (display-buffer-other-window! buf)
+    buf))
 
 (define (setup-wizard--ollama-note! state)
   (unless (eq? state *setup-wizard--ollama-state*)
@@ -238,10 +271,11 @@
       (list 'title (list-ref spec 1)
             'detail (list-ref spec 4)
             'status (cond ((not local?) (if ready? "key found" "no key"))
-                          ((eq? ollama 'absent) "not installed")
+                          ((eq? ollama 'absent) "not installed here")
                           ((eq? ollama 'stopped) "installed, not running")
-                          ((eq? ollama 'no-model) "running, model not pulled")
-                          ((eq? ollama 'ready) "on this machine")
+                          ((eq? ollama 'unreachable) (string-append "no answer from " (apropos-ollama-host-name)))
+                          ((eq? ollama 'no-model) (string-append "running on " (apropos-ollama-host-name) ", model not pulled"))
+                          ((eq? ollama 'ready) (if (apropos-ollama-local?) "on this machine" (string-append "on " (apropos-ollama-host-name))))
                           (else "checking…"))
             'badge (cond (chosen? "in use") (ready? "ready") (local? "needs setup") (else "needs a key"))
             'tone (cond (chosen? "accent") (ready? "good") (else "plain"))
@@ -251,10 +285,15 @@
                            (list (list (string-append "wizard:embed-use:" name) "Use this"))
                            '())
                        (if local?
-                           (cond ((eq? ollama 'absent) '(("wizard:ollama-install" "Install")))
-                                 ((eq? ollama 'stopped) '(("wizard:ollama-install" "Start")))
-                                 ((eq? ollama 'no-model) '(("wizard:ollama-install" "Pull the model")))
-                                 (else '()))
+                           (append
+                             (cond ((not (apropos-ollama-local?))
+                                    (if (eq? ollama 'no-model) '(("wizard:ollama-pull" "Pull the model")) '()))
+                                   ((eq? ollama 'absent) '(("wizard:ollama-install" "Install")))
+                                   ((eq? ollama 'stopped) '(("wizard:ollama-install" "Start")))
+                                   ((eq? ollama 'no-model) '(("wizard:ollama-install" "Pull the model")))
+                                   (else '()))
+                             (list (list "wizard:ollama-host"
+                                         (if (apropos-ollama-local?) "Use another machine" "Change the machine"))))
                            (list (list (string-append "wizard:embed-key:" name)
                                        (if ready? "Change the key" "Add a key")))))))))
 
@@ -860,6 +899,8 @@
      (setup-wizard-embed-key! buf (string->symbol (substring-bytes id 17 (string-byte-length id)))) #t)
     ((equal? id "wizard:laya-install") (setup-wizard-install-laya!) #t)
     ((equal? id "wizard:ollama-install") (setup-wizard-install-ollama!) #t)
+    ((equal? id "wizard:ollama-pull") (setup-wizard-pull-ollama-remote!) #t)
+    ((equal? id "wizard:ollama-host") (setup-wizard-ollama-host!) #t)
     ((string-prefix? "wizard:decide-use:" id)
      (let ((d (string->symbol (substring-bytes id 18 (string-byte-length id)))))
        (customize-save! 'decide-backends (cons d (filter (lambda (x) (not (eq? x d))) decide-backends)))

@@ -299,6 +299,20 @@
 (on-event! 'terminal-exit
   (lambda (buf status) (run-hook-with-args 'process-exit-hook buf status)))
 
+;; A terminal whose program exits closes, as vterm's does: a shell you
+;; typed exit in goes away instead of staying as its last screen.
+(defcustom 'term-kill-buffer-on-exit #t
+  "Close a terminal buffer when its program exits. Off, the buffer stays with the program's last output.")
+
+(define (term--kill-on-exit buf status)
+  "process-exit-hook: close BUF when it is a terminal and term-kill-buffer-on-exit is on"
+  (when (and term-kill-buffer-on-exit
+             (buffer-known? buf)
+             (equal? (buffer-local-value 'mode-name buf) "term-mode"))
+    (buffer-kill! buf)))
+
+(add-hook! 'process-exit-hook 'term--kill-on-exit)
+
 (define (shell--fresh-name base)
   (let loop ((n 2))
     (let ((name (string-append base "<" (number->string n) ">")))

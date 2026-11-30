@@ -243,6 +243,12 @@
         (p (plist-get ev 'payload)))
     (cond ((equal? type "block_event") (rex--block-event server sid p))
           ((equal? type "block_closed")
+           ;; a closed block's buffer has nothing left to show: it goes,
+           ;; as a terminal whose program exits does
+           (let ((b (rex-block (plist-get p 'block_id))))
+             (when (and b (boundp 'term-kill-buffer-on-exit) term-kill-buffer-on-exit
+                        (buffer-known? (rex-block-buffer b)))
+               (buffer-kill! (rex-block-buffer b))))
            (rex--drop-block! (plist-get p 'block_id))
            (rex--redraw!))
           ((equal? type "session_label_changed")

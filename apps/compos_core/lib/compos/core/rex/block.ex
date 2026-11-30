@@ -640,7 +640,11 @@ defmodule Compos.Core.Rex.Block do
 
     Enum.each(Map.keys(state.subscribers), &send(&1, {:terminal_exit, state.buffer, status}))
 
-    with handler when handler != nil <- Roots.get({:on_event, "terminal-exit"}) do
+    # Scheme hears an exit only when the program ended: a lost connection
+    # ends this process too, but the block runs on, and its buffer must
+    # stay for the reconnect (term-kill-buffer-on-exit closes on an exit)
+    with true <- state.exited,
+         handler when handler != nil <- Roots.get({:on_event, "terminal-exit"}) do
       buffer = state.buffer
 
       Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->

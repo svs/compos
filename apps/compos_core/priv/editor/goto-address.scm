@@ -193,7 +193,11 @@
 ;; the whole buffer: once, when it is first watched
 (define (goto-address-paint! buf)
   (when (buffer-exists? buf)
-    (overlay-set! buf 'goto-address (goto-address-spans buf))))
+    ;; the spans of a big buffer take a while: a buffer killed meanwhile
+    ;; (an agent's edit opens, saves and kills one) gets nothing painted
+    (let ((spans (goto-address-spans buf)))
+      (when (buffer-exists? buf)
+        (ignore-errors (lambda () (overlay-set! buf 'goto-address spans)))))))
 
 ;; the end of the line holding POS: the byte after its newline, or the
 ;; buffer's end. Read in chunks, so a long line costs its own length and

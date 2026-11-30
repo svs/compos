@@ -35,6 +35,7 @@
     ("r" "rex-rename" "rename")
     ("k" "rex-close" "close block")
     ("K" "rex-kill-session" "kill session")
+    ("h" "rex-add-host" "add host")
     ("g" "rex-refresh" "refresh")))
 
 ;;; ---------------------------------------------------------------- state
@@ -55,8 +56,19 @@
 (define (rex-session-label server id)
   (let ((s (rex-session server id))) (if s (plist-get s 'label) id)))
 (define (rex-server-socket name)
+  "the socket compos connects to for server NAME: its own, the local server's, or the end here of an ssh host's tunnel"
   (let ((e (assoc name rex-servers)))
-    (or (and e (pair? (cdr e)) (cadr e)) (rex-default-socket))))
+    (cond ((rex--ssh-host name) (rex--tunnel-socket name))
+          ((and e (pair? (cdr e)) (string? (cadr e))) (cadr e))
+          (else (rex-default-socket)))))
+
+(define (rex--ssh-host name)
+  "the ssh host of server NAME when rex-servers names it (NAME (ssh HOST)), else #f"
+  (let ((e (assoc name rex-servers)))
+    (and e (pair? (cdr e)) (pair? (cadr e)) (eq? (car (cadr e)) 'ssh) (cadr (cadr e)))))
+
+(define (rex--tunnel-socket name) (string-append (compos-cache-dir) "/rex-" name ".sock"))
+(define (rex--tunnel-name name) (string-append "rex-tunnel-" (string-downcase name)))
 
 (effects! '(write))
 (define (rex--put-block! b)
@@ -165,7 +177,8 @@
   (unless (member name *rex-closed-on-purpose*)
     (debounce! (string-append "rex-reconnect:" name) 3000
       (lambda (_)
-        (when (and (not (rex-info name)) (file-exists? (rex-server-socket name))
+        (when (and (not (rex-info name))
+                   (or (rex--ssh-host name) (file-exists? (rex-server-socket name)))
                    (not (member name *rex-closed-on-purpose*)))
           (rex-server-open! name)))
       #f)))
@@ -178,10 +191,16 @@
   (when (pair? k) (set! *rex-on-ready* (alist-put *rex-on-ready* name (car k))))
   (rex-on-event! rex--event)
   (let ((info (rex-info name)))
-    (if (and info (eq? (plist-get info 'status) 'ready))
-        (rex--attach! name)
-        ;; the server's welcome attaches (rex--event)
-        (rex-connect! name (rex-server-socket name)))))
+    (cond ((and info (eq? (plist-get info 'status) 'ready)) (rex--attach! name))
+          ;; another machine: its socket comes here through ssh first
+          ((rex--ssh-host name)
+           (rex--tunnel-up! name
+             (lambda (ok why)
+               (if ok
+                   (rex-connect! name (rex-server-socket name))
+                   (message (string-append "Rex " name ": " why))))))
+          ;; the server's welcome attaches (rex--event)
+          (else (rex-connect! name (rex-server-socket name))))))
 
 ;; Every welcome, the first one or one after the connection came back,
 ;; follows the whole server and loads its sessions again.
@@ -208,6 +227,105 @@
 (define (rex-open-servers!)
   "connect to every server of rex-servers that is not connected"
   (for-each (lambda (e) (unless (rex-info (car e)) (rex-server-open! (car e)))) rex-servers))
+
+;;; ------------------------------------------------------------ other hosts
+;; A Rex server on another machine is reached over ssh: its Unix socket is
+;; forwarded to one here (ssh -L), the tunnel held open as an endpoint,
+;; and the connection is the same as to the local server.
+
+(effects! '(write execute external))
+(define (rex--tunnel-up! name k)
+  "in a task, forward server NAME's socket from its ssh host to (rex--tunnel-socket NAME); K gets (OK? WHY)"
+  (task-spawn
+    (lambda ()
+      (let ((host (rex--ssh-host name))
+            (local (rex--tunnel-socket name))
+            (tunnel (rex--tunnel-name name)))
+        (if (and (endpoint-connected? tunnel) (file-exists? local))
+            (k #t "")
+            (let ((remote (string-trim (shell-command->string
+                            (string-append
+                              "ssh -o BatchMode=yes -o ConnectTimeout=8 " (sh-quote host) " "
+                              (sh-quote (string-append
+                                "for p in \"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/rex/server.sock\" "
+                                "\"$HOME/Library/Application Support/rex/server.sock\"; "
+                                "do [ -S \"$p\" ] && { printf %s \"$p\"; exit 0; }; done; exit 1"))
+                              " 2>/dev/null")
+                            "/tmp"))))
+              (if (not (string-prefix? "/" remote))
+                  (k #f (string-append "no Rex server answers on " host))
+                  (begin
+                    (when (endpoint-connected? tunnel) (endpoint-stop! tunnel))
+                    (when (file-exists? local) (delete-file! local))
+                    (endpoint-start! tunnel
+                      (list 'command "ssh"
+                            'args (list "-N" "-o" "ExitOnForwardFailure=yes" "-o" "StreamLocalBindUnlink=yes"
+                                        "-o" "ServerAliveInterval=30" "-o" "BatchMode=yes"
+                                        "-L" (string-append local ":" remote) host)
+                            'framing "raw"))
+                    ;; ssh makes the socket here once it is connected
+                    (let wait ((n 0))
+                      (cond ((file-exists? local) (k #t ""))
+                            ((> n 50) (k #f (string-append "the tunnel to " host " did not open")))
+                            (else (app-pause 200) (wait (+ n 1)))))))))))))
+
+(define (rex-add-host! host)
+  "(rex-add-host! HOST) -- reach the Rex server on the ssh host HOST from here: add it to rex-servers and connect"
+  (unless (assoc host rex-servers)
+    (customize-save! 'rex-servers (append rex-servers (list (list host (list 'ssh host))))))
+  (rex-server-open! host))
+
+(effects! '(write display external))
+;; the hosts a new one is likely among: the Host entries of ~/.ssh/config
+;; and the machines of the tailnet; any other name can be typed
+(effects! '(read external))
+(define (rex--host-candidates)
+  (let* ((cfg (expand-file-name "~/.ssh/config"))
+         (ssh (if (file-exists? cfg)
+                  (apply append
+                    (map (lambda (l)
+                           (let ((ws (filter (lambda (w) (not (equal? w ""))) (string-split (string-trim l) " "))))
+                             (if (and (pair? ws) (equal? (string-downcase (car ws)) "host"))
+                                 (filter (lambda (h) (not (or (string-contains? h "*") (string-contains? h "?")))) (cdr ws))
+                                 '())))
+                         (string-split (read-file cfg) "\n")))
+                  '()))
+         (ts (let ((j (json-parse (shell-command->string
+                         "(tailscale status --json || /Applications/Tailscale.app/Contents/MacOS/Tailscale status --json) 2>/dev/null" "/tmp"))))
+               (if (and j (plist-get j 'Peer))
+                   (let loop ((p (plist-get j 'Peer)) (out '()))
+                     (if (or (null? p) (null? (cdr p))) (reverse out)
+                         (let ((name (plist-get (cadr p) 'HostName)))
+                           (loop (cddr p) (if (string? name) (cons (string-downcase name) out) out)))))
+                   '()))))
+    (let loop ((xs (append ssh ts)) (out '()))
+      (cond ((null? xs) (reverse out))
+            ((or (member (car xs) out) (assoc (car xs) rex-servers)) (loop (cdr xs) out))
+            (else (loop (cdr xs) (cons (car xs) out)))))))
+
+(effects! '(write display external))
+;;;###autoload
+(define-command "rex-add-host" "Reach the Rex server on another machine over ssh: it gets a tab in the Rex list"
+  (lambda ()
+    (completing-read "Rex host (an ssh host): " (rex--host-candidates)
+      (lambda (host)
+        (let ((h (string-trim host)))
+          (unless (equal? h "")
+            (rex-add-host! h)
+            (rex--host-tabs! (rex--listing))
+            (list-refresh! (rex--listing))))))))
+
+(effects! '(write))
+(define (rex--host-tabs! buf)
+  "give the listing BUF a tab per Rex host, after all"
+  (when (buffer-known? buf)
+    (buffer-set-local! buf 'list-view-opts
+      (list 'tabs (cons (list "all" (lambda (buf r) #t))
+                        (map (lambda (e)
+                               (let ((host (car e)))
+                                 (list host (lambda (buf r) (equal? (plist-get r 'server) host)))))
+                             rex-servers))))
+    (buffer-set-local! buf 'list-layout-cache #f)))
 
 ;;; --------------------------------------------------------------- events
 ;; One handler hears every server, in order: (rex--event SERVER JSON).
@@ -409,11 +527,13 @@
            "Rex: every block of every session on the servers in rex-servers. Moving the point shows the block's screen beside the list, "
            "a terminal you type in; its program runs on the Rex server and keeps running when compos restarts. "
            "RET opens the block, n starts a new terminal in the session at point, c a new session, r renames the block or the session, "
-           "k closes the block (its program ends), K kills the session, g loads everything again. / narrows, q quits.")
+           "k closes the block (its program ends), K kills the session, <left> and <right> switch the host tabs, h adds a host (reached over ssh), g loads everything again. / narrows, q quits.")
     'buffer "*rex*"
     'transient #f
     ;; drawn as ibuffer draws: the grid in the list font, a heading per session
     'composml-root (lambda (buf) (list 'tag "rex"))
+    ;; a tab per host: rex--host-tabs! puts the hosts in each listing's own options
+    'tabs (list (list "all" (lambda (buf r) #t)))
     ;; the title sits over the column labels, with no rule between
     'compact #t
     'rows rex--rows
@@ -638,6 +758,7 @@
       (buffer-create buf)
       (rex--claim! buf 'list)
       (with-current-buffer buf (lambda () (set-mode! *rex-mode*)))
+      (rex--host-tabs! buf)
       (app-open! buf)
       buf)))
 

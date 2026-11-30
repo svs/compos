@@ -2495,7 +2495,10 @@
   ;; what is left; without one, the last column does. A width is the most a
   ;; column takes, not the least: a window narrower than the widths the list
   ;; was laid out for shrinks the columns, and a long cell ends in an
-  ;; ellipsis, rather than the row running off the window
+  ;; ellipsis, rather than the row running off the window. The column that
+  ;; takes what is left keeps a floor (20ch, or 40% of a very narrow row):
+  ;; a grid grows its sized columns to their widths before a 1fr one gets
+  ;; any room, so without it the name was the column that shrank to nothing
   (let* ((n (length cols))
          (flags (if (pair? flex) (car flex) '()))
          (fill (let loop ((fs flags) (i 1))
@@ -2504,7 +2507,7 @@
       (string-join (let loop ((ks cols) (i 1) (out '()))
                      (if (null? ks) (reverse out)
                          (loop (cdr ks) (+ i 1)
-                               (cons (if (= i fill) "minmax(0,1fr)"
+                               (cons (if (= i fill) "minmax(min(20ch,40%),1fr)"
                                          (string-append "minmax(0," (number->string (list-col-width (car ks))) "ch)"))
                                      out))))
                    " "))))
@@ -2571,11 +2574,16 @@
 (define-style! 'list-grid "
 .lg-row { display: grid; column-gap: 1ch; align-items: center; padding: 3px 0; font-family: var(--font-sans); font-size: calc(12.5px * var(--text-scale-factor, 1)); }
 /* a row is also a semantic item: keep the list's own height, not the item's padding */
-.semantic-list > .lg-row { padding: 3px 0; }
+.semantic-list > .lg-row { padding: 3px 0; column-gap: 1ch; }
 /* a marked row is tinted whole: a grid has no mark column to show it */
 .lg-row[marked=true] { background: var(--list-marked-bg, color-mix(in srgb, var(--accent-fg, #7aa2f7) 22%, transparent)); }
 .lg-row > .lg-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.lg-head { color: var(--dim-fg); font-size: calc(11px * var(--text-scale-factor, 1)); text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid var(--border-bg); }
+.lg-head { color: var(--dim-fg); text-transform: uppercase; border-bottom: 1px solid var(--border-bg); }
+/* the header's grid measures as the rows' do (a ch and the 1ch gap are the
+   row's font), so its columns sit over theirs; only its text is smaller */
+.lg-head > .lg-cell { font-size: calc(11px * var(--text-scale-factor, 1)); letter-spacing: .04em; }
+/* the rows sit inside the list's 7px side padding: the header row too */
+.semantic-list-header > .lg-head { padding-left: 7px; padding-right: 7px; }
 .lg-head-title { display: flex; justify-content: space-between; gap: 2ch; padding: 6px 0 2px; font-family: var(--font-sans); font-weight: 600; white-space: pre; overflow: hidden; }
 .lg-head-title > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .lg-head-title > span + span { flex: none; font-weight: 400; }

@@ -67,13 +67,24 @@ defmodule Compos.Core.Peer do
 
   # `host:/path`: the remote daemon's socket, reached the way remote buffers
   # already are. Its own `nc -U` does the talking on the far side.
+  # nc -N -U in python3: stdin to the socket, close our side, the reply to stdout.
+  @py_bridge "import socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.connect(sys.argv[1])\ns.sendall(sys.stdin.buffer.read())\ns.shutdown(socket.SHUT_WR)\nwhile True:\n d=s.recv(65536)\n if not d: break\n sys.stdout.buffer.write(d)\n"
+
   defp send_over_ssh(spec, line) do
     [host, path] = String.split(spec, ":", parts: 2)
 
     # One request line, then -N closes our side so nc exits once the reply is in;
-    # without it nc holds the socket open and the call never returns.
+    # without it nc holds the socket open and the call never returns. A host
+    # without nc (a fresh Arch or minimal image) talks through python3 instead.
     request = String.trim_trailing(line, "\n")
-    Remote.sh_out(host, "printf '%s\\n' " <> shell_quote(request) <> " | nc -N -U " <> shell_quote(path))
+    q = shell_quote(path)
+
+    Remote.sh_out(
+      host,
+      "printf '%s\\n' " <> shell_quote(request) <>
+        " | if command -v nc >/dev/null 2>&1; then nc -N -U " <> q <>
+        "; else python3 -c " <> shell_quote(@py_bridge) <> " " <> q <> "; fi"
+    )
   end
 
   defp shell_quote(s), do: "'" <> String.replace(s, "'", "'\\''") <> "'"

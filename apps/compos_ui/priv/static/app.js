@@ -1081,8 +1081,10 @@
               const play = () => {
                 // wear the PTY's size, replay, then take the pane's size back
                 // a block shown again starts blank: nothing it drew before
-                // stays under what the history draws
-                this.term.reset();
+                // stays under what the history draws. The reset goes in the
+                // write queue (ESC c), ahead of the history: Ghostty's reset()
+                // took effect after the history was written and wiped it.
+                this.term.write("\x1bc");
                 if (cols > 0 && rows > 0) this.term.resize(cols, rows);
                 // the history holds old queries (OSC 11, cursor reports);
                 // the terminal answers them again, and the shell would read

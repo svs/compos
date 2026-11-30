@@ -585,8 +585,26 @@ defmodule Compos.Core.Rex.Block do
   defp history_trim(history, bytes) when bytes <= @history_limit, do: {history, bytes}
 
   defp history_trim(history, bytes) do
-    {{:value, dropped}, history} = :queue.out(history)
-    history_trim(history, bytes - byte_size(dropped))
+    {{:value, oldest}, rest} = :queue.out(history)
+    excess = bytes - @history_limit
+
+    if byte_size(oldest) > excess do
+      # The oldest chunk holds more than the excess, as the first paint of
+      # a long block does (megabytes in one chunk): its head goes, from a
+      # line start, and the newest of it stays. Dropping it whole left a
+      # block that is shown again only its last prompt.
+      tail = binary_part(oldest, excess, byte_size(oldest) - excess)
+
+      tail =
+        case :binary.match(tail, "\n") do
+          {at, 1} -> binary_part(tail, at + 1, byte_size(tail) - at - 1)
+          :nomatch -> tail
+        end
+
+      {:queue.in_r(tail, rest), bytes - byte_size(oldest) + byte_size(tail)}
+    else
+      history_trim(rest, bytes - byte_size(oldest))
+    end
   end
 
   # Rex sizes a block to its owner's grid; another client's size is only

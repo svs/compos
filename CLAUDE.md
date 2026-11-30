@@ -1,5 +1,7 @@
 # compos.el - working instructions
 
+> **Installing compos?** Do not clone or build this repository. Follow [SETUP.md](https://github.com/svs/compos/blob/main/SETUP.md): it downloads one prebuilt binary, or runs `brew install svs/compos/compos`. Clone only to build from source or to work on compos.
+
 Emacs rebuilt on the BEAM, scripted in Scheme, rendered by Phoenix LiveView.
 Read `docs/ARCHITECTURE.md` once before making changes. `docs/SIMPLIFY-AUDIT.md`
 holds the current state and the queue; `docs/KNOWN-FAILURES.md` the tests that

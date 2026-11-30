@@ -2,6 +2,8 @@
 
 # compos
 
+> **Installing compos?** Do not clone or build this repository. Follow [SETUP.md](https://github.com/svs/compos/blob/main/SETUP.md): it downloads one prebuilt binary, or runs `brew install svs/compos/compos`. Clone only to build from source or to work on compos.
+
 ## What you get
 
 - **Your context comes to you.** Files, mail, issues, feeds, and chats are all buffers. The same commands and the same agents work on all of them.
@@ -19,7 +21,7 @@
 Ask your AI agent to follow [SETUP.md](SETUP.md):
 
 1. Install Claude Code, or another coding agent.
-2. Tell it: "Set up compos for me. Follow SETUP.md in https://github.com/svs/compos"
+2. Tell it: "Set up compos for me. Follow https://github.com/svs/compos/blob/main/SETUP.md; do not clone the repository."
 3. The agent gets the compos binary, starts it, and connects to the editor.
 4. The agent asks before it changes your computer. You type your API keys into `M-x setup`.
 5. Compos opens in Chrome. Install the Chrome extension when the agent tells you to.

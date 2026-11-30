@@ -1,6 +1,8 @@
-# Install compos
+# Build compos from source
 
-This file is for an AI agent that builds compos from source. To install the shipped binary, follow [SETUP.md](SETUP.md). A person points the agent at this repository and says "install compos". Do the steps in order. Each step says how to check it. Stop and tell the person when a check fails.
+> **Installing compos?** Do not clone or build this repository. Follow [SETUP.md](https://github.com/svs/compos/blob/main/SETUP.md): it downloads one prebuilt binary, or runs `brew install svs/compos/compos`. Clone only to build from source or to work on compos.
+
+This file is for an AI agent that builds compos from source, only when the person asks for a source build or wants to work on compos. Do the steps in order. Each step says how to check it. Stop and tell the person when a check fails.
 
 Rules for the agent:
 

@@ -144,6 +144,11 @@
         (lambda (ok v) (when ok (rex--update-block! id (lambda (x) (plist-put x 'title (plist-get v 'title)))) (rex--redraw!))))
       (rex-block-method server sid id "pwd" '()
         (lambda (ok v) (when ok (rex--update-block! id (lambda (x) (plist-put x 'pwd (rex--path (plist-get v 'pwd))))) (rex--redraw!))))
+      (rex-block-method server sid id "process" '()
+        (lambda (ok v)
+          (when ok
+            (rex--update-block! id (lambda (x) (plist-put x 'process (rex--proc-label (plist-get v 'foreground)))))
+            (rex--redraw!))))
       (rex-block-method server sid id "program_status" '()
         (lambda (ok v)
           (when ok
@@ -387,7 +392,7 @@
           ((equal? name "pwd_changed")
            (rex--update-block! id (lambda (b) (plist-put b 'pwd (rex--path (plist-get f 'pwd))))))
           ((equal? name "process_changed")
-           (rex--update-block! id (lambda (b) (plist-put b 'process (plist-get (plist-get f 'foreground) 'name)))))
+           (rex--update-block! id (lambda (b) (plist-put b 'process (rex--proc-label (plist-get f 'foreground))))))
           ((equal? name "program_status_changed")
            (rex--update-block! id
              (lambda (b)
@@ -430,7 +435,23 @@
           ((has "error") (list "error" "bad"))
           ((has "working") (list "working" "info"))
           ((has "done") (list "done" "good"))
+          ;; a program that says nothing of itself (a shell, a build): its
+          ;; foreground process says it, running when it is not the shell
+          ((and (null? states) (string? (plist-get b 'process))
+                (not (member (plist-get b 'process) rex-shell-names)))
+           (list "running" "info"))
           (else (list "idle" "dim")))))
+
+(define (rex--proc-label p)
+  "a process's label, as Rex says to make one: its script, else its argv0, else its name; the base name"
+  (let ((l (and (pair? p) (or (plist-get p 'script) (plist-get p 'argv0) (plist-get p 'name)))))
+    (and (string? l)
+         (let ((base (car (reverse (string-split l "/")))))
+           ;; a login shell's argv0 is -zsh
+           (if (string-prefix? "-" base) (substring base 1 (string-length base)) base)))))
+
+(define rex-shell-names
+  '("zsh" "-zsh" "bash" "-bash" "fish" "sh" "dash" "ksh" "tcsh" "csh" "nu" "elvish" "xonsh" "login"))
 
 (define (rex-block-name b)
   "the name a reader knows a block by: its title, else its label"

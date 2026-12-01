@@ -42,11 +42,12 @@
 ;;; --- sqlite ------------------------------------------------------------------
 
 ;; A SQLite database is a file, so its path is enough to name it. The
-;; connection name comes from the file name, which keeps one open
-;; connection per file; opening creates the file and its directory.
+;; connection name comes from the full path: two files with one file name
+;; (a test's todos.db and the live one) get two connections. Opening
+;; creates the file and its directory.
 (define (sqlite--name path)
   (string-append "sqlite."
-                 (re-replace-all "[^a-z0-9._@-]" (string-downcase (file-name-nondirectory path)) "-")))
+                 (re-replace-all "[^a-z0-9._@-]" (string-downcase (expand-path path)) "-")))
 
 (define (sqlite-open! path &optional name)
   (let ((name (or name (sqlite--name path))))

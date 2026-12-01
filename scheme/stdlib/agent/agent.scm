@@ -301,8 +301,14 @@
               (kind (or (plist-get e 'kind) ""))
               (raw (or (plist-get e 'raw) ""))
               ;; a card the editor raised itself was already weighed
-              ;; by its policy, which said ask: only the user answers it
-              (verdict (if (plist-get e 'editor) 'ask (permit? buf title kind raw))))
+              ;; by its policy, which said ask: only the user answers it.
+              ;; A policy that fails asks the user: the backend sends a
+              ;; request once, and an unanswered one hangs the turn
+              (verdict (if (plist-get e 'editor)
+                           'ask
+                           (or (report-errors (string-append "permit? " title)
+                                 (lambda () (permit? buf title kind raw)))
+                               'ask))))
          (cond
            ((equal? verdict 'allow)
             (agent-answer-permission! slug "allow_once" "allow"))

@@ -75,6 +75,10 @@
           (make-directory! out)
           (when (file-directory? home)
             (copy-file! home (string-append out "/home")))
+          ;; the tasks live in the todo database: they go as todos.todo text,
+          ;; which group-import! files again through todo-adopt-file!
+          (make-directory! (string-append out "/home"))
+          (todo-export! id (string-append out "/home/todos.todo"))
           (let ((ids (buffer-store-export! (group-transfer--buffer-ids id layout) out)))
             (write-file! (string-append out "/manifest.scm")
                          (string-append ";; a compos group, written by group-export\n"
@@ -153,8 +157,10 @@
              (src (string-append from "/" name))
              (dst (string-append to "/" name)))
         (cond ((equal? name "group.scm") (write-file! dst (read-file src)))
-              ;; the tasks come in through todo-adopt-file!, under the new group's id
+              ;; the tasks come in through todo-adopt-file!, under the new group's id;
+              ;; a todo file the database imported stays behind
               ((todo--file-name? name) #f)
+              ((string-suffix? ".imported" name) #f)
               ;; links to the sender's skill folders: the import builds its own
               ((equal? name "skills-view") #f)
               ((file-exists? dst) #f)
@@ -171,6 +177,7 @@
              (src (string-append from "/" name))
              (dst (string-append to "/" name)))
         (cond ((todo--file-name? name) #f)
+              ((string-suffix? ".imported" name) #f)
               ;; links to the sender's skill folders: the import builds its own
               ((equal? name "skills-view") #f)
               ((file-directory? src) (group-transfer--sync-dir! src dst))

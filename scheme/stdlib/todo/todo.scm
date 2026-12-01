@@ -1,14 +1,12 @@
 ;;; todo.scm --- the shared todo list every app and agent coordinates through.
 ;;;
-;;; Every task is one row of a SQLite database, todo-database (todos.db in
-;;; the compos home); the row holds the task plist. Each task names its
-;;; group and its project.
-;;;
-;;; The text form below is what todo-export! writes and what an import
-;;; reads: a todos.todo, todos.md or todos.morg that todo-directories still
-;;; finds is imported once, at boot, and renamed to end in .imported. A
-;;; task is a level-2 morg heading; the keyword stays TODO or DONE and the
-;;; finer state is #+state.
+;;; A task is a level-2 morg heading in its group's todos.todo,
+;;; groups/<id>/todos.todo, found by todo-directories; its #+project: line
+;;; names its project. An older hiring/todos.md holds the tasks of project
+;;; "hiring" until todo-move-to-groups! moves them.
+;;; The heading keyword stays TODO or DONE, so morg reads an older
+;;; todos.md unchanged; the finer state is #+state. A todos.todo opens in
+;;; text-mode and stays out of the morg agenda.
 ;;;
 ;;;   ## TODO Nudge Anusha on the offer :opptra:client:
 ;;;   DEADLINE: <2026-09-26>
@@ -30,8 +28,10 @@
 ;;; cancelled.
 ;;;
 ;;; Every writer goes through todo-create and todo-update, so each change
-;;; lands in the task's log under the name of whoever made it. An import
-;;; leaves out a heading without #+id: it was the writer's own note.
+;;; lands in the task's log under the name of whoever made it. An open
+;;; file buffer is edited live, and saved only when it held no unsaved
+;;; work of its own. A task without #+id is the writer's own note, and the
+;;; API leaves it alone.
 ;;;
 ;;; OFFSET RULE: byte offsets only (string-byte-length, substring-bytes).
 
@@ -54,14 +54,18 @@
         (string-append (compos-home) "/**/todos.md")
         (string-append (compos-home) "/**/todos.morg")))
 
-;; the names of a todo file, which an import reads; a .todo opens in text-mode
+;; A todo database is todos.todo: the same text as a morg file, read by
+;; the todo parser alone and opened in text-mode, so a write pays for no
+;; morg hooks and the agenda does not parse it again. A todos.md or
+;; todos.morg still counts, and morg owns it as before.
 (define (todo--file-name? n) (and (member n '("todos.todo" "todos.md" "todos.morg")) #t))
+(define (todo--db-file? p) (string-suffix? ".todo" p))
 (set! *auto-mode-alist*
       (cons (list ".todo" "text-mode")
             (filter (lambda (e) (not (equal? (car e) ".todo"))) *auto-mode-alist*)))
 
 (defcustom 'todo-directories (todo--home-directories)
-  "Where todo files to import are found: paths and patterns, where `*` matches within one name and `**` any depth of folders. The tasks live in todo-database; a file found here is imported into it at boot and renamed to end in .imported. The default is every todos.todo, todos.md and todos.morg under the compos home of this daemon, (compos-home). A task in a group's folder, groups/<id>/todos.todo, names its project; one in a todos.md elsewhere takes the project its folder names, and any other file the project its own name gives.")
+  "Where the todo files live: paths and patterns, where `*` matches within one name and `**` any depth of folders. The default is every todos.todo, todos.md and todos.morg under the compos home of this daemon, (compos-home). A group's tasks are in its folder, groups/<id>/todos.todo, and each one names its project. An older todos.md elsewhere is the project its folder names; any other file, the project its own name gives.")
 
 ;; A daemon that ran the old default (todos.md alone) takes the new one at
 ;; load, or the todos.todo files its migration makes would not be found
@@ -188,11 +192,9 @@
 
 (effects! '(read))
 
-;; two tasks filed in one second may draw the same number: draw again
 (define (todo--new-id)
-  (let ((id (string-append "t-" (format-time (current-time) "%y%m%d-%H%M%S")
-                           "-" (number->string (+ 100 (random 900))))))
-    (if (todo--id-taken? id) (todo--new-id) id)))
+  (string-append "t-" (format-time (current-time) "%y%m%d-%H%M%S")
+                 "-" (number->string (+ 100 (random 900)))))
 
 ;; A log entry is one line of the file: a line break in TEXT would end the
 ;; entry and put the rest in the task's body.
@@ -201,9 +203,11 @@
 
 ;;; --- files -------------------------------------------------------------------
 
-;; the files todo-directories names, which an import reads. Expanding `**`
-;; reads every folder under it; file-glob does that in one call, a few
-;; milliseconds on a home of some hundred folders.
+;; the files todo-directories names. Expanding `**` reads every folder
+;; under it. file-glob does that in one call, a few milliseconds on a home
+;; of some hundred folders, so a caller that finds no list yet can make
+;; one in place. A task still renews the list: at load, on `g`, and when a
+;; new project's file is written.
 (define (todo--glob pattern)
   (file-glob pattern todo-skip-directories))
 
@@ -214,16 +218,66 @@
     (fold (lambda (acc f) (if (or (member f acc) (string-contains? f "/worktree-daemons/")) acc (cons f acc)))
           '() (apply append (map todo--glob todo-directories)))))
 
-;; todo-files-hook: (FN) runs once the todo database is open: after the
-;; boot and on `g`. A page that shows a count of tasks and drew before then
-;; draws again. A todo file still found is imported first.
+(define *todo-files* #f)
+
+(define (todo-ready?)
+  "(todo-ready?) — #t when the todo files are found, so a list costs no walk of the folders"
+  (and *todo-files* #t))
+
+(define (todo--files)
+  (unless *todo-files* (set! *todo-files* (todo--resolve)))
+  (filter file-exists? *todo-files*))
+
+;; The task parses each file too. The first list after a boot then finds
+;; the parse made; a parse that fails here fails again where it is read.
+(define (todo--resolve-and-parse)
+  (let ((files (todo--resolve)))
+    (ignore-errors (lambda () (for-each todo--parsed (filter file-exists? files))))
+    files))
+
+;; Each group's todos.md becomes its todos.todo, once. The old file stays
+;; beside it as todos.md.moved; a file with unsaved edits in a buffer, or
+;; one whose todos.todo is already there, stays as it is.
+(effects! '(write))
+(define (todo-migrate-to-todo-files!)
+  "(todo-migrate-to-todo-files!) — rename every groups/<id>/todos.md under the compos home to todos.todo, keeping a copy as todos.md.moved; answers the paths moved"
+  (filter string?
+    (map (lambda (md)
+           (let ((new (string-append (substring-bytes md 0 (- (string-byte-length md) 3)) ".todo")))
+             (and (not (file-exists? new))
+                  (not (and (buffer-exists? md) (buffer-modified? md)))
+                  (begin
+                    (unless (file-exists? (string-append md ".moved"))
+                      (copy-file! md (string-append md ".moved")))
+                    (rename-file! md new)
+                    new))))
+         (todo--glob (string-append (compos-home) "/groups/*/todos.md")))))
+(public! 'todo-migrate-to-todo-files! "(todo-migrate-to-todo-files!) — rename every group's todos.md to todos.todo, keeping todos.md.moved; answers the paths moved")
+(effects! '(read))
+
+;; todo-files-hook: (FN) runs when the file list is new. A page that
+;; shows a count of tasks and drew before the list was there draws again.
 (define (todo--rescan!)
-  (task-run! (lambda () (todo--db) (todo-import-files!))
-    (lambda (ok? r)
-      (unless ok? (message (string-append "todo: the import of todo files failed: " (value->string r))))
-      (set! *todo-cache* #f)
-      (todo--refresh-all!)
-      (run-hooks 'todo-files-hook))))
+  (ignore-errors todo-migrate-to-todo-files!)
+  (task-run! todo--resolve-and-parse
+    (lambda (ok? files)
+      (when ok?
+        (set! *todo-files* files)
+        (todo--agenda-sync!)
+        (todo--refresh-all!)
+        (run-hooks 'todo-files-hook)))))
+
+;; a project's file: the one it has, else where the first pattern puts it,
+;; the first wildcard standing for the project and a later ** for nothing
+(define (todo--project-file project)
+  (or (todo--first (lambda (f) (equal? (todo--file-project f) project)) (todo--files))
+      (let loop ((segs (string-split (expand-path (car todo-directories)) "/")) (done #f) (acc '()))
+        (cond ((null? segs) (string-join (reverse acc) "/"))
+              ((and done (equal? (car segs) "**")) (loop (cdr segs) done acc))
+              ((string-contains? (car segs) "*")
+               (loop (cdr segs) #t
+                     (cons (string-join (string-split (if (equal? (car segs) "**") "*" (car segs)) "*") (todo--slug project)) acc)))
+              (else (loop (cdr segs) done (cons (car segs) acc)))))))
 
 (define (todo--file-project path)
   (let* ((parts (string-split path "/"))
@@ -235,8 +289,9 @@
               ((string-suffix? ".morg" n) (substring-bytes n 0 (- (string-byte-length n) 5)))
               (else n)))))
 
-;; A group kept its tasks in its own folder, groups/<id>/todos.todo. There
-;; the project is the task's #+project: line, not the folder's name.
+;; A group keeps its tasks in its own folder, groups/<id>/todos.todo, so the
+;; group carries them: group-export copies the folder. There the project is
+;; the task's #+project: line, not the folder's name.
 (define (todo--group-path? path)
   (let ((parts (string-split path "/")))
     (and (> (length parts) 2)
@@ -247,12 +302,13 @@
   (if (todo--group-path? path) todo-default-project (todo--file-project path)))
 
 (define (todo--group-file g)
-  ;; where a group's todos.todo was; a gone group's folder is named for its id
+  ;; a group that is gone keeps a folder named for its id, as a live one has
   (string-append (compos-home) "/groups/" (group-home-slug (or (group-resolve-id g) g)) "/todos.todo"))
 
-;; a todo file's text, for an import; a buffer with unsaved edits is newer
+;; an open buffer may hold unsaved edits, so it reads live
 (define (todo--text path)
-  (if (and (buffer-exists? path) (buffer-modified? path))
+  ;; the file is the record; only a buffer with unsaved edits is newer
+  (if (todo--via-buffer? path)
       (buffer-text path)
       (let ((t (read-file path))) (if (string? t) t ""))))
 
@@ -399,6 +455,25 @@
               (else (step #f (add line) acc))))))))
 
 
+;; parsing is the slow part of a read, so each file's tasks are kept with
+;; the text they came from and parsed again only when that text changes
+(define *todo-parse-cache* '())
+
+(define (todo--parsed f)
+  (let* ((text (todo--text f))
+         (key (content-hash text))
+         (hit (assoc f *todo-parse-cache*)))
+    (if (and hit (equal? (cadr hit) key))
+        (caddr hit)
+        (let ((tasks (todo--parse f text)))
+          (set! *todo-parse-cache*
+                (take-n (cons (list f key tasks)
+                              (alist-delete *todo-parse-cache* f))
+                        (max todo--cache-files (length (todo--files)))))
+          tasks))))
+
+(define (todo--all)
+  (fold (lambda (acc f) (append acc (todo--parsed f))) '() (todo--files)))
 
 ;;; --- render ------------------------------------------------------------------
 
@@ -455,193 +530,91 @@
 (app-watch-define! "todo-mode")
 (app-watch-define! "todo-detail-mode")
 
-;;; --- store -------------------------------------------------------------------
-;;; Every task is one row of the todo database, todo-database. Its data
-;;; column holds the task plist as JSON, the whole record; the other
-;;; columns copy the fields a query or an index wants, and seq keeps the
-;;; order the tasks were filed in. A write is one row, in a transaction.
+;; the user saved a todo file by hand, or another program changed one on disk
+(define (todo--after-save!)
+  (when (member (buffer-path (current-buffer)) *todo-files*) (todo--changed!)))
 
-(require 'db)
+(define *todo-mtimes* '())
+(define (todo--fs-change root)
+  (let ((now (map (lambda (p) (cons p (file-mtime p))) *todo-files*)))
+    (unless (equal? now *todo-mtimes*)
+      (set! *todo-mtimes* now)
+      (todo--changed!))))
 
-(defcustom 'todo-database (string-append (compos-home) "/todos.db")
-  "The SQLite file that holds every task of this daemon, by default todos.db in the compos home. A todos.todo, todos.md or todos.morg that todo-directories finds is imported into it once, and renamed to end in .imported.")
+(define (todo--save! path) (with-current-buffer path (lambda () (buffer-save!))))
 
-(define *todo-db* #f)        ; (PATH CONNECTION) while it is open
-(define *todo-cache* #f)     ; (VERSION TASKS) as last read
-(define *todo-writes* 0)     ; this daemon's writes: a read after one reads again
+;; A task write goes to the file, not to an open buffer of it: editing a
+;; 1.6 MB todos.md buffer ran its mode's hooks on every agent's log line.
+;; Only a buffer holding the user's unsaved edits takes the write, so
+;; nothing of theirs is lost.
+(define (todo--via-buffer? path)
+  (and (buffer-exists? path) (buffer-modified? path)))
 
-;; the columns besides seq, updated and data, each from the task's key
-(define todo--columns '((id id) (grp group) (project project) (state state) (assignee assignee)
-                        (parent parent) (source source) (title title) (created created)))
-;; what a task read from a file carries for its place there, and the store drops
-(define todo--file-keys '(file from to pos kw))
+;; a clean buffer of the file follows it: now when a window shows it,
+;; else once when one does
+(define (todo--file-written! path)
+  (when (buffer-exists? path)
+    (morg-when-visible! path 'todo-follow (lambda () (auto-revert-follow! path)))))
 
-(define (todo--null v) (if (todo--blank? v) 'null v))
-
-(define (todo--schema! c)
-  (for-each (lambda (sql) (db-query c sql))
-    '("PRAGMA journal_mode = WAL"
-      "CREATE TABLE IF NOT EXISTS tasks (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, grp TEXT, project TEXT, state TEXT, assignee TEXT, parent TEXT, source TEXT, title TEXT, created TEXT, updated TEXT, data TEXT NOT NULL)"
-      "CREATE INDEX IF NOT EXISTS tasks_grp ON tasks (grp)"
-      "CREATE INDEX IF NOT EXISTS tasks_state ON tasks (state)"
-      "CREATE INDEX IF NOT EXISTS tasks_parent ON tasks (parent)"
-      "CREATE INDEX IF NOT EXISTS tasks_source ON tasks (source)")))
-
-;; the open connection; a new todo-database (a test's) closes the old one
-(define (todo--db)
-  (let ((path (expand-path todo-database)))
-    (if (and *todo-db* (equal? (car *todo-db*) path) (db-connected? (cadr *todo-db*)))
-        (cadr *todo-db*)
+;; replace task T's lines with NEW, or delete them (and one blank after)
+;; when NEW is #f
+(define (todo--write-span! t new)
+  (let* ((path (plist-get t 'file))
+         (ls (split-lines (todo--text path)))
+         (from (plist-get t 'from))
+         (to0 (plist-get t 'to))
+         (to (if (and (not new) (< to0 (length ls)) (todo--blank? (nth to0 ls))) (+ to0 1) to0)))
+    (if (todo--via-buffer? path)
+        (let* ((old (string-join (list-head (list-tail ls from) (- to from)) "\n"))
+               (dirty (buffer-modified? path))
+               (r (if new
+                      (buffer-replace! path old new)
+                      (buffer-replace! path (string-append old "\n") ""))))
+          (unless (string-prefix? "edited" r) (todo--fail r))
+          (unless dirty (todo--save! path)))
         (begin
-          (when *todo-db* (ignore-errors (lambda () (db-disconnect! (cadr *todo-db*)))))
-          (let ((c (sqlite-open! path)))
-            (todo--schema! c)
-            (set! *todo-db* (list path c))
-            (set! *todo-cache* #f)
-            c)))))
-
-(define (todo-ready?)
-  "(todo-ready?) — #t when the todo database is open, so a list costs no import of old todo files"
-  (and *todo-db* #t))
-
-;; a task is stored as JSON, [[KEY, VALUE], ...]: the Scheme printer writes
-;; #{ in a string as \#{, which its reader keeps, so a plist did not read back
-(define (todo--encode t)
-  (json-encode (let loop ((ps t) (acc '()))
-                 (if (not (and (pair? ps) (pair? (cdr ps))))
-                     (reverse acc)
-                     (loop (cddr ps) (cons (list (symbol->string (car ps)) (cadr ps)) acc))))))
-
-(define (todo--row->task data)
-  (let ((r (and (string? data) (json-parse data))))
-    (and (pair? r) (apply append (map (lambda (p) (list (string->symbol (car p)) (cadr p))) r)))))
-
-;; data_version moves when another connection writes the file; this
-;; daemon's own writes count in *todo-writes*
-(define (todo--version c)
-  (list *todo-writes* (db-value (db-query c "PRAGMA data_version"))))
-
-(define (todo--all)
-  (let* ((c (todo--db)) (v (todo--version c)))
-    (if (and *todo-cache* (equal? (car *todo-cache*) v))
-        (cadr *todo-cache*)
-        (let ((tasks (filter (lambda (t) t)
-                             (map (lambda (r) (todo--row->task (car r)))
-                                  (db-rows (db-query c "SELECT data FROM tasks ORDER BY seq"))))))
-          (set! *todo-cache* (list v tasks))
-          tasks))))
-
-;; the task as the store keeps it: no place in a file
-(define (todo--record t)
-  (let loop ((ps t) (acc '()))
-    (cond ((not (and (pair? ps) (pair? (cdr ps)))) (reverse acc))
-          ((memq (car ps) todo--file-keys) (loop (cddr ps) acc))
-          (else (loop (cddr ps) (cons (cadr ps) (cons (car ps) acc)))))))
-
-;; C is the connection or a transaction
-(define (todo--put-row! c t)
-  (let ((t (todo--record t)))
-    (db-query c (string-append
-                  "INSERT INTO tasks (id, grp, project, state, assignee, parent, source, title, created, updated, data) "
-                  "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) ON CONFLICT (id) DO UPDATE SET "
-                  "grp = excluded.grp, project = excluded.project, state = excluded.state, assignee = excluded.assignee, "
-                  "parent = excluded.parent, source = excluded.source, title = excluded.title, created = excluded.created, "
-                  "updated = excluded.updated, data = excluded.data")
-              (append (map (lambda (col) (todo--null (plist-get t (cadr col)))) todo--columns)
-                      (list (todo--now) (todo--encode t))))
-    t))
-
-(define (todo--wrote!)
-  (set! *todo-writes* (+ *todo-writes* 1))
-  (set! *todo-cache* #f))
-
-(define (todo--put! t)
-  (todo--put-row! (todo--db) t)
-  (todo--wrote!)
+          (write-file! path (string-join (append (list-head ls from)
+                                                 (if new (list new) '())
+                                                 (list-tail ls to))
+                                         "\n"))
+          (todo--file-written! path))))
   (todo--changed!))
 
-(define (todo--id-taken? id)
-  (> (db-value (db-query (todo--db) "SELECT count(*) FROM tasks WHERE id = ?1" (list id))) 0))
+(define (todo--append! path text)
+  (let ((sep (lambda (cur) (cond ((equal? cur "") "")
+                                 ((string-suffix? "\n" cur) "\n")
+                                 (else "\n\n")))))
+    (cond ((todo--via-buffer? path)
+           (let ((dirty (buffer-modified? path)))
+             (buffer-append! path (string-append (sep (buffer-text path)) text "\n"))
+             (unless dirty (todo--save! path))))
+          ((file-exists? path)
+           (let ((cur (todo--text path)))
+             (write-file! path (string-append cur (sep cur) text "\n"))
+             (todo--file-written! path)))
+          (else
+           (write-file! path (string-append "# " (if (todo--group-path? path) "todos" (todo--file-project path)) "\n\n" text "\n"))
+           (set! *todo-files* (append (todo--files) (list path)))
+           (todo--agenda-sync!))))
+  (todo--changed!))
 
-;;; --- import and export ------------------------------------------------------
-;;; The todo files came first. Each one todo-directories still finds is
-;;; imported once; an export writes the same text back.
-
-(define (todo--free-id id taken)
-  (let loop ((n 2))
-    (let ((cand (string-append id "-" (number->string n))))
-      (if (member cand taken) (loop (+ n 1)) cand))))
-
-(define (todo--retire-file! f)
-  (when (buffer-exists? f) (buffer-kill! f))
-  (let ((to (string-append f ".imported")))
-    (rename-file! f (if (file-exists? to) (string-append to "-" (format-time (current-time) "%Y%m%d%H%M%S")) to))))
-
-(define (todo-import-files! &optional files)
-  "(todo-import-files! [FILES]) — move the tasks of the todo files into the todo database: FILES, else every file todo-directories finds. A task whose id the database holds already is not filed again; one whose id another task of the import took gets a new one, and its log says so. Every task is read back and checked before any file goes; then each file is renamed to end in .imported. A file with unsaved edits in a buffer stays. Answers (imported N renumbered N files (PATH ...) kept (PATH ...))"
-  (let* ((c (todo--db))
-         (files (or files (filter file-exists? (todo--resolve))))
-         (kept (filter (lambda (f) (and (buffer-exists? f) (buffer-modified? f))) files))
-         (files (filter (lambda (f) (not (member f kept))) files))
-         (before (map car (db-rows (db-query c "SELECT id FROM tasks"))))
-         (added '()) (put '()) (renumbered 0))
-    (when (pair? files)
-      (db-with-transaction c
-        (lambda (tx)
-          (for-each
-            (lambda (f)
-              (for-each
-                (lambda (t)
-                  (let ((id (plist-get t 'id)))
-                    (unless (member id before)
-                      (let* ((new (if (member id added) (todo--free-id id (append before added)) id))
-                             (t (if (equal? new id)
-                                    t
-                                    (begin
-                                      (set! renumbered (+ renumbered 1))
-                                      (plist-put (plist-put t 'id new) 'log
-                                                 (append (plist-get t 'log)
-                                                         (list (todo--log-line todo-user (string-append "imported as " new ": " id " was another task's")))))))))
-                        (set! added (cons new added))
-                        (set! put (cons (todo--put-row! tx t) put))))))
-                (todo--parse f (todo--text f))))
-            files)
-          ;; what the database holds is what the files said, or nothing is kept
-          (for-each
-            (lambda (t)
-              (unless (equal? (todo--row->task (db-value (db-query tx "SELECT data FROM tasks WHERE id = ?1" (list (plist-get t 'id))))) t)
-                (todo--fail "import: task " (plist-get t 'id) " did not read back as written; nothing was imported")))
-            put)))
-      (for-each todo--retire-file! files)
-      (todo--wrote!))
-    (list 'imported (length put) 'renumbered renumbered 'files files 'kept kept)))
-
-(define (todo--export-text tasks)
-  (string-append "# todos\n\n" (string-join (map todo--render tasks) "\n\n") (if (pair? tasks) "\n" "")))
-
-(define (todo--group-tasks g)
-  (let ((id (or (and g (group-resolve-id g)) g)))
-    (filter (lambda (t) (if g (equal? (plist-get t 'group) id) #t)) (todo--all))))
-
-(define (todo-export! g path)
-  "(todo-export! G PATH) — write the tasks of group G, every state, to PATH as todos.todo text, which todo-adopt-file! and todo-import-files! read; G #f writes every task. Answers how many"
-  (let ((ts (todo--group-tasks g)))
-    (write-file! path (todo--export-text ts))
-    (length ts)))
-
-;; e: the group's tasks as text, read only, at the task's heading
-(define (todo--show-text! t)
-  (let* ((g (plist-get t 'group))
-         (name (string-append "*todos: " (or (and g (ignore-errors (lambda () (group-name g)))) g "no group") "*"))
-         (text (todo--export-text (if g (todo--group-tasks g) (filter (lambda (x) (not (plist-get x 'group))) (todo--all)))))
-         (at (string-index text (string-append "#+id: " (plist-get t 'id)) 0))
-         (head (and at (let loop ((i at)) (cond ((< i 3) 0)
-                                                 ((equal? (substring-bytes text (- i 3) i) "\n##") (- i 2))
-                                                 (else (loop (- i 1))))))))
-    (buffer-set-text! name text #t)
-    (switch-to-buffer! name)
-    (with-current-buffer name (lambda () (text-mode) (goto-char! (or head 0))))
-    name))
+;; the agenda reads every project's todos.md; a new project joins it here.
+;; A todos.todo is the todo list's own, and stays out of the agenda.
+(define (todo--agenda-sync!)
+  ;; the agenda is a package (compos-agenda); without it there is no list to keep
+  (if (not (boundp 'morg-agenda-files))
+      '()
+      (let* ((mine (map abbreviate-file-name (filter (lambda (f) (not (todo--db-file? f))) (todo--files))))
+             (others (filter (lambda (f) (let ((p (expand-path f)))
+                                           (not (or (member p (todo--files))
+                                                    (todo--db-file? p)
+                                                    (and (or (string-suffix? "todos.md" p) (string-suffix? "todos.morg" p))
+                                                         (not (file-exists? p)))))))
+                             morg-agenda-files))
+             (want (append others mine)))
+        (unless (equal? want morg-agenda-files)
+          (customize-save! 'morg-agenda-files want))
+        want)))
 
 ;;; --- the API: reading ------------------------------------------------------
 
@@ -742,14 +715,15 @@
   (reverse
     (fold (lambda (acc p) (if (or (todo--blank? p) (member p acc)) acc (cons p acc)))
           (list todo-default-project)
-          (map (lambda (t) (plist-get t 'project)) (todo--all)))))
+          (append (map todo--file-project (filter (lambda (f) (not (todo--group-path? f))) (todo--files)))
+                  (map (lambda (t) (plist-get t 'project)) (todo--all))))))
 
 (category! 'writing)
 (public! 'todo-get "(todo-get ID) — one task as a plist, or #f")
 (public! 'todo-list "(todo-list [SPEC]) — tasks, most urgent first; SPEC keys: state, all, project, assignee (none = unassigned), tag, text, due-before, overdue, ready, parent, source")
 (public! 'todo-next "(todo-next WHO [SPEC]) — the most urgent ready task for WHO, else an unassigned one; #f when none")
 (public! 'todo-projects "(todo-projects) — every project name")
-(public! 'todo-ready? "(todo-ready?) — #t when the todo database is open, so a list costs no import of old todo files")
+(public! 'todo-ready? "(todo-ready?) — #t when the todo files are found, so a list costs no walk of the folders")
 
 ;;; --- the API: writing --------------------------------------------------------
 ;;; PROPS is a plist. Every writer may pass 'by, the name the change is
@@ -812,7 +786,7 @@
                         'extra '()
                         'log (list (todo--log-line who "created")))))
           (when (todo--blank? (plist-get t 'title)) (todo--fail "a task needs a title"))
-          (todo--put! t)
+          (todo--append! (todo--group-file group) (todo--render t))
           id))))
 
 (define (todo--until-parse v)
@@ -935,7 +909,14 @@
             (if (null? lines)
                 t
                 (let ((new (plist-put new 'log (append (plist-get new 'log) lines))))
-                  (todo--put! new)
+                  ;; a task lives in its group's folder: a new group moves it there,
+                  ;; and so does any change to a task still in an old project file.
+                  ;; A task with no group has no folder, and stays in its file.
+                  (let ((home (and (plist-get new 'group) (todo--group-file (plist-get new 'group)))))
+                    (if (or (not home) (equal? home (plist-get t 'file)))
+                        (todo--write-span! t (todo--render new))
+                        (begin (todo--write-span! t #f)
+                               (todo--append! home (todo--render new)))))
                   (todo--tell-parent! t new who text)
                   ;; a source (Linear, mail, ...) hears its task move: (FN OLD NEW WHO TEXT)
                   (unless (equal? (plist-get t 'state) (plist-get new 'state))
@@ -1099,22 +1080,48 @@
 (public! 'todo-create "(todo-create TITLE PROPS) — file a task; answers its id. PROPS must hold 'group, a group name or id (\"put a todo in X\" is group X); 'by is the name the change is logged under")
 
 (define (todo-move-to-groups!)
-  "(todo-move-to-groups!) — what it was for is done by todo-import-files!: every task found in a todo file goes into the todo database, with its group. Answers what that answers"
-  (todo-import-files!))
+  "(todo-move-to-groups!) — move every task out of the project files into its group's folder, groups/<id>/todos.md. Each old file is first copied to todos.md.moved; a task with no group stays in it, and a file left empty goes. A file with unsaved edits is not touched. Answers (moved N stayed N files (PATH ...) kept (PATH ...))"
+  (let ((moved 0) (stayed 0) (files '()) (kept '()))
+    (for-each
+      (lambda (f)
+        (if (and (buffer-exists? f) (buffer-modified? f))
+            (set! kept (cons f kept))
+            (let* ((tasks (todo--parsed f))
+                   (loose (filter (lambda (t) (todo--blank? (plist-get t 'group))) tasks)))
+              (when (< (length loose) (length tasks))
+                (copy-file! f (string-append f ".moved"))
+                (for-each (lambda (t)
+                            (unless (todo--blank? (plist-get t 'group))
+                              (todo--append! (todo--group-file (plist-get t 'group)) (todo--render t))
+                              (set! moved (+ moved 1))))
+                          tasks)
+                (when (buffer-exists? f) (buffer-kill! f))
+                (if (null? loose)
+                    (delete-file f)
+                    (write-file! f (string-append "# " (todo--file-project f) "\n\n"
+                                                  (string-join (map todo--render loose) "\n\n") "\n")))
+                (set! stayed (+ stayed (length loose)))
+                (set! files (cons f files))))))
+      ;; the folders as they are now, not the cached list a rescan refreshes later
+      (filter (lambda (f) (and (file-exists? f) (not (todo--group-path? f)))) (todo--resolve)))
+    (set! *todo-files* #f)
+    (set! *todo-parse-cache* '())
+    (todo--changed!)
+    (list 'moved moved 'stayed stayed 'files (reverse files) 'kept (reverse kept))))
 
 (define (todo-adopt-file! path g)
-  "(todo-adopt-file! PATH G) — file the tasks of the todos.todo text at PATH in group G, as group-import! does with a group's own todos; a task whose id is already here stays out. Answers how many came in"
+  "(todo-adopt-file! PATH G) — file the tasks of the todos.md at PATH in group G, as group-import! does with a group's own todos; a task whose id is already here stays out. Answers how many came in"
   (let* ((id (todo--group-of g))
          (known (map (lambda (t) (plist-get t 'id)) (todo--all)))
-         (new (filter (lambda (t) (not (member (plist-get t 'id) known)))
-                      (todo--parse path (todo--text path)))))
-    (db-with-transaction (todo--db)
-      (lambda (tx) (for-each (lambda (t) (todo--put-row! tx (plist-put t 'group id))) new)))
-    (todo--wrote!)
-    (todo--changed!)
-    (length new)))
-(public! 'todo-move-to-groups! "(todo-move-to-groups!) — import the tasks of every todo file left into the todo database, as todo-import-files! does")
-(public! 'todo-adopt-file! "(todo-adopt-file! PATH G) — file the tasks of the todos.todo text at PATH in group G; answers how many came in")
+         (n 0))
+    (for-each (lambda (t)
+                (unless (member (plist-get t 'id) known)
+                  (todo--append! (todo--group-file id) (todo--render (plist-put t 'group id)))
+                  (set! n (+ n 1))))
+              (todo--parse path (todo--text path)))
+    n))
+(public! 'todo-move-to-groups! "(todo-move-to-groups!) — move every task from the project files into its group's folder; keeps each old file as todos.md.moved")
+(public! 'todo-adopt-file! "(todo-adopt-file! PATH G) — file the tasks of the todos.md at PATH in group G; answers how many came in")
 (public! 'todo-update "(todo-update ID PROPS) — change the task's fields; each change lands in its log")
 (public! 'todo-log "(todo-log ID TEXT [WHO]) — add a line to the task's log")
 (public! 'todo-triage "(todo-triage ID [PROPS]) — move an inbox task to todo")
@@ -1636,11 +1643,11 @@
             (lambda (t) (todo-update (plist-get t 'id) (list k s))))))
       (message "No task at point")))
 
-(define-command "todo-visit" "Show the tasks of the task's group as todos.todo text, at its heading"
+(define-command "todo-visit" "Open the task's file at its heading"
   (lambda ()
     (let ((t (todo--at)))
       (if t
-          (todo--show-text! t)
+          (begin (visit (plist-get t 'file)) (goto-char! (plist-get t 'pos)))
           (message "No task at point"))))
   'modes '(todo-mode))
 
@@ -2592,11 +2599,11 @@
             ((not (todo-source-open! src)) (message (string-append "Nothing opens " src))))))
   'modes '(todo-detail-mode))
 
-(define-command "todo-detail-visit" "Show the tasks of the task's group as todos.todo text, at its heading"
+(define-command "todo-detail-visit" "Open the task's file at its heading"
   (lambda ()
     (let ((t (todo--detail-task (current-buffer))))
       (if t
-          (todo--show-text! t)
+          (begin (visit (plist-get t 'file)) (goto-char! (plist-get t 'pos)))
           (message "The task is gone"))))
   'modes '(todo-detail-mode))
 
@@ -2891,6 +2898,8 @@
 
 (event-subscribe! "todo-cards" "chat:*" 'todo--on-chat-event)
 (add-hook! 'buffer-refresh-hook 'todo--on-refresh!)
+(add-hook! 'after-save-hook 'todo--after-save!)
+(add-hook! 'fs-change-hook 'todo--fs-change)
 
 (define-command "todo-set-deadline" "Set the task's deadline: YYYY-MM-DD, today, tomorrow, +3d, 2w"
   (lambda () (todo--ask-at! "Deadline: " 'deadline))
@@ -3417,7 +3426,7 @@
             ("g" "todo-refresh")
             ("k" "todo-dismiss")
             ("q" "quit-window"))
-    'doc "The shared todo list from the todo database, most urgent first: blocked (a question for you), review, then doing, todo, inbox and waiting. `t` accepts a task (triage it, approve it from review, say a blocked one is answered, or reopen a done or cancelled one), `i` sends it back to the inbox, `d` closes it, `x` cancels, `W` parks it, `s` starts it. `s` also opens its chat. `M-o` goes to its chat, or hands it to a new chat in a group, `N` adds a note. `a` opens the task's action menu: every move, and the deadline, project, priority and urgent mark, which the task's page also has as `D`, `P`, `!` and `T`. With tasks marked (`SPC`, or `*` for every task the filter shows), `t`, `i`, `d`, `x`, `W`, `s`, `M-o`, `N` and the action menu act on the marked tasks after asking. imenu picks a status tab. `c` files a new task, `+` a sub-task under the task at point. The status tabs, each with its count, head the list: open, blocked, inbox, waiting, closed, all; left and right (or `v`) step them, and a click takes one. `>` cycles the order: status, urgency (urgent first), deadline, created (newest first). `<` cycles the sections: none, group, project, status. It opens on the tasks of the group you are in. `/` searches the title, notes, project, state, assignee, tags and id; words narrow further: p:project, g:group, s:state, @assignee, #tag, !priority; on a task's page `/` searches the list too. `f` filters as Emacs ibuffer's `/` does, and the filters stack: `f g` group, `f p` project, `f s` state, `f @` assignee, `f #` tag, `f i` priority, `f n` title, `f c` title or notes, `f !` negates the newest filter, `f |` ors the two newest, `f /` drops them all; `f t` picks Group, Project or Status from tabs. The status tabs count what the filters and the typed text leave. `\\` drops the newest filter. A sub-task sits under its task, indented; `TAB` folds the sub-tasks under a task, and `S-TAB` folds them all or opens them all. `RET` shows the task as its own page; `k` dismisses a task: its page and its chats close, the state stays; `e` shows the group's tasks as todos.todo text."))
+    'doc "The shared todo list from todo-directories, most urgent first: blocked (a question for you), review, then doing, todo, inbox and waiting. `t` accepts a task (triage it, approve it from review, say a blocked one is answered, or reopen a done or cancelled one), `i` sends it back to the inbox, `d` closes it, `x` cancels, `W` parks it, `s` starts it. `s` also opens its chat. `M-o` goes to its chat, or hands it to a new chat in a group, `N` adds a note. `a` opens the task's action menu: every move, and the deadline, project, priority and urgent mark, which the task's page also has as `D`, `P`, `!` and `T`. With tasks marked (`SPC`, or `*` for every task the filter shows), `t`, `i`, `d`, `x`, `W`, `s`, `M-o`, `N` and the action menu act on the marked tasks after asking. imenu picks a status tab. `c` files a new task, `+` a sub-task under the task at point. The status tabs, each with its count, head the list: open, blocked, inbox, waiting, closed, all; left and right (or `v`) step them, and a click takes one. `>` cycles the order: status, urgency (urgent first), deadline, created (newest first). `<` cycles the sections: none, group, project, status. It opens on the tasks of the group you are in. `/` searches the title, notes, project, state, assignee, tags and id; words narrow further: p:project, g:group, s:state, @assignee, #tag, !priority; on a task's page `/` searches the list too. `f` filters as Emacs ibuffer's `/` does, and the filters stack: `f g` group, `f p` project, `f s` state, `f @` assignee, `f #` tag, `f i` priority, `f n` title, `f c` title or notes, `f !` negates the newest filter, `f |` ors the two newest, `f /` drops them all; `f t` picks Group, Project or Status from tabs. The status tabs count what the filters and the typed text leave. `\\` drops the newest filter. A sub-task sits under its task, indented; `TAB` folds the sub-tasks under a task, and `S-TAB` folds them all or opens them all. `RET` shows the task as its own page; `k` dismisses a task: its page and its chats close, the state stays; `e` opens the task's file."))
 
 ;; the list is an index and a task's page its detail: RET opens it beside
 ;; the list, and the detail steps to the next and previous task in place
@@ -3448,7 +3457,7 @@
 (define todo-prompt
   "## Shared todo list
 
-The user and every agent share one todo list. It lives in one SQLite database, todos.db under the compos home; each task names its group and its project. Use the todo calls; do not touch the database.
+The user and every agent share one todo list. Each group keeps its tasks in its own folder, groups/<id>/todos.todo, under the compos home; the project is a field of the task. Use the todo calls; do not edit those files.
 
 - Read: `(todo-list [SPEC])` gives open tasks, most urgent first. SPEC is a plist: state, project, assignee (\"none\" is unassigned), tag, text, overdue, ready. `(todo-next WHO)`, `(todo-get ID)` and `(todo-projects)` answer the rest.
 - File: `(todo-create TITLE PROPS)` gives the new id. PROPS must hold 'group: \"put a todo in X\" means group X, by name or id, not a project and not your own chat's group. Without it the call errors and lists the groups; pick one and call again. A task you find goes in as inbox, for the user to triage.

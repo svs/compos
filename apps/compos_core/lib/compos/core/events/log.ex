@@ -9,8 +9,10 @@ defmodule Compos.Core.Events.Log do
   so what Scheme publishes reads back the same.
 
   A write is on disk before `append/3` returns. The log keeps
-  `:events_retain_days` of events (default 365) and drops older ones at
-  start and once a day. Positions are never dropped: a subscriber further
+  `:events_retain_days` of events (default 7) and drops older ones at
+  start and once a day. The newest event of each topic always stays, and
+  what is dropped is first counted into `daily` (day, topic family, kind,
+  count), so trends outlive the window. Positions are never dropped: a subscriber further
   behind than the retention simply starts at the oldest event kept.
 
   The log does not run subscribers. After a burst of appends it tells
@@ -50,6 +52,9 @@ defmodule Compos.Core.Events.Log do
 
   @doc "The seq of the newest event, or 0."
   def seq, do: GenServer.call(__MODULE__, :seq)
+
+  @doc "The daily counts of pruned events whose topic family is FAMILY (nil: every family), newest day first: {day, family, kind, n}."
+  def daily(family), do: GenServer.call(__MODULE__, {:daily, family})
 
   @doc "At most LIMIT events after SEQ whose topic matches any of PATTERNS, oldest first."
   def read_any(after_seq, patterns, limit) when is_list(patterns),
@@ -214,6 +219,17 @@ defmodule Compos.Core.Events.Log do
     {:reply, seq, state}
   end
 
+  def handle_call({:daily, family}, _from, state) do
+    ensure_daily(state)
+    {where, args} = if family, do: {"WHERE family = ?1", [family]}, else: {"", []}
+
+    rows =
+      for [day, fam, kind, n] <- all(state, "SELECT day, family, kind, n FROM daily #{where} ORDER BY day DESC, family", args),
+          do: {day, fam, :erlang.binary_to_term(kind), n}
+
+    {:reply, rows, state}
+  end
+
   def handle_call({:position, name}, _from, state) do
     case all(state, "SELECT seq FROM positions WHERE name = ?1", [key(name)]) do
       [[seq]] -> {:reply, seq, state}
@@ -366,9 +382,39 @@ defmodule Compos.Core.Events.Log do
 
   defp arm(state), do: state
 
+  # a log opened before the daily table existed gets it on first use
+  defp ensure_daily(state) do
+    :ok =
+      Sqlite3.execute(state.db, """
+      CREATE TABLE IF NOT EXISTS daily (
+        day TEXT NOT NULL,
+        family TEXT NOT NULL,
+        kind BLOB,
+        n INTEGER NOT NULL,
+        PRIMARY KEY (day, family, kind));
+      """)
+  end
+
   defp prune(state) do
-    days = Application.get_env(:compos_core, :events_retain_days, 365)
-    run(state, "DELETE FROM events WHERE at < ?1", [System.os_time(:second) - days * 86_400])
+    days = Application.get_env(:compos_core, :events_retain_days, 7)
+    cut = System.os_time(:second) - trunc(days * 86_400)
+
+    # the newest event of each topic stays, so "when did X last happen"
+    # (cron-last) outlives the window; what goes is first counted per day
+    gone = "at < #{cut} AND seq NOT IN (SELECT max(seq) FROM events GROUP BY topic)"
+
+    ensure_daily(state)
+
+    :ok =
+      Sqlite3.execute(state.db, """
+      BEGIN IMMEDIATE;
+      INSERT INTO daily (day, family, kind, n)
+        SELECT date(at, 'unixepoch'), substr(topic, 1, instr(topic || ':', ':') - 1), kind, count(*)
+        FROM events WHERE #{gone} GROUP BY 1, 2, 3
+        ON CONFLICT (day, family, kind) DO UPDATE SET n = n + excluded.n;
+      DELETE FROM events WHERE #{gone};
+      COMMIT;
+      """)
   end
 
   # A prefix walks the (topic, seq) index and keeps the newest seqs there;

@@ -34,19 +34,22 @@
                     "a folder that is not there names no file"))))
 
 (deftest 'todo-directories-default-follows-the-compos-home
-  "a daemon with a home of its own finds, imports and keeps its todos in that home, not in ~/.compos"
+  "a daemon with a home of its own finds and files its todos in that home, not in ~/.compos"
   (lambda ()
     (check-equal! (plist-get (cadr (assoc 'todo-directories *custom-vars*)) 'default)
                   (list (string-append (compos-home) "/**/todos.todo") (string-append (compos-home) "/**/todos.md")
                         (string-append (compos-home) "/**/todos.morg"))
                   "the default is the home of this daemon")
-    (check-equal! (plist-get (cadr (assoc 'todo-database *custom-vars*)) 'default)
-                  (string-append (compos-home) "/todos.db")
-                  "the database is in the home of this daemon")
     (with-stubs (list (list 'compos-home (lambda () "/tmp/zz-todo-home")))
       (lambda ()
         (check-equal! (todo--home-directories) '("/tmp/zz-todo-home/**/todos.todo" "/tmp/zz-todo-home/**/todos.md" "/tmp/zz-todo-home/**/todos.morg")
-                      "the default follows a home that COMPOS_HOME names")))))
+                      "the default follows a home that COMPOS_HOME names")
+        (with-stubs (list (list 'todo-directories (todo--home-directories))
+                          (list 'todo--files (lambda () '())))
+          (lambda ()
+            (check-equal! (todo--project-file "zz-new")
+                          "/tmp/zz-todo-home/zz-new/todos.todo"
+                          "a new project's file goes under that home")))))))
 
 (deftest 'a-pane-page-counts-no-tasks-until-the-todo-files-are-found
   "a page that draws when its buffer wakes does not start the walk of the folders"
@@ -65,33 +68,20 @@
 
 (define t--todo-runs 0)
 
-(define (t--todo-db fn)
-  ;; FN runs against a scratch todo database of its own, and no todo file:
-  ;; two runs in one second must not share one
+(define (t--todo-in-group fn)
+  ;; FN gets a fresh group and a task filed in it, under a scratch todo dir
+  ;; of its own: two runs in one second must not share a file
   (set! t--todo-runs (+ t--todo-runs 1))
-  (let* ((old-db todo-database)
-         (old-dirs todo-directories)
-         (dir (string-append "/tmp/zz-todo-test-" (number->string (current-time))
-                             "-" (number->string t--todo-runs))))
-    (make-directory! dir)
+  (let ((old todo-directories)
+        (dir (string-append "/tmp/zz-todo-test-" (number->string (current-time))
+                            "-" (number->string t--todo-runs) "/*.md")))
     (unwind-protect
       (lambda ()
-        (set! todo-database (string-append dir "/todos.db"))
-        (set! todo-directories (list (string-append dir "/**/todos.todo")))
-        (todo--db)
-        (fn dir))
-      (lambda ()
-        (set! todo-database old-db)
-        (set! todo-directories old-dirs)
-        (todo--db)
-        (shell-command->string (string-append "rm -rf '" dir "'") "/tmp")))))
-
-(define (t--todo-in-group fn)
-  ;; FN gets a fresh group and a task filed in it, in a scratch database
-  (t--todo-db
-    (lambda (dir)
-      (with-fresh-group "zz-todo-assign"
-        (lambda (g) (fn g (todo-create "zz assigned task" (list 'group g 'project "zz"))))))))
+        (set! todo-directories (list dir))
+        (todo--rescan!)
+        (with-fresh-group "zz-todo-assign"
+          (lambda (g) (fn g (todo-create "zz assigned task" (list 'group g 'project "zz"))))))
+      (lambda () (set! todo-directories old) (todo--rescan!)))))
 
 (define (t--todo-assign id g &optional status)
   ;; the brief starts no backend; it names the chat's slug as a start would
@@ -100,24 +90,23 @@
                     (list 'agent-status (lambda (slug) (or status 'idle))))
     (lambda () (todo-assign-chat! id g))))
 
-(deftest 'a-task-is-a-row-of-the-todo-database
-  "a task is one row, with its group and project; a new group changes the row, and no todo file is written"
+(deftest 'a-task-lives-in-its-groups-folder
+  "a task is filed in groups/<id>/todos.todo with its project on its own line, and a new group moves it"
   (lambda ()
     (t--todo-in-group
       (lambda (g id)
-        (let ((t (todo-get id))
-              (row (lambda () (car (db-rows (db-query (todo--db) "SELECT grp, project, state FROM tasks WHERE id = ?1" (list id)))))))
-          (check-equal! (plist-get t 'group) g "the task names its group")
-          (check-equal! (plist-get t 'project) "zz" "and its project")
-          (check-false! (plist-get t 'file) "and no file")
-          (check-equal! (row) (list g "zz" "inbox") "the row's columns follow the task")
-          (check-false! (file-exists? (todo--group-file g)) "no todos.todo is written")
-          (with-fresh-group "zz-todo-other"
-            (lambda (g2)
-              (todo-update id (list 'group g2 'state "todo"))
-              (check-equal! (plist-get (todo-get id) 'group) g2 "the task moves to the new group")
-              (check-equal! (row) (list g2 "zz" "todo") "in the same row")
-              (check-equal! (db-value (db-query (todo--db) "SELECT count(*) FROM tasks")) 1 "one row still"))))))))
+        (let ((t (todo-get id)))
+          (check-equal! (plist-get t 'file) (todo--group-file g) "filed in the group's folder")
+          (check-equal! (plist-get t 'project) "zz" "the project is the task's, not the folder's"))
+        (with-fresh-group "zz-todo-other"
+          (lambda (g2)
+            (todo-update id (list 'group g2))
+            (let ((t (todo-get id)))
+              (check-equal! (plist-get t 'file) (todo--group-file g2) "moved to the new group's folder")
+              (check-equal! (plist-get t 'project) "zz" "with its project")
+              (check-false! (todo--first (lambda (x) (equal? (plist-get x 'id) id))
+                                         (todo--parse (todo--group-file g) (todo--text (todo--group-file g))))
+                            "and gone from the old one"))))))))
 
 (deftest 'todo-a-sub-task-result-lands-on-the-task-and-its-parent
   "the task is the record: a review summary is the sub-task's status and goes to the parent's log"
@@ -377,56 +366,87 @@
           (set! *todo-item-providers* old)
           (buffer-kill! buf))))))
 
-(deftest 'an-import-moves-every-todo-file-into-the-database
-  "each todo file found is imported, task for task, with its group and project; a taken id gets a new one; the file is renamed .imported and a second run imports nothing"
+(deftest 'a-groups-todos-md-becomes-todos-todo
+  "each group's todos.md is renamed todos.todo once, with a copy left as todos.md.moved, and a .todo opens in text-mode"
   (lambda ()
-    (t--todo-db
-      (lambda (dir)
-        (with-fresh-group "zz-todo-import"
-          (lambda (g)
-            (let ((grouped (string-append dir "/groups/grp-1-1/todos.todo"))
-                  (loose (string-append dir "/zz-proj/todos.todo")))
-              (make-directory! (string-append dir "/groups/grp-1-1"))
-              (make-directory! (string-append dir "/zz-proj"))
-              (write-file! grouped (string-append "# todos\n\n"
-                                                  "## TODO zz live :a:b:\nDEADLINE: <2026-12-24>\n#+id: t-zz-1\n#+state: doing\n#+group: " g "\n#+project: zz\n#+status: Done: x\n#+status: Left: y\n\nzz notes\n\n#+log: 2026-11-30 10:00 svs created\n\n"
-                                                  "## DONE zz twin\n#+id: t-zz-1\n#+state: done\n#+group: " g "\n\n"
-                                                  "## TODO zz note without an id\n"))
-              (write-file! loose "# zz-proj\n\n## TODO zz loose\n#+id: t-zz-3\n")
-              (let ((r (todo-import-files!)))
-                (check-equal! (plist-get r 'imported) 3 "three tasks with ids come in")
-                (check-equal! (plist-get r 'renumbered) 1 "the twin takes a new id")
-                (let ((t (todo-get "t-zz-1")))
-                  (check-equal! (list (plist-get t 'title) (plist-get t 'state) (plist-get t 'group) (plist-get t 'project)
-                                      (plist-get t 'tags) (plist-get t 'deadline) (plist-get t 'status) (plist-get t 'notes) (plist-get t 'log))
-                                (list "zz live" "doing" g "zz" '("a" "b") "2026-12-24" "Done: x\nLeft: y" "zz notes" '("2026-11-30 10:00 svs created"))
-                                "every field comes along"))
-                (check-equal! (plist-get (todo-get "t-zz-1-2") 'title) "zz twin" "the twin is t-zz-1-2")
-                (check-true! (string-contains? (car (reverse (plist-get (todo-get "t-zz-1-2") 'log))) "t-zz-1 was another task's")
-                             "and its log says why")
-                (check-equal! (plist-get (todo-get "t-zz-3") 'project) "zz-proj" "a file outside groups/ names the project")
-                (check-false! (file-exists? grouped) "the file goes")
-                (check-true! (file-exists? (string-append grouped ".imported")) "renamed, not deleted")
-                (check-equal! (plist-get (todo-import-files!) 'imported) 0 "a second run finds nothing")
-                (check-equal! (plist-get (todo-import-files! (list (string-append grouped ".imported"))) 'imported) 0
-                              "a task already in the database is not filed twice")))))))))
+    (let* ((root (string-append "/tmp/zz-todo-ext-" (number->string (current-time))))
+           (md (string-append root "/groups/grp-1-1/todos.md"))
+           (new (string-append root "/groups/grp-1-1/todos.todo"))
+           (body "# todos\n\n## TODO zz\n#+id: t-zz-ext\n"))
+      (make-directory! (string-append root "/groups/grp-1-1"))
+      (write-file! md body)
+      (with-stubs (list (list 'compos-home (lambda () root)))
+        (lambda ()
+          (unwind-protect
+            (lambda ()
+              (check-equal! (todo-migrate-to-todo-files!) (list new) "the group's file moves")
+              (check-equal! (read-file new) body "with its text")
+              (check-false! (file-exists? md) "the old name is gone")
+              (check-equal! (read-file (string-append md ".moved")) body "and a copy stays")
+              (check-equal! (todo-migrate-to-todo-files!) '() "a second run moves nothing")
+              (check-true! (todo--group-path? new) "a todos.todo is a group's file")
+              (check-true! (todo--db-file? new) "and the todo list's own")
+              (check-equal! (auto-mode-for "todos.todo") "text-mode" "it opens in text-mode"))
+            (lambda () (shell-command->string (string-append "rm -rf '" root "'") "/tmp"))))))))
 
-(deftest 'an-export-reads-back-as-the-same-tasks
-  "todo-export! writes a group's tasks as todos.todo text; todo-adopt-file! files them in another group"
+(deftest 'a-todo-in-a-md-or-morg-file-still-works
+  "a todos.md and a todos.morg are read as todo files, keep their morg mode and their place in the agenda; only a .todo leaves it"
   (lambda ()
-    (t--todo-in-group
-      (lambda (g id)
-        (todo-update id (list 'status "Done: a\nLeft: b" 'note "zz note" 'deadline "2026-12-24" 'tags "x y"))
-        (let ((path (string-append (expand-path todo-database) ".export.todo")))
-          (check-equal! (todo-export! g path) 1 "one task written")
-          (let ((back (car (todo--parse path (read-file path))))
-                (t (todo-get id)))
-            (for-each (lambda (k) (check-equal! (plist-get back k) (plist-get t k) (symbol->string k)))
-                      '(id title state group project status notes deadline tags log)))
-          (with-fresh-group "zz-todo-adopt"
-            (lambda (g2)
-              (check-equal! (todo-adopt-file! path g2) 0 "a task already here stays out")
-              (db-query (todo--db) "DELETE FROM tasks WHERE id = ?1" (list id))
-              (todo--wrote!)
-              (check-equal! (todo-adopt-file! path g2) 1 "once gone, it comes in")
-              (check-equal! (plist-get (todo-get id) 'group) g2 "under the new group"))))))))
+    (let* ((root (string-append "/tmp/zz-todo-morg-" (number->string (current-time))))
+           (md (string-append root "/zz-a/todos.md"))
+           (mo (string-append root "/zz-b/todos.morg"))
+           (old-dirs todo-directories))
+      (make-directory! (string-append root "/zz-a"))
+      (make-directory! (string-append root "/zz-b"))
+      (write-file! md "# zz-a\n\n## TODO zz md task\n#+id: t-zz-md\n")
+      (write-file! mo "# zz-b\n\n## TODO zz morg task\n#+id: t-zz-morg\n")
+      (with-stubs (list (list 'compos-home (lambda () root)))
+        (lambda ()
+          (unwind-protect
+            (lambda ()
+              (set! todo-directories (todo--home-directories))
+              (set! *todo-files* (todo--resolve))
+              (check-equal! (plist-get (todo-get "t-zz-md") 'project) "zz-a" "a todos.md task is read")
+              (check-equal! (plist-get (todo-get "t-zz-morg") 'project) "zz-b" "a todos.morg task is read")
+              (todo-update "t-zz-morg" (list 'status "zz moved on"))
+              (check-true! (string-contains? (read-file mo) "zz moved on") "and written back to its .morg file")
+              (check-equal! (auto-mode-for "todos.md") "morg-mode" "a .md opens in morg")
+              (check-equal! (auto-mode-for "todos.morg") "morg-mode" "a .morg opens in morg")
+              (check-false! (todo--db-file? md) "a .md stays in the agenda")
+              (check-false! (todo--db-file? mo) "a .morg stays in the agenda"))
+            (lambda ()
+              (set! todo-directories old-dirs)
+              (set! *todo-files* #f)
+              (shell-command->string (string-append "rm -rf '" root "'") "/tmp"))))))))
+
+(deftest 'moving-to-group-folders-keeps-every-task
+  "each task goes to its group's folder, a gone group's included; a task with no group stays in the old file, which is copied first"
+  (lambda ()
+    (let* ((root (string-append "/tmp/zz-todo-move-" (number->string (current-time))))
+           (old (string-append root "/zz-proj/todos.md"))
+           (old-dirs todo-directories))
+      (make-directory! (string-append root "/zz-proj"))
+      (with-fresh-group "zz-todo-move"
+        (lambda (g)
+          (write-file! old (string-append "# zz-proj\n\n"
+                                          "## TODO zz live\n#+id: t-zz-1\n#+group: " g "\n\n"
+                                          "## TODO zz gone\n#+id: t-zz-2\n#+group: grp:1:1\n\n"
+                                          "## TODO zz loose\n#+id: t-zz-3\n"))
+          (with-stubs (list (list 'compos-home (lambda () root)))
+            (lambda ()
+              (unwind-protect
+                (lambda ()
+                  (set! todo-directories (todo--home-directories))
+                  (todo--rescan!)
+                  (let ((r (todo-move-to-groups!))
+                        (where (lambda (id) (plist-get (todo-get id) 'file))))
+                    (check-equal! (plist-get r 'moved) 2 "the two grouped tasks move")
+                    (check-equal! (where "t-zz-1") (todo--group-file g) "to the live group's folder")
+                    (check-equal! (where "t-zz-2") (string-append root "/groups/grp-1-1/todos.todo") "a gone group keeps its own folder")
+                    (check-equal! (where "t-zz-3") old "a task with no group stays")
+                    (check-equal! (plist-get (todo-get "t-zz-1") 'project) "zz-proj" "the project comes along")
+                    (check-true! (file-exists? (string-append old ".moved")) "the old file is copied first")))
+                (lambda ()
+                  (set! todo-directories old-dirs)
+                  (todo--rescan!)
+                  (shell-command->string (string-append "rm -rf '" root "'") "/tmp"))))))))))

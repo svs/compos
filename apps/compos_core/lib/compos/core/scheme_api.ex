@@ -326,6 +326,11 @@ defmodule Compos.Core.SchemeAPI do
       {"event-log-newest",
        "(event-log-newest PATTERN LIMIT) — at most LIMIT events whose topic PATTERN matches (#f: every topic), newest first."} =>
         fn [pattern, limit] -> Log.newest(pattern, trunc(limit)) |> Enum.map(&event_plist/1) end,
+      {"event-log-daily",
+       "(event-log-daily FAMILY) — daily counts of pruned events of topic FAMILY (\"chat\", \"llm\"; #f: every family), newest day first, as (DAY FAMILY KIND N)."} =>
+        fn [family] ->
+          for {day, fam, kind, n} <- Log.daily(family || nil), do: [day, fam, kind, n]
+        end,
       {"event-log-seq", "(event-log-seq) — the seq of the newest event in the durable log, or 0."} =>
         fn [] -> Log.seq() end,
       {"event-log-position",

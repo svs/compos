@@ -21,7 +21,7 @@ A test for which side something is on: if the code names a source, a person or a
 
 ## The log
 
-`Compos.Core.Events.Log` is one SQLite file (`~/.compos/events.db`, WAL). An event is a seq, a topic (`whatsapp:9198…`, `mail:recruiting`, `chat:…`), a kind, data and a time. Kind and data are Scheme values and read back as they went in. A write is on disk before `append` returns. Events are kept for `:events_retain_days` (365).
+`Compos.Core.Events.Log` is one SQLite file (`~/.compos/events.db`, WAL). An event is a seq, a topic (`whatsapp:9198…`, `mail:recruiting`, `chat:…`), a kind, data and a time. Kind and data are Scheme values and read back as they went in. A write is on disk before `append` returns. Events are kept for `:events_retain_days` (7). The newest event of each topic always stays, and what the prune drops is first counted into the `daily` table (day, topic family, kind, count); `(event-log-daily FAMILY)` reads it.
 
 Besides events the file keeps two small tables:
 

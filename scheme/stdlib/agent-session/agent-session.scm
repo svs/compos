@@ -213,7 +213,9 @@
 ;; topic line is the bus's. These topics carry the editor's own facts, never an
 ;; outsider's words: a chat's private job: results, its timed wake-ups (time:),
 ;; and the reload and test holds.
-(define agent-own-event-topics '("job:" "time:" "holds "))
+(defcustom 'agent-own-event-topics '("job:" "time:" "holds " "release ")
+  "The event topics compos itself writes, from the chat's own work: its jobs, its timers, a reload hold that lifts, a release or hot deploy it ran. A turn one of them wakes is the chat's own, not an outsider's, so it keeps the chat's stance. A topic an outsider can write into (mail:, whatsapp:, a webhook, a page read) never belongs here."
+  'group 'chat 'type 'list)
 
 (define (agent-own-job-event? raw)
   (let ((lines (split-lines (or raw ""))))

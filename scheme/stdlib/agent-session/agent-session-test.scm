@@ -245,4 +245,5 @@
     (check-equal! (agent-own-job-event? "[event] fallback\ntime:l179 \n") #t "a timed wake-up the chat set")
     (check-equal! (agent-own-job-event? "[event] hold\nholds released\n\n(id hold-1)") #t "a hold released")
     (check-equal! (agent-own-job-event? "[event] mail\nmail:svs received\n\nhi") #f "mail is outside")
+    (check-equal! (agent-own-job-event? "[event] deploy\nrelease hot-deployed\n\nvidura now runs abc") #t "a deploy the chat ran")
     (check-equal! (agent-own-job-event? "[event] one line") #f "no topic line")))

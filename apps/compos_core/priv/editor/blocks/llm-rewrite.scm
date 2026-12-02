@@ -188,9 +188,16 @@
   (llm-rewrite--save-session! buf
     (plist-put s (string->symbol part) span)))
 
+(define *llm-rewrite-seq* 0)
+
+;; A session id names its overlays and its chat buffer, so no two may share
+;; one. The time and a counter that only grows: the time alone repeats
+;; within a millisecond, and a buffer's session count repeats once a
+;; session ends.
 (define (llm-rewrite--new-session! buf start end original)
+  (set! *llm-rewrite-seq* (+ *llm-rewrite-seq* 1))
   (let* ((id (string-append (number->string (monotonic-ms)) "-"
-                            (number->string (length (or (buffer-local-value 'rewrite-sessions buf) '())))))
+                            (number->string *llm-rewrite-seq*)))
          (s (list 'id id 'source (list start end) 'current original
                   'options (list (list "Original" original))
                   'history "" 'chat (string-append "*rewrite-chat:" id "*"))))

@@ -832,9 +832,13 @@ defmodule Compos.GitDiffTest do
 
     {:ok, _} = Session.eval(~s[(set-mode! "diff-mode")])
 
-    assert wait_for(fn -> Buffer.text(buf) =~ "@@" end)
+    # the text lands first and the folds after it, in one apply: wait for
+    # the folds, not the text, or the check reads the gap between them
+    assert wait_for(fn ->
+             Buffer.text(buf) =~ "@@" and Buffer.hidden(buf, "diff") != []
+           end)
+
     refute unstaged("a.txt") in Buffer.get_local(buf, "diff-open-cards")
-    assert Buffer.hidden(buf, "diff") != []
     assert Buffer.read_only?(buf)
   end
 

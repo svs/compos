@@ -1484,8 +1484,9 @@
         (list "PROJECT" 12 'left 'end)))
 
 (define (todo--narrow-cells buf t)
-  (let ((cs (todo--cells buf t)))
-    (list (list-ref cs 0) (list-ref cs 1) (list-ref cs 2) (list-ref cs 3))))
+  ;; the four cells the narrow view shows, without building who and until,
+  ;; which look up the task's chat and cost most of a redraw
+  (todo--head-cells t))
 
 (define (todo--left secs)
   ;; what is left of a wait, rounded up to its biggest unit: 45m, 4h, 2d
@@ -1522,21 +1523,28 @@
   (let ((p (or (plist-get t 'project) "")))
     (car (reverse (string-split p ":")))))
 
-(define (todo--cells buf t)
-  ;; ibuffer's look: plain text, the state in its hue, the rest dim
+(define (todo--head-cells t)
+  ;; state, urgency, title and project: cheap, and all the narrow view shows
   (if (todo--sep? t)
-      (list "" "" (list (plist-get t 'title) "list-section-name") "" "" "" "")
+      (list "" "" (list (plist-get t 'title) "list-section-name") "")
   (let ((s (or (plist-get t 'state) "inbox")))
     (list (list s (string-append "todo-dot-" s))
           (list (if (plist-get t 'urgent) "!" "") "todo-overdue")
           (list (plist-get t 'title) (if (member s *todo-closed*) "f-dim" "ibuffer-name"))
-          (list (todo--short-project t) "f-dim")
-          ;; a chat that closed leaves only its id behind, which says nothing
-          (list (let* ((w (todo--who t)))
-                  (if (string-prefix? "chat:" w) "chat closed" w))
-                (if (todo--stalled? t) "todo-overdue" "f-dim"))
-          (list (todo--until t) "todo-date")
-          (todo--when t)))))
+          (list (todo--short-project t) "f-dim")))))
+
+(define (todo--cells buf t)
+  ;; ibuffer's look: plain text, the state in its hue, the rest dim
+  (if (todo--sep? t)
+      (append (todo--head-cells t) (list "" "" ""))
+      (append (todo--head-cells t)
+              (list
+               ;; a chat that closed leaves only its id behind, which says nothing
+               (list (let* ((w (todo--who t)))
+                       (if (string-prefix? "chat:" w) "chat closed" w))
+                     (if (todo--stalled? t) "todo-overdue" "f-dim"))
+               (list (todo--until t) "todo-date")
+               (todo--when t)))))
 
 (define (todo--chips parts)
   ;; one cell of pills: PARTS are (TEXT FACE), or "" for none. Answers the
@@ -1882,6 +1890,8 @@
 ;; every card asks which buffer is a chat, often once per log line, so one
 ;; walk of the buffers answers a whole draw; it is kept for a second
 (define *todo-chat-index* #f)
+;; ((ID CHAT-OR-#f) ...): chats not open, asked for since the index was built
+(define *todo-chat-misses* '())
 
 (define (todo--chat-index)
   (let ((now (monotonic-ms)))
@@ -1896,16 +1906,24 @@
                                      (if (string? id) (cons (list id b) acc) acc)))
                                  '() (buffer-list)))))
           (set! *todo-chat-index* (cons now ix))
+          (set! *todo-chat-misses* '())
           ix))))
 
 (define (todo--live-chat id)
-  ;; asleep counts: a sleeping chat wakes when it is used
+  ;; asleep counts: a sleeping chat wakes when it is used. A chat that is
+  ;; not open is asked for once per chat index: a redraw asks for the same
+  ;; closed chats hundreds of times
   (and (string? id)
        (let ((hit (assoc id (todo--chat-index))))
          (if hit
              (cadr hit)
-             (let ((found (chat-list (list 'chat-ids (list id)))))
-               (and (pair? found) (car found)))))))
+             (let ((known (assoc id *todo-chat-misses*)))
+               (if known
+                   (cadr known)
+                   (let* ((found (chat-list (list 'chat-ids (list id))))
+                          (chat (and (pair? found) (car found))))
+                     (set! *todo-chat-misses* (cons (list id chat) *todo-chat-misses*))
+                     chat)))))))
 
 (define (todo--chat-of t)
   ;; the assignee while it is live, else the last live chat the log names:
@@ -1914,15 +1932,15 @@
   ;; a task assigned to a chat is that chat's, even when the chat is gone
   (if (and (string? a) (string-prefix? "chat:" a))
       (todo--live-chat a)
-      (todo--first (lambda (x) x)
-        (map (lambda (line)
-               (let ((words (string-split line " ")))
-                 ;; only a chat that moved the task's state worked it; filing,
-                 ;; parenting, projects and notes do not make a task a chat's
-                 (and (>= (length words) 4)
-                      (equal? (list-ref words 3) "state")
-                      (todo--live-chat (todo--chat-id (caddr words))))))
-             (reverse (or (plist-get t 'log) '())))))))
+      (let loop ((lines (reverse (or (plist-get t 'log) '()))))
+        (and (pair? lines)
+             (let* ((words (string-split (car lines) " "))
+                    ;; only a chat that moved the task's state worked it; filing,
+                    ;; parenting, projects and notes do not make a task a chat's
+                    (chat (and (>= (length words) 4)
+                               (equal? (list-ref words 3) "state")
+                               (todo--live-chat (todo--chat-id (caddr words))))))
+               (or chat (loop (cdr lines)))))))))
 
 (define (todo--archived-chat a)
   ;; the .chat file of the chat "chat:SECS:N": its file is stamped a moment

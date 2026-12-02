@@ -41,3 +41,17 @@ ExUnit.start()
 # UI agent fixtures must not create worktrees of the repository under test.
 {:ok, _} =
   Compos.Core.Session.eval("(customize-set! 'agent-worktree-isolation #f)")
+
+# The first model lookup loads the bundled LLM catalog under a global lock
+# (several seconds here). SchemeWarmup starts that at boot, but the tests
+# start before it ends, so the first chat turn waited on the lock: the rich
+# chat test took 4.5 to 9 s. Wait for it once, before any test.
+Compos.Core.ModelCatalog.warm()
+
+# The first frame a fresh home attaches shows the Welcome page
+# (setup-show-welcome-once!). Here that is whichever test mounts first, so its
+# window showed *setup* instead of its own buffer and the test failed by order.
+{:ok, _} =
+  Compos.Core.Session.eval(
+    "(when (boundp 'setup-mark-welcome-seen!) (setup-mark-welcome-seen!))"
+  )

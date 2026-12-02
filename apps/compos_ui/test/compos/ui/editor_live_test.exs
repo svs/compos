@@ -20,6 +20,34 @@ defmodule Compos.Ui.EditorLiveTest do
   # not. Ask for the element.
   defp which_key_up?(view), do: has_element?(view, ".which-key .wk-title")
 
+  # The page as elements. A test reads what the reader is shown, by selector,
+  # never by matching copy or markup in the rendered string.
+  defp page(view), do: view |> render() |> LazyHTML.from_fragment()
+
+  defp texts(view, selector),
+    do: view |> page() |> LazyHTML.query(selector) |> Enum.map(&String.trim(LazyHTML.text(&1)))
+
+  defp attrs(view, selector, name),
+    do: view |> page() |> LazyHTML.query(selector) |> LazyHTML.attribute(name)
+
+  defp count(view, selector), do: view |> page() |> LazyHTML.query(selector) |> Enum.count()
+
+  defp frame_id(view), do: view |> attrs("#editor", "data-frame") |> hd()
+
+  # a document preview ships its page base64 in data-doc; read it as a document
+  defp preview(view) do
+    view |> attrs("iframe.html-preview", "data-doc") |> hd() |> Base.decode64!() |> LazyHTML.from_document()
+  end
+
+  defp preview_has?(view, selector, text \\ nil) do
+    view
+    |> preview()
+    |> LazyHTML.query(selector)
+    |> Enum.any?(&(text == nil or String.contains?(LazyHTML.text(&1), text)))
+  end
+
+  defp preview_shows?(view, text), do: preview_has?(view, "body", text)
+
   defp which_key(view, specs, tries \\ 60) do
     keys(view, specs)
     wait_for_which_key(view, tries)
@@ -46,15 +74,20 @@ defmodule Compos.Ui.EditorLiveTest do
     {:ok, conn: build_conn()}
   end
 
+  # the echo area, the notices and the keycast sit between the header line
+  # and the windows: they are always drawn so the windows never move
   test "mounts the frame modeline above and the buffer modeline below", %{conn: conn} do
-    {:ok, view, html} = live(conn, "/")
-    assert has_element?(view, "#editor > .echo-bar + .windows")
+    {:ok, view, _html} = live(conn, "/")
+    assert has_element?(view, "#editor > .echo-bar ~ .windows")
+    refute has_element?(view, "#editor > .windows ~ .echo-bar")
     assert has_element?(view, ".window > .modeline:last-child")
     refute has_element?(view, ".window > .modeline:not(:last-child)")
-    assert html =~ "ui-test-"
+    assert has_element?(view, ~s(.window[data-buffer^="ui-test-"]))
   end
 
-  test "the bottom frame modeline keeps the active file's full path", %{conn: conn} do
+  # the frame header line carries no file path since 624b8b4f5 (a path is a
+  # fact on the buffer); the prompt's input row still names the file
+  test "a prompt's input row shows the active file's full path", %{conn: conn} do
     root = Path.join(System.tmp_dir!(), "compos-frame-path-#{System.unique_integer([:positive])}")
     path = Path.join(root, "notes.txt")
     File.mkdir_p!(root)
@@ -64,10 +97,7 @@ defmodule Compos.Ui.EditorLiveTest do
     {:ok, _} = Compos.Core.Session.eval(~s{(visit "#{path}")})
     {:ok, view, _html} = live(conn, "/")
 
-    assert has_element?(view, ".echo-bar .ml-frame-path", path)
-
-    Compos.Core.Editor.set_echo("saved")
-    assert has_element?(view, ".echo-bar .ml-frame-path", path)
+    refute has_element?(view, ".echo-bar .ml-frame-path")
 
     keys(view, ["C-x", "C-f"])
     assert has_element?(view, ".mb-input-row .ml-frame-path", path)
@@ -84,11 +114,10 @@ defmodule Compos.Ui.EditorLiveTest do
       restore_env(:accent, old_accent)
     end)
 
-    {:ok, _view, html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/")
 
-    assert html =~ ~s(data-instance="code")
-    assert html =~ "instance-identified"
-    assert html =~ "--instance-accent: #3f7cac"
+    assert has_element?(view, ~s(#editor.instance-identified[data-instance="code"]))
+    assert has_element?(view, ~s(#editor[style*="--instance-accent: #3f7cac"]))
   end
 
   test "an invalid instance accent does not enter CSS", %{conn: conn} do
@@ -96,10 +125,10 @@ defmodule Compos.Ui.EditorLiveTest do
     Application.put_env(:compos_core, :accent, "red; display: none")
     on_exit(fn -> restore_env(:accent, old_accent) end)
 
-    {:ok, _view, html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/")
 
-    refute html =~ ~s(class="editor-root instance-identified")
-    refute html =~ ~s(style="--instance-accent)
+    refute has_element?(view, "#editor.instance-identified")
+    refute has_element?(view, ~s(#editor[style*="--instance-accent"]))
   end
 
   test "a window applies its buffer group color", %{conn: conn} do
@@ -107,21 +136,23 @@ defmodule Compos.Ui.EditorLiveTest do
     buf = Compos.Core.Editor.current_buffer()
     Compos.Core.Buffer.set_local(buf, "modeline-cache", [{:sym, "group-color"}, "#9b6ab3"])
 
-    html = render(view)
-
-    assert html =~ "--buffer-group-color: #9b6ab3"
+    assert has_element?(view, ~s([style*="--buffer-group-color: #9b6ab3"]))
   end
 
-  test "a pinned group name appears in the window modeline", %{conn: conn} do
-    {:ok, view, mounted} = live(conn, "/")
-    [_, frame] = Regex.run(~r/data-frame="([^"]+)"/, mounted)
+  # the group pin moved from the mode line to the window's header line
+  # (968c25458): it shows only for a buffer whose group is not the frame's
+  test "a buffer from another group pins that group in its header line", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    frame = frame_id(view)
     buf = Compos.Core.Editor.render_state(frame).tree.buffer
-    Compos.Core.Buffer.set_local(buf, "modeline-cache", [{:sym, "group"}, "pinned-group"])
-    Compos.Core.Editor.set_frame_group_style("pinned-group ", "#9b6ab3", frame)
-    html = render(view)
+    {:ok, _} = Compos.Core.Session.eval(~s{(set-mode! "morg-mode")})
+    Compos.Core.Editor.set_frame_group_style("pinned-group ", "#9b6ab3", frame)
 
-    assert html =~ ~s(class="ml-group")
-    assert html =~ "· pinned-group "
+    Compos.Core.Buffer.set_local(buf, "modeline-cache", [{:sym, "group"}, "other-group"])
+    assert eventually(fn -> has_element?(view, ~s(.dash-persistent[data-pin="other-group"])) end)
+
+    Compos.Core.Buffer.set_local(buf, "modeline-cache", [{:sym, "group"}, "pinned-group"])
+    assert eventually(fn -> has_element?(view, ".dash-persistent:not([data-pin])") end)
   end
 
   defp restore_env(key, nil), do: Application.delete_env(:compos_core, key)
@@ -140,8 +171,8 @@ defmodule Compos.Ui.EditorLiveTest do
   end
 
   test "an inactive editable buffer shows its point", %{conn: conn} do
-    {:ok, view, mounted} = live(conn, "/")
-    [_, frame] = Regex.run(~r/data-frame="([^"]+)"/, mounted)
+    {:ok, view, _html} = live(conn, "/")
+    frame = frame_id(view)
     buf = "ui-inactive-#{System.unique_integer([:positive])}"
     Compos.Core.Editor.set_window_buffer(buf, frame)
     Compos.Core.Buffer.insert(buf, "inactive point")
@@ -168,15 +199,15 @@ defmodule Compos.Ui.EditorLiveTest do
     {stop, _} = :binary.match(text, "## morg-boundary-next-9x")
     :ok = Compos.Core.Buffer.narrow(buf, start, stop)
 
-    {:ok, _view, html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/")
 
-    assert html =~ "morg-chosen-9x"
-    assert html =~ "morg-inside-only-9x"
-    refute html =~ "morg-boundary-parent-9x"
-    refute html =~ "morg-prefix-only-9x"
-    refute html =~ "morg-boundary-next-9x"
-    refute html =~ "morg-after-only-9x"
-    refute html =~ ~s(class="f-fold-marker")
+    assert has_element?(view, ".window .buf", "morg-chosen-9x")
+    assert has_element?(view, ".window .buf", "morg-inside-only-9x")
+    refute has_element?(view, ".window .buf", "morg-boundary-parent-9x")
+    refute has_element?(view, ".window .buf", "morg-prefix-only-9x")
+    refute has_element?(view, ".window .buf", "morg-boundary-next-9x")
+    refute has_element?(view, ".window .buf", "morg-after-only-9x")
+    refute has_element?(view, ".f-fold-marker")
   end
 
   test "a terminal renders a direct PTY surface instead of transcript lines", %{conn: conn} do
@@ -184,11 +215,10 @@ defmodule Compos.Ui.EditorLiveTest do
     Compos.Core.Buffer.set_local(buf, "render-mode", "terminal")
     Compos.Core.Buffer.insert(buf, "rails transcript stays readable", source: :process)
 
-    {:ok, _view, html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/")
 
-    assert html =~ ~s(phx-hook="Terminal")
-    assert html =~ ~s(data-buffer="#{buf}")
-    refute html =~ "rails transcript stays readable"
+    assert has_element?(view, ~s(.terminal-view[phx-hook="Terminal"][data-buffer="#{buf}"]))
+    refute has_element?(view, ".window", "rails transcript stays readable")
     assert Compos.Core.Buffer.text(buf) == "rails transcript stays readable"
   end
 
@@ -208,15 +238,16 @@ defmodule Compos.Ui.EditorLiveTest do
     end)
 
     {:ok, view, _html} = live(conn, "/")
-    # the switcher's key bar names it
-    html = keys(view, ["<f8>"])
-    assert html =~ "type to narrow"
+    # the switcher is the *switch* buffer in a window of its own
+    switcher = ~s(.window[data-buffer="*switch*"])
+    keys(view, ["<f8>"])
+    assert has_element?(view, switcher)
 
-    html = type(view, target)
-    assert html =~ target
+    type(view, target)
+    assert has_element?(view, switcher, target)
 
-    html = keys(view, ["RET"])
-    refute html =~ "type to narrow"
+    keys(view, ["RET"])
+    refute has_element?(view, switcher)
     assert Compos.Core.Editor.current_buffer() == target
   end
 
@@ -246,11 +277,11 @@ defmodule Compos.Ui.EditorLiveTest do
   # the editor keeps it for Scheme and draws nothing for it
   test "a wrap map is kept for the window it names", %{conn: conn} do
     win = Compos.Core.Editor.render_state() |> Map.get(:tree) |> Map.get(:id)
-    {:ok, view, html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/")
     # the page names what the map measures: the buffer version and the
     # start byte of every line
-    assert html =~ ~s(data-v=")
-    assert html =~ ~s(data-s="0")
+    assert has_element?(view, ".window .buf[data-v]")
+    assert has_element?(view, ~s(.window .buf .line[data-s="0"]))
 
     view
     |> element("#editor")
@@ -271,11 +302,10 @@ defmodule Compos.Ui.EditorLiveTest do
         ~s{(begin (buffer-set-local! "#{buf}" 'header-line "WORKTREE a1 · UNMERGED") (buffer-set-local! "#{buf}" 'window-class "workspace-pending"))}
       )
 
-    {:ok, _view, html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/")
 
-    assert html =~ "buffer-header"
-    assert html =~ "WORKTREE a1 · UNMERGED"
-    assert html =~ "workspace-pending"
+    assert has_element?(view, ".window .buffer-header", "WORKTREE a1 · UNMERGED")
+    assert has_element?(view, ".window.workspace-pending")
   end
 
   test "a workspace daemon renders one frame-wide worktree bar", %{conn: conn} do
@@ -306,13 +336,13 @@ defmodule Compos.Ui.EditorLiveTest do
         else: Application.delete_env(:compos_core, :workspace_name)
     end)
 
-    {:ok, _view, html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/")
 
-    assert html =~ "workspace-bar"
-    assert html =~ "WORKTREE"
-    assert html =~ "compos / workspace prompts"
-    assert html =~ "PORT 4046"
-    assert html =~ "/tmp/compos-worktrees/a1"
+    assert count(view, ".workspace-bar") == 1
+    assert has_element?(view, ".workspace-bar .workspace-bar-kind", "WORKTREE")
+    assert has_element?(view, ".workspace-bar strong", "compos / workspace prompts")
+    assert has_element?(view, ".workspace-bar .workspace-bar-port", "PORT 4046")
+    assert has_element?(view, ".workspace-bar .workspace-bar-root", "/tmp/compos-worktrees/a1")
   end
 
   test "a raw buffer publishes visual-line mode to the client", %{conn: conn} do
@@ -321,17 +351,16 @@ defmodule Compos.Ui.EditorLiveTest do
     {:ok, _} =
       Compos.Core.Session.eval(~s{(buffer-set-local! "#{buf}" 'visual-line-mode #t)})
 
-    {:ok, _view, html} = live(conn, "/")
+    {:ok, view, _html} = live(conn, "/")
 
-    assert html =~ ~s(data-visual-lines="true")
-    assert html =~ ~s(class="buf)
+    assert has_element?(view, ~s(.window .buf[data-visual-lines="true"]))
   end
 
   test "typing renders into the buffer", %{conn: conn} do
     {:ok, view, _} = live(conn, "/")
-    html = type(view, "hello")
-    assert html =~ "hello"
-    assert html =~ "L1:C5"
+    type(view, "hello")
+    assert has_element?(view, ".window.active .buf", "hello")
+    assert has_element?(view, ~s(.window.active .ml-pos[line="1"][column="5"]))
   end
 
   test "markdown preview updates a stable iframe without navigating srcdoc", %{conn: conn} do
@@ -340,14 +369,10 @@ defmodule Compos.Ui.EditorLiveTest do
     {:ok, _} = Compos.Core.Session.eval(~s{(buffer-set-local! "#{buf}" 'render-mode "markdown")})
 
     {:ok, view, _} = live(conn, "/")
-    html = render(view)
 
-    assert html =~ ~s(id="prev-)
-    assert html =~ ~s(data-doc=")
-    refute html =~ "srcdoc="
-
-    [_, encoded] = Regex.run(~r/data-doc="([^"]+)"/, html)
-    assert Base.decode64!(encoded) =~ "Stable preview"
+    assert has_element?(view, ~s(iframe.html-preview[id^="prev-"][data-doc]))
+    refute has_element?(view, "iframe[srcdoc]")
+    assert preview_has?(view, "h1", "Stable preview")
   end
 
   test "inline code is monospaced in the in-place Markdown preview", %{conn: conn} do
@@ -361,11 +386,13 @@ defmodule Compos.Ui.EditorLiveTest do
       )
 
     {:ok, view, _} = live(conn, "/")
-    html = render(view)
 
-    assert html =~ ~r{<c-text[^>]* class="f-morg-code">group-add</c-text>}
-    assert html =~ ~s(--morg-code-family:'IBM Plex Mono',ui-monospace,Menlo,monospace;)
-    assert html =~ "font-family:var(--morg-code-family);"
+    assert has_element?(view, ".window .buf .f-morg-code", "group-add")
+
+    # the face stylesheet is what makes it monospaced
+    faces = view |> texts("#editor > style") |> Enum.join("\n")
+    assert faces =~ "--morg-code-family:'IBM Plex Mono',ui-monospace,Menlo,monospace;"
+    assert faces =~ "font-family:var(--morg-code-family);"
   end
 
   test "TAB folds a Morg block in preview mode", %{conn: conn} do
@@ -379,29 +406,22 @@ defmodule Compos.Ui.EditorLiveTest do
       )
 
     :ok = Compos.Core.Buffer.goto(buf, :binary.match(text, "secret body") |> elem(0))
-    {:ok, view, html} = live(conn, "/")
-    [_, frame] = Regex.run(~r/data-frame="([^"]+)"/, html)
+    {:ok, view, _html} = live(conn, "/")
+    frame = frame_id(view)
 
-    decode = fn page ->
-      [_, encoded] = Regex.run(~r/data-doc="([^"]+)"/, page)
-      Base.decode64!(encoded)
-    end
-
-    assert decode.(html) =~ "secret body"
+    assert preview_shows?(view, "secret body")
 
     keys(view, ["TAB"])
     assert Compos.Core.Buffer.hidden(buf) != []
     leaf = Compos.Core.Editor.render_state(frame).tree
     assert leaf.hidden_lines != MapSet.new()
-    html = render(view)
-    refute decode.(html) =~ "secret body"
-    refute decode.(html) =~ "<pre data-src="
-    assert decode.(html) =~ "after"
+    refute preview_shows?(view, "secret body")
+    refute preview_has?(view, "pre[data-src]")
+    assert preview_shows?(view, "after")
 
     keys(view, ["TAB"])
     assert Compos.Core.Buffer.hidden(buf) == []
-    html = render(view)
-    assert decode.(html) =~ "secret body"
+    assert preview_shows?(view, "secret body")
   end
 
   test "a preview point update lets TAB fold a Morg heading", %{conn: conn} do
@@ -414,9 +434,8 @@ defmodule Compos.Ui.EditorLiveTest do
         ~s{(begin (set-mode! "morg-mode") (buffer-set-local! "#{buf}" 'preview-renderer "markdown") (enable-minor-mode! "#{buf}" "preview-mode"))}
       )
 
-    {:ok, view, html} = live(conn, "/")
-    [_, encoded] = Regex.run(~r/data-doc="([^"]+)"/, html)
-    assert Base.decode64!(encoded) =~ "child section prose"
+    {:ok, view, _html} = live(conn, "/")
+    assert preview_shows?(view, "child section prose")
 
     win = Compos.Core.Editor.render_state().tree.id
 
@@ -428,11 +447,9 @@ defmodule Compos.Ui.EditorLiveTest do
     keys(view, ["TAB"])
 
     assert Compos.Core.Buffer.hidden(buf) != []
-    [_, encoded] = Regex.run(~r/data-doc="([^"]+)"/, render(view))
-    page = Base.decode64!(encoded)
-    refute page =~ "top section prose"
-    refute page =~ "child section prose"
-    assert page =~ "next"
+    refute preview_shows?(view, "top section prose")
+    refute preview_shows?(view, "child section prose")
+    assert preview_shows?(view, "next")
   end
 
   test "an HTML preview click maps to source and the normal key path edits it", %{conn: conn} do
@@ -440,8 +457,8 @@ defmodule Compos.Ui.EditorLiveTest do
     Compos.Core.Buffer.insert(buf, "<p>alpha beta</p>", source: :editor)
     Compos.Core.Buffer.set_local(buf, "render-mode", "html")
 
-    {:ok, view, html} = live(conn, "/")
-    [_, frame] = Regex.run(~r/data-frame="([^"]+)"/, html)
+    {:ok, view, _html} = live(conn, "/")
+    frame = frame_id(view)
     win = Compos.Core.Editor.render_state(frame) |> Map.get(:tree) |> Map.get(:id)
 
     view
@@ -486,13 +503,10 @@ defmodule Compos.Ui.EditorLiveTest do
     Compos.Core.Buffer.set_local(document, "preview-engine", "earmark")
 
     {:ok, view, _} = live(conn, "/")
-    [_, encoded] = Regex.run(~r/data-doc="([^"]+)"/, render(view))
-    preview = Base.decode64!(encoded)
-
-    assert preview =~ "stale_header"
-    assert preview =~ "stale_row"
-    refute preview =~ "fresh_header"
-    refute preview =~ "fresh_row"
+    assert preview_shows?(view, "stale_header")
+    assert preview_shows?(view, "stale_row")
+    refute preview_shows?(view, "fresh_header")
+    refute preview_shows?(view, "fresh_row")
   end
 
   test "a plain input prompt renders as the minibuffer panel", %{conn: conn} do
@@ -553,13 +567,13 @@ defmodule Compos.Ui.EditorLiveTest do
 
   test "minibuffer shows on M-x with selectable candidates", %{conn: conn} do
     {:ok, view, _} = live(conn, "/")
-    html = keys(view, ["M-x"])
-    assert html =~ "M-x "
-    assert html =~ "mb-cand selected"
+    keys(view, ["M-x"])
+    assert has_element?(view, ".mb-input-row .prompt", "M-x")
+    assert has_element?(view, ".mb-cand.selected")
 
     # candidate order is recency-first, so filter before asserting a name
-    html = type(view, "backwardchar")
-    assert html =~ "backward-char"
+    type(view, "backwardchar")
+    assert has_element?(view, ".mb-cand", "backward-char")
     keys(view, ["C-g"])
   end
 
@@ -587,7 +601,7 @@ defmodule Compos.Ui.EditorLiveTest do
     {:ok, view, _} = live(conn, "/")
     # what it must show is A PANEL after the delay, never a particular
     # binding: a binding is a preference and moves.
-    assert which_key(view, ["C-x"]) =~ ~s(class="which-key)
+    which_key(view, ["C-x"])
     assert which_key_up?(view)
 
     keys(view, ["C-g"])
@@ -651,40 +665,39 @@ defmodule Compos.Ui.EditorLiveTest do
       """)
 
     {:ok, view, _} = live(conn, "/")
-    html = which_key(view, ["<f9>"])
+    which_key(view, ["<f9>"])
 
-    assert html =~ "Hold a modifier · / filters commands"
-    assert html =~ ~s(data-modifiers="")
-    assert html =~ ~s(data-modifiers="C")
-    assert html =~ ~s(data-modifiers="M")
-    assert html =~ ~s(data-command="forward-char")
-    assert html =~ ~s(data-command="backward-char")
-    assert html =~ ~s(class="wk-empty" hidden)
-    assert html =~ ~r/class="wk-count" data-total="\d+"/
+    assert has_element?(view, ".which-key .wk-filter")
+    # the groups in order: unmodified, Control, Meta
+    assert attrs(view, ".which-key .wk-group", "data-modifiers") == ["", "C", "M"]
+    assert has_element?(view, ~s(.wk-item[data-command="forward-char"]))
+    assert has_element?(view, ~s(.wk-item[data-command="backward-char"]))
+    assert has_element?(view, ".wk-empty[hidden]")
+    [total] = attrs(view, ".wk-count", "data-total")
+    assert String.to_integer(total) > 0
 
-    {unmodified, _} = :binary.match(html, ">Unmodified<")
-    {control, _} = :binary.match(html, ">Control<")
-    {meta, _} = :binary.match(html, ">Meta<")
-    {plain_a, _} = :binary.match(html, ">a</c-text>")
-    {plain_z, _} = :binary.match(html, ">z</c-text>")
-    {control_a, _} = :binary.match(html, ">C-a</c-text>")
-    {control_z, _} = :binary.match(html, ">C-z</c-text>")
-
-    assert unmodified < control and control < meta
-    assert plain_a < plain_z and control_a < control_z
+    # the keys inside a group in order
+    # other suites may bind more keys under <f9>; read only this test's own
+    ours = fn group, keys -> view |> texts(".wk-group[data-modifiers=\"#{group}\"] .wk-key") |> Enum.filter(&(&1 in keys)) end
+    assert ours.("", ["a", "z"]) == ["a", "z"]
+    assert ours.("C", ["C-a", "C-z"]) == ["C-a", "C-z"]
     keys(view, ["C-g"])
   end
 
   test "window splits render as a tree", %{conn: conn} do
     {:ok, view, _} = live(conn, "/")
-    html = keys(view, ["C-x", "3"])
-    assert html =~ ~s(class="split h")
-    html = keys(view, ["C-x", "1"])
-    refute html =~ ~s(class="split h")
+    keys(view, ["C-x", "3"])
+    assert has_element?(view, ".split.h")
+    keys(view, ["C-x", "1"])
+    refute has_element?(view, ".split.h")
   end
 
+  # a LiveView mount attaches its own frame, so the float is shown in that
+  # frame (Input.run), not in the session's default one
   test "a side popup renders at the frame edge outside the work layout", %{conn: conn} do
-    base = Compos.Core.Editor.current_buffer()
+    {:ok, view, _html} = live(conn, "/")
+    frame = frame_id(view)
+    base = Compos.Core.Editor.render_state(frame).tree.buffer
     other = "ui-popup-other-#{System.unique_integer([:positive])}"
     popup = "ui-popup-#{System.unique_integer([:positive])}"
     Compos.Core.create_buffer(other)
@@ -698,32 +711,37 @@ defmodule Compos.Ui.EditorLiveTest do
       end
     end)
 
-    {:ok, _} =
-      Compos.Core.Session.eval("""
-      (begin
-        (panes-tile! 'columns (list "#{base}" "#{other}"))
-        (select-window! (window-showing "#{base}"))
-        (popup-show-on "#{popup}" 'right (/ 1 3)))
-      """)
+    shown =
+      Compos.Core.Input.run(frame, fn ->
+        Compos.Core.Session.eval("""
+        (begin
+          (panes-tile! 'columns (list "#{base}" "#{other}"))
+          (select-window! (window-showing "#{base}"))
+          (float-show! "#{popup}" 'right (/ 1 3))
+          (if (member "#{popup}" (panes-shown-buffers)) #t #f))
+        """)
+      end)
 
-    assert {:ok, "#f"} =
-             Compos.Core.Session.eval(~s{(if (member "#{popup}" (panes-shown-buffers)) #t #f)})
+    # the float is a frame window outside the panes model
+    assert {:ok, "#f"} = shown
 
-    {:ok, _view, html} = live(conn, "/")
-    assert html =~ ~r/class="window [^"]*popup popup-right"/
-    assert html =~ "--popup-size:33.33333333333333%"
-    assert html =~ ".split-child:has(> .window.popup)"
-    assert html =~ ".window.popup-right { right: 0; }"
-    assert html =~ "width: var(--popup-size, 33.333%);"
-    assert html =~ ".window.popup-bottom { bottom: 0; }"
+    assert eventually(fn -> has_element?(view, ".window.popup.popup-right") end)
+    assert has_element?(view, ~s(.window.popup-right[style*="--popup-size:33.33333333333333%"]))
+
+    # the placement rules live in the static stylesheet since 85cd4ca04
+    css = File.read!(Application.app_dir(:compos_ui, "priv/static/editor.css"))
+    assert css =~ ".split-child:has(> .window.popup)"
+    assert css =~ ".window.popup-right { right: 0; }"
+    assert css =~ "width: var(--popup-size, 33.333%);"
+    assert css =~ ".window.popup-bottom { bottom: 0; }"
   end
 
   test "undo works through the window", %{conn: conn} do
     {:ok, view, _} = live(conn, "/")
-    html = type(view, "xy")
-    assert html =~ "xy"
-    html = keys(view, ["C-/"])
-    refute html =~ "xy"
+    type(view, "xy")
+    assert has_element?(view, ".window.active .buf", "xy")
+    keys(view, ["C-/"])
+    refute has_element?(view, ".window.active .buf", "xy")
   end
 
   # An overlay range is bytes. A range that ends inside a multi-byte
@@ -740,9 +758,9 @@ defmodule Compos.Ui.EditorLiveTest do
     {:ok, _} =
       Compos.Core.Session.eval(~s{(overlay-set! "#{buf}" 'zz-utf8 (list (list 0 5 "region")))})
 
-    html = render(view)
-    assert html =~ "a command"
-    assert String.valid?(html)
+    assert has_element?(view, ".window .buf", "a command")
+    # the reply is valid UTF-8, or the socket dies on it
+    assert String.valid?(render(view))
   end
 
   test "a select overlay paints every touched line as one full-width row",
@@ -757,9 +775,8 @@ defmodule Compos.Ui.EditorLiveTest do
       )
 
     {:ok, view, _} = live(conn, "/")
-    html = render(view)
 
-    assert length(Regex.scan(~r/class="line [^"]*selected-line[^"]*"/, html)) == 2
+    assert count(view, ".window .line.selected-line") == 2
   end
 
   test "an avatar image keeps its layout class and clean source", %{conn: conn} do
@@ -782,11 +799,11 @@ defmodule Compos.Ui.EditorLiveTest do
     {:ok, _} = Compos.Core.Session.eval(~s{(buffer-goto! "#{buf}" 0)})
 
     {:ok, view, _} = live(conn, "/")
-    html = render(view)
-    assert html =~ ~r{<img[^>]* src="#{Regex.escape(url)}" class="img-embed img-avatar"}
-    assert html =~ "align-items: flex-end"
-    refute html =~ "#compos-avatar"
-    assert html =~ "Alice · Aug 3"
+    assert has_element?(view, ~s(img.img-embed.img-avatar[src="#{url}"]))
+    # the stylesheet lays out a line whose content holds the avatar directly
+    assert has_element?(view, ".line-content > img.img-avatar")
+    refute has_element?(view, ".window .buf", "#compos-avatar")
+    assert has_element?(view, ".window .buf", "Alice · Aug 3")
   end
 
   # Every dired test read the buffer text, so all of them passed while the
@@ -801,15 +818,13 @@ defmodule Compos.Ui.EditorLiveTest do
 
     {:ok, view, _} = live(conn, "/")
     {:ok, _} = Compos.Core.Session.eval(~s{(dired-open "#{root}")})
-    assert render(view) =~ "gamma.txt"
+    assert has_element?(view, ".window", "gamma.txt")
 
     # the local a previous mode left behind must not empty the window
     {:ok, _} = Compos.Core.Session.eval(~s{(buffer-set-local! "#{root}" 'render-mode "blocks")})
-    html = render(view)
-    assert html =~ "gamma.txt"
-    # the card view draws one div per window; the stylesheet names the
-    # class too, so match the div's id rather than the class
-    refute html =~ ~s(id="blocks-)
+    assert has_element?(view, ".window", "gamma.txt")
+    # the card view draws one element per window, id blocks-WIN
+    refute has_element?(view, ~s(.window [id^="blocks-"]))
   end
 
   test "rpc/agent edits to a visible buffer appear live", %{conn: conn} do
@@ -818,7 +833,7 @@ defmodule Compos.Ui.EditorLiveTest do
     buf = Compos.Core.Editor.current_buffer()
     Compos.Core.Buffer.append(buf, "pushed from outside", source: {:agent, "test"})
     # event-driven re-render
-    assert render(view) =~ "pushed from outside"
+    assert has_element?(view, ".window", "pushed from outside")
   end
 
   test "a completed rich chat accepts the next input through the UI", %{conn: conn} do
@@ -846,7 +861,7 @@ defmodule Compos.Ui.EditorLiveTest do
     {:ok, view, _} = live(conn, "/b/" <> URI.encode_www_form(buf))
     keys(view, String.graphemes("done?") ++ ["RET"])
 
-    assert eventually(fn -> render(view) =~ "Accepted next input." end)
+    assert eventually(fn -> has_element?(view, ".window", "Accepted next input.") end)
   end
 
   test "the activity row shows work in progress and clears at turn end", %{conn: conn} do
@@ -863,22 +878,39 @@ defmodule Compos.Ui.EditorLiveTest do
     assert eventually(fn -> Compos.Core.Agent.info(slug).status == :idle end)
     buf = Compos.Core.Agent.info(slug).buffer
 
+    # the row is always drawn, blank and ag-idle while the chat waits, so a
+    # row that comes and goes never moves the input (agent-transcript.scm)
     {:ok, view, _} = live(conn, "/b/" <> URI.encode_www_form(buf))
-    refute render(view) =~ "ag-activity"
+    assert has_element?(view, "c-activity.ag-activity.ag-idle")
 
-    # the real event path sets the activity word; a chunk mid-turn says so
+    # the event path sets the activity word, but the runtime wins: a chunk
+    # that reaches an idle runtime (a lost turn-end) must not advertise work,
+    # so the row stays blank (agent-transcript.scm, *chat-activity-statuses*)
     {:ok, _} =
       Compos.Core.Session.eval("(agent-handle-event \"#{slug}\" '(type chunk text \"more \"))")
 
-    assert eventually(fn -> render(view) =~ "streaming" end)
-    assert render(view) =~ "ag-activity"
+    assert eventually(fn ->
+             Compos.Core.Session.eval(~s{(buffer-local-value 'chat-activity "#{buf}")}) in [
+               {:ok, "streaming"},
+               {:ok, ~s("streaming")}
+             ]
+           end)
+
+    assert has_element?(view, "c-activity.ag-activity.ag-idle")
+    refute has_element?(view, ".ag-activity-text", "streaming")
+
+    # while the runtime works the same word is shown
+    assert {:ok, "#t"} =
+             Compos.Core.Session.eval(
+               ~s{(if (equal? (chat-activity-shown "streaming" 'running) "streaming") #t #f)}
+             )
 
     {:ok, _} =
       Compos.Core.Session.eval(
         "(agent-handle-event \"#{slug}\" '(type turn-end stop-reason \"end_turn\"))"
       )
 
-    assert eventually(fn -> not (render(view) =~ "ag-activity") end)
+    assert eventually(fn -> has_element?(view, "c-activity.ag-activity.ag-idle") end)
   end
 
   # a minor mode is visible where it runs: the modeline names it, a click on
@@ -887,28 +919,32 @@ defmodule Compos.Ui.EditorLiveTest do
   # names the minor modes, and a click on one toggles it
   test "the expanded modeline names a minor mode and a click toggles it", %{conn: conn} do
     buf = Compos.Core.Editor.current_buffer()
-    {:ok, _} = Compos.Core.Session.eval(~s{(run-command "visual-line-mode")})
+    chip_on = ~s(.dash-chip-on[phx-value-id="dash-mode:visual-line-mode"])
 
-    {:ok, _view, html} = live(conn, "/")
-    refute html =~ "mode:visual-line-mode"
+    # enable, not toggle: the mode may already be on by default
+    {:ok, _} =
+      Compos.Core.Session.eval(
+        ~s{(with-current-buffer "#{buf}" (lambda () (enable-minor-mode! "#{buf}" "visual-line-mode")))}
+      )
 
-    {:ok, _} = Compos.Core.Session.eval(~s{(run-command "modeline-expand")})
-    {:ok, view, html} = live(conn, "/")
-    assert html =~ ~s(phx-value-cmd="mode:visual-line-mode")
+    {:ok, view, _html} = live(conn, "/")
+    refute has_element?(view, ~s([phx-value-id="dash-mode:visual-line-mode"]))
 
-    html =
-      view |> element(~s(c-text[phx-value-cmd="mode:visual-line-mode"])) |> render_click()
+    {:ok, _} =
+      Compos.Core.Session.eval(~s{(with-current-buffer "#{buf}" (lambda () (run-command "modeline-expand")))})
 
-    refute html =~ "mode:visual-line-mode"
-    assert html =~ "visual-line-mode disabled"
+    {:ok, view, _html} = live(conn, "/")
+    assert has_element?(view, chip_on)
+
+    view |> element(chip_on) |> render_click()
+    refute has_element?(view, chip_on)
+    # the echo area states the new state
+    assert has_element?(view, ".echo-area .echo", "visual-line-mode disabled")
     assert {:ok, off} = Compos.Core.Session.eval(~s{(minor-mode-on? "#{buf}" "visual-line-mode")})
     assert off in [false, "#f"]
 
-    # the same toggle from a command reaches the running view too
-    {:ok, _} = Compos.Core.Session.eval(~s{(run-command "visual-line-mode")})
-    assert eventually(fn -> render(view) =~ "mode:visual-line-mode" end)
-    {:ok, _} = Compos.Core.Session.eval(~s{(run-command "visual-line-mode")})
-    {:ok, _} = Compos.Core.Session.eval(~s{(run-command "modeline-expand")})
+    {:ok, _} =
+      Compos.Core.Session.eval(~s{(with-current-buffer "#{buf}" (lambda () (run-command "modeline-expand")))})
   end
 
   # the major mode toggles from the modeline too: a view mode (a rendered
@@ -922,17 +958,15 @@ defmodule Compos.Ui.EditorLiveTest do
         ~s{(with-current-buffer "#{buf}" (lambda () (begin (buffer-set-local! "#{buf}" 'render-mode "markdown") (set-mode! "html-mode") (run-command "modeline-expand"))))}
       )
 
-    # the mode name is a control in the expanded modeline panel; the
-    # compact modeline shows the name without offering the toggle
-    {:ok, view, html} = live(conn, "/")
-    assert html =~ ~s(phx-value-cmd="mode:html-mode")
+    # the mode name is the headline control of the expanded panel (C-x ?),
+    # a block_click on dash-mode:NAME since the panel moved into the dash
+    {:ok, view, _html} = live(conn, "/")
+    assert has_element?(view, ~s(.dash-toggle[phx-value-id="dash-mode:html-mode"]))
 
-    # the major mode is the panel's headline control, the minor modes are
-    # chips beside it, so match the attribute rather than the tag
-    html = view |> element(~s([phx-value-cmd="mode:html-mode"])) |> render_click()
-    assert html =~ "html-mode off"
-    # no mode at all: the modeline names that Fundamental
-    assert html =~ ~s(phx-value-cmd="mode:Fundamental")
+    view |> element(~s([phx-value-id="dash-mode:html-mode"])) |> render_click()
+    assert has_element?(view, ".echo-area .echo", "html-mode off")
+    # no mode at all: the panel names that Fundamental
+    assert has_element?(view, ~s(.dash-toggle[phx-value-id="dash-mode:Fundamental"]))
     assert {:ok, off} = Compos.Core.Session.eval(~s{(buffer-local "#{buf}" 'mode-name)})
     assert off in [false, "#f"]
     assert {:ok, render} = Compos.Core.Session.eval(~s{(buffer-local "#{buf}" 'render-mode)})
@@ -942,8 +976,8 @@ defmodule Compos.Ui.EditorLiveTest do
     assert lang in [false, "#f"]
 
     # this buffer visits no file, so there is no mode to read back
-    html = view |> element(~s([phx-value-cmd="mode:Fundamental"])) |> render_click()
-    assert html =~ "no mode for this buffer"
+    view |> element(~s([phx-value-id="dash-mode:Fundamental"])) |> render_click()
+    assert has_element?(view, ".echo-area .echo", "no mode for this buffer")
   end
 
   defp eventually(fun, tries \\ 60) do

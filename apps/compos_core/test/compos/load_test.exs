@@ -158,6 +158,11 @@ defmodule Compos.LoadTest do
     assert printed =~ "zz-reload-test"
   end
 
+  # A reload of editor.scm puts the prelude's own bindings back over what the
+  # packages set after it (preview's RET, the morg-mode keymap) for the rest of
+  # the VM: every later test sees another world, as after a Session restart.
+  # Both reload tests run apart, with them: `mix test --only session_restart`.
+  @tag :session_restart
   test "the core Scheme reload evaluates changed forms instead of the whole bootstrap" do
     editor = Application.app_dir(:compos_core, "priv/editor.scm")
 
@@ -170,6 +175,7 @@ defmodule Compos.LoadTest do
 
   # The reload evaluates inside the Session process. Without a collection
   # the process keeps a heap the size of the reload: 255 MB on a dev daemon.
+  @tag :session_restart
   test "a reload of a whole file leaves no large heap in the Session process" do
     editor = Application.app_dir(:compos_core, "priv/editor.scm")
 

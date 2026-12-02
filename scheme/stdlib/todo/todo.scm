@@ -2308,7 +2308,7 @@
                                         (and (plist-get l 'keep) (list "" "keeps listening"))))))
                   (list 'tag "c-text" 'text (or (plist-get l 'note) "")))))))
 
-(define (todo--detail-blocks t &optional tab)
+(define (todo--detail-blocks t &optional tab view folded)
   ;; (TEXT BLOCKS CHILD-LINES): every part of the page is one line of TEXT and an
   ;; anchor on it, so the arrows walk the page part by part and it scrolls along.
   ;; TAB picks the part: overview is status, notes and details, children the
@@ -2319,7 +2319,21 @@
          (notes (plist-get t 'notes))
          (tags (plist-get t 'tags))
          (state (or (plist-get t 'state) "inbox"))
-         (kids (todo--detail-children t))
+         ;; Children shows the whole sub-tree, one state view at a time, the
+         ;; views of the list; an ancestor of a match stays as its context
+         (tree (todo--descendants t))
+         (all-kids (map cadr tree))
+         (view (or view "open"))
+         ;; a folded sub-task hides the rows under it; the rows get
+         ;; (DEPTH TASK MATCH? KIDS? FOLDED?)
+         (kids (let ((v (assoc view *todo-views*)))
+                 ;; (DEPTH TASK MATCH?): the matches and their ancestors
+                 (todo--descendants-in tree (if v (cadr v) '(all #t)))))
+         ;; the rows the tree list draws, folds applied: ((ROW DEPTH HIDDEN) ...)
+         (shown (list-tree kids
+                           (lambda (r) (plist-get (cadr r) 'id))
+                           (lambda (r) (plist-get (cadr r) 'parent))
+                           (or folded '())))
          (lines '())
          (child-lines '())
          (line! (lambda (text) (set! lines (cons text lines)) (length lines)))
@@ -2333,8 +2347,13 @@
                                     (loop (cdr bs) (+ i 1)
                                           (cons (let ((n (line! name))) (stop (car bs) (string-append name " " (number->string i)) n n)) acc))))))
                    (stop (component 'ui/group (list 'title title 'body body)) name first (length lines)))))
-         (head (let ((n (line! (plist-get t 'title))))
-                 (stop (component 'ui/title (list 'text (plist-get t 'title) 'badge state 'tone (todo--detail-tone state))) "Title" n n)))
+         (head (let* ((n (line! (plist-get t 'title)))
+                       (blk (component 'ui/title (list 'text (plist-get t 'title) 'badge state 'tone (todo--detail-tone state)))))
+                  ;; the sub-tree's progress sits beside the state badge: a dot a sub-task
+                  (stop (if (pair? all-kids)
+                            (append (list 'children (append (plist-get blk 'children) (list (todo--progress-dots all-kids)))) blk)
+                            blk)
+                        "Title" n n)))
          (actions (component 'ui/actions (list 'actions (todo--detail-actions tab state (plist-get t 'source)))))
          ;; where the task stands: what is done and what is left
          (status-part (lambda ()
@@ -2384,27 +2403,61 @@
                                         (map todo--detail-listener ls)))))))
          ;; one row a sub-task: its title and its state. RET or a click
          ;; visits it; u comes back.
+         ;; a dot a sub-task in its state's colour, done first: the
+         ;; sub-tree's progress at a glance
+         (states (lambda ()
+                   ;; the state tabs over the rows, each with its count
+                   (let* ((h (line! "States"))
+                          (count (lambda (spec) (length (filter (lambda (k) (todo--match? k spec all-kids)) all-kids)))))
+                     (stop (todo--badge-tabs
+                             (component 'ui/tabs
+                               (list 'class "todo-tabs todo-child-tabs"
+                                     'tabs (map (lambda (v)
+                                                  (list (string-append "todo-child-view-" (car v))
+                                                        (string-append (car v) " " (number->string (count (cadr v))))
+                                                        (equal? (car v) view)))
+                                                *todo-views*))))
+                           "States" h h))))
          (children (lambda ()
-                     (if (null? kids)
-                         (list (component 'ui/empty (list 'text "No sub-tasks")))
-                         ;; a section heading over the rows names them
-                         (let loop ((ks kids) (i 1)
-                                    (acc (let ((h (line! "Children")))
-                                           (list (stop (component 'ui/section (list 'title "Children" 'count (length kids)))
-                                                       "Children" h h)))))
-                           (if (null? ks) (reverse acc)
-                               (let* ((k (car ks))
-                                      (state (or (plist-get k 'state) "inbox"))
-                                      (tone (todo--detail-tone state))
-                                      (n (line! (plist-get k 'title))))
-                                 (set! child-lines (cons (cons n (plist-get k 'id)) child-lines))
-                                 (loop (cdr ks) (+ i 1)
-                                       (cons (stop (component 'ui/row
-                                                     (list 'class (if (member state *todo-closed*) "todo-child todo-child-closed" "todo-child")
-                                                           'click (string-append "todo-child:" (plist-get k 'id))
-                                                           'segs (todo--child-segs k state tone)))
-                                                   (string-append "Child " (number->string i)) n n)
-                                             acc))))))))
+                     (cond
+                       ((null? all-kids) (list (component 'ui/empty (list 'text "No sub-tasks"))))
+                       ((null? kids) (list (states) (component 'ui/empty (list 'text (string-append "No " view " sub-tasks")))))
+                       (else
+                         ;; the sub-tree is a tree list: ui/list-view draws the
+                         ;; indent and the carets, TAB folds; a row is its card
+                         (let* ((st (states))
+                                (rows (let* (;; a line each for the rows the folds leave drawn, in tree order
+                                             (at (let loop ((cs shown) (i 1) (out '()))
+                                                   (if (null? cs) out
+                                                       (let* ((k (cadr (car (car cs))))
+                                                              (n (line! (plist-get k 'title))))
+                                                         (set! child-lines (cons (cons n (plist-get k 'id)) child-lines))
+                                                         (loop (cdr cs) (+ i 1) (cons (list (plist-get k 'id) n i) out)))))))
+                                        ;; every row goes in, folded ones too: ui/list-view
+                                        ;; folds them and counts what a fold hides
+                                        (map (lambda (r)
+                                               (let* ((k (cadr r)) (hit? (caddr r))
+                                                      (spot (assoc (plist-get k 'id) at)))
+                                                 (append
+                                                   (list 'key (plist-get k 'id)
+                                                         'parent (plist-get k 'parent)
+                                                         'click (string-append "todo-child:" (plist-get k 'id))
+                                                         ;; the index's own cells: state, urgency, title, project;
+                                                         ;; an ancestor shown only for its match is dim
+                                                         'cells (let ((cs (todo--head-cells k)))
+                                                                  (if hit? cs
+                                                                      (list (car cs) (cadr cs)
+                                                                            (list (car (caddr cs)) "f-dim")
+                                                                            (cadddr cs)))))
+                                                   (if spot
+                                                       (list 'lines (list (cadr spot) (cadr spot))
+                                                             'anchor-name (string-append "Child " (number->string (caddr spot))))
+                                                       '()))))
+                                             kids))))
+                           (list st (component 'ui/list-view
+                                        (list 'rows rows 'folded (or folded '()) 'nest 2
+                                              'columns "minmax(0,7ch) minmax(0,1ch) minmax(min(20ch,40%),1fr) minmax(0,12ch)"
+                                              'class "todo-child-tree"))))))))
          (log (lambda ()
                 (if (null? logs)
                     (list (component 'ui/empty (list 'text "No log yet")))
@@ -2422,36 +2475,111 @@
             (append
               (list head (component 'ui/meta (list 'segs (todo--detail-facts t))))
               (if (and (pair? tags) (equal? tab "overview")) (list (component 'ui/chips (list 'items tags))) '())
-              (list actions)
               body))))
       child-lines)))
 
-(define (todo--child-segs k state tone)
-  ;; a sub-task as a card, the way the list draws it: a dot and the title,
-  ;; then its state as a pill, the chat that holds it, and the last update
-  (let* ((who (todo--agent k))
-         (who-class (lambda (face)
-                      (cond ((equal? face "todo-agent-live") "c-good")
-                            ((equal? face "todo-overdue") "c-bad")
-                            (else "c-dim"))))
-         (upd (todo--last-update k)))
-    (filter pair?
-      (list (list (string-append "todo-child-dot c-" (if (equal? tone "") "dim" tone))
-                  (if (member state *todo-closed*) "✓" "●"))
-            (list "todo-child-title" (or (plist-get k 'title) ""))
-            (list (string-append "todo-child-pill c-badge " tone) state)
-            (cond ((pair? who) (list (string-append "todo-child-who " (who-class (cadr who))) (car who)))
-                  ((todo--blank? who) #f)
-                  (else (list "todo-child-who c-dim" who)))
-            (and (not (todo--blank? upd)) (list "todo-child-update c-dim" upd))))))
+(define (todo--progress-dots kids)
+  ;; a dot a sub-task in its state's colour, done first, then what moves,
+  ;; what waits and what is left: the sub-tree's progress at a glance
+  (let ((sorted (apply append
+                  (map (lambda (s) (filter (lambda (k) (equal? (or (plist-get k 'state) "inbox") s)) kids))
+                       '("done" "review" "doing" "blocked" "waiting" "todo" "inbox" "cancelled")))))
+    (list 'tag "c-text" 'class "todo-progress"
+          'segs (map (lambda (k)
+                       (let ((s (or (plist-get k 'state) "inbox")))
+                         (list (string-append "todo-progress-dot f-todo-dot-" s)
+                               (if (equal? s "cancelled") "○" "●"))))
+                     sorted))))
+
+(define (todo--badge-tabs blk)
+  ;; a tab label "NAME COUNT[ · MORE]" draws its count as a badge after the name
+  (append
+    (list 'children
+          (map (lambda (tab)
+                 (let* ((segs (plist-get tab 'segs))
+                        (label (cadr (car (reverse segs))))
+                        (words (string-split label " ")))
+                   (if (< (length words) 2) tab
+                       (append (list 'segs (append (reverse (cdr (reverse segs)))
+                                                   (list (list "c-tab-label c-action-label" (car words))
+                                                         (list "c-badge todo-tab-count" (string-join (cdr words) " ")))))
+                               tab))))
+               (plist-get blk 'children)))
+    blk))
+
+(define (todo--detail-imenu buf)
+  ;; the page's own index: its parts, a sub-task by its title, then its own
+  ;; tabs. Its tab rows keep imenu off the list's tabs, which act on the list.
+  (let* ((parts (anchor-entry-rows buf (anchor-block-entries (or (buffer-local-value 'render-blocks buf) '()))))
+         (kids (or (buffer-local-value 'todo-child-lines buf) '()))
+         (tab (todo--detail-tab buf))
+         (view (todo--child-view buf)))
+    (append
+      (map (lambda (r)
+             (let ((hit (assv (car r) kids)))
+               (if (and hit (string-prefix? "Child " (caddr r)))
+                   (let ((k (todo-get (cdr hit))))
+                     (list (car r) "" (if k (plist-get k 'title) (caddr r)) (if k (or (plist-get k 'state) "") "")))
+                   (list-head r 4))))
+           ;; a tab inside a part is listed with the tabs below
+           (filter (lambda (r) (not (string-prefix? " " (caddr r)))) parts))
+      (map (lambda (e)
+             (list 1 "tab" (cadr e) "page" (lambda () (todo--detail-tab-set! buf (car e))) "page" #f (equal? (car e) tab)))
+           *todo-detail-tabs*)
+      (if (equal? tab "children")
+          (map (lambda (v)
+                 (list 1 "tab" (car v) "sub-tasks" (lambda () (todo--child-view-set! buf (car v))) "sub-tasks" #f (equal? (car v) view)))
+               *todo-views*)
+          '()))))
 
 (define *todo-detail-tabs* '(("overview" "Overview") ("children" "Children") ("log" "Log")))
 
 (define (todo--detail-tab buf) (or (buffer-local-value 'todo-tab buf) "overview"))
 
+;; the state view of the Children tab: open, blocked, inbox, waiting,
+;; closed or all, as on the list
+(define (todo--child-view buf) (or (buffer-local-value 'todo-child-view buf) "open"))
+
+(define (todo--child-view-set! buf name)
+  (buffer-set-local! buf 'todo-child-view name)
+  (todo--detail-tab-set! buf "children"))
+
+(define (todo--child-view-step! buf step)
+  (let* ((names (map car *todo-views*))
+         (i (let loop ((ns names) (i 0)) (cond ((null? ns) 0) ((equal? (car ns) (todo--child-view buf)) i) (else (loop (cdr ns) (+ i 1))))))
+         (n (length names)))
+    (todo--child-view-set! buf (list-ref names (modulo (+ i step n) n)))))
+
 (define (todo--detail-children t)
   "the sub-tasks of T, open and closed"
   (todo-list (list 'parent (plist-get t 'id) 'all #t)))
+
+(define (todo--descendants t)
+  "every task under T at any depth, as (DEPTH TASK) in tree order: each task
+just before its own sub-tasks. A loop in the parents stops at the first repeat."
+  (let* ((all (todo--all))
+         (kids-of (lambda (id) (filter (lambda (k) (equal? (plist-get k 'parent) id)) all))))
+    (let walk ((id (plist-get t 'id)) (depth 0) (seen (list (plist-get t 'id))))
+      (apply append (map (lambda (k)
+                    (let ((kid (plist-get k 'id)))
+                      (if (member kid seen) '()
+                          (cons (list depth k) (walk kid (+ depth 1) (cons kid seen))))))
+                  (kids-of id))))))
+
+(define (todo--descendants-in tree spec)
+  "the rows of TREE, from todo--descendants, that a state view SPEC shows: a
+task that matches, and every ancestor of one so it keeps its place, as
+(DEPTH TASK MATCH?)"
+  (let loop ((rows (reverse tree)) (need -1) (out '()))
+    ;; walk from the bottom: a match makes every shallower row above it
+    ;; its context until a row at depth 0 closes the branch
+    (if (null? rows) out
+        (let* ((d (car (car rows))) (k (cadr (car rows)))
+               (hit (and (todo--match? k spec '()) #t))
+               (ctx (and (>= need 0) (< d need))))
+          (cond (hit (loop (cdr rows) d (cons (list d k #t) out)))
+                (ctx (loop (cdr rows) d (cons (list d k #f) out)))
+                (else (loop (cdr rows) (if (= d 0) -1 need) out)))))))
 
 (define (todo--detail-tab-row buf)
   ;; the tabs as ui/tabs takes them, each with its count and its hand key
@@ -2459,7 +2587,7 @@
          (tab (todo--detail-tab buf))
          (count (lambda (name)
                   (cond ((not t) "")
-                        ((equal? name "children") (string-append " " (number->string (length (todo--detail-children t)))))
+                        ((equal? name "children") (string-append " " (number->string (length (todo--descendants t)))))
                         ((equal? name "log") (string-append " " (number->string (length (or (plist-get t 'log) '())))))
                         (else "")))))
     (tab-bars-keyed 'detail
@@ -2504,7 +2632,8 @@
 
 (define (todo--detail-render! buf)
   (let* ((t (todo--detail-task buf))
-         (page (and t (todo--detail-blocks t (todo--detail-tab buf))))
+         (page (and t (todo--detail-blocks t (todo--detail-tab buf) (todo--child-view buf)
+                                           (fold-keys buf 'todo-child-folded))))
          (text (if page (car page) ""))
          (line (car (buffer-line-at-point buf))))
     (buffer-set-read-only! buf #f)
@@ -2518,6 +2647,14 @@
     (buffer-set-local! buf 'todo-child-lines (if page (caddr page) '()))
     (if page (anchor-set-blocks! buf text (cadr page)) (anchor-clear! buf))
     (unless (minor-mode-on? buf "anchor-mode") (enable-minor-mode! buf "anchor-mode"))
+    ;; imenu indexes the page, never the list beside it
+    (buffer-set-local! buf 'anchor-imenu-index 'todo--detail-imenu)
+    ;; anchor-mode takes TAB and S-TAB ahead of the page's keys: here they
+    ;; fold the sub-tasks, and step the parts on the other tabs
+    (unless (buffer-local-value 'todo-fold-keys buf)
+      (buffer-set-local! buf 'todo-fold-keys #t)
+      (local-remap*! buf "anchor-next" "todo-detail-toggle-fold")
+      (local-remap*! buf "anchor-previous" "todo-detail-fold-all"))
     (anchor-sync! buf)
     ;; the tabs head the window; the arrows step them
     (unless (buffer-local-value 'arrow-keys buf) (buffer-set-local! buf 'arrow-keys #t))
@@ -2530,7 +2667,7 @@
     ;; the page's keys: the same keys bar the list carries
     (buffer-set-local! buf 'footer-line-blocks
       (list (component 'ui/keys-bar
-              (list 'main '(("←→" "tab") ("t" "accept") ("i" "inbox") ("d" "done") ("X" "cancel") ("a" "agent") ("g" "refresh") ("w" "watch") ("q" "quit"))))))
+              (list 'main '(("←→" "tab") ("v" "state") ("TAB" "fold") ("RET" "open") ("t" "accept") ("s" "start") ("i" "inbox") ("d" "done") ("W" "wait") ("x" "cancel") ("+" "sub-task") ("M-o" "agent") ("g" "refresh") ("w" "watch") ("q" "quit"))))))
     (buffer-set-read-only! buf #t)
     (if t (todo--detail-retitle! buf t) buf)))
 
@@ -2785,6 +2922,53 @@
 (add-hook! 'todo-mode-hook 'todo--no-line-numbers!)
 (add-hook! 'todo-detail-mode-hook 'todo--no-line-numbers!)
 
+(define-command "todo-detail-child-view-next" "Show the sub-tasks of the next state: open, blocked, inbox, waiting, closed, all"
+  (lambda () (todo--child-view-step! (current-buffer) 1))
+  'modes '(todo-detail-mode))
+
+(define-command "todo-detail-child-view-prev" "Show the sub-tasks of the previous state"
+  (lambda () (todo--child-view-step! (current-buffer) -1))
+  'modes '(todo-detail-mode))
+
+(define (todo--child-fold-set! buf ids)
+  ;; the folded sub-tasks of the page; point stays on the sub-task it was on
+  (todo--detail-remember-child! buf)
+  (fold-keys-set! buf 'todo-child-folded ids)
+  (todo--detail-tab-set! buf "children"))
+
+(define-command "todo-detail-toggle-fold" "Fold or unfold the sub-tasks under the one at point on Children, or under its parent, as TAB does on a list"
+  (lambda ()
+    (let* ((buf (current-buffer))
+           (hit (and (equal? (todo--detail-tab buf) "children")
+                     (assv (car (buffer-line-at-point buf)) (or (buffer-local-value 'todo-child-lines buf) '()))))
+           (has-kids? (lambda (id) (pair? (todo-list (list 'parent id 'all #t)))))
+           (target (and hit (if (has-kids? (cdr hit)) (cdr hit)
+                                (let ((t (todo-get (cdr hit))) (page (buffer-local-value 'todo-id buf)))
+                                  (and t (plist-get t 'parent) (not (equal? (plist-get t 'parent) page))
+                                       (plist-get t 'parent)))))))
+      (cond ((not (equal? (todo--detail-tab buf) "children")) (anchor--step! 1))
+            ((not target) (message "No sub-tasks under this one"))
+            (else (fold-key-toggle! buf 'todo-child-folded target)
+                  ;; a fold from a child lands on its parent, which stays drawn
+                  (let ((at (find (lambda (l) (equal? (cdr l) target)) (buffer-local-value 'todo-child-lines buf))))
+                    (when at (buffer-goto-line! buf (car at))))
+                  (todo--detail-tab-set! buf "children")))))
+  'modes '(todo-detail-mode))
+
+(define-command "todo-detail-fold-all" "Fold every sub-task that has its own on Children; when any is folded, unfold them all"
+  (lambda ()
+    (let* ((buf (current-buffer)) (t (todo--detail-task buf)))
+      (cond ((not (equal? (todo--detail-tab buf) "children")) (anchor--step! -1))
+            ((not t) #f)
+            ((pair? (fold-keys buf 'todo-child-folded)) (todo--child-fold-set! buf '()))
+            (else
+              (let* ((tree (todo--descendants t))
+                     (parents (filter (lambda (p) p) (map (lambda (r) (plist-get (cadr r) 'parent)) tree))))
+                (todo--child-fold-set! buf
+                  (filter (lambda (id) (member id parents))
+                          (map (lambda (r) (plist-get (cadr r) 'id)) tree))))))))
+  'modes '(todo-detail-mode))
+
 (mode-keys! "todo-detail-mode"
   '(("M-o" "todo-detail-agent")
     ("e" "todo-detail-visit")
@@ -2792,6 +2976,11 @@
     ("g" "todo-detail-refresh")
     ("<right>" "todo-detail-tab-next")
     ("<left>" "todo-detail-tab-prev")
+    ("v" "todo-detail-child-view-next")
+    ("V" "todo-detail-child-view-prev")
+    ("TAB" "todo-detail-toggle-fold")
+    ("<backtab>" "todo-detail-fold-all")
+    ("S-TAB" "todo-detail-fold-all")
     ("RET" "todo-detail-open-child")
     ("u" "todo-detail-parent")
     ("+" "todo-detail-new-subtask")
@@ -2822,7 +3011,7 @@
 (define-key (mode-keymap "todo-detail-mode") "/" "todo-detail-filter")
 
 (mode-doc! "todo-detail-mode"
-  "One task as its own page, in three tabs: Overview (status, notes, details), Children (the sub-tasks) and Log. Left and right step the tabs, and 6, 7 and 8 take one. `t` accepts, approves, carries on a blocked task once answered, or reopens, `i` sends back to the inbox, `s` starts, `d` closes, `x` cancels and `W` parks the task, `D` sets a deadline, `P` moves it to a project, `N` adds a note, `!` cycles the priority and `T` marks it urgent or not, the same keys as the list; the buttons show only the moves the task's state allows; on Children they act on the sub-task at point, `RET` opens it, and `u` goes back up to the parent; `+` files a new sub-task under this task. `M-o` goes to that chat, the one fixing the task, not the one that filed it, and starts one in the group you are in when none is live. A task has one chat. `o` opens its source beside it (its page, the issue, the link), `e` opens the task's file, `g` reads it again, `k` dismisses the task: this page and its chats close, the state stays; `q` puts it away.")
+  "One task as its own page, in three tabs: Overview (status, notes, details), Children (the sub-tasks) and Log. Left and right step the tabs, and 6, 7 and 8 take one. `t` accepts, approves, carries on a blocked task once answered, or reopens, `i` sends back to the inbox, `s` starts, `d` closes, `x` cancels and `W` parks the task, `D` sets a deadline, `P` moves it to a project, `N` adds a note, `!` cycles the priority and `T` marks it urgent or not, the same keys as the list, and the bar at the bottom names them; on Children they act on the sub-task at point, `TAB` folds the sub-task at point and `S-TAB` folds or unfolds them all, `v` and `V` step its state tabs (open, blocked, inbox, waiting, closed, all, as on the list), `RET` opens it, and `u` goes back up to the parent; `+` files a new sub-task under this task. `M-o` goes to that chat, the one fixing the task, not the one that filed it, and starts one in the group you are in when none is live. A task has one chat. `o` opens its source beside it (its page, the issue, the link), `e` opens the task's file, `g` reads it again, `k` dismisses the task: this page and its chats close, the state stays; `q` puts it away.")
 
 (define (todo-spawn-chat! id group)
   "(todo-spawn-chat! ID GROUP) — hand task ID to a new chat in GROUP. File the task first with todo-create: a short title, the spec in 'notes. Nothing is shown and the focus stays: the task is the marker that comes back to the user in review. Return (ID CHAT); CHAT is #f when an agent's task waits for a slot (todo-agent-max)"
@@ -3201,6 +3390,16 @@
                                           out)))))))))
 
 ;; a click on a sub-task row of a task page visits it, as RET does
+;; a click on a state tab over the sub-tasks shows that state
+(add-hook! (list 'block-click 'todo-child-view)
+  (lambda (buf id)
+    (and (string? id)
+         (string-prefix? "todo-child-view-" id)
+         (buffer-exists? buf)
+         (let ((name (substring id 16 (string-length id))))
+           (and (assoc name *todo-views*)
+                (begin (todo--child-view-set! buf name) #t))))))
+
 (add-hook! (list 'block-click 'todo-child)
   (lambda (buf id)
     (and (string? id)
@@ -3214,15 +3413,10 @@
                        #t))))))
 
 (define-style! 'todo-child "
-.todo-child { display: flex; flex-wrap: wrap; column-gap: 8px; row-gap: 4px; align-items: baseline; cursor: pointer; padding: 8px 0 10px; border-bottom: 1px solid var(--hl-line-bg); }
-.todo-child-dot { flex: none; width: 1.2em; text-align: center; font-weight: normal; }
-.todo-child-title { flex: 1 1 calc(100% - 2em); min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.todo-child-pill { margin-left: 1.2em; border-radius: 999px; padding: 0 8px; font-weight: 600; text-transform: lowercase; }
-.todo-child-who, .todo-child-update { font-size: .85em; font-weight: normal; }
-.todo-child-who + .todo-child-update::before { content: '·'; margin-right: 8px; color: var(--dim-fg); }
-.todo-child-update { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.todo-child-closed { opacity: .6; }
-.todo-child-closed .todo-child-title { text-decoration: line-through; font-weight: normal; }
+.todo-progress { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-left: .4em; line-height: 1; align-self: center; }
+.todo-progress .todo-progress-dot { font-size: 10px; font-family: var(--font-sans); }
+.c-tabs.todo-child-tabs { padding: 0; margin: 0 0 2px; }
+.todo-child-tabs .c-tab { padding: 1px 6px; }
 ")
 
 (add-hook! (list 'block-click 'todo-tabs)

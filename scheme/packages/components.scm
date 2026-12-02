@@ -851,7 +851,12 @@
 .c-row { padding: 4px 10px; font-family: var(--font-mono); }
 .c-row.current { background: var(--hl-line-bg); }
 .c-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 12px; }
-.c-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px 0 0; margin: 0 0 10px; border-bottom: 1px solid var(--border-bg); }
+.c-tabs { display: flex; flex-wrap: nowrap; gap: 2px; padding: 6px 0 0; margin: 0 0 10px; border-bottom: 1px solid var(--border-bg); overflow-x: auto; scrollbar-width: none; }
+.c-tabs::-webkit-scrollbar { display: none; }
+.c-tabs > .c-tab { flex: none; white-space: nowrap; }
+/* a count on a tab is a small pill after its name */
+.c-tab .c-badge { border-radius: 999px; padding: 0 6px; font-size: .78em; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.c-tab-on .c-badge { background: var(--accent-fg); color: var(--default-bg); }
 .c-tab { display: inline-flex; gap: 6px; align-items: center; padding: 3px 10px; border: 1px solid transparent; border-bottom: none; border-radius: 0; cursor: pointer; font-family: var(--font-mono); font-size: .85em; color: var(--dim-fg); }
 .c-tab:hover { background: var(--hl-line-bg); color: var(--fg); }
 .c-tab-on { color: var(--fg); border-color: var(--border-bg); background: var(--hl-line-bg); }
@@ -894,7 +899,12 @@ c-header.c-group { padding: 10px 14px; }
 .c-page .c-table { font-family: var(--font-sans); font-size: .95em; margin: .3em 0 .9em; }
 .c-page .c-th, .c-page .c-td { white-space: normal; padding: .45em .8em; vertical-align: top; }
 .c-page .c-th { font-size: .75em; }
-.c-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: .6em; margin: .3em 0 .15em; }
+.c-title { display: flex; align-items: center; flex-wrap: wrap; gap: .35em .6em; margin: .3em 0 .15em; }
+/* the status beside a title is a small pill, not a block */
+.c-title > .c-badge { border-radius: 999px; padding: 1px 10px; font-size: .75em; font-weight: 600; letter-spacing: .02em; line-height: 1.5; white-space: nowrap; }
+/* a page's top part is where it opens: it is never shaded as the part point is in */
+.c-title.anchor-current.anchor-top { background-image: none; }
+.c-title.current { background: none; }
 .c-title-text { font-family: var(--font-serif, ui-serif, Georgia, serif); font-weight: 700; line-height: 1.2; color: var(--default-fg); }
 .c-title-1 .c-title-text { font-size: 1.7em; }
 .c-title-2 .c-title-text { font-size: 1.1em; }

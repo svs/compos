@@ -8,6 +8,7 @@
 
 ;; debounce-delay below is a defcustom, and init.scm loads this file before custom
 (require 'custom)
+(require 'components)
 
 ;;; --- tabulated lists -----------------------------------------------------------
 ;;; Five buffers are the same buffer: dired, ibuffer, *chats*, mcp-hub and
@@ -2726,7 +2727,9 @@
 ;;; is: a row whose parent is listed is indented in its own place.
 
 (define (list-nest-indent depth)
-  (let loop ((n depth) (s "")) (if (<= n 1) (string-append s "└ ") (loop (- n 1) (string-append s "  ")))))
+  ;; a step a level, in no-break spaces: a cell drawn as HTML collapses
+  ;; plain leading spaces, and every depth past the first looked the same
+  (let loop ((n depth) (s "")) (if (<= n 1) (string-append s "└ ") (loop (- n 1) (string-append s "   ")))))
 
 (define (list-row-depths-of buf)
   (let ((e (list-draw--entry buf)))
@@ -2869,6 +2872,91 @@
 
 ;; the indent on the cell 'nest-cell names, in the row's first line
 ;; the text the nest cell starts with: the indent, then what a fold hides
+(define (list-tree rows key-of parent-of &optional folded)
+  "ROWS as a tree, the way a tree list draws them: ((ROW DEPTH HIDDEN) ...),
+each row just before its children. KEY-OF and PARENT-OF take a row; a row
+whose parent is not among ROWS is a root. HIDDEN is #f for a row with no
+children, 0 when they show, and how many rows a fold hides when its key is
+in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
+  (let* ((folded (or folded '()))
+         (pairs (map (lambda (r) (list r (key-of r) (parent-of r))) rows))
+         (keys (map cadr pairs))
+         (parent-keys (filter (lambda (p) p) (map caddr pairs)))
+         (listed? (lambda (p) (and p (member p keys) #t)))
+         (kids (lambda (pr)
+                 (if (member (cadr pr) parent-keys)
+                     (filter (lambda (c) (equal? (caddr c) (cadr pr))) pairs)
+                     '())))
+         (out '()) (seen '()))
+    (define (hide pr)
+      (if (member (cadr pr) seen) 0
+          (begin (set! seen (cons (cadr pr) seen))
+                 (+ 1 (apply + (map hide (kids pr)))))))
+    (define (walk pr depth)
+      (unless (member (cadr pr) seen)
+        (set! seen (cons (cadr pr) seen))
+        (let* ((cs (kids pr))
+               (fold? (and (pair? cs) (member (cadr pr) folded) #t)))
+          (cond ((null? cs) (set! out (cons (list (car pr) depth #f) out)))
+                (fold? (set! out (cons (list (car pr) depth (apply + (map hide cs))) out)))
+                (else (set! out (cons (list (car pr) depth 0) out))
+                      (for-each (lambda (c) (walk c (+ depth 1))) cs))))))
+    (for-each (lambda (pr) (unless (listed? (caddr pr)) (walk pr 0))) pairs)
+    (for-each (lambda (pr) (walk pr 0)) pairs)
+    (reverse out)))
+
+(public! 'list-tree "(list-tree ROWS KEY-OF PARENT-OF [FOLDED]) — ROWS in tree order as ((ROW DEPTH HIDDEN) ...); HIDDEN is #f without children, 0 open, else how many a fold in FOLDED hides" 'ui)
+(catalog-meta! 'function "list-tree" 'effects '(pure))
+
+(defcomponent 'ui/list-view
+  "The rows of a tree list inside any page, drawn as a list draws them: one grid row a row, its CELLS as (TEXT FACE) under COLUMNS, the grid-template-columns. The NEST cell (0 by default) takes the indent of the row's depth, and a folded row says how many it hides (▸ +N), as list-nest-prefix does. ROWS are plists: KEY, PARENT (a key, or none for a root), CELLS, CLICK, and LINES and ANCHOR-NAME, which the drawn row takes. FOLDED holds the keys of the folded rows; the mode keeps it and refolds on TAB, as a list does."
+  '((rows list required) (columns string optional) (nest integer optional) (folded list optional) (class string optional))
+  '(columns "minmax(0,7ch) minmax(min(20ch,40%),1fr)" nest 1
+    rows ((key "a" cells (("doing" "") ("Design" "")))
+          (key "b" parent "a" cells (("done" "") ("Wireframes" "")))
+          (key "c" cells (("todo" "") ("Build" "")))))
+  (lambda (p)
+    (let ((tree (list-tree (component--get p 'rows '())
+                           (lambda (r) (plist-get r 'key))
+                           (lambda (r) (plist-get r 'parent))
+                           (component--get p 'folded '())))
+          (nest (component--get p 'nest 0))
+          (columns (component--get p 'columns #f)))
+      (list 'tag "c-list"
+            'class (string-append "c-list-view semantic-list " (component--get p 'class ""))
+            'attrs '(("role" "tree"))
+            'children
+            (map (lambda (cell)
+                   (let* ((r (car cell)) (depth (cadr cell)) (hidden (caddr cell))
+                          (prefix (string-append (if (> depth 0) (list-nest-indent depth) "")
+                                                 (if (and hidden (> hidden 0)) (string-append "▸ +" (number->string hidden) " ") ""))))
+                     (append
+                       (list 'tag "div"
+                             'class "lg-row c-list-view-row"
+                             'attrs (append (list (list "role" "treeitem") (list "depth" (number->string depth)))
+                                            (if columns (list (list "style" (string-append "grid-template-columns:" columns))) '()))
+                             'children
+                             (let loop ((cs (or (plist-get r 'cells) '())) (i 0) (out '()))
+                               (if (null? cs) (reverse out)
+                                   (let* ((c (car cs))
+                                          (text (if (pair? c) (car c) c))
+                                          (face (if (and (pair? c) (pair? (cdr c))) (cadr c) "")))
+                                     (loop (cdr cs) (+ i 1)
+                                           (cons (list 'tag "span"
+                                                       'class (if (equal? face "") "lg-cell" (string-append "lg-cell f-" face))
+                                                       'text (if (= i nest) (string-append prefix (or text "")) (or text "")))
+                                                 out))))))
+                       (if (plist-get r 'click) (list 'click (plist-get r 'click)) '())
+                       (if (plist-get r 'lines) (list 'lines (plist-get r 'lines)) '())
+                       (if (plist-get r 'anchor-name) (list 'anchor-name (plist-get r 'anchor-name)) '()))))
+                 tree)))))
+
+(define-style! 'list-view "
+.c-list-view { display: flex; flex-direction: column; }
+.c-list-view > .lg-row { padding: 3px 7px; cursor: pointer; }
+.c-list-view > .lg-row > .lg-cell { white-space: pre; }
+")
+
 (define (list-nest-prefix buf row)
   (let ((depth (list-row-depth buf row))
         (hidden (list-row-hidden buf row)))

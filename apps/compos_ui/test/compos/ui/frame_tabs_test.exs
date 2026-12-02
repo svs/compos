@@ -46,6 +46,7 @@ defmodule Compos.Ui.FrameTabsTest do
       ;; noted in the MRU must not come back as a new group
       (set! *group-records* '())
       (set! frame-tabs-limit #{limit})
+      (set! frame-tabs-order 'mru)
       (set-frame-local! 'current-group #f)
       (set-frame-local! 'previous-group #f)
       (set-frame-local! 'pinned-group #f)
@@ -73,8 +74,10 @@ defmodule Compos.Ui.FrameTabsTest do
     assert rail() == {Enum.take(ids, 3), 2}
   end
 
+  # frame-tabs-order 'held: each tab keeps its place ('mru is the default)
   test "standing in a tab leaves the rail alone", %{ids: ids} do
     [one, two, three | _] = ids
+    eval!("(set! frame-tabs-order 'held)")
 
     assert rail() == {[one, two, three], 2}
 
@@ -86,6 +89,7 @@ defmodule Compos.Ui.FrameTabsTest do
   test "a group the cut left out takes the coldest slot, and only that one", %{ids: ids} do
     [one, two, three | _] = ids
     last = List.last(ids)
+    eval!("(set! frame-tabs-order 'held)")
 
     assert rail() == {[one, two, three], 2}
     eval!(~s{(switch-to-group! "#{two}")})

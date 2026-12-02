@@ -19,6 +19,8 @@ defmodule Compos.ListingWindowTest do
         """
         (define *lw-a* (group-record-create! "zz-listing-a"))
         (define *lw-b* (group-record-create! "zz-listing-b"))
+        (define *lw-first* #f)
+        (define *lw-second* #f)
         (test-buffer! "*zz-lw-target*" "target")
         (buffer-move-to-group! "*zz-lw-target*" *lw-b*)
         (set-frame-local! 'current-group *lw-a*)
@@ -27,14 +29,15 @@ defmodule Compos.ListingWindowTest do
         (define *lw-first* (current-buffer))
         (split-window! 'h 0.5)
         (other-window!)
-        (define *lw-destination* (active-window))
+        (define *lw-destination* (panes--selected-pane (panes-layout)))
         (run-command "ibuffer")
         """,
         frame
       )
 
       assert eval!("(equal? (current-buffer) *lw-first*)", frame) == "#t"
-      assert eval!("(equal? (active-window) *lw-destination*)", frame) == "#t"
+      # the listing comes to the pane the user is in (listing--come-here!)
+      assert eval!("(equal? (panes--selected-pane (panes-layout)) *lw-destination*)", frame) == "#t"
       eval!("(listing-visit! *lw-first* \"*zz-lw-target*\")", frame)
       assert eval!("(equal? (frame-group) *lw-b*)", frame) == "#t"
       assert eval!("(current-buffer)", frame) == "\"*zz-lw-target*\""
@@ -52,7 +55,7 @@ defmodule Compos.ListingWindowTest do
     after
       eval!(
         """
-        (for-each buffer-kill! (list *lw-first* *lw-second* "*zz-lw-target*"))
+        (for-each buffer-kill! (filter string? (list *lw-first* *lw-second* "*zz-lw-target*")))
         (group-record-delete! *lw-a*) (group-record-delete! *lw-b*)
         """,
         frame

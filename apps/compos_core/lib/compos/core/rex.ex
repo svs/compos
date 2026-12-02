@@ -27,8 +27,16 @@ defmodule Compos.Core.Rex do
   @api_min_revision 12
   @log_max 200
 
-  @doc "The local server's socket, where `rex` keeps it."
+  @doc """
+  The local server's socket, where `rex` keeps it. The :rex_socket
+  setting overrides it: a test run points it into its own home, so the
+  boot does not attach to the Rex server of the person running the tests.
+  """
   def default_socket do
+    Application.get_env(:compos_core, :rex_socket) || system_socket()
+  end
+
+  defp system_socket do
     case :os.type() do
       {:unix, :darwin} ->
         Path.expand("~/Library/Application Support/rex/server.sock")

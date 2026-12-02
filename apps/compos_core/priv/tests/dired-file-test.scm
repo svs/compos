@@ -11,7 +11,17 @@
 (define t--dfile-dir (string-append (compos-home) "/zz-dired-file"))
 (define t--dfile-doc (string-append t--dfile-dir "/note.txt"))
 
+;; every listing of the test directory, whatever its name: a listing made
+;; for a second group is named apart, and one left over is reused by the
+;; next test in place of the group's own
+(define (t--dfile-kill-listings!)
+  (for-each (lambda (b)
+              (when (equal? (ignore-errors (lambda () (dired-dir b))) t--dfile-dir)
+                (buffer-kill! b)))
+            (buffer-list)))
+
 (define (t--dfile-make!)
+  (t--dfile-kill-listings!)
   (shell-command->string (string-append "rm -rf " (sh-quote t--dfile-dir)))
   (shell-command->string (string-append "mkdir -p " (sh-quote t--dfile-dir)))
   (write-file! t--dfile-doc "one\n"))
@@ -19,6 +29,7 @@
 (define (t--dfile-remove!)
   (buffer-kill! t--dfile-doc)
   (buffer-kill! t--dfile-dir)
+  (t--dfile-kill-listings!)
   (shell-command->string (string-append "rm -rf " (sh-quote t--dfile-dir))))
 
 (deftest 'dired-on-a-file-opens-the-parent-directory
@@ -70,9 +81,18 @@
             (buffer-create "zz-dired-from-b")
             (buffer-move-to-group! "zz-dired-from-a" a)
             (buffer-move-to-group! "zz-dired-from-b" b)
-            (let ((in-a (with-current-buffer "zz-dired-from-a" (lambda () (dired-open t--dfile-dir))))
-                  (in-b (with-current-buffer "zz-dired-from-b" (lambda () (dired-open t--dfile-dir))))
-                  (again (with-current-buffer "zz-dired-from-a" (lambda () (dired-open t--dfile-dir)))))
+            ;; a listing joins the group the frame stands in (dired-open-directory),
+            ;; so the frame stands in each group in turn, as a person would
+            (let* ((saved (list (frame-local 'current-group) (frame-local 'pinned-group)))
+                   (open-in (lambda (g from)
+                              (set-frame-local! 'current-group g)
+                              (set-frame-local! 'pinned-group #f)
+                              (with-current-buffer from (lambda () (dired-open t--dfile-dir)))))
+                   (in-a (open-in a "zz-dired-from-a"))
+                   (in-b (open-in b "zz-dired-from-b"))
+                   (again (open-in a "zz-dired-from-a")))
+              (set-frame-local! 'current-group (car saved))
+              (set-frame-local! 'pinned-group (cadr saved))
               (check-true! (not (equal? in-a in-b)) "each group gets its own listing")
               (check-equal! again in-a "opening it again reuses the group's listing")
               (check-equal! (buffer-group in-a) a "the first listing stays in its group")

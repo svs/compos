@@ -69,7 +69,12 @@ defmodule Compos.GitDiffTest do
     {:ok, _} = Session.eval(~s[(buffer-set-local! "#{scratch}" 'default-directory "#{ctx.dir}/")])
     {:ok, _} = Session.eval(~s[(run-command "git-diff")])
 
-    assert wait_for(fn -> Buffer.exists?(ctx.buf) and Buffer.text(ctx.buf) =~ "@@" end),
+    # the text lands first and the blocks after it: wait for both, or a
+    # busy machine hands the test a diff whose cards are not drawn yet
+    assert wait_for(fn ->
+             Buffer.exists?(ctx.buf) and Buffer.text(ctx.buf) =~ "@@" and
+               Enum.any?(blocks(ctx.buf), &(&1[:class] == "c-section diff-section"))
+           end),
            "the diff never rendered"
 
     ctx.buf
@@ -240,7 +245,8 @@ defmodule Compos.GitDiffTest do
     press("RET")
 
     target = Path.join(ctx.root, "a.txt")
-    assert Editor.current_buffer() == target
+    # the visit lands after the key returns when the machine is busy
+    assert wait_for(fn -> Editor.current_buffer() == target end), Editor.current_buffer()
     assert line_of(target, Buffer.point(target)) == 10
 
     # you came to read it: a file reached from the browser opens read-only
@@ -305,12 +311,16 @@ defmodule Compos.GitDiffTest do
 
     goto_line(buf, card_line(buf, "a.txt"))
     press("TAB")
-    refute unstaged("a.txt") in Buffer.get_local(buf, "diff-open-cards")
+    # the fold lands with the next render, which is asynchronous
+    assert wait_for(fn -> unstaged("a.txt") not in Buffer.get_local(buf, "diff-open-cards") end)
 
     File.write!(Path.join(ctx.dir, "b.txt"), "b changed\n")
     press("g")
 
-    assert wait_for(fn -> Buffer.text(buf) =~ "b.txt" end)
+    assert wait_for(fn ->
+             Buffer.text(buf) =~ "b.txt" and
+               unstaged("b.txt") in Buffer.get_local(buf, "diff-open-cards")
+           end)
     # the new file opens, the one the reader closed does not reopen
     refute unstaged("a.txt") in Buffer.get_local(buf, "diff-open-cards")
     assert unstaged("b.txt") in Buffer.get_local(buf, "diff-open-cards")
@@ -557,7 +567,9 @@ defmodule Compos.GitDiffTest do
     buf = open_diff(ctx)
     Editor.set_window_buffer(buf)
 
-    # the mod row: one row, two halves, each carrying its own buffer line
+    # the mod row: one row, two halves, each carrying its own buffer line.
+    # The blocks draw after the text (the render is asynchronous)
+    assert wait_for(fn -> length(mod_cells(buf)) == 2 end)
     [old_cell, new_cell] = mod_cells(buf)
     assert old_cell.lines == [row_line(buf, "-line 10"), row_line(buf, "-line 10")]
     assert new_cell.lines == [row_line(buf, "+line ten"), row_line(buf, "+line ten")]

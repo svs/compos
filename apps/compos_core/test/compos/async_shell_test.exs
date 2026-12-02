@@ -8,7 +8,15 @@ defmodule Compos.AsyncShellTest do
 
   use ExUnit.Case
 
-  alias Compos.Core.{KeyDispatch, Session}
+  alias Compos.Core.{Editor, KeyDispatch, Session}
+
+  # a shell runs sandboxed for an agent chat (agent-sandbox-current-chat):
+  # a chat an earlier test left in front would wrap these commands too
+  setup do
+    Compos.TestHelpers.one_window!()
+    Editor.set_window_buffer("*scratch*")
+    :ok
+  end
 
   defp eval!(code) do
     {:ok, printed} = Session.eval(code)
@@ -46,7 +54,7 @@ defmodule Compos.AsyncShellTest do
 
     eval!(~s{(define-command "test-async-shell"
                (lambda ()
-                 (shell-command->string "sleep 2; echo done" "/tmp"
+                 (shell-command->string "sleep 0.6; echo done" "/tmp"
                    (lambda (out) (set! *async-shell-out* out)))))})
 
     eval!(~s{(global-set-key "C-c C-9" "test-async-shell")})
@@ -55,12 +63,12 @@ defmodule Compos.AsyncShellTest do
       ms(fn -> Enum.each(["C-c", "C-9"], &KeyDispatch.handle_key/1) end)
 
     # the key returns at once; the command runs in a Task
-    assert pressed < 1_000
+    assert pressed < 400
     assert eval!("*async-shell-out*") == "#f"
 
     # a second eval answers while the command still runs
-    {elapsed, "3"} = ms(fn -> eval!("(+ 1 2)") end)
-    assert elapsed < 1_000
+    assert eval!("(+ 1 2)") == "3"
+    assert eval!("*async-shell-out*") == "#f"
 
     # the callback delivers the output through the Session
     wait_until(fn -> eval!("*async-shell-out*") != "#f" end, 10_000)
@@ -68,7 +76,9 @@ defmodule Compos.AsyncShellTest do
   end
 
   test "a one-shell-form proxy payload rides the deferred lane" do
-    code = ~s{(shell-command->string "sleep 2; echo hi" "/tmp")}
+    # long enough to ask the Session something while it runs, short enough
+    # to keep the test under a second
+    code = ~s{(shell-command->string "sleep 0.6; echo hi" "/tmp")}
     args = Base.encode64(Jason.encode!(%{"code" => code}))
 
     task =
@@ -76,15 +86,16 @@ defmodule Compos.AsyncShellTest do
         ms(fn -> Session.eval(~s{(mcp-proxy-call "eval-scheme" "#{args}")}) end)
       end)
 
-    Process.sleep(300)
+    Process.sleep(150)
 
-    # the Session answers other callers while the command runs
-    {elapsed, "3"} = ms(fn -> eval!("(+ 1 2)") end)
-    assert elapsed < 1_000
+    # the Session answers other callers while the command runs: the answer
+    # comes back before the payload's own
+    assert eval!("(+ 1 2)") == "3"
+    assert Task.yield(task, 0) == nil
 
     # the caller still gets the full output, printed and base64-coded
     {total, {:ok, printed}} = Task.await(task, 15_000)
-    assert total >= 1_900
+    assert total >= 550, "the payload answered before its command ended: #{inspect(printed)}"
     assert printed |> String.trim("\"") |> Base.decode64!() =~ "hi"
   end
 
@@ -122,13 +133,13 @@ defmodule Compos.AsyncShellTest do
   test "run-on-lane! queues the thunk on its own lane and returns at once" do
     eval!(~s{(define *lane-probe* #f)})
 
-    # the thunk blocks for a second; the caller must not wait for it
+    # the thunk blocks for half a second; the caller must not wait for it
     {elapsed, _} =
       ms(fn ->
-        eval!(~s{(run-on-lane! 'probe (lambda () (shell-command->string "sleep 1") (set! *lane-probe* 'ran)))})
+        eval!(~s{(run-on-lane! 'probe (lambda () (shell-command->string "sleep 0.5") (set! *lane-probe* 'ran)))})
       end)
 
-    assert elapsed < 500
+    assert elapsed < 400
     wait_until(fn -> eval!("*lane-probe*") == "ran" end, 10_000)
     assert lane_of("apply ((shell-command->string") =~ ~r/:named, \\"probe\\"/
   end

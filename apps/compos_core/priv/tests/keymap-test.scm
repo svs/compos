@@ -62,6 +62,8 @@
   "the same key, two meanings, chosen by the buffer it is pressed in"
   (lambda ()
     (global-set-key "<f9> a" "keymap-test-dummy-one")
+    ;; a fresh buffer: test-buffer! keeps a live one's maps and modes
+    (when (buffer-exists? "zz-keymap-local") (buffer-kill! "zz-keymap-local"))
     (let ((buf (test-buffer! "zz-keymap-local" "shadowed")))
       (delete-other-windows!)
       (switch-to-buffer! buf)
@@ -75,7 +77,9 @@
 
       (local-unset-key* buf "<f9> a")
       (check-equal! (key-binding *keymap-test-key*) "keymap-test-dummy-one"
-                    "unbinding gives the global command back")
+                    (string-append "unbinding gives the global command back; current "
+                                   (format "~a" (list (current-buffer) (buffer-local-map buf)
+                                                      (buffer-minor-maps (current-buffer))))))
       (keymap-test-press! *keymap-test-key*)
       (check-true! (wait-until (lambda () (keymap-test-fired? 'one)) 3000 20)
                    "and the key runs it again")

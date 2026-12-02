@@ -152,11 +152,10 @@ defmodule Compos.Ui.KeySpecTest do
           %{event: event("a", "KeyA"), editable: true},
           %{event: event("Enter", "Enter"), editable: true},
           %{event: event("ArrowDown", "ArrowDown"), editable: true},
-          %{event: event("x", "KeyX", [:ctrlKey]), editable: true},
-          %{event: event("ArrowLeft", "ArrowLeft", [:metaKey, :shiftKey]), editable: true}
+          %{event: event("x", "KeyX", [:ctrlKey]), editable: true}
         ])
 
-      assert Enum.map(results, & &1["after"]) == [true, true, true, true, true]
+      assert Enum.map(results, & &1["after"]) == [true, true, true, true]
     end
 
     test "ESC and C-g return to the movement state" do
@@ -170,16 +169,19 @@ defmodule Compos.Ui.KeySpecTest do
       assert cg["after"] == false
     end
 
-    test "a modifier alone and a plain Cmd-arrow keep the state" do
+    # Cmd-Shift-arrows move the panes (s-S-<arrow>), so they keep it too
+    test "a modifier alone, a plain Cmd-arrow and a Cmd-Shift-arrow keep the state" do
       results =
         run([
           %{event: event("Shift", "ShiftLeft", [:shiftKey]), editable: true},
           %{event: event("Meta", "MetaLeft", [:metaKey]), editable: true, editing: true},
           %{event: event("ArrowUp", "ArrowUp", [:metaKey]), editable: true},
-          %{event: event("ArrowRight", "ArrowRight", [:metaKey]), editable: true, editing: true}
+          %{event: event("ArrowRight", "ArrowRight", [:metaKey]), editable: true, editing: true},
+          %{event: event("ArrowLeft", "ArrowLeft", [:metaKey, :shiftKey]), editable: true},
+          %{event: event("ArrowRight", "ArrowRight", [:metaKey, :shiftKey]), editable: true, editing: true}
         ])
 
-      assert Enum.map(results, & &1["after"]) == [false, true, false, true]
+      assert Enum.map(results, & &1["after"]) == [false, true, false, true, false, true]
     end
 
     test "Cmd-Shift-Left and Cmd-Shift-Right encode as s-S-<left> and s-S-<right>" do

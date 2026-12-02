@@ -15,10 +15,24 @@ defmodule Compos.CacheEconomicsTest do
   defp focus(buf),
     do: {:ok, _} = Session.eval(~s[(begin (switch-to-buffer! "#{buf}") (end-of-buffer!))])
 
+  # a companion chat belongs to the frame's group, and a group's chat comes
+  # back from its log: a group a test left the frame in revives that chat,
+  # history and all, for the next test
+  defp leave_groups! do
+    Session.eval("""
+    (begin (set-frame-local! 'current-group #f)
+           (set-frame-local! 'previous-group #f)
+           (set-frame-local! 'pinned-group #f))
+    """)
+  end
+
   setup do
     Editor.minibuffer_close()
     Compos.TestHelpers.one_window!()
+    leave_groups!()
+
     on_exit(fn ->
+      leave_groups!()
       Application.delete_env(:compos_core, :llm_chat_fun)
       Application.delete_env(:compos_core, :llm_req_opts)
       Application.delete_env(:compos_core, :llm_retry_base_ms)

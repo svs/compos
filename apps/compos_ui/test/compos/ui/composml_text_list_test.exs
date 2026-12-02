@@ -5,6 +5,18 @@ defmodule Compos.Ui.ComposMLTextListTest do
   alias Compos.Core.{Buffer, Editor, Session}
   @endpoint Compos.Ui.Endpoint
 
+  # these tests turn ibuffer-info and ibuffer-pretty on (and toggle pretty);
+  # the next file's ibuffer must find them as they were
+  setup do
+    {:ok, saved} = Session.eval("(list ibuffer-info ibuffer-pretty)")
+
+    on_exit(fn ->
+      Session.eval("(let ((s '#{saved})) (set! ibuffer-info (car s)) (set! ibuffer-pretty (cadr s)))")
+    end)
+
+    :ok
+  end
+
   test "ibuffer owns semantic records while retaining its text lines and navigation" do
     Editor.minibuffer_close()
     Editor.set_pending([])
@@ -28,10 +40,18 @@ defmodule Compos.Ui.ComposMLTextListTest do
     assert has_element?(view, "buffers > buffer .ibuffer-name", "zz-semantic-buffer")
     {:ok, raw_key} = Session.eval(~S|(list-key "*ibuffer*" "*zz-semantic-buffer*")|)
     key = String.trim(raw_key, "\"")
-    html = view |> element(~s(buffer[record-id="#{key}"])) |> render()
-    assert html =~ "ibuffer-info ibuffer-mode"
-    assert html =~ "ibuffer-info ibuffer-file"
-    [_, win, line] = Regex.run(~r/id="ln-(\d+)-(\d+)"/, html)
+    row = ~s(buffer[record-id="#{key}"])
+    assert has_element?(view, row <> " .ibuffer-info.ibuffer-mode")
+    assert has_element?(view, row <> " .ibuffer-info.ibuffer-file")
+    # the row's line id names its window and line: ln-WIN-LINE
+    [_, win, line] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(#{row}[id^="ln-"], #{row} [id^="ln-"]))
+      |> LazyHTML.attribute("id")
+      |> hd()
+      |> String.split("-")
     view |> element("#editor") |> render_hook("mouse", %{"win" => String.to_integer(win), "line" => String.to_integer(line), "col" => 0})
     assert has_element?(view, ~s(buffer[record-id="#{key}"].hl-line))
     assert row_text.() == text

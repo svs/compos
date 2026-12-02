@@ -51,6 +51,6 @@ defmodule Compos.Ui.DaemonSwitchTest do
 
     {:ok, view, _html} = live(conn, "/?daemon-switch=1")
 
-    assert render(view) =~ "compos · workspace /srv/feature"
+    assert has_element?(view, ".echo-area .echo", "· session /srv/feature")
   end
 end

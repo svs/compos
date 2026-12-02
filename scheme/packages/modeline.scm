@@ -1412,6 +1412,20 @@
 
 ;; after every command: an expanded panel that no longer matches its
 ;; buffer rebuilds itself — modes, group, model all change under it
+;; An open dash panel (C-x ?) is a snapshot of the blocks. It is rebuilt
+;; when what it shows changed: after a command, and when a mode goes on or
+;; off by any road (a click, M-x, Scheme), not only by a key.
+(define (dash--panel-sync! buf)
+  (when (and (buffer-exists? buf) (modeline-cache-get buf 'expanded))
+    (let ((fp (dash--fingerprint buf)))
+      (unless (equal? fp (modeline-cache-get buf 'dash-fp))
+        (modeline-cache-set! buf 'dash-fp fp 'dash-blocks (dashboard-blocks buf))))))
+
+(define (dash--on-minor-mode-change! buf name) (dash--panel-sync! buf))
+(define (dash--on-major-mode-change!) (dash--panel-sync! (current-buffer)))
+(add-hook! 'minor-mode-change-hook 'dash--on-minor-mode-change!)
+(add-hook! 'after-change-major-mode-hook 'dash--on-major-mode-change!)
+
 (define (post-command!)
   (let ((buf (current-buffer)))
     ;; The dashboard is not rebuilt here. It is derived state, and a
@@ -1428,10 +1442,7 @@
                 (unless (equal? (cadr w) buf)
                   (list-post-command! (cadr w))))
               (window-list))
-    (when (modeline-cache-get buf 'expanded)
-      (let ((fp (dash--fingerprint buf)))
-        (unless (equal? fp (modeline-cache-get buf 'dash-fp))
-          (modeline-cache-set! buf 'dash-fp fp 'dash-blocks (dashboard-blocks buf)))))
+    (dash--panel-sync! buf)
     ;; the extension seam: packages react to the command that just ran
     ;; (paredit paints the matching delimiter here)
     (run-hooks 'post-command-hook)))

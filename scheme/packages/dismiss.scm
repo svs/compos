@@ -152,7 +152,8 @@
         (parent (buffer-parent child)))
     (if (and (equal? (window-buffer (active-window)) child)
              (= (length (window-list)) 1)
-             (null? (window-eligible-history (active-window))))
+             (null? (window-eligible-history (active-window)))
+             (not parent))
         (begin (message "No previous buffer; this is the last window") #f)
     (if (and (buffer-path child) (buffer-modified? child))
         (begin (message "Buffer is modified — save it before dismissing") #f)
@@ -170,6 +171,9 @@
                       (window-set-buffer! win (car past))
                       (set-window-prev-buffers! win (cdr past)))
                     ((> (length (window-list)) 1) (delete-window-id! win))
+                    ;; a window with no history of its own, a fresh frame's,
+                    ;; still has the parent to go back to
+                    (parent (window-set-buffer! win parent))
                     (else (message "No previous buffer; this is the last window")))
                   (set-window-restore! win #f))))
             (window-list))

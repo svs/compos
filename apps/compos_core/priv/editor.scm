@@ -338,6 +338,11 @@
 (define *command-functions*
   (if (boundp '*command-functions*) *command-functions* '()))
 
+;; NAME -> the interactive spec define-command took. command-call reads it
+;; here: the catalog is metadata, and a declared entry can lack the spec.
+(define *command-specs*
+  (if (boundp '*command-specs*) *command-specs* '()))
+
 ;; what a spec code gives a call from code that leaves the argument out:
 ;; no prefix, the current buffer, point, the region; a prompt has none
 (define (interactive--code-default code)
@@ -444,6 +449,10 @@
     (if (> (string-length doc) 0)
         (define-command--raw name doc entry)
         (define-command--raw name entry))
+    (set! *command-specs*
+          (if spec
+              (alist-put *command-specs* name spec)
+              (alist-delete *command-specs* name)))
     (when modes
       (set! *command-modes* (alist-put *command-modes* name modes)))
     (when label (command-label! name label))
@@ -464,7 +473,8 @@
 ;; no spec takes none; with none given, a spec collects them.
 (define (command-call name &rest args)
   (let ((fn (command-function name))
-        (spec (let ((e (catalog-entry 'command name))) (and e (plist-get e 'spec)))))
+        (spec (or (assoc name *command-specs*)
+                  (let ((e (catalog-entry 'command name))) (and e (plist-get e 'spec))))))
     (cond ((not fn) (run-command name))
           (spec (apply fn (cons 'direct args)))
           (else (fn)))))
@@ -486,6 +496,7 @@
             (set-symbol-value! sym adopted)
             (unbind-global! sym))))
     (set! *command-functions* (alist-delete *command-functions* name)))
+  (set! *command-specs* (alist-delete *command-specs* name))
   name)
 
 ;;; --- public API registry -----------------------------------------------------
@@ -3380,6 +3391,8 @@
   ;; NAME-hook runs in the buffer, as a minor mode's hook does in Emacs
   (with-current-buffer buf
     (lambda () (run-hooks (string->symbol (string-append name "-hook")))))
+  ;; anything that shows the buffer's modes hears of it (the dash panel)
+  (run-hook-with-args 'minor-mode-change-hook buf name)
   ;; the setup fn named the buffers its layout wants; now place them
   (layout-enter! buf))
 
@@ -3389,7 +3402,8 @@
             (or (buffer-local-value 'minor-modes buf) '())))
   (minor-mode--detach-map! buf name)
   (let ((teardown (mode-get name 'teardown)))
-    (when teardown (teardown buf))))
+    (when teardown (teardown buf)))
+  (run-hook-with-args 'minor-mode-change-hook buf name))
 
 (define (toggle-minor-mode! name)
   (let ((buf (current-buffer)))

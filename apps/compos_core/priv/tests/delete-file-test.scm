@@ -26,10 +26,15 @@
 (deftest 'delete-file-trashes-by-default-and-deletes-with-permanent
   "the file leaves its place either way; nothing there answers #f"
   (lambda ()
+    ;; the trash is the test home's, never the user's ~/.Trash
     (let ((a (t--df-file "to-trash.txt"))
-          (b (t--df-file "to-delete.txt")))
+          (b (t--df-file "to-delete.txt"))
+          (saved trash-directory))
+      (set! trash-directory (string-append t--df-dir "/trash"))
+      (make-directory! trash-directory)
       (check-equal! (delete-file-path! a #f) a "trash answers the path")
       (check-false! (file-exists? a) "the file left its place")
       (check-equal! (delete-file-path! b #t) b "delete answers the path")
       (check-false! (file-exists? b) "the file is gone")
-      (check-false! (delete-file-path! a #f) "nothing there: #f, no error"))))
+      (check-false! (delete-file-path! a #f) "nothing there: #f, no error")
+      (set! trash-directory saved))))

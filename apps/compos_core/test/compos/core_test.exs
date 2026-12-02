@@ -181,7 +181,7 @@ defmodule Compos.CoreTest do
 
       id = String.to_integer(id)
       rule = Enum.find(Reactor.rules(), &(&1.id == id))
-      assert {Compos.Core.Session, :fire_change, [_callback]} = rule.handler
+      assert {Compos.Core.Session, :fire_change, [_callback, ^name]} = rule.handler
     end
 
     test "fires debounced on matching changes, accumulating them" do

@@ -624,11 +624,17 @@
 
 (define (markdown-paint-on! buf)
   (buffer-set-local! buf 'markdown-paint #t)
+  ;; the painter replaces morg's source faces; left on, every construct
+  ;; wore its face twice (the code span read f-morg-code f-morg-code)
+  (overlay-set! buf 'morg '())
   (markdown--apply! buf))
 
 (define (markdown-paint-off! buf)
   (buffer-set-local! buf 'markdown-paint #f)
-  (markdown--teardown! buf))
+  (markdown--teardown! buf)
+  ;; the source view comes back with its own faces
+  (when (and (boundp 'morg-refontify!) (buffer-derived-mode? buf "morg-mode"))
+    (morg-refontify! buf)))
 
 ;; a diagram that lands repaints the drawn pages that hold a mermaid block
 (mermaid-on-drawn! "markdown"

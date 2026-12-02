@@ -152,6 +152,8 @@ if config_env() == :test do
     provenance_path: ":memory:",
     desktop_path: "/tmp/compos-desktop-test-#{suffix}.etf",
     daemon_registry_path: "/tmp/compos-daemons-test-#{suffix}.json",
+    # never the Rex server of the person running the tests
+    rex_socket: "/tmp/compos-test-home-#{suffix}/rex/server.sock",
     # grammars and the model catalog are machine-wide; a run keeps its own
     machine_cache_dir: "/tmp/compos-test-home-#{suffix}/machine-cache",
     desktop_autorestore: false,

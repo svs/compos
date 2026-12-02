@@ -423,17 +423,27 @@ defmodule Compos.ChromeTest do
       # attach_frame bumps the frame MRU, so pin the command's own frame
       assert :ok = Session.run_command("refresh-frames", here)
 
-      assert_receive {:frame, %{"op" => "frames", "id" => id}}, 2000
+      answer = fn id ->
+        Browser.incoming(
+          Jason.encode!(%{
+            "id" => id,
+            "ok" => true,
+            "result" => %{"frames" => [%{"window" => 91, "tab" => 7, "frame" => shown}]}
+          })
+        )
+      end
 
-      Browser.incoming(
-        Jason.encode!(%{
-          "id" => id,
-          "ok" => true,
-          "result" => %{"frames" => [%{"window" => 91, "tab" => 7, "frame" => shown}]}
-        })
-      )
+      # the extension answers every frames query, the sweep's and any other
+      assert_receive {:frame, %{"op" => "frames", "id" => id}}, 2000
+      answer.(id)
 
       assert eventually(fn ->
+               receive do
+                 {:frame, %{"op" => "frames", "id" => id}} -> answer.(id)
+               after
+                 0 -> :ok
+               end
+
                frames = Editor.frame_list()
                dead1 not in frames and dead2 not in frames
              end)

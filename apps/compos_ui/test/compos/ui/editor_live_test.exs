@@ -388,6 +388,8 @@ defmodule Compos.Ui.EditorLiveTest do
     {:ok, view, _} = live(conn, "/")
 
     assert has_element?(view, ".window .buf .f-morg-code", "group-add")
+    # one face, once: the source view's own code face is off while preview paints
+    assert has_element?(view, ~s(.window .buf c-text[class="f-morg-code"]), "group-add")
 
     # the face stylesheet is what makes it monospaced
     faces = view |> texts("#editor > style") |> Enum.join("\n")
@@ -942,6 +944,10 @@ defmodule Compos.Ui.EditorLiveTest do
     assert has_element?(view, ".echo-area .echo", "visual-line-mode disabled")
     assert {:ok, off} = Compos.Core.Session.eval(~s{(minor-mode-on? "#{buf}" "visual-line-mode")})
     assert off in [false, "#f"]
+
+    # a mode turned on by another road (Scheme, M-x) shows in the open panel
+    {:ok, _} = Compos.Core.Session.eval(~s{(enable-minor-mode! "#{buf}" "visual-line-mode")})
+    assert has_element?(view, chip_on)
 
     {:ok, _} =
       Compos.Core.Session.eval(~s{(with-current-buffer "#{buf}" (lambda () (run-command "modeline-expand")))})

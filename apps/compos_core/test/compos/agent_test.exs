@@ -1306,7 +1306,9 @@ defmodule Compos.AgentTest do
         ~s[(plist-get (agent-resolve-config '(connector "opencode" model "opencode/claude-sonnet-5")) 'env)]
       )
 
-    assert conf_env == "#f"
+    # the env is the sanitized OpenCode home (opencode-config-with-env), not the model
+    refute conf_env =~ "claude-sonnet-5"
+    assert conf_env =~ ~s["OPENCODE_DISABLE_CLAUDE_CODE" "1"]
 
     {:ok, _} =
       Session.eval(

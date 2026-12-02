@@ -21,6 +21,23 @@ defmodule Compos.FaceBatchTest do
     end
   end
 
+  # the changes after which the batch's faces read differently: a change
+  # another part of the editor broadcasts meanwhile moves no face, so it
+  # does not count (every Editor change broadcasts the same :changed)
+  defp batch_faces, do: Map.take(Editor.faces(), ["zz-batch-a", "zz-batch-b"])
+
+  defp drain_face_changes(seen \\ nil, n \\ 0) do
+    seen = seen || batch_faces()
+
+    receive do
+      {:editor_change, _} ->
+        now = batch_faces()
+        if now == seen, do: drain_face_changes(seen, n), else: drain_face_changes(now, n + 1)
+    after
+      200 -> n
+    end
+  end
+
   setup do
     clear = fn -> ev!("(face-clear! 'zz-batch-a) (face-clear! 'zz-batch-b)") end
     clear.()
@@ -32,10 +49,11 @@ defmodule Compos.FaceBatchTest do
     ev!(~S{(set-face-attribute! 'zz-batch-a 'fg "red" 'weight "700")})
     Events.subscribe_editor()
     drain_changes()
+    before = batch_faces()
 
     ev!(~S{(face-batch! '((clear zz-batch-a) (set zz-batch-a fg "blue") (set zz-batch-b bg "white") (set zz-batch-b fg "black")))})
 
-    assert drain_changes() == 1
+    assert drain_face_changes(before) == 1
     faces = Editor.faces()
     assert faces["zz-batch-a"] == %{"fg" => "blue"}, "the clear forgot the weight"
     assert faces["zz-batch-b"] == %{"bg" => "white", "fg" => "black"}
@@ -44,8 +62,9 @@ defmodule Compos.FaceBatchTest do
   test "a batch that changes nothing broadcasts nothing" do
     Events.subscribe_editor()
     drain_changes()
+    before = batch_faces()
     ev!("(face-batch! '((clear zz-batch-never)))")
-    assert drain_changes() == 0
+    assert drain_face_changes(before) == 0
   end
 
   test "the table and the page agree" do

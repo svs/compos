@@ -190,10 +190,16 @@
 ;; every other caller — blocks, folds, n/p motion, RET — reads the parse
 ;; once per text, not once per keypress.
 (define (diff-layout buf)
-  (or (buffer-local-value 'diff-layout-cache buf)
-      (let ((l (diff--layout-parse buf)))
-        (buffer-set-local! buf 'diff-layout-cache l)
-        l)))
+  ;; stamped with the text's version: a render that runs while a refresh
+  ;; swaps the text cached the old layout, and the refresh then read its
+  ;; cards from it (a new file stayed closed, a pair drew no cells)
+  (let ((v (buffer-version buf))
+        (c (buffer-local-value 'diff-layout-cache buf)))
+    (if (and (pair? c) (equal? (car c) v))
+        (cdr c)
+        (let ((l (diff--layout-parse buf)))
+          (buffer-set-local! buf 'diff-layout-cache (cons v l))
+          l))))
 
 ;; -> ((LINE SECTION) ...), the section label lines in reverse document
 ;; order. The layout scans the text once and asks this list for every card.

@@ -148,9 +148,16 @@ defmodule Compos.FramesTest do
 
     assert {:ok, _} =
              Session.eval(
-               "(define-list-mode! \"#{mode}\" (list 'buffer \"#{buf}\" 'rows (lambda (b) '(\"alpha\" \"beta\" \"gamma\")) 'columns (lambda (b) (list (list \"name\" #f))) 'cells (lambda (b row) (list row)) 'no-marks #t))",
+               "(define-list-mode! \"#{mode}\" (list 'buffer \"#{buf}\" 'rows (lambda (b) '(\"alpha\" \"beta\" \"gamma\")) 'columns (lambda (b) (list (list \"name\" #f))) 'cells (lambda (b row) (list row)) 'no-marks #t)) (mode-doc! \"#{mode}\" \"A test list of three rows.\")",
                fid
              )
+
+    # every mode says what it is for (the Scheme suite checks); the frame
+    # and the list's buffer go with the test
+    on_exit(fn ->
+      Compos.Core.kill_buffer(buf)
+      Editor.delete_frame(fid)
+    end)
 
     assert {:ok, _} = Session.eval("(list-mode-show! \"#{mode}\")", fid)
     [{win, ^buf}] = Enum.filter(Editor.list_windows(fid), fn {_id, name} -> name == buf end)

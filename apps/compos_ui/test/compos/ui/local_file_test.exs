@@ -117,11 +117,12 @@ defmodule Compos.Ui.LocalFileTest do
     assert get_resp_header(conn, "accept-ranges") == ["bytes"]
   end
 
-  test "opening an image draws the browser file frame" do
+  # images open in image-view-mode (fitted); video keeps the browser's own viewer
+  test "opening a video draws the browser file frame" do
     path =
-      Path.join(System.tmp_dir!(), "compos-file-view-#{System.unique_integer([:positive])}.png")
+      Path.join(System.tmp_dir!(), "compos-file-view-#{System.unique_integer([:positive])}.mp4")
 
-    File.write!(path, "png bytes")
+    File.write!(path, "mp4 bytes")
 
     on_exit(fn ->
       Compos.Core.kill_buffer(path)
@@ -132,7 +133,7 @@ defmodule Compos.Ui.LocalFileTest do
     {:ok, view, _html} = live(build_conn(), "/")
 
     assert has_element?(view, ~s(iframe.file-preview[src^="/local-file/"]))
-    refute render(view) =~ "png bytes"
+    refute has_element?(view, ".window.active .buf", "mp4 bytes")
   end
 
   defp media_file(suffix, bytes) do

@@ -52,7 +52,8 @@ defmodule Compos.Ui.IslandTest do
     buf = fresh_buffer("island-#{System.unique_integer([:positive])}", "pic.png\n")
     Session.eval(~s{(overlay-set! "#{buf}" 'markdown '((0 7 "img-embed")))})
     {:ok, view, _} = live(conn, "/")
-    refute render(view) =~ "<img"
+    assert has_element?(view, ".window.active .buf", "pic.png")
+    refute has_element?(view, ".window.active .buf img")
   end
 
   test "whitespace-mode marks spaces and tabs as faces and flags the surface", %{conn: conn} do

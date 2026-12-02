@@ -6,6 +6,17 @@ File.rm_rf!(Compos.Core.BufferStore.dir())
 # This run's home, socket and desktop file go when the VM exits.
 if Code.ensure_loaded?(Compos.TestRun), do: Compos.TestRun.clean_at_exit()
 
+# Every test names its temp folders by System.unique_integer, which starts
+# over in each VM: a folder an earlier run left behind came back under the
+# same name, with its old repo or index in it, and the test read that. This
+# run gets a temp folder of its own, gone when the suite ends.
+run_tmp =
+  Path.join(System.tmp_dir!(), "compos-test-run-#{System.pid()}-#{System.os_time(:millisecond)}")
+
+File.mkdir_p!(run_tmp)
+System.put_env("TMPDIR", run_tmp)
+ExUnit.after_suite(fn _ -> File.rm_rf(run_tmp) end)
+
 defmodule Compos.Ui.PreviewMarkup do
   @moduledoc """
   A preview page without its source bookkeeping. Every element names its

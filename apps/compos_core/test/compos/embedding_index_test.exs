@@ -3,8 +3,18 @@ defmodule Compos.EmbeddingIndexTest do
 
   alias Compos.Core.EmbeddingIndex
 
+  # unique across runs: unique_integer starts over in every VM, and an index
+  # an earlier run left at the same path answers sync with nothing to embed
+  defp fresh_root do
+    root =
+      Path.join(System.tmp_dir!(), "compos-embedding-#{System.os_time(:nanosecond)}-#{System.unique_integer([:positive])}")
+
+    File.rm_rf!(root)
+    root
+  end
+
   setup do
-    root = Path.join(System.tmp_dir!(), "compos-embedding-#{System.unique_integer([:positive])}")
+    root = fresh_root()
     path = Path.join(root, "apropos.etf")
     test_pid = self()
 
@@ -159,9 +169,13 @@ defmodule Compos.EmbeddingIndexTest do
   end
 
   test "a smaller corpus keeps the vectors it left out" do
-    root = Path.join(System.tmp_dir!(), "compos-embedding-#{System.unique_integer([:positive])}")
+    root = fresh_root()
     path = Path.join(root, "apropos.etf")
-    on_exit(fn -> EmbeddingIndex.forget_memory(path) end)
+
+    on_exit(fn ->
+      EmbeddingIndex.forget_memory(path)
+      File.rm_rf!(root)
+    end)
     opts = [path: path, dimensions: 2]
 
     kill = "function buffer-kill! Kill buffer B and remove its working copy."

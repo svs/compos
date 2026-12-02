@@ -431,6 +431,8 @@ defmodule Compos.LLMToolsTest do
     end
 
     test "the built request carries the tool registry, the system prompt, and cache breakpoints" do
+      # a chat in front would send its own tools, not the registry
+      Compos.Core.Editor.set_window_buffer("*scratch*")
       me = self()
 
       # capture the actual HTTP request req_llm builds, at the wire

@@ -29,7 +29,10 @@ defmodule Compos.EscMetaTest do
     eval!("""
     (begin
       (buffer-create "#{@buf}")
-      (switch-to-buffer! "#{@buf}")
+      ;; into this window: a frame group another test left behind sends a
+      ;; plain switch to a popup, and the keys then reach another buffer
+      (set-frame-local! 'current-group #f)
+      (switch-to-buffer-here! "#{@buf}")
       (buffer-insert! "#{@buf}" 0 "hello world\\n")
       (goto-char! 0))
     """)

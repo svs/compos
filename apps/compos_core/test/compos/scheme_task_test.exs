@@ -7,20 +7,27 @@ defmodule Compos.SchemeTaskTest do
     assert SchemeReadLimiter.limit() in 4..16
   end
 
+  # its own limiter: the global one serves the whole editor, and a read
+  # another lane holds there leaves this test a slot short
   test "the global read admission limit queues excess work" do
     owner = self()
-    limit = SchemeReadLimiter.limit()
+    server = :"read_limiter_#{System.unique_integer([:positive])}"
+    start_supervised!({SchemeReadLimiter, name: server, limit: 3})
+    limit = SchemeReadLimiter.limit(server)
 
     holders =
       for n <- 1..limit do
         Task.async(fn ->
-          SchemeReadLimiter.run(fn ->
-            send(owner, {:entered, n, self()})
+          SchemeReadLimiter.run(
+            fn ->
+              send(owner, {:entered, n, self()})
 
-            receive do
-              :release -> :ok
-            end
-          end)
+              receive do
+                :release -> :ok
+              end
+            end,
+            server
+          )
         end)
       end
 
@@ -32,7 +39,7 @@ defmodule Compos.SchemeTaskTest do
 
     waiter =
       Task.async(fn ->
-        SchemeReadLimiter.run(fn -> send(owner, :waiter_entered) end)
+        SchemeReadLimiter.run(fn -> send(owner, :waiter_entered) end, server)
       end)
 
     refute_receive :waiter_entered, 50

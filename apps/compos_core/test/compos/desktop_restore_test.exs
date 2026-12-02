@@ -625,16 +625,26 @@ defmodule Compos.DesktopRestoreTest do
   # caller behind it, and the save died on the timeout, so nothing reached
   # the disk until the daemon restarted.
   test "a busy Session does not stop the save" do
+    # the save gives up on a busy Session after this long; the default is 2 s
+    Application.put_env(:compos_core, :desktop_globals_timeout_ms, 50)
+    on_exit(fn -> Application.delete_env(:compos_core, :desktop_globals_timeout_ms) end)
+
     assert :ok = Desktop.save_now()
     before = File.read!(Desktop.path())
 
+    # the slow form holds the Session until the test lets it go: it marks
+    # that it started, then waits on a fifo the test writes after the save
+    dir = Path.join(System.tmp_dir!(), "dr-busy-#{System.unique_integer([:positive])}")
+    File.mkdir_p!(dir)
+    on_exit(fn -> File.rm_rf!(dir) end)
+    {_, 0} = System.cmd("mkfifo", [Path.join(dir, "go")])
+
     busy =
       Task.async(fn ->
-        Session.eval(~s{(shell-command->string "sleep 4")})
+        Session.eval(~s{(shell-command->string "touch started; cat go" "#{dir}")}, nil, 15_000)
       end)
 
-    # give the Session time to pick the slow form up
-    Process.sleep(200)
+    assert until(fn -> File.exists?(Path.join(dir, "started")) end)
 
     assert :ok = Desktop.save_now()
     assert Process.alive?(Process.whereis(Desktop))
@@ -646,7 +656,16 @@ defmodule Compos.DesktopRestoreTest do
     assert :erlang.binary_to_term(after_save)[:globals] ==
              :erlang.binary_to_term(before)[:globals]
 
+    File.write!(Path.join(dir, "go"), "go")
     Task.await(busy, 15_000)
+  end
+
+  defp until(fun, tries \\ 400) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(5) && until(fun, tries - 1)
+    end
   end
 
   # Each buffer owns its checkpoint and writes it on its own debounce. A
@@ -660,8 +679,9 @@ defmodule Compos.DesktopRestoreTest do
     :ok = Buffer.checkpoint_now(name)
 
     file = Compos.Core.BufferStore.checkpoint_path(Buffer.id(name))
-    stamp = File.stat!(file, time: :posix).mtime
-    Process.sleep(1_100)
+    # the mtime is in whole seconds: set it back rather than wait one out
+    stamp = File.stat!(file, time: :posix).mtime - 10
+    File.touch!(file, stamp)
 
     :ok = Buffer.checkpoint_now(name)
     assert File.stat!(file, time: :posix).mtime == stamp

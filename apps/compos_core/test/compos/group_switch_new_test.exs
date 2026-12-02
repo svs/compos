@@ -7,8 +7,14 @@ defmodule Compos.GroupSwitchNewTest do
     result
   end
 
+  # loading the package tests is one cost for the module, not for the
+  # test that happens to run first
+  setup_all do
+    {:ok, _} = Session.eval("(load-package-tests-once!)")
+    :ok
+  end
+
   setup do
-    eval!("(load-package-tests-once!)")
     on_exit(fn -> Session.eval("(t--sw-done!)") end)
     :ok
   end

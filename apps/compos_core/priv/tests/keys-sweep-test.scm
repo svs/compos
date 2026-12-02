@@ -100,8 +100,10 @@
 (deftest 'the-hard-paths-are-keymaps-now
   "a printable, the digits after C-u, the popup's keys and Transient's all come from a map"
   (lambda ()
-    (check-equal! (key-binding "a") "self-insert-command" "a printable is a global binding")
-    (check-equal! (key-binding "SPC") "self-insert-command" "and so is SPC")
+    ;; the global map itself: key-binding would read whatever buffer the
+    ;; test before this one left current, and a mode there may own the key
+    (check-equal! (keymap-lookup "global" "a") "self-insert-command" "a printable is a global binding")
+    (check-equal! (keymap-lookup "global" "SPC") "self-insert-command" "and so is SPC")
     (check-equal! (keymap-lookup "universal-argument-map" "3") "digit-argument" "a digit after C-u")
     (check-equal! (keymap-lookup " *completion*" "x") "self-insert-command" "typing into the popup")
     (check-equal! (keymap-lookup " *completion*" "DEL") "completion-delete-backward" "DEL in the popup")

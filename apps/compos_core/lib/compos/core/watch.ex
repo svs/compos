@@ -41,6 +41,7 @@ defmodule Compos.Core.Watch do
 
   alias Compos.Core.Roots
 
+  @doc "Options: name, and debounce_ms and max_wait_ms for the burst windows."
   def start_link(opts \\ []) do
     {name, opts} = Keyword.pop(opts, :name, __MODULE__)
     GenServer.start_link(__MODULE__, opts, name: name)
@@ -62,11 +63,20 @@ defmodule Compos.Core.Watch do
   def watching(server \\ __MODULE__), do: GenServer.call(server, :watching)
 
   @impl true
-  def init(_opts) do
+  def init(opts) do
     # a FileSystem backend that dies must not take the watcher with it
     Process.flag(:trap_exit, true)
     home = Path.expand(Compos.Core.home())
-    {:ok, %{roots: %{}, pids: %{}, home: Enum.uniq([home, realpath(home)])}}
+
+    # the windows are options so a test's own watcher can run them short
+    {:ok,
+     %{
+       roots: %{},
+       pids: %{},
+       home: Enum.uniq([home, realpath(home)]),
+       debounce_ms: Keyword.get(opts, :debounce_ms, @debounce_ms),
+       max_wait_ms: Keyword.get(opts, :max_wait_ms, @max_wait_ms)
+     }}
   end
 
   @impl true
@@ -108,7 +118,7 @@ defmodule Compos.Core.Watch do
          true <- relevant?(path),
          false <- home_data?(path, state.home),
          true <- entry.deep > 0 or direct_child?(path, root, entry.real) do
-      {:noreply, put_entry(state, root, arm(entry, root))}
+      {:noreply, put_entry(state, root, arm(entry, root, state))}
     else
       _ -> {:noreply, state}
     end
@@ -243,13 +253,13 @@ defmodule Compos.Core.Watch do
 
   # --- debounce --------------------------------------------------------------
 
-  defp arm(entry, root) do
+  defp arm(entry, root, state) do
     now = System.monotonic_time(:millisecond)
     started = entry.burst_start || now
 
     if entry.timer, do: Process.cancel_timer(entry.timer)
 
-    delay = min(@debounce_ms, max(0, started + @max_wait_ms - now))
+    delay = min(state.debounce_ms, max(0, started + state.max_wait_ms - now))
     %{entry | timer: Process.send_after(self(), {:fs_changed, root}, delay), burst_start: started}
   end
 

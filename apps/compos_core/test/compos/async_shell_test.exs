@@ -78,7 +78,7 @@ defmodule Compos.AsyncShellTest do
   test "a one-shell-form proxy payload rides the deferred lane" do
     # long enough to ask the Session something while it runs, short enough
     # to keep the test under a second
-    code = ~s{(shell-command->string "sleep 0.6; echo hi" "/tmp")}
+    code = ~s{(shell-command->string "sleep 0.3; echo hi" "/tmp")}
     args = Base.encode64(Jason.encode!(%{"code" => code}))
 
     task =
@@ -86,7 +86,7 @@ defmodule Compos.AsyncShellTest do
         ms(fn -> Session.eval(~s{(mcp-proxy-call "eval-scheme" "#{args}")}) end)
       end)
 
-    Process.sleep(150)
+    Process.sleep(50)
 
     # the Session answers other callers while the command runs: the answer
     # comes back before the payload's own
@@ -95,7 +95,7 @@ defmodule Compos.AsyncShellTest do
 
     # the caller still gets the full output, printed and base64-coded
     {total, {:ok, printed}} = Task.await(task, 15_000)
-    assert total >= 550, "the payload answered before its command ended: #{inspect(printed)}"
+    assert total >= 250, "the payload answered before its command ended: #{inspect(printed)}"
     assert printed |> String.trim("\"") |> Base.decode64!() =~ "hi"
   end
 

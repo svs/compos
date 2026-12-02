@@ -17,7 +17,8 @@ defmodule Compos.Core.Desktop do
   # The desktop must never wait on the Session for long. The Session runs one
   # form at a time, so a slow shell command or agent turn parks every caller
   # behind it. The globals are small and change rarely, so a save that cannot
-  # read them writes the last values it read.
+  # read them writes the last values it read. A test that holds the Session
+  # busy lowers it with :desktop_globals_timeout_ms.
   @globals_timeout 2_000
 
   # Putting the globals back is not on a keystroke path, so it waits as long
@@ -359,7 +360,9 @@ defmodule Compos.Core.Desktop do
   end
 
   defp read_globals(state) do
-    case Session.call_named("desktop-globals", [], nil, @globals_timeout) do
+    timeout = Application.get_env(:compos_core, :desktop_globals_timeout_ms, @globals_timeout)
+
+    case Session.call_named("desktop-globals", [], nil, timeout) do
       {:ok, globals} when is_list(globals) ->
         globals = Enum.filter(globals, &serializable?/1)
         {globals, %{state | globals: globals}}

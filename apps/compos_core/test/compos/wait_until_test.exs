@@ -27,11 +27,15 @@ defmodule Compos.WaitUntilTest do
   end
 
   # Lane.run gives an eval 30s. A wait that outlived that would report as a
-  # frozen lane with no name on it, so the primitive caps itself first.
+  # frozen lane with no name on it, so the primitive caps itself first. The
+  # cap is lowered here so the test proves the cap, not the clock.
   test "a timeout past the cap is capped, and still answers" do
+    Application.put_env(:compos_core, :wait_cap_ms, 100)
+    on_exit(fn -> Application.delete_env(:compos_core, :wait_cap_ms) end)
+
     started = System.monotonic_time(:millisecond)
-    assert eval!("(wait-until (lambda () #f) 999999 50)") == "#f"
-    assert System.monotonic_time(:millisecond) - started < 20_000
+    assert eval!("(wait-until (lambda () #f) 999999 10)") == "#f"
+    assert System.monotonic_time(:millisecond) - started < 1_000
   end
 
   test "it sees a buffer another process wrote" do

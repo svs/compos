@@ -107,9 +107,16 @@ defmodule Compos.CoreTest do
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
+          # each append is one more failure; the third takes the rule away
           for n <- 1..3 do
             Buffer.append(name, "line #{n}\n")
-            wait_for(fn -> not Enum.any?(Reactor.rules(), &(&1.id == id)) end)
+
+            wait_for(fn ->
+              case Enum.find(Reactor.rules(), &(&1.id == id)) do
+                nil -> true
+                rule -> Map.get(rule, :failures, 0) >= n
+              end
+            end)
           end
         end)
 

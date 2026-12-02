@@ -1920,14 +1920,15 @@ defmodule Compos.Core.Session do
       # for and always times out — while the same server polled from
       # outside an eval is ready in two seconds. Waiting for a debounce, a
       # buffer another process writes, or an MCP reply is fine: those
-      # complete elsewhere. @wait_cap keeps a bad predicate well inside the
+      # complete elsewhere. @wait_cap (or :wait_cap_ms, which a test lowers)
+      # keeps a bad predicate well inside the
       # 30s Lane timeout, so a runaway wait reports as #f and not as a
       # frozen lane nobody can name.
       {"wait-until",
        "(wait-until PRED &optional TIMEOUT-MS INTERVAL-MS) — poll PRED until it answers true; return #t, or #f at the deadline."} =>
         fn args, store ->
           [pred | rest] = args
-          timeout = min(wait_arg(rest, 0, 2_000), @wait_cap)
+          timeout = min(wait_arg(rest, 0, 2_000), Application.get_env(:compos_core, :wait_cap_ms, @wait_cap))
           interval = max(wait_arg(rest, 1, 20), 5)
           deadline = System.monotonic_time(:millisecond) + timeout
           wait_until_loop(pred, deadline, interval, store)

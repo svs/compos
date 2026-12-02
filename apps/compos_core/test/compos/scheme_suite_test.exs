@@ -15,6 +15,12 @@ defmodule Compos.SchemeSuiteTest do
 
   alias Compos.SchemeSuite
 
+  # Loading the suite is one cost for the whole module; paid here, it is not
+  # charged to whichever test happens to run first.
+  setup_all do
+    %{found: SchemeSuite.names(:core)}
+  end
+
   # Before trusting a green suite, prove the harness can go red. Three bad
   # assertions must record, one good one must not. Without this a broken
   # check- function reads exactly like a passing suite.
@@ -75,16 +81,26 @@ defmodule Compos.SchemeSuiteTest do
     assert missing == [], "declared but not registered:\n" <> Enum.join(missing, "\n")
   end
 
-  # The whole kernel suite runs inside this one test.
-  @tag timeout: 180_000
-  test "the Scheme suite passes" do
+  test "the suite registered tests" do
     found = SchemeSuite.names(:core)
     assert found != [], "priv/tests registered no tests — did load-tests! find the directory?"
 
     real = found |> SchemeSuite.own(:core) |> SchemeSuite.selected(:core) |> Kernel.--([@canary])
     assert real != [], "no test matched SCHEME_TESTS=#{System.get_env("SCHEME_TESTS")}"
+  end
 
-    failures = SchemeSuite.run(real)
-    assert failures == [], "\n" <> Enum.join(failures, "\n")
+  # One ExUnit test per ten Scheme tests of a file, in the file's order: a
+  # slow file is named apart from the rest and no test sums a whole file,
+  # while the tests of a file still run in the order they were written in.
+  # One that did not register is the test above's to report.
+  for path <- SchemeSuite.files(:core),
+      {names, part} <- (SchemeSuite.declared(path) -- [@canary]) |> Enum.chunk_every(10) |> Enum.with_index(1) do
+    @tag scheme_tests: names
+    test "#{Path.basename(path, ".scm")} part #{part}", %{scheme_tests: names, found: found} do
+      real = Enum.filter(names, &(&1 in found)) |> SchemeSuite.selected(:core)
+
+      failures = SchemeSuite.run(real)
+      assert failures == [], "\n" <> Enum.join(failures, "\n")
+    end
   end
 end

@@ -37,10 +37,11 @@ defmodule Compos.SchemeRecursionTest do
   # The bound reads the process stack, which a tail call does not grow, so
   # iteration count cannot trip it. This is the test that would fail if the
   # bound ever became a counter of applications.
-  test "a tail loop of three million iterations does not trip the bound" do
+  # A million is fifty times the non-tail depth below that must finish.
+  test "a tail loop of a million iterations does not trip the bound" do
     interp = interp("(define (t n) (if (= n 0) 'done (t (- n 1))))")
 
-    assert {:ok, {:sym, "done"}, _} = Scheme.eval_string(interp, "(t 3000000)")
+    assert {:ok, {:sym, "done"}, _} = Scheme.eval_string(interp, "(t 1000000)")
   end
 
   # Deep is not the same as runaway: a non-tail walk over a long list must

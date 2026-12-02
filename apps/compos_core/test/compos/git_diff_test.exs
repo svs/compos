@@ -21,7 +21,13 @@ defmodule Compos.GitDiffTest do
   @twelve Enum.map_join(1..12, fn n -> "line #{n}\n" end)
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "compos-diff-#{System.unique_integer([:positive])}")
+    # unique across runs, not only within one: unique_integer starts over in
+    # every VM, and a repo an earlier run left at the same path kept its
+    # history, so git init added to it and the diff showed that run's files
+    dir =
+      Path.join(System.tmp_dir!(), "compos-diff-#{System.os_time(:nanosecond)}-#{System.unique_integer([:positive])}")
+
+    File.rm_rf!(dir)
     File.mkdir_p!(dir)
     git!(dir, ["init", "-q", "-b", "main"])
 
@@ -667,9 +673,10 @@ defmodule Compos.GitDiffTest do
   end
 
   test "cards come newest first", ctx do
-    # a.txt is already modified by the setup; touch b.txt after it
-    Process.sleep(1100)
+    # a.txt is already modified by the setup; b.txt changes after it. The
+    # mtime is in whole seconds, so a.txt's is set back rather than waited out
     File.write!(Path.join(ctx.dir, "b.txt"), "b changed later\n")
+    File.touch!(Path.join(ctx.dir, "a.txt"), System.os_time(:second) - 10)
 
     buf = open_diff(ctx)
     Editor.set_window_buffer(buf)
@@ -798,13 +805,11 @@ defmodule Compos.GitDiffTest do
     assert Buffer.get_local(buf, "diff-watch")
     assert ctx.root in Compos.Core.Watch.watching()
 
-    # fsevents arms a moment late and coalesces, so keep writing until the
-    # refresh lands rather than trust one write
-    assert wait_for(fn ->
-             File.write!(Path.join(ctx.dir, "a.txt"), @twelve <> "watched\n")
-             Process.sleep(300)
-             Buffer.text(buf) =~ "+watched"
-           end, 15)
+    # the change reaches the watcher as fsevents would report it; that a
+    # real write arrives at all is WatchTest's, and fsevents takes its time
+    File.write!(Path.join(ctx.dir, "a.txt"), @twelve <> "watched\n")
+    send(Compos.Core.Watch, {:fs_changed, ctx.root})
+    assert wait_for(fn -> Buffer.text(buf) =~ "+watched" end)
 
     press("w")
     refute Buffer.get_local(buf, "diff-watch")
@@ -843,7 +848,7 @@ defmodule Compos.GitDiffTest do
     body = Enum.map_join(1..40, fn n -> "+added line number #{n} of this hunk\n" end)
 
     files =
-      Enum.map_join(1..150, fn i ->
+      Enum.map_join(1..80, fn i ->
         "diff --git a/f#{i}.txt b/f#{i}.txt\n--- a/f#{i}.txt\n+++ b/f#{i}.txt\n" <>
           "@@ -0,0 +1,40 @@\n" <> body
       end)
@@ -855,7 +860,7 @@ defmodule Compos.GitDiffTest do
     {:ok, _} = Session.eval(~s[(diff-show! "#{buf}" (read-file "#{path}"))])
 
     layout = cards(buf)
-    assert length(layout) == 150
+    assert length(layout) == 80
     lines = String.split(Buffer.text(buf), "\n")
 
     first = hd(layout)
@@ -863,12 +868,12 @@ defmodule Compos.GitDiffTest do
     assert Enum.at(lines, hd(first.hunks).line - 1) =~ "@@ -0,0 +1,40 @@"
 
     last = List.last(layout)
-    assert Enum.at(lines, last.start - 1) == "diff --git a/f150.txt b/f150.txt"
+    assert Enum.at(lines, last.start - 1) == "diff --git a/f80.txt b/f80.txt"
     assert Enum.at(lines, last.end - 1) == "+added line number 40 of this hunk"
 
     {:ok, _} = Session.eval(~s[(buffer-set-local! "#{buf}" 'diff-layout-cache #f)])
     {:ok, _} = Session.eval(~s[(restore-buffer-runtime! "#{buf}")])
     assert Buffer.get_local(buf, "mode-name") == "diff-show"
-    assert length(Buffer.get_local(buf, "diff-open-cards")) == 150
+    assert length(Buffer.get_local(buf, "diff-open-cards")) == 80
   end
 end

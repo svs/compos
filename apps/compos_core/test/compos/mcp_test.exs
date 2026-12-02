@@ -95,8 +95,13 @@ defmodule Compos.MCPTest do
 
   describe "tool loop bridge" do
     test "read-only tools on separate MCP servers run concurrently" do
-      connect!("parallel-a")
-      connect!("parallel-b")
+      # both servers boot at once: each is an elixir process to start
+      for name <- ["parallel-a", "parallel-b"] do
+        on_exit(fn -> MCP.disconnect(name) end)
+        {:ok, _} = MCP.connect(name, %{"command" => "elixir", "args" => [@fixture]})
+      end
+
+      wait_until(fn -> MCP.tool_specs(["parallel-a"]) != [] and MCP.tool_specs(["parallel-b"]) != [] end)
       me = self()
 
       Application.put_env(:compos_core, :llm_chat_fun, fn %{messages: messages} ->
@@ -123,13 +128,13 @@ defmodule Compos.MCPTest do
                  "type" => "tool_use",
                  "id" => "parallel-a",
                  "name" => "mcp__parallel-a__echo",
-                 "input" => %{"v" => "a", "wait" => 300}
+                 "input" => %{"v" => "a", "wait" => 200}
                },
                %{
                  "type" => "tool_use",
                  "id" => "parallel-b",
                  "name" => "mcp__parallel-b__echo",
-                 "input" => %{"v" => "b", "wait" => 300}
+                 "input" => %{"v" => "b", "wait" => 200}
                }
              ]
            }}
@@ -151,7 +156,8 @@ defmodule Compos.MCPTest do
 
       elapsed = System.monotonic_time(:millisecond) - started
       assert_receive :parallel_mcp_done
-      assert elapsed < 520
+      # two 200 ms calls: in turn they take 400, side by side about 200
+      assert elapsed < 390
     end
 
     test "mcp__ tools dispatch to the client, not the Scheme dispatcher" do
@@ -249,6 +255,8 @@ defmodule Compos.MCPTest do
 
   describe "scheme policy (packages/mcp.scm)" do
     test "the callback form returns at once and hands the text over later" do
+      # a chat in front would hold the call to that chat's bundle
+      Compos.Core.Editor.set_window_buffer("*scratch*")
       on_exit(fn -> MCP.disconnect("zzcb") end)
       eval!(~s{(mcp-register! 'zzcb (list 'command "elixir" 'args (list "#{@fixture}")))})
 

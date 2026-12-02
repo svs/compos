@@ -29,6 +29,8 @@ defmodule Compos.CacheEconomicsTest do
   setup do
     Editor.minibuffer_close()
     Compos.TestHelpers.one_window!()
+    # a buffer created beside a grouped one joins its group: start beside none
+    Editor.set_window_buffer("*scratch*")
     leave_groups!()
 
     on_exit(fn ->
@@ -140,8 +142,11 @@ defmodule Compos.CacheEconomicsTest do
         (buffer-append! "*doc-a*" "alpha draft\\n")
         (buffer-create "*doc-b*")
         (buffer-append! "*doc-b*" "beta draft\\n")
-        (buffer-set-local! "*doc-a*" 'group "*doc-a*")
-        (buffer-set-local! "*doc-b*" 'group "*doc-a*")
+        ;; a group record, as the editor makes one: a legacy 'group local
+        ;; set after the buffer exists may never be migrated into one
+        (define *ce-docs-group* (group-record-create! "ce-docs-#{System.unique_integer([:positive])}"))
+        (buffer-add-group! "*doc-a*" *ce-docs-group*)
+        (buffer-add-group! "*doc-b*" *ce-docs-group*)
         (set! chat-use-tools #f)
         (switch-to-buffer! "*doc-a*")
         (run-command "chat-companion")
@@ -154,7 +159,7 @@ defmodule Compos.CacheEconomicsTest do
     eval!("(buffer-set-local! \"" <> chat <> "\" 'agent-connector \"api\")")
 
     # turn 1 with *doc-a* most recently used
-    order1 = eval!(~s[(begin (switch-to-buffer! "*doc-a*") (group-docs "*doc-a*"))])
+    order1 = eval!(~s[(begin (switch-to-buffer! "*doc-a*") (group-docs *ce-docs-group*))])
     focus(chat)
     type("first")
     press(["RET"])
@@ -162,13 +167,14 @@ defmodule Compos.CacheEconomicsTest do
     assert eventually(fn -> Buffer.text(chat) =~ "ok" end)
 
     # turn 2 with *doc-b* most recently used — the MRU order flips
-    order2 = eval!(~s[(begin (switch-to-buffer! "*doc-b*") (group-docs "*doc-a*"))])
+    order2 = eval!(~s[(begin (switch-to-buffer! "*doc-b*") (group-docs *ce-docs-group*))])
     focus(chat)
     type("second")
     press(["RET"])
     assert_receive {:req, second}, 2_000
 
     # the switch really reordered the members: the test is not vacuous
+    refute order1 == "()"
     refute order1 == order2
 
     # the members ride the Chat context block of the first user message,
@@ -345,7 +351,10 @@ defmodule Compos.CacheEconomicsTest do
     Application.put_env(:compos_core, :llm_retry_base_ms, 1)
     {:ok, counter} = Agent0.start()
 
+    # req_llm's own retry off: the editor's retry is the one under test, and
+    # req_llm's backs off for seconds
     Application.put_env(:compos_core, :llm_req_opts,
+      max_retries: 0,
       req_http_options: [
         plug: fn conn ->
           n = Agent0.bump(counter)

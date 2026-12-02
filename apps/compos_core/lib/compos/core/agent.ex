@@ -159,8 +159,16 @@ defmodule Compos.Core.Agent do
 
   def kill(slug) do
     case Registry.lookup(@registry, slug) do
-      [{pid, _}] -> GenServer.stop(pid, :normal)
-      [] -> {:error, :no_agent}
+      [{pid, _}] ->
+        # the agent can end on its own between the lookup and the stop
+        try do
+          GenServer.stop(pid, :normal)
+        catch
+          :exit, {:noproc, _} -> :ok
+        end
+
+      [] ->
+        {:error, :no_agent}
     end
   end
 

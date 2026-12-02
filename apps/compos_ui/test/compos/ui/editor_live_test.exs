@@ -654,7 +654,11 @@ defmodule Compos.Ui.EditorLiveTest do
   end
 
   test "which-key renders ordered modifier groups with filter metadata", %{conn: conn} do
-    buf = Compos.Core.Editor.current_buffer()
+    # the keys go in the buffer the page's own frame shows: the panel reads
+    # that frame, and the last active frame may be another test's
+    {:ok, view, _} = live(conn, "/")
+    {:ok, quoted} = Compos.Core.Session.eval("(current-buffer)", frame_id(view))
+    buf = String.trim(quoted, ~s{"})
 
     {:ok, _} =
       Compos.Core.Session.eval("""
@@ -666,7 +670,6 @@ defmodule Compos.Ui.EditorLiveTest do
         (local-set-key* "#{buf}" "<f9> M-a" "backward-char"))
       """)
 
-    {:ok, view, _} = live(conn, "/")
     which_key(view, ["<f9>"])
 
     assert has_element?(view, ".which-key .wk-filter")

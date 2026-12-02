@@ -33,9 +33,14 @@ defmodule Compos.ScratchTest do
     on_exit(fn ->
       Editor.minibuffer_close()
 
+      # the owners too: an owner stays in the group its scratch made, and a
+      # buffer the next test creates beside it joins that group
+      Editor.set_window_buffer("*scratch*")
+
       Compos.Core.list_buffers()
       |> Enum.filter(
-        &(String.starts_with?(&1, "*scratch:") or String.starts_with?(&1, "*writing:"))
+        &(String.starts_with?(&1, "*scratch:") or String.starts_with?(&1, "*writing:") or
+            String.starts_with?(&1, "scratch-") or String.starts_with?(&1, "self-insert-region-"))
       )
       |> Enum.each(&Compos.Core.kill_buffer/1)
     end)

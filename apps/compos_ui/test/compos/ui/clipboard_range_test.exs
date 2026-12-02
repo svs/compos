@@ -39,6 +39,16 @@ defmodule Compos.Ui.ClipboardRangeTest do
 
   defp hook(view, event, params), do: view |> element("#editor") |> render_hook(event, params)
 
+  # a cut runs on the input lane and its clipboard push follows it: wait for
+  # the cut itself, the buffer's new text, before looking for the push
+  defp until_text(buf, text, tries \\ 200) do
+    cond do
+      Buffer.text(buf) == text -> true
+      tries == 0 -> false
+      true -> Process.sleep(5) && until_text(buf, text, tries - 1)
+    end
+  end
+
   defp range(buf, from, to),
     do: %{"win" => Editor.active_window(), "v" => Buffer.version(buf), "from" => from, "to" => to}
 
@@ -54,8 +64,8 @@ defmodule Compos.Ui.ClipboardRangeTest do
     buf = buffer!("one\ntwo\nthree\n")
     {:ok, view, _} = live(conn, "/")
     hook(view, "cut", range(buf, 4, 8))
+    assert until_text(buf, "one\nthree\n")
     assert_push_event(view, "clipboard", %{text: "two\n"})
-    assert Buffer.text(buf) == "one\nthree\n"
     assert Buffer.point(buf) == 4
   end
 
@@ -65,8 +75,8 @@ defmodule Compos.Ui.ClipboardRangeTest do
     Buffer.set_hidden(buf, [{4, 22}])
     {:ok, view, _} = live(conn, "/")
     hook(view, "cut", range(buf, 0, 4))
+    assert until_text(buf, "\ntail\n")
     assert_push_event(view, "clipboard", %{text: "head\nbody one\nbody two"})
-    assert Buffer.text(buf) == "\ntail\n"
   end
 
   test "a range from a text version the daemon has left is not trusted", %{conn: conn} do

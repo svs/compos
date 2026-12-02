@@ -7,6 +7,14 @@ defmodule Compos.ListingWindowTest do
     value
   end
 
+  defp until(fun, tries \\ 200) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(10) && until(fun, tries - 1)
+    end
+  end
+
   # a list leaves in two presses: the first takes the card down, the
   # second the list. The chat list is ibuffer over the chats, so it leaves
   # the same way.
@@ -95,11 +103,15 @@ defmodule Compos.ListingWindowTest do
                frame
              ) == "\"\""
 
-      Process.sleep(650)
+      # the filter waits on its debounce, and a move applies it first, so
+      # <up> needs no wait; the preview it makes is polled for
       KeyDispatch.handle_key(frame, "<up>")
-      Process.sleep(250)
+
+      assert until(fn ->
+               eval!("(window-buffer *lw-prompt-window*)", frame) == "\"*zz-lw-prompt-target*\""
+             end)
+
       assert eval!("(listing-preview-owner)", frame) == "#f"
-      assert eval!("(window-buffer *lw-prompt-window*)", frame) == "\"*zz-lw-prompt-target*\""
       # Minibuffer previews never create a floating card.
       eval!("(listing-preview! *mb-list-buffer* \"*zz-lw-prompt-target*\")", frame)
       assert eval!("(listing-preview-owner)", frame) == "#f"

@@ -93,6 +93,10 @@
 
 ;; --- a new thread -------------------------------------------------------------
 
+;; How long a finished turn waits for the reply to a steer it committed
+;; before it puts that steer back in the queue. A test lowers it.
+(defvar 'agent-steer-ack-ms 2000)
+
 (define (agent-machine-new steering idle-ms stateless)
   (list (list 'status 'starting) (list 'parked #f) (list 'resume #f)
         (list 'queue '()) (list 'steering-queue '()) (list 'steers '())
@@ -365,7 +369,7 @@
     ;; under a fresh timer stamped with the current epoch.
     (if (null? (am-get s 'steer-order))
         (am-finish-turn s event)
-        (am-set (am-arm (am-disarm s 'steer-settle) 'steer-settle 2000
+        (am-set (am-arm (am-disarm s 'steer-settle) 'steer-settle agent-steer-ack-ms
                         (list 'steer-settle (am-get s 'epoch)))
                 'turn-end event)))
    ((equal? type "permission")
@@ -525,8 +529,9 @@
   (cond ((not (equal? epoch (am-get s 'epoch))) s)
         ((eq? outcome 'ok)
          (let* ((s (am-fx (am-set s 'context-pending #f) '(prompt)))
-                (s (if (and (integer? a) (>= a 0)) (am-set s 'settle-ms (* a 1000)) s))
-                (s (if (and (integer? b) (>= b 0)) (am-set s 'silent-ms (* b 1000)) s)))
+                ;; seconds, a fraction allowed: a test waits a tenth, not a whole one
+                (s (if (and (number? a) (>= a 0)) (am-set s 'settle-ms (exact (round (* a 1000)))) s))
+                (s (if (and (number? b) (>= b 0)) (am-set s 'silent-ms (exact (round (* b 1000)))) s)))
            (am-arm-silent s)))
         (else
          (am-pop-queue (am-status (am-emit (am-set s 'context-pending #f) (list 'type 'error 'text a))

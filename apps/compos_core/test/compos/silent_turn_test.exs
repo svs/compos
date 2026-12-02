@@ -14,12 +14,12 @@ defmodule Compos.SilentTurnTest do
 
   alias Compos.Core.{Agent, Buffer}
 
-  defp eventually(fun, tries \\ 80) do
+  defp eventually(fun, tries \\ 400) do
     cond do
       fun.() -> true
       tries == 0 -> false
       true ->
-        Process.sleep(50)
+        Process.sleep(10)
         eventually(fun, tries - 1)
     end
   end
@@ -37,7 +37,8 @@ defmodule Compos.SilentTurnTest do
   end
 
   setup do
-    eval!("(set-symbol-value! 'chat-silent-turn-seconds 1)")
+    # a fifth of a second: the recovery is under test, not the clock
+    eval!("(set-symbol-value! 'chat-silent-turn-seconds 0.2)")
     # the reconnect must land on the stub too: a test never starts a real
     # adapter, and this one restarts the session on purpose
     eval!(~s[(define-connector! "stub" '(hidden #t backend "stub" script ()))])
@@ -89,7 +90,8 @@ defmodule Compos.SilentTurnTest do
     # one chunk is the whole proof: the connector is alive, so the turn
     # runs as long as it needs to
     assert eventually(fn -> match?(%{status: :running}, Agent.info(slug)) end)
-    Process.sleep(1_500)
+    # two graces: a recovery would have fired by now
+    Process.sleep(400)
     assert match?(%{status: :running, silent: false}, Agent.info(slug))
   end
 
@@ -99,7 +101,8 @@ defmodule Compos.SilentTurnTest do
     {slug, _buf} = chat("((type hang))")
 
     assert eventually(fn -> match?(%{status: :running}, Agent.info(slug)) end)
-    Process.sleep(1_500)
+    # two graces: a recovery would have fired by now
+    Process.sleep(400)
     assert match?(%{status: :running, silent: false}, Agent.info(slug))
   end
 end

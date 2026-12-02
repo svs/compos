@@ -9,26 +9,34 @@ defmodule Compos.Core.SchemeReadLimiter do
 
   use GenServer
 
-  def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+  @doc "Options: name (the global one by default) and limit (the configured one)."
+  def start_link(opts \\ []) do
+    {name, opts} = Keyword.pop(opts, :name, __MODULE__)
+    GenServer.start_link(__MODULE__, opts, name: name)
+  end
 
   @doc "Run FUN while holding one global Scheme read slot."
-  def run(fun) when is_function(fun, 0) do
-    token = GenServer.call(__MODULE__, :acquire, :infinity)
+  def run(fun, server \\ __MODULE__) when is_function(fun, 0) do
+    token = GenServer.call(server, :acquire, :infinity)
 
     try do
       fun.()
     after
-      GenServer.cast(__MODULE__, {:release, token})
+      GenServer.cast(server, {:release, token})
     end
   end
 
   @doc "The configured maximum number of concurrently evaluating read tasks."
-  def limit, do: GenServer.call(__MODULE__, :limit)
+  def limit(server \\ __MODULE__), do: GenServer.call(server, :limit)
 
   @impl true
-  def init(_opts) do
+  def init(opts) do
     default = System.schedulers_online() |> max(4) |> min(16)
-    limit = Application.get_env(:compos_core, :scheme_read_global_concurrency, default)
+
+    limit =
+      Keyword.get_lazy(opts, :limit, fn ->
+        Application.get_env(:compos_core, :scheme_read_global_concurrency, default)
+      end)
     {:ok, %{limit: max(1, limit), active: %{}, monitors: %{}, queue: :queue.new()}}
   end
 

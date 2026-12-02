@@ -31,8 +31,10 @@ defmodule Compos.GroupSwitchCommandTest do
   end
 
   setup do
-    Editor.set_pending([])
-    Session.eval("(when (minibuffer-state) (minibuffer-cancel!))")
+    # the reset every editor test starts from: no prompt, no completion
+    # popup, no pending keys, one window. A popup another test left open
+    # takes the C-x ? below.
+    Compos.TestHelpers.reset_editor!()
 
     n = System.unique_integer([:positive])
     first = "groups-first-#{n}"

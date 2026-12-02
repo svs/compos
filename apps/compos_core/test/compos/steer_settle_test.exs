@@ -14,11 +14,11 @@ defmodule Compos.SteerSettleTest do
   alias Compos.Core.{Agent, Buffer}
   alias Compos.Core.Agent.Backend
 
-  defp eventually(fun, tries \\ 80) do
+  defp eventually(fun, tries \\ 400) do
     cond do
       fun.() -> true
       tries == 0 -> false
-      true -> Process.sleep(50)
+      true -> Process.sleep(10)
         eventually(fun, tries - 1)
     end
   end
@@ -36,7 +36,8 @@ defmodule Compos.SteerSettleTest do
   end
 
   setup do
-    eval!("(set-symbol-value! 'chat-steer-settle-seconds 1)")
+    # a fifth of a second: the recovery is under test, not the clock
+    eval!("(set-symbol-value! 'chat-steer-settle-seconds 0.2)")
 
     on_exit(fn ->
       eval!("(set-symbol-value! 'chat-steer-settle-seconds 180)")
@@ -88,7 +89,8 @@ defmodule Compos.SteerSettleTest do
     # ordinary way. The Agent arms nothing and waits, however long the turn
     # takes.
     assert eventually(fn -> match?(%{status: :running}, Agent.info(slug)) end)
-    Process.sleep(1_500)
+    # two graces: a recovery would have fired by now
+    Process.sleep(400)
     assert match?(%{status: :running, settling: false}, Agent.info(slug))
   end
 
@@ -104,7 +106,8 @@ defmodule Compos.SteerSettleTest do
     # the cycle result armed the grace and the chunk behind it disarmed:
     # the turn still produces, so it has not ended
     assert eventually(fn -> match?(%{status: :running}, Agent.info(slug)) end)
-    Process.sleep(1_500)
+    # two graces: a recovery would have fired by now
+    Process.sleep(400)
     assert match?(%{status: :running, settling: false}, Agent.info(slug))
   end
 
@@ -119,7 +122,8 @@ defmodule Compos.SteerSettleTest do
       """)
 
     assert eventually(fn -> match?(%{status: :running}, Agent.info(slug)) end)
-    Process.sleep(1_500)
+    # two graces: a recovery would have fired by now
+    Process.sleep(400)
     assert match?(%{status: :running, settling: false}, Agent.info(slug))
   end
 

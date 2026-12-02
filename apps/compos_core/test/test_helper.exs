@@ -70,6 +70,11 @@ ExUnit.configure(
       if(markdown_grammar?, do: [], else: [:markdown_grammar])
 )
 
+# The model catalog loads on its first lookup and takes seconds, so the test
+# that looks first would wear that cost. Load it once here, beside the app
+# loads below.
+llmdb = Task.async(fn -> LLMDB.load() end)
+
 # The apps the stock boot leaves out (see priv/init.scm) still have tests;
 # the suite loads them once here, so a test sees the same world a user
 # init that names them would.
@@ -81,6 +86,8 @@ end
 # linger and would hold the previous test's transport. acp_hub_test turns
 # sharing back on for itself.
 Application.put_env(:compos_core, :acp_share_adapters, false)
+
+Task.await(llmdb, 60_000)
 
 ExUnit.start()
 

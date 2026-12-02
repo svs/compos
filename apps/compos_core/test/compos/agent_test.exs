@@ -1013,7 +1013,15 @@ defmodule Compos.AgentTest do
     refute_receive {:frame, %{"method" => "session/prompt"}}, 100
   end
 
+  # how long a finished turn waits for a steer's reply; 2 s by default
+  defp steer_ack_ms(ms) do
+    {:ok, _} = Session.eval("(set-symbol-value! 'agent-steer-ack-ms #{ms})")
+    on_exit(fn -> Session.eval("(set-symbol-value! 'agent-steer-ack-ms 2000)") end)
+  end
+
   test "a turn whose end already arrived refuses a steer" do
+    # the steer's settle is long enough to type into the ending turn, and no longer
+    steer_ack_ms(400)
     {:ok, _} = Session.eval(~s[(execute* "" '(permission-mode ask))])
     assert_receive {:transport_open, agent}, 1_000
     assert_receive {:frame, %{"method" => "initialize", "id" => iid}}, 1_000
@@ -1179,6 +1187,7 @@ defmodule Compos.AgentTest do
   end
 
   test "a missing steering acknowledgement falls back after completed turn" do
+    steer_ack_ms(100)
     {slug, agent} = boot_steering_acp("sess-timeout")
     assert Agent.prompt(slug, "start") == :sent
     assert_receive {:frame, %{"method" => "session/prompt", "id" => prompt_id}}, 1_000

@@ -976,12 +976,13 @@ c-header.c-group { padding: 10px 14px; }
           #t)
         #f)))
 
-;; The dashboard is core chrome, and core loads before this registry exists.
-;; Its handler is defined there and registered here.
-;; By name, in a lambda: a hot reload of editor.scm redefines the handler,
-;; and a registration by value would keep calling the old one.
-(when (boundp 'dashboard-block-click)
-  (add-hook! (list 'block-click 'dashboard) (lambda (buf id) (dashboard-block-click buf id))))
+;; The dashboard's handler is registered here, by name in a lambda: a hot
+;; reload redefines it, and a registration by value would keep calling the
+;; old one. It lives in modeline.scm, which may load after this file, so the
+;; name is looked up at the click, not at load: a boot that loaded this
+;; first used to register nothing, and the mode chips stopped answering.
+(add-hook! (list 'block-click 'dashboard)
+  (lambda (buf id) (and (boundp 'dashboard-block-click) (dashboard-block-click buf id))))
 
 
 ;; --- blocks as HTML -------------------------------------------------------

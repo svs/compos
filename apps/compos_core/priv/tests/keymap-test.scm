@@ -113,8 +113,10 @@
     (global-set-key "<f9> a" "keymap-test-dummy-one")
     (global-set-key "<f9> b" "keymap-test-dummy-two")
     (global-unset-key "<f9> a")
-    (check-false! (key-binding "<f9> a") "the selected binding is gone")
-    (check-equal! (key-binding "<f9> b") "keymap-test-dummy-two"
+    ;; the global map itself: key-binding answers the current buffer's map
+    ;; first, and a buffer another test left current may bind <f9> a
+    (check-false! (keymap-lookup "global" "<f9> a") "the selected binding is gone")
+    (check-equal! (keymap-lookup "global" "<f9> b") "keymap-test-dummy-two"
                   "the sibling binding remains")
     ;; leave no global binding behind for the next test
     (global-unset-key "<f9> b")))

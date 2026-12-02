@@ -12,13 +12,17 @@
 (define t--es-b "*zz-es-b*")
 
 (define (t--es-setup!)
+  ;; a frame group another test left behind sends a switch to a popup, and
+  ;; the active window then never lands anywhere new
+  (set-frame-local! 'current-group #f)
+  (set-frame-local! 'pinned-group #f)
   (delete-other-windows!)
   (for-each (lambda (b)
               (unless (buffer-exists? b) (buffer-create b))
               (buffer-set-read-only! b #f)
               (editing-state-off! b))
             (list t--es-a t--es-b))
-  (switch-to-buffer! t--es-a)
+  (switch-to-buffer-here! t--es-a)
   (editing--check-landing!))
 
 (deftest 'a-command-enters-the-editing-state-and-keyboard-quit-leaves-it
@@ -65,12 +69,12 @@
   (lambda ()
     (t--es-setup!)
     (editing--after-command! "forward-char")
-    (switch-to-buffer! t--es-b)
+    (switch-to-buffer-here! t--es-b)
     (editing--check-landing!)
     (check-equal! (editing-state? t--es-b) #f "the new buffer lands in the movement state")
     (editing--after-command! "forward-char")
     (check-equal! (editing-state? t--es-b) #t "a command in the new buffer enters the editing state")
-    (switch-to-buffer! t--es-a)
+    (switch-to-buffer-here! t--es-a)
     (editing--check-landing!)
     (check-equal! (editing-state? t--es-a) #f "coming back is a new landing")))
 

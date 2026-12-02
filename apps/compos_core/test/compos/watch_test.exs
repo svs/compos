@@ -39,8 +39,12 @@ defmodule Compos.WatchTest do
 
   alias Compos.Core.{Events, Session, Watch}
 
-  # 150 ms debounce; give a real fsevent room before we decide nothing came
-  @settle 700
+  # The test watcher runs short windows: a 20 ms debounce (150 in the editor)
+  # and a 200 ms ceiling (1 s). What is under test is the order of events,
+  # not the length of the windows, so every wait below is a few of them.
+  @debounce 20
+  @ceiling 200
+  @settle 100
 
   setup do
     dir = Path.join(System.tmp_dir!(), "compos-watch-#{System.unique_integer([:positive])}")
@@ -48,7 +52,7 @@ defmodule Compos.WatchTest do
     File.mkdir_p!(Path.join(dir, ".git/refs/heads"))
 
     server = :"watch_#{System.unique_integer([:positive])}"
-    start_supervised!({Watch, name: server})
+    start_supervised!({Watch, name: server, debounce_ms: @debounce, max_wait_ms: @ceiling})
 
     Events.subscribe_fs()
     on_exit(fn -> Events.unsubscribe_fs() end)
@@ -94,7 +98,7 @@ defmodule Compos.WatchTest do
     receive do
       {:fs_changed, _} -> quiet()
     after
-      400 -> :ok
+      3 * @debounce -> :ok
     end
   end
 
@@ -119,16 +123,16 @@ defmodule Compos.WatchTest do
     {root, pid} = watch_quietly(ctx)
 
     # events closer together than the debounce window would reset the timer
-    # forever; the 1 s ceiling broadcasts anyway
+    # forever; the ceiling broadcasts anyway, long before the stream ends
     task =
       Task.async(fn ->
-        Enum.each(1..40, fn n ->
+        Enum.each(1..60, fn n ->
           event(ctx, pid, "stream-#{n}.txt")
-          Process.sleep(50)
+          Process.sleep(div(@debounce, 4))
         end)
       end)
 
-    assert_receive {:fs_changed, ^root}, 1_500
+    assert_receive {:fs_changed, ^root}, 2 * @ceiling
     Task.await(task)
   end
 
@@ -218,7 +222,7 @@ defmodule Compos.WatchTest do
     Compos.Core.create_buffer(buf)
     on_exit(fn -> Compos.Core.kill_buffer(buf) end)
 
-    # a slow handler: one second per run, so three bursts land inside one run
+    # a slow handler: 200 ms per run, so three bursts land inside one run
     {:ok, _} =
       Session.eval("""
       (add-hook! 'fs-change-hook
@@ -226,26 +230,27 @@ defmodule Compos.WatchTest do
           (if (equal? r "#{ctx.real}")
               (begin
                 (buffer-append! "#{buf}" "run\\n")
-                (shell-command->string "sleep 1")))))
+                (shell-command->string "sleep 0.2")))))
       """)
 
     for rel <- ["a.txt", "b.txt", "c.txt"] do
       event(ctx, pid, rel)
       assert_receive {:fs_changed, ^root}, @settle
-      Process.sleep(200)
+      Process.sleep(30)
     end
 
     # the first burst starts a run, the second marks the root pending, the
     # third changes nothing: two runs in all, never three
     assert wait_for(
              fn ->
-               Process.sleep(500)
+               Process.sleep(20)
                Compos.Core.Buffer.text(buf) == "run\nrun\n"
              end,
-             10
+             100
            )
 
-    Process.sleep(1_500)
+    # longer than one run: a third would have started by now
+    Process.sleep(250)
     assert Compos.Core.Buffer.text(buf) == "run\nrun\n"
   end
 
@@ -341,11 +346,15 @@ defmodule Compos.WatchTest do
               (buffer-append! "#{buf}" (string-append root "\\n")))))
       """)
 
+    # fsevents arms a moment after the subscription: write, then look often
     assert wait_for(
              fn ->
                touch(ctx.dir, "scheme.txt", "#{System.unique_integer()}")
-               Process.sleep(400)
-               Compos.Core.Buffer.text(buf) =~ ctx.real
+
+               Enum.any?(1..20, fn _ ->
+                 Process.sleep(20)
+                 Compos.Core.Buffer.text(buf) =~ ctx.real
+               end)
              end,
              15
            )

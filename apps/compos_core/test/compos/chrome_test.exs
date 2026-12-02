@@ -17,16 +17,27 @@ defmodule Compos.ChromeTest do
   alias Compos.Core.{Browser, Buffer, Editor, Session}
 
   # stands in for the extension's WebSocket transport: every frame the daemon
-  # pushes is forwarded here, so we can assert on the protocol itself
-  defp stub_socket do
+  # pushes is forwarded here, so we can assert on the protocol itself.
+  # frames: LIST answers every frames query at once, as an extension with no
+  # compos tab would; without it a lookup waits out its timeout.
+  defp stub_socket(opts \\ []) do
     test = self()
+    frames = Keyword.get(opts, :frames)
 
     pid =
       spawn_link(fn ->
         recv = fn recv ->
           receive do
             {:browser_send, text} ->
-              send(test, {:frame, Jason.decode!(text)})
+              frame = Jason.decode!(text)
+
+              if frames && frame["op"] == "frames" do
+                Browser.incoming(
+                  Jason.encode!(%{"id" => frame["id"], "ok" => true, "result" => %{"frames" => frames}})
+                )
+              end
+
+              send(test, {:frame, frame})
               recv.(recv)
           end
         end
@@ -383,7 +394,7 @@ defmodule Compos.ChromeTest do
     end
 
     test "a tab opens in the frame's own window" do
-      stub_socket()
+      stub_socket(frames: [])
       eval!("(set-frame-local! 'chrome-window 91)")
 
       eval!(~s[(tab-open "https://example.com/")])
@@ -401,7 +412,7 @@ defmodule Compos.ChromeTest do
     # no binding is not an error: Chrome picks the window it focused last,
     # which is what every earlier version did
     test "an unbound frame names no window at all" do
-      stub_socket()
+      stub_socket(frames: [])
       eval!("(set-frame-local! 'chrome-window #f)")
 
       eval!(~s[(tab-open "https://example.com/")])

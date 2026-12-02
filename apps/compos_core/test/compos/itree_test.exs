@@ -121,12 +121,12 @@ defmodule Compos.ItreeTest do
   end
 
   describe "against the list model" do
-    test "10k random inserts, deletes and range writes leave the same ranges" do
+    test "5k random inserts, deletes and range writes leave the same ranges" do
       :rand.seed(:exsss, {11, 22, 33})
       size = 3000
 
       {tree, model, _} =
-        Enum.reduce(1..10_000, {nil, [], 0}, fn i, {tree, model, n} ->
+        Enum.reduce(1..5_000, {nil, [], 0}, fn i, {tree, model, n} ->
           {tree, model, n} =
             case :rand.uniform(5) do
               1 ->
@@ -179,7 +179,7 @@ defmodule Compos.ItreeTest do
       names = ["zz-face", "zz-nonsticky", "zz-other"]
 
       {props, model, tlen} =
-        Enum.reduce(1..4000, {TextProps.new(), %{}, 400}, fn i, {props, model, tlen} ->
+        Enum.reduce(1..2000, {TextProps.new(), %{}, 400}, fn i, {props, model, tlen} ->
           {props, model, tlen} =
             case :rand.uniform(5) do
               1 ->

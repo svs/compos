@@ -2400,12 +2400,9 @@
                                  (set! child-lines (cons (cons n (plist-get k 'id)) child-lines))
                                  (loop (cdr ks) (+ i 1)
                                        (cons (stop (component 'ui/row
-                                                     (list 'class "todo-child"
+                                                     (list 'class (if (member state *todo-closed*) "todo-child todo-child-closed" "todo-child")
                                                            'click (string-append "todo-child:" (plist-get k 'id))
-                                                           'segs (list (list "todo-child-title" (or (plist-get k 'title) ""))
-                                                                       (list (string-append "todo-child-state "
-                                                                                            (if (equal? tone "") "c-dim" (string-append "c-" tone)))
-                                                                             state))))
+                                                           'segs (todo--child-segs k state tone)))
                                                    (string-append "Child " (number->string i)) n n)
                                              acc))))))))
          (log (lambda ()
@@ -2428,6 +2425,25 @@
               (list actions)
               body))))
       child-lines)))
+
+(define (todo--child-segs k state tone)
+  ;; a sub-task as a card, the way the list draws it: a dot and the title,
+  ;; then its state as a pill, the chat that holds it, and the last update
+  (let* ((who (todo--agent k))
+         (who-class (lambda (face)
+                      (cond ((equal? face "todo-agent-live") "c-good")
+                            ((equal? face "todo-overdue") "c-bad")
+                            (else "c-dim"))))
+         (upd (todo--last-update k)))
+    (filter pair?
+      (list (list (string-append "todo-child-dot c-" (if (equal? tone "") "dim" tone))
+                  (if (member state *todo-closed*) "✓" "●"))
+            (list "todo-child-title" (or (plist-get k 'title) ""))
+            (list (string-append "todo-child-pill c-badge " tone) state)
+            (cond ((pair? who) (list (string-append "todo-child-who " (who-class (cadr who))) (car who)))
+                  ((todo--blank? who) #f)
+                  (else (list "todo-child-who c-dim" who)))
+            (and (not (todo--blank? upd)) (list "todo-child-update c-dim" upd))))))
 
 (define *todo-detail-tabs* '(("overview" "Overview") ("children" "Children") ("log" "Log")))
 
@@ -3198,9 +3214,15 @@
                        #t))))))
 
 (define-style! 'todo-child "
-.todo-child { display: flex; gap: 12px; align-items: baseline; cursor: pointer; }
-.todo-child-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.todo-child-state { flex: none; font-size: .85em; }
+.todo-child { display: flex; flex-wrap: wrap; column-gap: 8px; row-gap: 4px; align-items: baseline; cursor: pointer; padding: 8px 0 10px; border-bottom: 1px solid var(--hl-line-bg); }
+.todo-child-dot { flex: none; width: 1.2em; text-align: center; font-weight: normal; }
+.todo-child-title { flex: 1 1 calc(100% - 2em); min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-child-pill { margin-left: 1.2em; border-radius: 999px; padding: 0 8px; font-weight: 600; text-transform: lowercase; }
+.todo-child-who, .todo-child-update { font-size: .85em; font-weight: normal; }
+.todo-child-who + .todo-child-update::before { content: '·'; margin-right: 8px; color: var(--dim-fg); }
+.todo-child-update { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo-child-closed { opacity: .6; }
+.todo-child-closed .todo-child-title { text-decoration: line-through; font-weight: normal; }
 ")
 
 (add-hook! (list 'block-click 'todo-tabs)

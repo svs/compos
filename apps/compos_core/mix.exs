@@ -53,7 +53,10 @@ defmodule Compos.Core.MixProject do
       # jobs (scheme/packages/cron.scm). tz gives it the local time zone.
       {:quantum, "~> 3.5"},
       {:tz, "~> 0.28"},
-      {:rustler, "~> 0.36.0"}
+      {:rustler, "~> 0.36.0"},
+      # Lynx translates the test laws to Lean. Scheme cannot prove the
+      # interval tree, because the tree is Elixir.
+      {:lynx, "~> 0.2", only: :test}
     ]
   end
 end

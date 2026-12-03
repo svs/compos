@@ -30,3 +30,21 @@
       (check-true! (<= (cron-previous "* * * * *" "UTC") now) "previous is not")
       (check-true! (<= (- (cron-next "@hourly" "UTC") now) 3600) "within the hour")
       (check-false! (ignore-errors (lambda () (cron-next "61 * * * *" "UTC"))) "a bad time raises"))))
+
+(deftest 'cron-boot-schedules-jobs-defined-before-scheduler-started
+  "cron--schedule-pending! schedules package sweeps already in *cron-jobs* and skips ones already scheduled"
+  (lambda ()
+    (when (cron-running?)
+      (let* ((name "zz-cron-pending-test")
+             (job (list 'name name 'spec "@hourly" 'cron "@hourly" 'zone #f
+                        'opts (list 'call 'values) 'save #f)))
+        (unwind-protect
+          (lambda ()
+            (set! *cron-jobs* (alist-put *cron-jobs* name job))
+            (check-false! (and (member name (cron-scheduled)) #t)
+                          "not yet scheduled before cron--schedule-pending!")
+            (cron--schedule-pending!)
+            (check-true! (and (member name (cron-scheduled)) #t)
+                         "scheduled after cron--schedule-pending!"))
+          (lambda ()
+            (cron-remove! name)))))))

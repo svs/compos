@@ -319,12 +319,20 @@
                                              " " cmd "\n"))
           (start-process! buf (string-append "cd " (sh-quote dir) " && " cmd))))))
 
+;; Call FN with EVENT; a 0-arg callback still runs instead of parking the cron workflow.
+(define (workflows--cron-call fn event)
+  (let ((r (try-call (lambda () (fn event)))))
+    (cond ((eq? (car r) 'ok) (cadr r))
+          ((and (string? (cadr r)) (string-contains? (cadr r) "arity mismatch: expected 0, got 1"))
+           (fn))
+          (else (error (cadr r))))))
+
 (define (workflows--cron-run! event)
   (when (equal? (plist-get event 'kind) 'fired)
     (let* ((name (plist-get (plist-get event 'data) 'name))
            (opts (cron-job-action name)))
       (cond ((plist-get opts 'command) (run-command (plist-get opts 'command)))
-            ((plist-get opts 'call) ((workflow--fn (plist-get opts 'call)) event))
+            ((plist-get opts 'call) (workflows--cron-call (workflow--fn (plist-get opts 'call)) event))
             ((plist-get opts 'shell) (workflows--cron-shell! name (plist-get opts 'shell)))
             ((plist-get opts 'emit)
              (let ((e (plist-get opts 'emit))) (emit! (car e) (cadr e) (caddr e) event)))

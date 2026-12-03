@@ -201,7 +201,7 @@
 
 (effects! '(read external display))
 
-(define (release-check!)
+(define (release-check! &optional _event)
   "ask GitHub for the newest release; when it is newer than the running compos, show a notice that runs compos-update, once per version. A checkout runs no release, so it is never told"
   (let ((now (release-running-version)))
     (when (and release-check-updates now)

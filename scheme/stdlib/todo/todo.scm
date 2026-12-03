@@ -965,7 +965,7 @@
   (todo--answer (todo-update id (append (list 'state "waiting" 'log reason 'by (or who todo-user))
                                         (if (todo--blank? until) '() (list 'until until))))))
 
-(define (todo-wake-due!)
+(define (todo-wake-due! &optional _event)
   "(todo-wake-due!) — send each waiting task whose until time has passed back to todo"
   (for-each (lambda (t)
               (let ((at (todo--until-time (plist-get t 'until))))

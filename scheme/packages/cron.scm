@@ -179,7 +179,7 @@
           (cron--catch-up! name job new?)
           (cron-schedule! name cron (cron--zone job)))
         (begin
-          (message "cron: the scheduler is not running; the job runs after a daemon restart")
+          (message (string-append "cron: queued " name " until the scheduler starts"))
           #f))))
 
 (define (cron-remove! name)
@@ -212,9 +212,25 @@
 ;; not while the packages load. A package that runs the jobs adds itself to
 ;; cron-boot-hook, which runs before the jobs load, so it listens before the
 ;; first `fired` lands.
+;; schedule every job already in *cron-jobs* that the scheduler does not hold
+;; yet: packages that loaded before Compos.Core.Cron started put their jobs here
+(define (cron--schedule-pending!)
+  (when (cron-running?)
+    (let ((scheduled (cron-scheduled)))
+      (for-each
+        (lambda (e)
+          (let ((name (car e)) (job (cadr e)))
+            (unless (member name scheduled)
+              (report-errors (string-append "cron: schedule " name)
+                (lambda ()
+                  (cron--catch-up! name job #t)
+                  (cron-schedule! name (plist-get job 'cron) (cron--zone job)))))))
+        (reverse *cron-jobs*)))))
+
 (define (cron--boot!)
   (run-hooks 'cron-boot-hook)
   (cron--load!)
+  (cron--schedule-pending!)
   #t)
 
 ;;; --- the list ---------------------------------------------------------------

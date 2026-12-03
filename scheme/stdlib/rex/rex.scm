@@ -466,6 +466,8 @@
     (cond (chat chat)
           ((and (string? t) (not (equal? t ""))) t)
           (else (plist-get b 'label)))))
+(public! 'rex-block-name
+  "(rex-block-name BLOCK) -- the name a reader knows a Rex block by: the chat it runs, else its title, else its label")
 
 (define (rex-agent-chat id)
   "(rex-agent-chat BLOCK-ID) -- the chat whose agent runs in block BLOCK-ID, or #f"

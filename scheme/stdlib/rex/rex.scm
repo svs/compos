@@ -1097,6 +1097,8 @@
 (app-entry! "rex-group-mcp")
 ;;;###autoload
 (app-entry! "rex-next-waiting")
+;;;###autoload
+(app-entry! "rex-chat")
 
 (effects! '(read))
 (public! 'rex-sessions "(rex-sessions) -- every Rex session compos knows, as plists: server id label")

@@ -119,19 +119,24 @@
   (if (boundp 'vm-ets) (vm-ets perf-vm-ets-rows) '()))
 
 (define (perf--sample! buf)
-  (let* ((s (vm-sample))
-         (os (perf--get s 'os '())))
+  ;; only what the shown tab draws is measured: the measuring is lane work,
+  ;; and a monitor that measured every tab on every tick was the load it showed
+  (let* ((tab (perf--tab buf))
+         (s (vm-sample))
+         (os (perf--get s 'os '()))
+         (mem (perf--get s 'memory '())))
     (buffer-set-locals! buf
-      (list 'perf-lanes (perf--lanes (telemetry-events 1000))
-            'perf-mem (list (perf--get os 'mem-total 0) (perf--get os 'mem-free 0)
-                            (perf--get (perf--get s 'memory '()) 'total 0))
-            'perf-vm (perf--get s 'memory '())
-            'perf-procs (perf--get (vm-processes perf-vm-process-rows "memory" "") 'rows '())
-            'perf-ets (perf--ets-tables)
-            'perf-history (if (equal? (perf--tab buf) "history")
-                              (perf-history-rows perf-history-hours)
-                              (buffer-local-value 'perf-history buf))
-            'perf-tick (+ 1 (or (buffer-local-value 'perf-tick buf) 0))))))
+      (append
+        (list 'perf-mem (list (perf--get os 'mem-total 0) (perf--get os 'mem-free 0)
+                              (perf--get mem 'total 0))
+              'perf-vm mem)
+        (cond ((equal? tab "compos")
+               (list 'perf-procs (perf--get (vm-processes perf-vm-process-rows "memory" "") 'rows '())
+                     'perf-ets (perf--ets-tables)))
+              ((equal? tab "history")
+               (list 'perf-history (perf-history-rows perf-history-hours)))
+              (else
+               (list 'perf-lanes (perf--lanes (telemetry-events 1000)))))))))
 
 ;;; --- the apps ----------------------------------------------------------------------
 ;;; ps lists every host process with its resident memory; the processes of
@@ -159,10 +164,16 @@
       (if (> (length rows) *perf-app-rows*) (list-head rows *perf-app-rows*) rows))))
 
 ;; ps runs off the lane; its answer lands in the buffer and redraws it.
-;; One run at a time: a tick that finds one in flight skips its own.
+;; One run at a time: a tick that finds one in flight skips its own. Only
+;; the system tab draws the apps, and a fork of ps every tick was itself
+;; load, so it runs at most every *perf-ps-every-ms*.
+(define *perf-ps-every-ms* 10000)
+
 (define (perf--sample-apps! buf)
-  (unless (buffer-local-value 'perf-ps-busy buf)
-    (buffer-set-local! buf 'perf-ps-busy #t)
+  (when (and (equal? (perf--tab buf) "system")
+             (not (buffer-local-value 'perf-ps-busy buf))
+             (> (- (monotonic-ms) (or (buffer-local-value 'perf-ps-at buf) 0)) *perf-ps-every-ms*))
+    (buffer-set-locals! buf (list 'perf-ps-busy #t 'perf-ps-at (monotonic-ms)))
     (shell-command->string "ps -axo rss=,comm=" "/"
       (lambda (out)
         (when (buffer-exists? buf)
@@ -189,7 +200,6 @@
 (define (perf--text buf)
   (string-append
     "*perf*  lanes, last " (number->string (quotient *perf-lane-window-ms* 1000)) " s"
-    "  tick " (number->string (or (buffer-local-value 'perf-tick buf) 0))
     (if (buffer-local-value 'perf-paused buf) "  paused" "") "\n"
     "\n"
     (string-pad-right "LANE" 40) (string-pad-left "JOBS" 6) (string-pad-left "BUSY" 8)
@@ -516,7 +526,7 @@
     (perf--txt "" "g refresh") (perf--txt "" "SPC 1-4 tabs") (perf--txt "" "P pause") (perf--txt "" "q quit")
     (perf--txt "perf-spacer" "")
     (perf--txt (if (buffer-local-value 'perf-paused buf) "perf-warm" "perf-dim")
-               (if (buffer-local-value 'perf-paused buf) "paused" (string-append "tick " (number->string (or (buffer-local-value 'perf-tick buf) 0)))))))
+               (if (buffer-local-value 'perf-paused buf) "paused" "live"))))
 
 ;; the tab the buffer shows: "system", the lanes and the host memory, or
 ;; "compos", the memory of this daemon
@@ -525,6 +535,17 @@
     (if (member t '("compos" "history")) t "system")))
 
 
+
+;; the history chart is the dearest panel and its rows change once every
+;; perf-history-ms, so a tick reuses the chart its rows already drew
+(define (perf--history-panel-cached buf)
+  (let ((rows (or (buffer-local-value 'perf-history buf) '()))
+        (memo (buffer-local-value 'perf-history-memo buf)))
+    (if (and (pair? memo) (equal? (car memo) rows))
+        (cdr memo)
+        (let ((panel (perf--history-panel rows)))
+          (buffer-set-local! buf 'perf-history-memo (cons rows panel))
+          panel))))
 
 (define (perf--blocks buf)
   (list (apply perf--div "perf-root"
@@ -535,7 +556,7 @@
                                       (or (buffer-local-value 'perf-procs buf) '())
                                       (or (buffer-local-value 'perf-ets buf) '()))))
               ((equal? (perf--tab buf) "history")
-                (list (perf--history-panel (or (buffer-local-value 'perf-history buf) '()))))
+                (list (perf--history-panel-cached buf)))
               (else
                 (list (perf--lanes-panel (or (buffer-local-value 'perf-lanes buf) '()))
                       (perf--memory-panel buf))))
@@ -543,11 +564,16 @@
 
 ;;; --- the tick ---------------------------------------------------------------------
 
-;; a render is two changes: the text, then the blocks
+;; a render is two changes: the text, then the blocks. A sample that
+;; changed nothing draws nothing: no patch goes to the browser.
 (define (perf--render! buf)
   (perf--header-sync! buf (perf--tab buf))
-  (perf--replace-text! buf (perf--text buf))
-  (buffer-set-locals! buf (list 'render-blocks (perf--blocks buf))))
+  (let ((text (perf--text buf))
+        (blocks (perf--blocks buf)))
+    (unless (equal? text (buffer-text buf))
+      (perf--replace-text! buf text))
+    (unless (equal? blocks (buffer-local-value 'render-blocks buf))
+      (buffer-set-locals! buf (list 'render-blocks blocks)))))
 
 (define (perf--refresh! buf)
   (perf--sample! buf)
@@ -580,7 +606,7 @@
 
 ;;; --- the mode ------------------------------------------------------------------------
 
-(define *perf-runtime-locals* '(render-blocks perf-lanes perf-mem perf-vm perf-procs perf-ets perf-apps perf-ps-busy perf-tick perf-history))
+(define *perf-runtime-locals* '(render-blocks perf-lanes perf-mem perf-vm perf-procs perf-ets perf-apps perf-ps-busy perf-ps-at perf-history perf-history-memo))
 
 ; the monitor takes no text: a key perf does not bind, which would type,
 ; delete or yank into it, names perf's keys instead of "read-only"
@@ -663,10 +689,10 @@
       (begin
         (buffer-set-local! *perf-buffer* 'perf-tab tab)
         (switch-to-buffer-here! *perf-buffer*)
-        (perf--render! *perf-buffer*))
+        (perf--refresh! *perf-buffer*))
       (let ((buf (current-buffer)))
         (buffer-set-local! buf 'perf-tab tab)
-        (perf--render! buf))))
+        (perf--refresh! buf))))
 
 (define-command "perf-tab-system" "Show the lanes and the host memory"
   (lambda () (perf--show-tab! "system"))

@@ -83,3 +83,48 @@
                     '() "another task is no peer")
       (check-equal! (agent-listen--peers (plist-put mine 'task #f) (list other))
                     '() "no task, no peer"))))
+
+(deftest 'a-lifecycle-event-wakes-its-listener-even-with-kind-and-match
+  "a failed or interrupted event naming this listener wakes it despite kind/match filters"
+  (lambda ()
+    (let ((l (list 'id "l9" 'topic "job:1-1:build" 'kind "done" 'match "PASS"))
+          (mine-fail (list 'topic "job:1-1:build" 'kind 'failed 'seq 2
+                           'data (list 'listener "l9" 'error "crashed")))
+          (mine-int (list 'topic "job:1-1:build" 'kind 'interrupted 'seq 3
+                          'data (list 'listener "l9" 'reason "daemon restarted")))
+          (other-fail (list 'topic "job:1-1:build" 'kind 'failed 'seq 4
+                            'data (list 'listener "l-other" 'error "crashed"))))
+      (check-true! (agent-listen--lifecycle-event? l mine-fail)
+                   "failed event for this listener is a lifecycle event")
+      (check-true! (agent-listen--wants? l mine-fail)
+                   "failed lifecycle event bypasses kind and match filters")
+      (check-true! (agent-listen--wants? l mine-int)
+                   "interrupted lifecycle event bypasses kind and match filters")
+      (check-false! (agent-listen--wants? l other-fail)
+                    "a lifecycle event for another listener id is ignored")
+      (check-true! (string-contains? (agent-listen--brief l mine-fail) "watched job failed or stopped")
+                   "brief labels lifecycle failure clearly"))))
+
+(deftest 'spec-for-sets-burst-and-immediate-windows
+  "burst topics get burst quiet/max-wait; non-burst topics get immediate windows"
+  (lambda ()
+    (let* ((burst-l (list 'id "lb1" 'topic "whatsapp:91" 'keep #t 'since 10))
+           (job-l (list 'id "lj1" 'topic "job:1-1:test" 'ephemeral #t 'since 11))
+           (bs (agent-listen--spec-for burst-l))
+           (js (agent-listen--spec-for job-l)))
+      (check-true! (> (plist-get bs 'quiet-ms) 500)
+                   "burst listener uses burst quiet window")
+      (check-equal! (plist-get js 'quiet-ms) 50
+                    "job listener uses immediate quiet window")
+      (check-true! (plist-get js 'ephemeral)
+                   "job listener carries ephemeral flag"))))
+
+(deftest 'migrated-cursor-never-replays-old-workflow-events
+  "migrating from agent-listeners.scd starts at max(listener-since, old-workflow-position)"
+  (lambda ()
+    (check-equal! (agent-listen--migrated-cursor (list 'id "m1" 'since 1000) 50000)
+                  50000 "advances old repeating listener past already-handled workflow seq")
+    (check-equal! (agent-listen--migrated-cursor (list 'id "m2" 'since 50050) 50000)
+                  50050 "keeps newer listener since seq")
+    (check-equal! (agent-listen--migrated-cursor (list 'id "m3" 'since 1200) #f)
+                  1200 "falls back to listener since when no old workflow position exists")))

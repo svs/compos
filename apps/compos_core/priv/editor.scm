@@ -8210,6 +8210,7 @@
     llm-max-tokens llm-model-reasoning llm-price
     mcp-tool-specs event-log-position event-log-read event-log-seq
     workflow-in-batch? workflow-names workflow-once workflow-status
+    event-listener-list event-listener-get event-listener-status
     browser-profiles))
 (domain! 'files)
 (effects! '(read external))
@@ -8235,7 +8236,9 @@
     profile-start! profile-cancel! refresh-primitives! set-symbol-value!
     telemetry-reattach! unbind-global! undefine-command workflow-define!
     workflow-emit! workflow-once-record! workflow-pause! workflow-resume!
-    workflow-rewind! workflow-step! workflow-stop! user-acted! run-on-lane!
+    workflow-rewind! workflow-step! workflow-stop!
+    event-listener-start! event-listener-stop! event-listener-emit! event-listener-boot!
+    user-acted! run-on-lane!
     eval-defer! eval-resolve! block-on-click! buffer-meta-handler!
     browser-serve! undo-exempt! window-id-new! window-set-wrap-map!))
 (domain! 'buffers)
@@ -8333,7 +8336,7 @@
     key-run-command dispatch-keys %shell-command->string-builtin
     start-process! local-start-process! start-terminal!
     local-start-terminal! process-restart! git-stage-file git-stage-patch
-    daemon-restart! daemon-provision-workspace! lsp-start!))
+    daemon-restart! daemon-provision-workspace! lsp-start! event-listener-watch!))
 (domain! 'system)
 (effects! '(write external execute))
 (editor--public-primitives!

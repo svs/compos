@@ -14,20 +14,15 @@
 ;;;   match "Vipul"                   only events whose data holds this text
 ;;;   task ID                         the task the agent waits on, for its brief
 ;;;   keep #t                         listen on after the first event
+;;;   ephemeral #t                    tied to a live job in this boot: a restart wakes with interrupted
 ;;;   days 3 / due SECS               when it is due; past due, the daily sweep looks again
 ;;;   at "2026-10-27 10:00" / SECS     wake at this local time; no topic needed
 ;;;   chat CHAT                       a chat other than the one it runs in
 ;;;
-;;; One workflow, agent-listen, carries every listener (workflows.scm). It
-;;; listens to the listeners' topics and keeps its place in the log, so an
-;;; event that came while the editor was down arrives after the restart. A
-;;; listener takes only the events after it was made. A sleeping or killed
-;;; chat is woken for its event. A wake that fails fails the batch, and the
-;;; workflow runs it again with a backoff; after the last try the batch is
-;;; parked on workflow:agent-listen. An at listener publishes its own event
-;;; on time:ID when the time comes; its timer is armed again at boot, and
-;;; fires at once when the time passed while the editor was down.
-;;; agent-listen-file keeps the listeners.
+;;; Each listener is its own supervised BEAM process (Compos.Core.EventListener)
+;;; backed by SQLite in Compos.Core.Events.Log. Each listener owns its own
+;;; cursor, burst quiet window, native wall-clock timer, process monitor, and
+;;; retry backoff. One slow or failing chat never blocks or parks another.
 
 (require 'workflows)
 
@@ -35,7 +30,7 @@
 (effects! '(pure))
 
 (defcustom 'agent-listen-file (string-append (compos-state-dir) "/agent-listeners.scd")
-  "The file that keeps the agents' event listeners, one form each. Not .scm: hotload evaluates a .scm saved under ~/.compos.")
+  "Legacy flat file that kept listeners before SQLite storage; imported once on boot if present.")
 
 (defcustom 'agent-listen-default-days 3
   "How long a listener waits before it is due, when its SPEC names no due or days. M-x watchers-sweep looks again at the ones past due.")
@@ -52,16 +47,12 @@
 (defcustom 'agent-listen-burst-seconds 30
   "How long a chat channel must be quiet before its listener wakes the chat with the burst. 0 wakes on every message.")
 
-;; (id ID chat CHAT-ID topic T kind K match M note N task ID keep B since SEQ created SECS due SECS)
-(defvar '*agent-listeners* '())
-
 (define (agent-listen--name id) (string-append "agent-listen:" id))
 
 (define (agent-listen--blank? s) (or (not s) (and (string? s) (equal? (string-trim s) ""))))
 
 (define (agent-listen--find id)
-  (let ((hit (filter (lambda (l) (equal? (plist-get l 'id) id)) *agent-listeners*)))
-    (and (pair? hit) (car hit))))
+  (event-listener-get id))
 
 ;; the open chat whose stable id is ID, or #f
 (define (agent-listen--chat id)
@@ -79,18 +70,29 @@
         ((buffer-exists? who) (buffer-local-value 'chat-id who))
         (else #f)))
 
+;; Lifecycle events emitted by Compos.Core.EventListener specifically for L
+;; (watched job crash or daemon restart) always wake L even when L filters on
+;; a specific kind such as done.
+(define (agent-listen--lifecycle-event? l e)
+  (let ((got (format "~a" (plist-get e 'kind)))
+        (d (plist-get e 'data)))
+    (and (member got '("failed" "interrupted"))
+         (pair? d)
+         (equal? (plist-get d 'listener) (plist-get l 'id)))))
+
 ;; A listener with no kind takes every kind except sent. The feeds publish
 ;; the user's own outgoing messages as sent, on the topic of the
 ;; conversation. Without this rule, a listener that keeps listening wakes
 ;; its agent with the reply that the agent sent itself. A listener that
 ;; names a kind, sent too, takes only that kind.
 (define (agent-listen--wants? l e)
-  (let ((kind (plist-get l 'kind)) (match (plist-get l 'match))
-        (got (format "~a" (plist-get e 'kind))))
-    (and (if kind (equal? kind got) (not (equal? got "sent")))
-         (or (agent-listen--blank? match)
-             (string-contains? (string-downcase (format "~s" (plist-get e 'data)))
-                               (string-downcase match))))))
+  (or (agent-listen--lifecycle-event? l e)
+      (let ((kind (plist-get l 'kind)) (match (plist-get l 'match))
+            (got (format "~a" (plist-get e 'kind))))
+        (and (if kind (equal? kind got) (not (equal? got "sent")))
+             (or (agent-listen--blank? match)
+                 (string-contains? (string-downcase (format "~s" (plist-get e 'data)))
+                                   (string-downcase match)))))))
 
 (define (agent-listen--who e)
   (let ((d (plist-get e 'data)))
@@ -106,11 +108,15 @@
   ;; REPORT, the sandbox's report of an outsider's words, stands in for them
   (let* ((es (if (event? e) (list e) e))
          (e (car (reverse es)))
-         (id (plist-get l 'id)) (who (agent-listen--who e)))
+         (id (plist-get l 'id)) (who (agent-listen--who e))
+         (lifecycle? (agent-listen--lifecycle-event? l e)))
     (string-append
-      (if report
-          "[inbox] What you were listening for arrived, read in a sandbox: "
-          "[event] What you were listening for arrived: ")
+      (cond (report
+             "[inbox] What you were listening for arrived, read in a sandbox: ")
+            (lifecycle?
+             "[event] A watched job failed or stopped: ")
+            (else
+             "[event] What you were listening for arrived: "))
       (if (agent-listen--blank? (plist-get l 'note)) (event-job-topic-bare (plist-get l 'topic)) (plist-get l 'note))
       (if (agent-listen--blank? (plist-get l 'task)) "" (string-append " (task " (plist-get l 'task) ")"))
       "\n" (event-job-topic-bare (plist-get e 'topic)) " " (format "~a" (plist-get e 'kind))
@@ -157,34 +163,45 @@
                        (equal? (cdr (agent-listen--key x)) (cdr (agent-listen--key l)))))
                 ls))))
 
+(define (agent-listen--burst? l)
+  (and (> agent-listen-burst-seconds 0)
+       (not (plist-get l 'at))
+       (any (lambda (p) (event-topic-match? p (plist-get l 'topic))) agent-listen-burst-topics)))
+
+(define (agent-listen--spec-for l)
+  (let* ((burst? (agent-listen--burst? l))
+         (quiet (if burst? (* 1000 (max agent-listen-burst-seconds 0.05)) 50))
+         (max-wait (if burst? (* 10000 (max agent-listen-burst-seconds 0.05)) 500)))
+    (list 'id (plist-get l 'id)
+          'topic (plist-get l 'topic)
+          'handler "agent-listen--deliver-batch"
+          'quiet-ms quiet
+          'max-wait-ms max-wait
+          'max-attempts 8
+          'keep (and (plist-get l 'keep) #t)
+          'ephemeral (and (plist-get l 'ephemeral) #t)
+          'at (plist-get l 'at)
+          'since (plist-get l 'since)
+          'data l)))
+
 (effects! '(write))
 
-(define (agent-listen--save!)
-  (write-file! agent-listen-file
-    (string-append ";; agent listeners: agent-listen! keeps this file. One listener a form.\n"
-                   (apply string-append
-                          (map (lambda (l) (string-append (format "~s" l) "\n")) *agent-listeners*))))
-  ;; a task's page lists what its agent listens for
-  (for-each (lambda (b) (when (equal? (buffer-local-value 'mode-name b) "todo-detail-mode")
-                          (todo--detail-render! b)))
-            (buffer-list)))
-
-(define (agent-listen--load!)
-  (set! *agent-listeners*
-        (if (file-exists? agent-listen-file)
-            (filter (lambda (l) (and (pair? l) (string? (plist-get l 'id))))
-                    (or (scheme-read (read-file agent-listen-file)) '()))
-            '())))
+(define (agent-listen--refresh-todo-details!)
+  (ignore-errors
+    (lambda ()
+      (for-each (lambda (b)
+                  (when (equal? (buffer-local-value 'mode-name b) "todo-detail-mode")
+                    (todo--detail-render! b)))
+                (buffer-list)))))
 
 (define (agent-listen--put! l)
-  (set! *agent-listeners*
-        (append (filter (lambda (x) (not (equal? (plist-get x 'id) (plist-get l 'id)))) *agent-listeners*)
-                (list l)))
-  (agent-listen--save!))
+  (event-listener-start! (agent-listen--spec-for l))
+  (agent-listen--refresh-todo-details!))
 
 ;; what happened to a listener goes in the log as agent-listen:ID, so M-x
-;; watchers can show every listener and its firings after it is gone. The
-;; publish waits for the delivery in hand to end
+;; watchers shows every listener and its firings after it is gone. Inside a
+;; delivery transaction, event-listener-emit! commits atomically with the
+;; listener's cursor advance or removal.
 (define (agent-listen--record! l what &optional e)
   (let ((id (plist-get l 'id))
         (data (list 'id (plist-get l 'id) 'chat (plist-get l 'chat) 'topic (plist-get l 'topic)
@@ -193,17 +210,14 @@
                     'due (plist-get l 'due)
                     'event-seq (and e (plist-get e 'seq)) 'event-topic (and e (plist-get e 'topic))
                     'from (and e (agent-listen--who e)))))
-    (debounce! (string->symbol (string-append "agent-listen-record:" id ":" (symbol->string what) ":"
-                                              (number->string (if e (plist-get e 'seq) 0))))
-               0
-               (lambda (_)
-                 (event-publish! (agent-listen--name id) what data)
-                 (let ((task (plist-get l 'task)))
-                   (when (and e (not (agent-listen--blank? task)) (todo-get task))
-                     (todo-log task (string-append "watcher " id " fired: " (plist-get e 'topic)
-                                                   (let ((who (agent-listen--who e))) (if who (string-append " from " who) "")))
-                               "watcher"))))
-               #f)))
+    (event-listener-emit! (agent-listen--name id) what data)
+    (let ((task (plist-get l 'task)))
+      (when (and e (not (agent-listen--blank? task)) (ignore-errors (lambda () (todo-get task))))
+        (ignore-errors
+          (lambda ()
+            (todo-log task (string-append "watcher " id " fired: " (plist-get e 'topic)
+                                          (let ((who (agent-listen--who e))) (if who (string-append " from " who) "")))
+                      "watcher")))))))
 
 ;; "YYYY-MM-DD HH:MM" in local time, or unix seconds, as unix seconds
 (define (agent-listen--at at)
@@ -216,27 +230,6 @@
            (unless (and (= (length d) 3) (= (length t) 2) (not (memv #f (append d t))))
              (error "agent-listen!: at wants \"YYYY-MM-DD HH:MM\" or unix seconds"))
            (parts->time (car d) (cadr d) (caddr d) (car t) (cadr t))))))
-
-;; an at listener's timer publishes on its topic when the time comes; a
-;; long wait sleeps in steps a timer can hold
-(define (agent-listen--arm! l)
-  (let ((at (plist-get l 'at)))
-    (when at
-      (debounce! (string->symbol (string-append "agent-listen-at:" (plist-get l 'id)))
-                 (* 1000 (min 86400 (max 0 (- at (current-time)))))
-                 (lambda (id)
-                   (let ((l (agent-listen--find id)))
-                     (when l
-                       (if (< (current-time) (plist-get l 'at))
-                           (agent-listen--arm! l)
-                           (event-publish! (plist-get l 'topic) 'due
-                                           (list 'at (format-time (plist-get l 'at) "%Y-%m-%d %H:%M")
-                                                 'task (plist-get l 'task)))))))
-                 (plist-get l 'id)))))
-
-;; the brief goes before the listener closes: an agent that cannot start
-;; (a spawn that fails, a dead backend) raises, and the event then waits in
-;; the listener for a retry instead of being lost
 
 (define (agent-listen--archive-group path)
   ;; .../groups/grp-SECS-N/chats/X.chat names its group grp:SECS:N
@@ -254,30 +247,6 @@
                (lambda ()
                  (let ((path (todo--archived-chat chat)))
                    (and path (todo--open-chat chat (agent-listen--archive-group path))))))))))
-
-(define agent-listen--workflow "agent-listen")
-
-;; the listener id and event seq of each wake this session made: a batch
-;; that runs again must not wake a chat twice for one event
-(defvar '*agent-listen-sent* '())
-
-(define (agent-listen--sent-key l e)
-  (string-append (plist-get l 'id) ":" (number->string (plist-get e 'seq))))
-
-;; one group a batch, so the events go to the chats in the order they came
-(define (agent-listen--batch-key e) 'all)
-
-;; #t when L takes E: its topic, after L was made, its kind and its match
-(define (agent-listen--takes? l e)
-  (and (event-topic-match? (plist-get l 'topic) (plist-get e 'topic))
-       (> (plist-get e 'seq) (or (plist-get l 'since) 0))
-       (agent-listen--wants? l e)
-       (not (member (agent-listen--sent-key l e) *agent-listen-sent*))))
-
-;; wake L's chat with E; #f when the chat is there and could not take it,
-;; so the batch runs again
-(define (agent-listen--sent! l e)
-  (set! *agent-listen-sent* (take (cons (agent-listen--sent-key l e) *agent-listen-sent*) 500)))
 
 (define (agent-listen--outsider? e)
   (let ((es (if (event? e) (list e) e)))
@@ -314,119 +283,93 @@
       "\n<<<END " fence ">>>")))
 
 (define (agent-listen--sanitize es)
-  ;; blocks: call it from a task
+  ;; blocks: call it from a SchemeTask
   (let ((model (or agent-listen-sanitize-model (llm-model-for 'fast))))
     (app-await (lambda (k) (llm-with-model (agent-listen--sanitize-prompt es) model k)))))
 
+(define (agent-listen--sanitize-sync l es)
+  ;; Run inside a SchemeTask so app-await never stalls this listener's lane.
+  ;; Retry transient failures via the listener's own backoff; fall back to a
+  ;; quarantine notice after 2 retries so the chat still wakes.
+  (let* ((attempt (or (plist-get l 'attempt) 0))
+         (res (try-call (lambda ()
+                          (task-await (task-spawn (lambda () (agent-listen--sanitize es))) 90000)))))
+    (cond ((and (pair? res) (eq? (car res) 'ok)
+                (string? (cadr res)) (not (agent-listen--blank? (cadr res))))
+           (cadr res))
+          ((< attempt 2)
+           (error (string-append "agent-listen: sanitizer failed (attempt "
+                                 (number->string (+ attempt 1)) "): "
+                                 (if (and (pair? res) (eq? (car res) 'error))
+                                     (cadr res)
+                                     "empty report"))))
+          (else
+           "The sandbox could not read this message. Its raw text is in *inbox-quarantine*; it is not shown here."))))
+
+;; Wake L's chat with E (one event or a burst list). Runs synchronously inside
+;; L's own {:listener, id} lane before the cursor commits or the one-shot
+;; listener closes. Returns #t when handled, #f to trigger per-listener retry.
 (define (agent-listen--wake! l e)
-  ;; E is one event or a burst's list; the record names the last one
   (let ((buf (agent-listen--wake-chat l))
         (last (if (event? e) e (car (reverse e)))))
     (cond ((not buf)
            ;; no chat and no archive: a retry finds nothing either
            (agent-listen--record! l 'undelivered last)
            #t)
-          ;; an outsider's words reach the chat only as the sandbox's report
           ((agent-listen--outsider? e)
            (let ((es (if (event? e) (list e) e)))
-             (agent-listen--quarantine! l es)
-             (task-run! (lambda () (agent-listen--sanitize es))
-               (lambda (ok? report)
-                 (report-errors "agent-listen: wake the chat"
-                   (lambda ()
-                     (agent-wake! buf 'inbox
-                       (agent-listen--brief l e
-                         (if (and ok? (string? report) (not (agent-listen--blank? report)))
-                             report
-                             "The sandbox could not read this message. Its raw text is in *inbox-quarantine*; it is not shown here.")))
-                     (agent-listen--record! l 'fired last)))))
-             (unless (plist-get l 'keep) (agent-listen--drop! (plist-get l 'id)))
-             #t))
-          ((report-errors "agent-listen: wake the chat" (lambda () (agent-wake! buf 'event (agent-listen--brief l e)) #t))
+             (when (= (or (plist-get l 'attempt) 0) 0)
+               (agent-listen--quarantine! l es))
+             (let ((ok (report-errors "agent-listen: wake the chat"
+                         (lambda ()
+                           (let ((report (agent-listen--sanitize-sync l es)))
+                             (agent-wake! buf 'inbox (agent-listen--brief l e report))
+                             #t)))))
+               (when ok (agent-listen--record! l 'fired last))
+               (and ok #t))))
+          ((report-errors "agent-listen: wake the chat"
+             (lambda () (agent-wake! buf 'event (agent-listen--brief l e)) #t))
            (agent-listen--record! l 'fired last)
-           (unless (plist-get l 'keep) (agent-listen--drop! (plist-get l 'id)))
            #t)
           (else #f))))
 
-
-(define (agent-listen--burst? l)
-  (and (> agent-listen-burst-seconds 0)
-       (not (plist-get l 'at))
-       (any (lambda (p) (event-topic-match? p (plist-get l 'topic))) agent-listen-burst-topics)))
-
-
-
-
-
-
-(define (agent-listen--deliver! l e)
-  (and (agent-listen--wake! l e) (begin (agent-listen--sent! l e) #t)))
-
-;; the workflow's handler: every event of the batch to every listener that
-;; takes it. A wake that failed fails the batch, and the workflow runs it
-;; again after a backoff; the wakes that landed are not made again
-(define (agent-listen--handle key events)
-  (let ((failed 0))
-    (for-each
-      (lambda (e)
-        (for-each (lambda (l)
-                    ;; a listener that fired and closed earlier in the batch is gone
-                    (when (and (not (agent-listen--burst? l)) (agent-listen--find (plist-get l 'id)) (agent-listen--takes? l e))
-                      (unless (agent-listen--deliver! l e) (set! failed (+ failed 1)))))
-                  *agent-listeners*))
-      events)
-    (when (> failed 0)
-      (error (string-append "agent-listen: " (number->string failed) " wake(s) failed; the batch runs again")))))
-
-;; every listener's topic, once each; none when no one listens
-(define (agent-listen--topics &optional burst)
-  ;; BURST: the chat-channel listeners' topics, else the others'
-  (let loop ((ls (filter (lambda (l) (eq? (and (agent-listen--burst? l) #t) (and burst #t))) *agent-listeners*))
-             (acc '()))
-    (cond ((null? ls) (reverse acc))
-          ((member (plist-get (car ls) 'topic) acc) (loop (cdr ls) acc))
-          (else (loop (cdr ls) (cons (plist-get (car ls) 'topic) acc))))))
-
-;; one workflow carries every listener; FROM is where a new one starts
-(define (agent-listen--handle-burst key events)
-  ;; one conversation went quiet: each chat-channel listener that takes some of
-  ;; its events wakes once with all of them, in the order they came
-  (let ((failed 0))
-    (for-each
-      (lambda (l)
-        (when (and (agent-listen--burst? l) (agent-listen--find (plist-get l 'id)))
-          (let ((es (filter (lambda (e) (agent-listen--takes? l e)) events)))
-            (when (pair? es)
-              (if (agent-listen--wake! l es)
-                  (for-each (lambda (e) (agent-listen--sent! l e)) es)
-                  (set! failed (+ failed 1)))))))
-      *agent-listeners*)
-    (when (> failed 0)
-      (error (string-append "agent-listen: " (number->string failed) " burst wake(s) failed; the batch runs again")))))
-
-(define agent-listen--burst-workflow "agent-listen-burst")
-
-(define (agent-listen--define! &optional from)
-  ;; two workflows: one wakes at once; the chat channels' waits until a
-  ;; conversation has been quiet for agent-listen-burst-seconds, each further
-  ;; message pausing it again, and wakes at the latest after ten quiet spans
-  (define-workflow! agent-listen--workflow
-    'listen (agent-listen--topics)
-    'handle 'agent-listen--handle
-    'group-by 'agent-listen--batch-key
-    'quiet 50 'max-wait 500 'max-attempts 8
-    'from from)
-  (define-workflow! agent-listen--burst-workflow
-    'listen (agent-listen--topics #t)
-    'handle 'agent-listen--handle-burst
-    'group-by 'event-topic
-    'quiet (* 1000 (max agent-listen-burst-seconds 0.05))
-    'max-wait (* 10000 (max agent-listen-burst-seconds 0.05))
-    'max-attempts 8
-    'from from))
+;; Called by Compos.Core.EventListener on lane {:listener, id}.
+;; Answers:
+;;   'done                  - one-shot handled; commit and delete listener
+;;   'continue              - batch handled; advance cursor and stay listening
+;;   '(partial SEQ REASON)  - delivered through SEQ; commit up to SEQ, then retry
+;;   #f                     - failed; keep cursor and retry with backoff
+(define (agent-listen--deliver-batch l events)
+  (let ((wanted (filter (lambda (e) (agent-listen--wants? l e)) events))
+        (keep (plist-get l 'keep)))
+    (cond
+      ((null? wanted)
+       'continue)
+      ((agent-listen--burst? l)
+       (if (agent-listen--wake! l wanted)
+           (begin
+             (unless keep (agent-listen--refresh-todo-details!))
+             (if keep 'continue 'done))
+           #f))
+      ((not keep)
+       (if (agent-listen--wake! l (car wanted))
+           (begin
+             (agent-listen--refresh-todo-details!)
+             'done)
+           #f))
+      (else
+       (let loop ((es wanted) (last-ok #f))
+         (if (null? es)
+             'continue
+             (let ((e (car es)))
+               (if (agent-listen--wake! l e)
+                   (loop (cdr es) (plist-get e 'seq))
+                   (if last-ok
+                       (list 'partial last-ok "agent-listen: wake failed mid-batch")
+                       #f)))))))))
 
 (define (agent-listen! spec &optional note)
-  "(agent-listen! SPEC [NOTE]) — make this chat's agent listen for an event; answer the listener's id. One listener a chat, topic, kind and match (a chat and at for a time): a SPEC equal to a live listener's refreshes that one (note, task, keep, due) and answers its id. Another chat on the same channel for the same task gets its own listener and a warning. SPEC is a plist: topic (required unless at; a trailing * matches a prefix), kind, match (text the event's data must hold), task, keep, chat, at (\"YYYY-MM-DD HH:MM\" local, or unix seconds: wake then)"
+  "(agent-listen! SPEC [NOTE]) — make this chat's agent listen for an event; answer the listener's id. One listener a chat, topic, kind and match (a chat and at for a time): a SPEC equal to a live listener's refreshes that one (note, task, keep, due) and answers its id. Another chat on the same channel for the same task gets its own listener and a warning. SPEC is a plist: topic (required unless at; a trailing * matches a prefix), kind, match (text the event's data must hold), task, keep, ephemeral, chat, at (\"YYYY-MM-DD HH:MM\" local, or unix seconds: wake then)"
   (let ((at (agent-listen--at (plist-get spec 'at)))
         (chat (agent-listen--chat-id (plist-get spec 'chat))))
     (when (and (not at) (agent-listen--blank? (plist-get spec 'topic)))
@@ -439,24 +382,26 @@
            (l (list 'id id 'chat chat 'topic topic
                     'kind (and kind (format "~a" kind))
                     'match (plist-get spec 'match) 'note note 'task (plist-get spec 'task)
-                    'keep (and (not at) (plist-get spec 'keep) #t) 'since (event-log-seq) 'created (current-time)
+                    'keep (and (not at) (plist-get spec 'keep) #t)
+                    'ephemeral (and (plist-get spec 'ephemeral) #t)
+                    'since (event-log-seq) 'created (current-time)
                     'at at
                     'due (or at (plist-get spec 'due)
                              (+ (current-time) (* 86400 (or (plist-get spec 'days) agent-listen-default-days)))))))
-      (let ((old (agent-listen--twin l *agent-listeners*)))
+      (let* ((live (event-listener-list))
+             (old (agent-listen--twin l live)))
         (if old
-            (let ((l (plist-put (plist-put (plist-put old 'due (plist-get l 'due))
-                                           'keep (or (plist-get l 'keep) (plist-get old 'keep)))
-                                'note (if (agent-listen--blank? note) (plist-get old 'note) note))))
-              (let ((l (if (agent-listen--blank? (plist-get spec 'task)) l
-                           (plist-put l 'task (plist-get spec 'task)))))
-                (agent-listen--put! l)
-                (agent-listen--record! l 'refreshed)
-                (plist-get l 'id)))
-            (let ((peers (agent-listen--peers l *agent-listeners*)))
+            (let* ((l (plist-put (plist-put (plist-put old 'due (plist-get l 'due))
+                                            'keep (or (plist-get l 'keep) (plist-get old 'keep)))
+                                 'note (if (agent-listen--blank? note) (plist-get old 'note) note)))
+                   (l (if (agent-listen--blank? (plist-get spec 'task)) l
+                          (plist-put l 'task (plist-get spec 'task))))
+                   (l (if (plist-get spec 'ephemeral) (plist-put l 'ephemeral #t) l)))
               (agent-listen--put! l)
-              (agent-listen--define!)
-              (agent-listen--arm! l)
+              (agent-listen--record! l 'refreshed)
+              (plist-get l 'id))
+            (let ((peers (agent-listen--peers l live)))
+              (agent-listen--put! l)
               (agent-listen--record! l 'created)
               (when (pair? peers)
                 (let ((text (string-append "listener " id " on " (event-job-topic-bare topic)
@@ -464,8 +409,8 @@
                                            (string-join (map (lambda (x) (string-append (plist-get x 'id) " of " (plist-get x 'chat))) peers) ", ")
                                            ": both chats wake on one event")))
                   (message (string-append "agent-listen!: " text))
-                  (when (todo-get (plist-get l 'task))
-                    (todo-log (plist-get l 'task) text "watcher"))))
+                  (when (ignore-errors (lambda () (todo-get (plist-get l 'task))))
+                    (ignore-errors (lambda () (todo-log (plist-get l 'task) text "watcher"))))))
               id))))))
 
 (define (agent-listen-extend! id days)
@@ -490,12 +435,15 @@
     (agent-listen--drop! id)))
 
 (define (agent-listen--drop! id)
-  (set! *agent-listeners* (filter (lambda (l) (not (equal? (plist-get l 'id) id))) *agent-listeners*))
-  (agent-listen--save!)
-  (debounce-cancel! (string->symbol (string-append "agent-listen-at:" id)))
-  ;; the workflow stops listening to a topic no listener names
-  (agent-listen--define!)
+  (event-listener-stop! id)
+  (agent-listen--refresh-todo-details!)
   id)
+
+(effects! '(write execute))
+
+(define (agent-listen-watch! id target)
+  "(agent-listen-watch! ID TARGET) — monitor TARGET for listener ID. TARGET is a SchemeTask ref or a thunk whose spawned task/shell will be monitored; a crash wakes the chat with failed."
+  (event-listener-watch! id target))
 
 (effects! '(read))
 
@@ -506,53 +454,67 @@
 (define (agent-listeners &optional chat)
   "(agent-listeners [CHAT]) — the listeners, each a plist; only CHAT's when given"
   (let ((id (and chat (agent-listen--chat-id chat))))
-    (filter (lambda (l) (or (not id) (equal? (plist-get l 'chat) id))) *agent-listeners*)))
+    (filter (lambda (l) (or (not id) (equal? (plist-get l 'chat) id)))
+            (event-listener-list))))
 
-(public! 'agent-listen! "(agent-listen! SPEC [NOTE]) — make this chat's agent listen for an event, such as a WhatsApp reply, or wake at a time; it gets the event as a message; one listener a chat, topic, kind and match (chat and at for a time): the same SPEC again refreshes that listener and answers its id. SPEC: topic, kind (none: every kind except sent), match, task, keep, chat, at (\"YYYY-MM-DD HH:MM\" local)")
+(define (agent-listen-status id)
+  "(agent-listen-status ID) — runtime status plist of the supervised listener ID, or #f"
+  (event-listener-status id))
+
+(effects! '(write))
+(public! 'agent-listen! "(agent-listen! SPEC [NOTE]) — make this chat's agent listen for an event, such as a WhatsApp reply, or wake at a time; it gets the event as a message; one listener a chat, topic, kind and match (chat and at for a time): the same SPEC again refreshes that one and answers its id. SPEC: topic, kind (none: every kind except sent), match, task, keep, ephemeral, chat, at (\"YYYY-MM-DD HH:MM\" local)")
 (public! 'agent-unlisten! "(agent-unlisten! ID) — stop the listener ID, and say so in the log")
 (public! 'agent-listen-extend! "(agent-listen-extend! ID DAYS) — the listener ID is due DAYS from now")
-(public! 'agent-listen-due "(agent-listen-due L) — when the listener L is due, in unix seconds")
 (public! 'agent-listen-cancel! "(agent-listen-cancel! ID) — stop the listener ID by hand, and say so in the log")
+(effects! '(write execute))
+(public! 'agent-listen-watch! "(agent-listen-watch! ID TARGET) — monitor a task ref or thunk's background job for listener ID; crashes wake the chat with failed")
+(effects! '(read))
+(public! 'agent-listen-due "(agent-listen-due L) — when the listener L is due, in unix seconds")
 (public! 'agent-listeners "(agent-listeners [CHAT]) — the listeners, each a plist; only CHAT's when given")
+(public! 'agent-listen-status "(agent-listen-status ID) — runtime status plist of the supervised listener ID, or #f")
 
 (effects! '(write))
 
-;; listeners made before the workflow carried them were subscribers of
-;; their own, agent-listen:ID, with a list of pending seqs: each takes the
-;; events after the oldest of those, and its subscriber goes
-(define (agent-listen--migrate!)
-  (let ((old (filter (lambda (l) (not (plist-get l 'since))) *agent-listeners*)))
-    (for-each
-      (lambda (l)
-        (let* ((name (agent-listen--name (plist-get l 'id)))
-               (pending (or (plist-get l 'pending) '()))
-               (since (if (pair? pending)
-                          (- (apply min pending) 1)
-                          (or (event-position name) (event-log-seq)))))
-          (event-unsubscribe! name)
-          (set! *agent-listeners*
-                (map (lambda (x) (if (equal? (plist-get x 'id) (plist-get l 'id))
-                                     (plist-put (plist-put x 'since since) 'pending '())
-                                     x))
-                     *agent-listeners*))))
-      old)
-    (when (pair? old) (agent-listen--save!))))
+;; One-time migration from the legacy agent-listeners.scd flat file into
+;; SQLite listeners. Keyed with workflow-once so cancelled listeners never
+;; come back on subsequent boots.
+(define (agent-listen--migrated-cursor l wf-pos)
+  ;; Never replay events the old shared workflow already processed before
+  ;; migration, and never scan before the listener's own creation seq.
+  (let ((since (or (plist-get l 'since) 0)))
+    (if (number? wf-pos) (max since wf-pos) since)))
 
-;; where a new workflow starts: before the oldest listener, so none misses
-;; what came while the editor was down
-(define (agent-listen--oldest-since)
-  (let ((seqs (filter number? (map (lambda (l) (plist-get l 'since)) *agent-listeners*))))
-    (and (pair? seqs) (apply min seqs))))
+(define (agent-listen--migrate-scd!)
+  (unless (workflow-once "agent-listen:migrated-scd")
+    (when (file-exists? agent-listen-file)
+      (let ((burst-pos (event-position "workflow:agent-listen-burst"))
+            (main-pos (event-position "workflow:agent-listen"))
+            (forms (filter (lambda (l) (and (pair? l) (string? (plist-get l 'id))))
+                           (or (scheme-read (read-file agent-listen-file)) '()))))
+        (for-each
+          (lambda (l)
+            (let* ((id (plist-get l 'id))
+                   (name (agent-listen--name id))
+                   (pending (or (plist-get l 'pending) '()))
+                   (raw-since (or (plist-get l 'since)
+                                  (if (pair? pending)
+                                      (- (apply min pending) 1)
+                                      (or (event-position name) (event-log-seq)))))
+                   (wf-pos (if (agent-listen--burst? l) burst-pos main-pos))
+                   (since (agent-listen--migrated-cursor (plist-put l 'since raw-since) wf-pos))
+                   (clean (plist-put (plist-put l 'since since) 'pending '())))
+              (ignore-errors (lambda () (event-unsubscribe! name)))
+              (unless (event-listener-get id)
+                (event-listener-start! (agent-listen--spec-for clean)))))
+          forms)))
+    (workflow-once-record! "agent-listen:migrated-scd" #t)))
 
-;; the workflow starts once the boot ends, as todo.scm's first scan does
-(debounce! 'agent-listen-boot 0
-           (lambda (_)
-             ;; each step on its own: a step that fails must not leave the
-             ;; listeners deaf, as a failed subscribe once did
-             (agent-listen--load!)
-             (report-errors "agent-listen: the old listeners did not migrate"
-               (lambda () (agent-listen--migrate!)))
-             (agent-listen--define! (agent-listen--oldest-since))
-             (for-each (lambda (l) (report-errors "agent-listen: arm a listener" (lambda () (agent-listen--arm! l))))
-                       *agent-listeners*))
-           #f)
+;; Retire the old shared workflows (agent-listen and agent-listen-burst) and
+;; ensure every persisted SQLite listener has its own supervised process.
+(define (agent-listen--boot!)
+  (ignore-errors (lambda () (workflow-stop! "agent-listen")))
+  (ignore-errors (lambda () (workflow-stop! "agent-listen-burst")))
+  (report-errors "agent-listen: migrate legacy flat file" agent-listen--migrate-scd!)
+  (report-errors "agent-listen: boot supervised listeners" event-listener-boot!))
+
+(debounce! 'agent-listen-boot 0 (lambda (_) (agent-listen--boot!)) #f)

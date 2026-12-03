@@ -55,8 +55,11 @@ defmodule Compos.Core.SchemeTask do
       restart: :temporary
     }
 
+    watch_id = Process.get(:compos_watch_listener)
+
     case DynamicSupervisor.start_child(@supervisor, spec) do
-      {:ok, _pid} ->
+      {:ok, pid} ->
+        if is_binary(watch_id), do: Compos.Core.EventListeners.watch(watch_id, pid)
         {:ok, ref}
 
       {:error, reason} ->

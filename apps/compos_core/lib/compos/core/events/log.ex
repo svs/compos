@@ -81,6 +81,35 @@ defmodule Compos.Core.Events.Log do
   def set_position(name, seq), do: GenServer.call(__MODULE__, {:set_position, name, seq})
   def forget(name), do: GenServer.call(__MODULE__, {:forget, name})
 
+  @doc "Store or replace a durable event listener row. Preserves created_at on update."
+  def put_listener(id, spec, cursor) when is_binary(id) and is_integer(cursor),
+    do: GenServer.call(__MODULE__, {:put_listener, id, spec, cursor})
+
+  @doc "Update the spec of an existing listener without moving its cursor."
+  def update_listener_spec(id, spec) when is_binary(id),
+    do: GenServer.call(__MODULE__, {:update_listener_spec, id, spec})
+
+  @doc "Fetch one durable listener row by id, or nil."
+  def get_listener(id) when is_binary(id),
+    do: GenServer.call(__MODULE__, {:get_listener, id})
+
+  @doc "All live durable listeners, oldest first."
+  def list_listeners, do: GenServer.call(__MODULE__, :list_listeners)
+
+  @doc "Delete one durable listener row."
+  def delete_listener(id) when is_binary(id),
+    do: GenServer.call(__MODULE__, {:delete_listener, id})
+
+  @doc """
+  Commit one listener delivery in a single SQLite transaction: append EVENTS,
+  and either delete the listener (when DROP? is true) or advance its cursor
+  from EXPECTED to UPTO. Nothing is written unless the listener still exists
+  at EXPECTED. Answer `{:ok, seqs}` or `{:error, :moved}`.
+  """
+  def commit_listener(id, expected, upto, drop?, events)
+      when is_binary(id) and is_integer(expected) and is_integer(upto) and is_boolean(drop?),
+      do: GenServer.call(__MODULE__, {:commit_listener, id, expected, upto, drop?, events})
+
   @doc "Load EVENTS (maps with seq, topic, kind, data, at) and POSITIONS ({name, seq}) into an empty log. Answer how many events went in."
   def import(events, positions), do: GenServer.call(__MODULE__, {:import, events, positions}, 60_000)
 
@@ -113,6 +142,12 @@ defmodule Compos.Core.Events.Log do
         key BLOB PRIMARY KEY,
         value BLOB,
         at INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS listeners (
+        id TEXT PRIMARY KEY,
+        spec BLOB NOT NULL,
+        cursor INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL);
       """)
 
     state = %{db: db, notify: nil}
@@ -252,6 +287,97 @@ defmodule Compos.Core.Events.Log do
     {:reply, :ok, state}
   end
 
+  def handle_call({:put_listener, id, spec, cursor}, _from, state) do
+    ensure_listeners(state)
+    now = System.os_time(:second)
+
+    run(
+      state,
+      """
+      INSERT INTO listeners (id, spec, cursor, created_at, updated_at)
+      VALUES (?1, ?2, ?3, ?4, ?4)
+      ON CONFLICT (id) DO UPDATE SET spec = ?2, cursor = ?3, updated_at = ?4
+      """,
+      [id, {:blob, :erlang.term_to_binary(spec)}, cursor, now]
+    )
+
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:update_listener_spec, id, spec}, _from, state) do
+    ensure_listeners(state)
+    now = System.os_time(:second)
+
+    case all(state, "SELECT 1 FROM listeners WHERE id = ?1", [id]) do
+      [[1]] ->
+        run(
+          state,
+          "UPDATE listeners SET spec = ?1, updated_at = ?2 WHERE id = ?3",
+          [{:blob, :erlang.term_to_binary(spec)}, now, id]
+        )
+
+        {:reply, :ok, state}
+
+      [] ->
+        {:reply, {:error, :not_found}, state}
+    end
+  end
+
+  def handle_call({:get_listener, id}, _from, state) do
+    ensure_listeners(state)
+
+    case all(state, "SELECT id, spec, cursor, created_at, updated_at FROM listeners WHERE id = ?1", [id]) do
+      [row] -> {:reply, listener_row(row), state}
+      [] -> {:reply, nil, state}
+    end
+  end
+
+  def handle_call(:list_listeners, _from, state) do
+    ensure_listeners(state)
+
+    rows =
+      all(state, "SELECT id, spec, cursor, created_at, updated_at FROM listeners ORDER BY created_at ASC, id ASC", [])
+
+    {:reply, Enum.map(rows, &listener_row/1), state}
+  end
+
+  def handle_call({:delete_listener, id}, _from, state) do
+    ensure_listeners(state)
+    run(state, "DELETE FROM listeners WHERE id = ?1", [id])
+    {:reply, :ok, state}
+  end
+
+  def handle_call({:commit_listener, id, expected, upto, drop?, events}, _from, state) do
+    ensure_listeners(state)
+
+    case all(state, "SELECT cursor FROM listeners WHERE id = ?1", [id]) do
+      [[cur]] when cur == expected ->
+        :ok = Sqlite3.execute(state.db, "BEGIN IMMEDIATE")
+
+        try do
+          at = System.os_time(:second)
+          appended = for {topic, kind, data} <- events, do: {insert_event(state, topic, kind, data, at), topic}
+
+          if drop? do
+            run(state, "DELETE FROM listeners WHERE id = ?1", [id])
+          else
+            run(state, "UPDATE listeners SET cursor = ?1, updated_at = ?2 WHERE id = ?3", [upto, at, id])
+          end
+
+          :ok = Sqlite3.execute(state.db, "COMMIT")
+          announce(appended)
+          {:reply, {:ok, Enum.map(appended, &elem(&1, 0))}, if(appended != [], do: arm(state), else: state)}
+        rescue
+          e ->
+            Sqlite3.execute(state.db, "ROLLBACK")
+            {:reply, {:error, Exception.message(e)}, state}
+        end
+
+      _ ->
+        {:reply, {:error, :moved}, state}
+    end
+  end
+
   def handle_call({:import, events, positions}, _from, state) do
     case all(state, "SELECT count(*) FROM events", []) do
       [[0]] ->
@@ -354,6 +480,35 @@ defmodule Compos.Core.Events.Log do
         )
 
       Process.put(:events_once_table, true)
+    end
+  end
+
+  defp listener_row([id, spec, cursor, created_at, updated_at]) do
+    %{
+      id: id,
+      spec: :erlang.binary_to_term(spec),
+      cursor: cursor,
+      created_at: created_at,
+      updated_at: updated_at
+    }
+  end
+
+  defp ensure_listeners(state) do
+    unless Process.get(:events_listeners_table) do
+      :ok =
+        Sqlite3.execute(
+          state.db,
+          """
+          CREATE TABLE IF NOT EXISTS listeners (
+            id TEXT PRIMARY KEY,
+            spec BLOB NOT NULL,
+            cursor INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL);
+          """
+        )
+
+      Process.put(:events_listeners_table, true)
     end
   end
 

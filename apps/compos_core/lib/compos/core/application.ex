@@ -108,6 +108,8 @@ defmodule Compos.Core.Application do
       # first define-workflow! starts the tree on its own and this child
       # fails as "already started"; the daemon does not boot.
       Compos.Core.Workflows,
+      # supervised durable event listeners (one GenServer per listener)
+      Compos.Core.EventListeners,
       Compos.Core.Session,
       # pings the shared model connections and replaces a silent one
       Compos.Core.LLMWatchdog,

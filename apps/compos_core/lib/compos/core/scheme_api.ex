@@ -30,6 +30,7 @@ defmodule Compos.Core.SchemeAPI do
     |> Map.merge(telemetry_primitives())
     |> Map.merge(event_log_primitives())
     |> Map.merge(workflow_primitives())
+    |> Map.merge(Compos.Core.EventListeners.primitives())
     |> Map.merge(sysmon_primitives())
     |> Map.merge(frozen_primitives())
     |> Map.merge(profiler_primitives())
@@ -3450,15 +3451,22 @@ defmodule Compos.Core.SchemeAPI do
     buffer = Compos.Core.Frame.buffer_context()
     lane = Compos.Core.Lane.current() || :ui
 
-    Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
-      value = work.()
+    watch_id = Process.get(:compos_watch_listener)
 
-      try do
-        Compos.Core.Session.apply_callback(callback, [value], fid, lane, buffer)
-      after
-        if rooted?, do: Roots.drop(key)
-      end
-    end)
+    case Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
+           try do
+             value = work.()
+             Compos.Core.Session.apply_callback(callback, [value], fid, lane, buffer)
+           after
+             if rooted?, do: Roots.drop(key)
+           end
+         end) do
+      {:ok, pid} when is_binary(watch_id) ->
+        Compos.Core.EventListeners.watch(watch_id, pid)
+
+      _ ->
+        :ok
+    end
 
     :void
   end

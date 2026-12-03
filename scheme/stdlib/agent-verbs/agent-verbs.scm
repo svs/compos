@@ -101,11 +101,13 @@
          (hs (if (string-contains? cmd "mix test")
                  (let ((t (hold! 'test why))) (list t (hold! 'reload why)))
                  '()))
-         (l (agent-listen! (list 'topic topic 'kind 'done) note))
+         (l (agent-listen! (list 'topic topic 'kind 'done 'ephemeral #t) note))
          (ok (ignore-errors
                (lambda ()
-                 (shell-command->string cmd (or dir (default-directory))
-                   (lambda (out) (for-each release! hs) (event-publish! topic 'done out)))
+                 (agent-listen-watch! l
+                   (lambda ()
+                     (shell-command->string cmd (or dir (default-directory))
+                       (lambda (out) (for-each release! hs) (event-publish! topic 'done out)))))
                  #t))))
     ;; a command that did not start leaves no hold behind
     (unless ok

@@ -141,7 +141,7 @@ defmodule Compos.Core.Rex.Block do
   # PID gets {:rex_screen, BLOCK, TEXT} each time the screen settles
   def handle_call({:watch, pid}, _from, state) do
     Process.monitor(pid)
-    {:reply, :ok, %{state | watchers: Enum.uniq([pid | state.watchers])}}
+    {:reply, :ok, Map.put(state, :watchers, Enum.uniq([pid | Map.get(state, :watchers, [])]))}
   end
 
   def handle_call({:send, text}, _from, state) do
@@ -296,7 +296,11 @@ defmodule Compos.Core.Rex.Block do
   end
 
   def handle_info({:DOWN, _ref, :process, pid, _}, state),
-    do: {:noreply, %{state | subscribers: Map.delete(state.subscribers, pid), watchers: List.delete(state.watchers, pid)}}
+    do:
+      {:noreply,
+       state
+       |> Map.put(:subscribers, Map.delete(state.subscribers, pid))
+       |> Map.put(:watchers, List.delete(Map.get(state, :watchers, []), pid))}
 
   def handle_info(_other, state), do: {:noreply, state}
 
@@ -561,7 +565,7 @@ defmodule Compos.Core.Rex.Block do
 
     if Buffer.text(state.buffer) != text do
       Buffer.replace_range(state.buffer, 0, Buffer.byte_size(state.buffer), text, source: :process)
-      Enum.each(state.watchers, &send(&1, {:rex_screen, state.block, text}))
+      Enum.each(Map.get(state, :watchers, []), &send(&1, {:rex_screen, state.block, text}))
     end
 
     state =

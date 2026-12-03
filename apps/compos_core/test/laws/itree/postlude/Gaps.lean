@@ -14,6 +14,8 @@ open Elixir.Compos.Core.Itree
 
 namespace Elixir.Compos.ItreeLawsTest
 
+-- Shared tree facts.
+
 inductive Shape : Term → Type where
   | nil : Shape (.atom "nil")
   | node (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : Shape r) :
@@ -945,155 +947,6 @@ theorem mapMove_slide {t : Term} (s : Shape t) (k p n : Int) (rear : Bool) (ho :
     simp [ranges, mapMove, addSpan, mapMove_append, addSpan_append, isSpan, spanOf, hl, hr,
       moveBegin, hp, hmove]
 
-def adjPos (p n x : Int) : Int :=
-  if x ≤ p then x else if p + n ≤ x then x - n else p
-
-def deleteMove (p n : Int) : List Term → List Term
-  | [] => []
-  | x :: xs =>
-    match isSpan x with
-    | some (s, e, d) =>
-      if s = e then
-        .tuple #[.integer (adjPos p n s), .integer (adjPos p n e), d] :: deleteMove p n xs
-      else if adjPos p n e ≤ adjPos p n s then deleteMove p n xs
-      else .tuple #[.integer (adjPos p n s), .integer (adjPos p n e), d] :: deleteMove p n xs
-    | none => x :: deleteMove p n xs
-
-theorem deleteMove_append (p n : Int) (xs ys : List Term) :
-    deleteMove p n (xs ++ ys) = deleteMove p n xs ++ deleteMove p n ys := by
-  induction xs with
-  | nil => simp [deleteMove]
-  | cons x xs ih =>
-    simp only [List.cons_append]
-    cases hspan : isSpan x with
-    | none => simp [deleteMove, hspan, ih]
-    | some v =>
-      cases v with
-      | mk s rest =>
-        cases rest with
-        | mk e d =>
-          by_cases heq : s = e
-          · simp [deleteMove, hspan, heq, ih]
-          · by_cases hdrop : adjPos p n e ≤ adjPos p n s
-            · simp [deleteMove, hspan, heq, hdrop, ih]
-            · simp [deleteMove, hspan, heq, hdrop, ih]
-
-theorem deleteMove_still {t : Term} (s : Shape t) (k p n : Int) (ho : Ordered t s k)
-    (hlim : limAt t s k < p) : deleteMove p n (ranges t s k) = ranges t s k := by
-  induction s generalizing k with
-  | nil => simp [ranges, deleteMove]
-  | node b e off lim sz d l r hl hr ihl ihr =>
-    simp [Ordered] at ho
-    have hlimk : lim + (k + off) < p := by simp [limAt] at hlim; exact hlim
-    have hleft : limAt l hl (k + off) < p := by omega
-    have hright : limAt r hr (k + off) < p := by omega
-    have hl := ihl (k + off) ho.2.2.2.2.2.2.1 hleft
-    have hr := ihr (k + off) ho.2.2.2.2.2.2.2 hright
-    have hbe := ho.1
-    have hsle : b + (k + off) ≤ p := by
-      have helim := ho.2.1
-      omega
-    have hele : e + (k + off) ≤ p := by
-      have helim := ho.2.1
-      omega
-    have hadjs : adjPos p n (b + (k + off)) = b + (k + off) := by simp [adjPos, hsle]
-    have hadje : adjPos p n (e + (k + off)) = e + (k + off) := by simp [adjPos, hele]
-    by_cases heq : b + (k + off) = e + (k + off)
-    · simp [ranges, deleteMove, deleteMove_append, isSpan, spanOf, hl, hr, hadje, heq]
-    · have hlt : b < e := by omega
-      have hkeep : ¬ adjPos p n (e + (k + off)) ≤ adjPos p n (b + (k + off)) := by
-        simp [hadjs, hadje]
-        omega
-      simp [ranges, deleteMove, deleteMove_append, isSpan, spanOf, hl, hr, hadjs, hadje, heq,
-        hlt]
-
-theorem deleteMove_slide {t : Term} (s : Shape t) (k p n : Int) (hn : 0 ≤ n) (ho : Ordered t s k)
-    (hmin : ∀ m, minB t s k = some m → p + n ≤ m) :
-    deleteMove p n (ranges t s k) = addSpan (-n) (ranges t s k) := by
-  induction s generalizing k with
-  | nil => simp [ranges, deleteMove, addSpan]
-  | node b e off lim sz d l r hl hr ihl ihr =>
-    have ho0 := ho
-    simp [Ordered] at ho
-    obtain ⟨hbe, _, _, _, _, _, hol, hor⟩ := ho
-    obtain ⟨hp, hend, hleft, hright⟩ :=
-      node_min_ge b e off lim sz d l r hl hr k (p + n) ho0 hmin
-    have hl := ihl (k + off) hol hleft
-    have hr := ihr (k + off) hor hright
-    have hadjs : adjPos p n (b + (k + off)) = b + (k + off) - n := by
-      by_cases hle : b + (k + off) ≤ p
-      · have hn0 : n = 0 := by omega
-        simp [adjPos, hle, hn0, Int.sub_zero]
-      · simp [adjPos, hle, hp]
-    have hadje : adjPos p n (e + (k + off)) = e + (k + off) - n := by
-      by_cases hle : e + (k + off) ≤ p
-      · have hn0 : n = 0 := by omega
-        simp [adjPos, hle, hn0, Int.sub_zero]
-      · simp [adjPos, hle, hend]
-    by_cases heq : b + (k + off) = e + (k + off)
-    · have hbeq : b = e := by omega
-      simp [ranges, deleteMove, addSpan, deleteMove_append, addSpan_append, isSpan, spanOf, hl, hr,
-        hadje, hbeq]
-      have hbs : e + (k + off) - n = e + (k + off) + -n := by omega
-      exact hbs
-    · have hlt : b < e := by omega
-      have hnot : ¬ e ≤ b := by omega
-      have hkeep : ¬ adjPos p n (e + (k + off)) ≤ adjPos p n (b + (k + off)) := by
-        simp [hadjs, hadje]
-        omega
-      simp [ranges, deleteMove, addSpan, deleteMove_append, addSpan_append, isSpan, spanOf, hl, hr,
-        hadjs, hadje, heq, hnot]
-      have hbs : b + (k + off) - n = b + (k + off) + -n := by omega
-      have hes : e + (k + off) - n = e + (k + off) + -n := by omega
-      simp [hbs, hes]
-
-theorem adj_code (x p n : Int) :
-    (if p < x then max p (x - n) else x) = adjPos p n x := by
-  by_cases hlt : p < x
-  · by_cases hge : p + n ≤ x
-    · have hnot : ¬ x ≤ p := by omega
-      have hle : p ≤ x - n := by omega
-      simp [hlt, adjPos, hnot, hge, Int.max_eq_right hle]
-    · have hnot : ¬ x ≤ p := by omega
-      have hle : x - n ≤ p := by omega
-      simp [hlt, adjPos, hnot, hge, Int.max_eq_left hle]
-  · have hle : x ≤ p := by omega
-    simp [hlt, adjPos, hle]
-
-theorem deleteMove_cat (p n : Int) (xs ys : List Term) (a : Term) :
-    deleteMove p n ((xs ++ [a]) ++ ys) =
-      (deleteMove p n xs ++ deleteMove p n [a]) ++ deleteMove p n ys := by
-  rw [deleteMove_append, deleteMove_append]
-
-theorem deleteMove_focus (p n b0 e0 : Int) (d : Term) (xs ys : List Term) :
-    deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) =
-      deleteMove p n xs ++
-        deleteMove p n [.tuple #[.integer b0, .integer e0, d]] ++ deleteMove p n ys := by
-  simpa [List.append_assoc, List.singleton_append] using
-    deleteMove_cat p n xs ys (.tuple #[.integer b0, .integer e0, d])
-
-theorem delete_keep (p n b0 e0 : Int) (d : Term) (xs ys : List Term) (hpoint : b0 = e0) :
-    deleteMove p n xs ++
-        .tuple #[.integer (adjPos p n b0), .integer (adjPos p n e0), d] :: deleteMove p n ys =
-      deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) := by
-  rw [deleteMove_focus p n b0 e0 d xs ys]
-  simp [deleteMove, isSpan, spanOf, hpoint]
-
-theorem delete_drop (p n b0 e0 : Int) (d : Term) (xs ys : List Term)
-    (hneq : ¬ b0 = e0) (hclosed : adjPos p n e0 ≤ adjPos p n b0) :
-    deleteMove p n xs ++ deleteMove p n ys =
-      deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) := by
-  rw [deleteMove_focus p n b0 e0 d xs ys]
-  simp [deleteMove, isSpan, spanOf, hneq, hclosed]
-
-theorem delete_open (p n b0 e0 : Int) (d : Term) (xs ys : List Term)
-    (hneq : ¬ b0 = e0) (hopen : ¬ adjPos p n e0 ≤ adjPos p n b0) :
-    deleteMove p n xs ++
-        .tuple #[.integer (adjPos p n b0), .integer (adjPos p n e0), d] :: deleteMove p n ys =
-      deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) := by
-  rw [deleteMove_focus p n b0 e0 d xs ys]
-  simp [deleteMove, isSpan, spanOf, hneq, hopen]
-
 theorem ordered_base {t : Term} (s : Shape t) {k1 k2 : Int} (h : k1 = k2) :
     Ordered t s k1 ↔ Ordered t s k2 := by
   subst h
@@ -1727,6 +1580,23 @@ theorem tree_shape (t : Term)
   simp [_root_.Elixir.Compos.ItreeLawsTest.«tree?/1»] at h
   obtain ⟨v, hv, hneq⟩ := (bind_eq_ok _ _ _).1 h
   exact shape_of_check t 0 v hv ((not_error v).1 hneq)
+
+-- The query law.
+
+theorem query_holds (tree start stop : Term)
+    (requires : «query_agrees:requires/3» tree start stop = .ok (.atom "true")) :
+    «query_agrees:ensures/3» tree start stop = .ok (.atom "true") := by
+  simp [«query_agrees:requires/3», andAlso_eq_true] at requires
+  cases start <;> simp [«is_integer/1»] at requires
+  rename_i s
+  cases stop <;> simp at requires
+  rename_i stopn
+  obtain ⟨v, hv, hneq⟩ := (bind_eq_ok _ _ _).1 requires
+  obtain ⟨sh, ho, _⟩ := ordered_of_check tree 0 v hv ((not_error v).1 hneq)
+  have hq := query_eq tree sh s stopn ho
+  have hlist := to_list_ranges tree sh
+  have hmodel := query_ranges_spec (ranges tree sh 0) s stopn (ranges_span sh 0)
+  simp [«query_agrees:ensures/3», hq, hlist, hmodel, «==/2_self»]
 
 theorem maxB_raise (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
     (base k : Int) :
@@ -2730,6 +2600,157 @@ theorem merge_ranges (l r : Term) (hl : Shape l) (hr : Shape r) (hsl : Sized hl)
             · simp [lT, rT, hv]
             · exact hrng
 
+-- The delete law.
+
+def adjPos (p n x : Int) : Int :=
+  if x ≤ p then x else if p + n ≤ x then x - n else p
+
+def deleteMove (p n : Int) : List Term → List Term
+  | [] => []
+  | x :: xs =>
+    match isSpan x with
+    | some (s, e, d) =>
+      if s = e then
+        .tuple #[.integer (adjPos p n s), .integer (adjPos p n e), d] :: deleteMove p n xs
+      else if adjPos p n e ≤ adjPos p n s then deleteMove p n xs
+      else .tuple #[.integer (adjPos p n s), .integer (adjPos p n e), d] :: deleteMove p n xs
+    | none => x :: deleteMove p n xs
+
+theorem deleteMove_append (p n : Int) (xs ys : List Term) :
+    deleteMove p n (xs ++ ys) = deleteMove p n xs ++ deleteMove p n ys := by
+  induction xs with
+  | nil => simp [deleteMove]
+  | cons x xs ih =>
+    simp only [List.cons_append]
+    cases hspan : isSpan x with
+    | none => simp [deleteMove, hspan, ih]
+    | some v =>
+      cases v with
+      | mk s rest =>
+        cases rest with
+        | mk e d =>
+          by_cases heq : s = e
+          · simp [deleteMove, hspan, heq, ih]
+          · by_cases hdrop : adjPos p n e ≤ adjPos p n s
+            · simp [deleteMove, hspan, heq, hdrop, ih]
+            · simp [deleteMove, hspan, heq, hdrop, ih]
+
+theorem deleteMove_still {t : Term} (s : Shape t) (k p n : Int) (ho : Ordered t s k)
+    (hlim : limAt t s k < p) : deleteMove p n (ranges t s k) = ranges t s k := by
+  induction s generalizing k with
+  | nil => simp [ranges, deleteMove]
+  | node b e off lim sz d l r hl hr ihl ihr =>
+    simp [Ordered] at ho
+    have hlimk : lim + (k + off) < p := by simp [limAt] at hlim; exact hlim
+    have hleft : limAt l hl (k + off) < p := by omega
+    have hright : limAt r hr (k + off) < p := by omega
+    have hl := ihl (k + off) ho.2.2.2.2.2.2.1 hleft
+    have hr := ihr (k + off) ho.2.2.2.2.2.2.2 hright
+    have hbe := ho.1
+    have hsle : b + (k + off) ≤ p := by
+      have helim := ho.2.1
+      omega
+    have hele : e + (k + off) ≤ p := by
+      have helim := ho.2.1
+      omega
+    have hadjs : adjPos p n (b + (k + off)) = b + (k + off) := by simp [adjPos, hsle]
+    have hadje : adjPos p n (e + (k + off)) = e + (k + off) := by simp [adjPos, hele]
+    by_cases heq : b + (k + off) = e + (k + off)
+    · simp [ranges, deleteMove, deleteMove_append, isSpan, spanOf, hl, hr, hadje, heq]
+    · have hlt : b < e := by omega
+      have hkeep : ¬ adjPos p n (e + (k + off)) ≤ adjPos p n (b + (k + off)) := by
+        simp [hadjs, hadje]
+        omega
+      simp [ranges, deleteMove, deleteMove_append, isSpan, spanOf, hl, hr, hadjs, hadje, heq,
+        hlt]
+
+theorem deleteMove_slide {t : Term} (s : Shape t) (k p n : Int) (hn : 0 ≤ n) (ho : Ordered t s k)
+    (hmin : ∀ m, minB t s k = some m → p + n ≤ m) :
+    deleteMove p n (ranges t s k) = addSpan (-n) (ranges t s k) := by
+  induction s generalizing k with
+  | nil => simp [ranges, deleteMove, addSpan]
+  | node b e off lim sz d l r hl hr ihl ihr =>
+    have ho0 := ho
+    simp [Ordered] at ho
+    obtain ⟨hbe, _, _, _, _, _, hol, hor⟩ := ho
+    obtain ⟨hp, hend, hleft, hright⟩ :=
+      node_min_ge b e off lim sz d l r hl hr k (p + n) ho0 hmin
+    have hl := ihl (k + off) hol hleft
+    have hr := ihr (k + off) hor hright
+    have hadjs : adjPos p n (b + (k + off)) = b + (k + off) - n := by
+      by_cases hle : b + (k + off) ≤ p
+      · have hn0 : n = 0 := by omega
+        simp [adjPos, hle, hn0, Int.sub_zero]
+      · simp [adjPos, hle, hp]
+    have hadje : adjPos p n (e + (k + off)) = e + (k + off) - n := by
+      by_cases hle : e + (k + off) ≤ p
+      · have hn0 : n = 0 := by omega
+        simp [adjPos, hle, hn0, Int.sub_zero]
+      · simp [adjPos, hle, hend]
+    by_cases heq : b + (k + off) = e + (k + off)
+    · have hbeq : b = e := by omega
+      simp [ranges, deleteMove, addSpan, deleteMove_append, addSpan_append, isSpan, spanOf, hl, hr,
+        hadje, hbeq]
+      have hbs : e + (k + off) - n = e + (k + off) + -n := by omega
+      exact hbs
+    · have hlt : b < e := by omega
+      have hnot : ¬ e ≤ b := by omega
+      have hkeep : ¬ adjPos p n (e + (k + off)) ≤ adjPos p n (b + (k + off)) := by
+        simp [hadjs, hadje]
+        omega
+      simp [ranges, deleteMove, addSpan, deleteMove_append, addSpan_append, isSpan, spanOf, hl, hr,
+        hadjs, hadje, heq, hnot]
+      have hbs : b + (k + off) - n = b + (k + off) + -n := by omega
+      have hes : e + (k + off) - n = e + (k + off) + -n := by omega
+      simp [hbs, hes]
+
+theorem adj_code (x p n : Int) :
+    (if p < x then max p (x - n) else x) = adjPos p n x := by
+  by_cases hlt : p < x
+  · by_cases hge : p + n ≤ x
+    · have hnot : ¬ x ≤ p := by omega
+      have hle : p ≤ x - n := by omega
+      simp [hlt, adjPos, hnot, hge, Int.max_eq_right hle]
+    · have hnot : ¬ x ≤ p := by omega
+      have hle : x - n ≤ p := by omega
+      simp [hlt, adjPos, hnot, hge, Int.max_eq_left hle]
+  · have hle : x ≤ p := by omega
+    simp [hlt, adjPos, hle]
+
+theorem deleteMove_cat (p n : Int) (xs ys : List Term) (a : Term) :
+    deleteMove p n ((xs ++ [a]) ++ ys) =
+      (deleteMove p n xs ++ deleteMove p n [a]) ++ deleteMove p n ys := by
+  rw [deleteMove_append, deleteMove_append]
+
+theorem deleteMove_focus (p n b0 e0 : Int) (d : Term) (xs ys : List Term) :
+    deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) =
+      deleteMove p n xs ++
+        deleteMove p n [.tuple #[.integer b0, .integer e0, d]] ++ deleteMove p n ys := by
+  simpa [List.append_assoc, List.singleton_append] using
+    deleteMove_cat p n xs ys (.tuple #[.integer b0, .integer e0, d])
+
+theorem delete_keep (p n b0 e0 : Int) (d : Term) (xs ys : List Term) (hpoint : b0 = e0) :
+    deleteMove p n xs ++
+        .tuple #[.integer (adjPos p n b0), .integer (adjPos p n e0), d] :: deleteMove p n ys =
+      deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) := by
+  rw [deleteMove_focus p n b0 e0 d xs ys]
+  simp [deleteMove, isSpan, spanOf, hpoint]
+
+theorem delete_drop (p n b0 e0 : Int) (d : Term) (xs ys : List Term)
+    (hneq : ¬ b0 = e0) (hclosed : adjPos p n e0 ≤ adjPos p n b0) :
+    deleteMove p n xs ++ deleteMove p n ys =
+      deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) := by
+  rw [deleteMove_focus p n b0 e0 d xs ys]
+  simp [deleteMove, isSpan, spanOf, hneq, hclosed]
+
+theorem delete_open (p n b0 e0 : Int) (d : Term) (xs ys : List Term)
+    (hneq : ¬ b0 = e0) (hopen : ¬ adjPos p n e0 ≤ adjPos p n b0) :
+    deleteMove p n xs ++
+        .tuple #[.integer (adjPos p n b0), .integer (adjPos p n e0), d] :: deleteMove p n ys =
+      deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) := by
+  rw [deleteMove_focus p n b0 e0 d xs ys]
+  simp [deleteMove, isSpan, spanOf, hneq, hopen]
+
 theorem span_edit (p n b e : Int) (d lv rv : Term) (slv : Shape lv) (srv : Shape rv)
     (hsl : Sized slv) (hsr : Sized srv) (xs ys : List Term)
     (hlrange : ranges lv slv 0 = deleteMove p n xs)
@@ -3049,6 +3070,8 @@ theorem delete_holds (tree pos len : Term)
   rcases requires with ⟨⟨htree, _⟩, hn⟩
   exact delete_from tree p n htree hn
 
+-- The insert law.
+
 theorem insert_from (tree : Term) (p n : Int) (rearB : Bool)
     (htree : «tree?/1» tree = .ok (.atom "true")) :
     «insert_agrees:ensures/4» tree (.integer p) (.integer n)
@@ -3085,20 +3108,5 @@ theorem insert_holds (tree pos len rear : Term)
       rcases requires with ⟨⟨htree, _⟩, _⟩
       exact insert_from tree p n false htree
     · simp [htrue, hfalse] at requires
-
-theorem query_holds (tree start stop : Term)
-    (requires : «query_agrees:requires/3» tree start stop = .ok (.atom "true")) :
-    «query_agrees:ensures/3» tree start stop = .ok (.atom "true") := by
-  simp [«query_agrees:requires/3», andAlso_eq_true] at requires
-  cases start <;> simp [«is_integer/1»] at requires
-  rename_i s
-  cases stop <;> simp at requires
-  rename_i stopn
-  obtain ⟨v, hv, hneq⟩ := (bind_eq_ok _ _ _).1 requires
-  obtain ⟨sh, ho, _⟩ := ordered_of_check tree 0 v hv ((not_error v).1 hneq)
-  have hq := query_eq tree sh s stopn ho
-  have hlist := to_list_ranges tree sh
-  have hmodel := query_ranges_spec (ranges tree sh 0) s stopn (ranges_span sh 0)
-  simp [«query_agrees:ensures/3», hq, hlist, hmodel, «==/2_self»]
 
 end Elixir.Compos.ItreeLawsTest

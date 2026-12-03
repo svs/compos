@@ -62,7 +62,11 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
       # where the turn's text starts in the screen text
       mark: 0,
       program: nil,
-      perm: 0
+      perm: 0,
+      # the reply text this turn has already put in the chat, and whether a
+      # prompt typed in the terminal has been shown
+      sent: "",
+      asked: false
     }
 
     File.mkdir_p!(dir())
@@ -88,7 +92,27 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     tell_chat(state.config, block)
     state = %{state | rex_session: rs, block: block, up: true}
     screen(state, :mark)
+    watch(state)
     state
+  end
+
+  # the block's terminal buffer, as the Rex list opens it, tells this
+  # process every screen it settles on: the turn streams from those
+  defp watch(%{block: nil}), do: :ok
+
+  defp watch(state) do
+    me = self()
+    block = state.block
+
+    Task.start(fn ->
+      with {:ok, buf} when is_binary(buf) <-
+             Backend.scheme("(lambda (id) (let ((b (rex-block id))) (if b (rex-visit-block! b) #f)))", [block]),
+           [{pid, _} | _] <- Registry.lookup(Compos.Core.TerminalRegistry, buf) do
+        GenServer.call(pid, {:watch, me})
+      end
+    end)
+
+    :ok
   end
 
   @impl GenServer
@@ -143,6 +167,9 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     Logger.debug("rex-claude screen #{inspect(why)}: #{msg}")
     {:noreply, if(why == :done, do: end_turn(state, "end_turn"), else: state)}
   end
+
+  def handle_info({:rex_screen, block, text}, %{block: block, turn: turn} = state) when not is_nil(turn),
+    do: {:noreply, stream(state, text)}
 
   def handle_info(_msg, state), do: {:noreply, state}
 
@@ -292,6 +319,8 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   # where the turn starts is read first, then the prompt goes in: a paste,
   # so its newlines stay in it, and Enter once the paste is in
   defp type_prompt(state, text) do
+    # the Rex list may not have known the block when it came up
+    watch(state)
     screen(state, {:type, text})
     state
   end
@@ -372,6 +401,7 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     waiting = state.waiting
     state = %{state | up: true, waiting: []}
     screen(state, :mark)
+    watch(state)
     Enum.each(waiting, &screen(state, {:type, &1}))
     state
   end
@@ -405,7 +435,7 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
                RexConn.call(
                  server,
                  "com.superlogical.terminal.format",
-                 Map.put(where, :args, %{format: "text", unwrap: true, max_bytes: @chunk})
+                 Map.put(where, :args, %{format: "text", trim: true, unwrap: true, max_bytes: @chunk})
                ) do
           rest(server, where, v["id"], v["content"] || "", v["total"] || 0)
         end
@@ -436,16 +466,12 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   end
 
   defp screen_read(state, :done, text) do
-    b = body(text)
-    new = if byte_size(b) > state.mark, do: binary_part(b, state.mark, byte_size(b) - state.mark), else: ""
-    {asked, said} = split_prompt(new)
-
+    {b, {asked, said}} = turn_text(state, text)
     state =
-      if state.turn == :theirs and asked != "",
-        do: emit(state, type: :"user-msg", text: asked),
+      if String.starts_with?(said, "⏺"),
+        do: state |> show_asked(asked) |> gain(String.trim_trailing(said)),
         else: state
 
-    state = if String.trim(said) == "", do: state, else: emit(state, type: :chunk, text: String.trim(said))
     end_turn(%{state | mark: byte_size(b)}, "end_turn")
   end
 
@@ -465,8 +491,54 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     )
   end
 
+  # the turn so far, as the screen shows it: what was asked, what is said
+  defp turn_text(state, text) do
+    b = body(text)
+    new = if byte_size(b) > state.mark, do: binary_part(b, state.mark, byte_size(b) - state.mark), else: ""
+    {b, split_prompt(new)}
+  end
+
+  # a prompt typed in the terminal shows once, before its reply
+  defp show_asked(%{turn: :theirs, asked: false} = state, asked) when asked != "",
+    do: %{state | asked: true} |> emit(type: :"user-msg", text: asked)
+
+  defp show_asked(state, _asked), do: state
+
+  # the reply grows at its end: what it gained since the last screen goes
+  # to the chat. A line still being written waits for its newline; a screen
+  # that redrew what was sent (a folded tool output) sends nothing until it
+  # grows past it again
+  defp stream(state, text) do
+    {_b, {asked, said}} = turn_text(state, text)
+
+    # until the reply's first ⏺ is on the screen, all of it is the prompt
+    if String.starts_with?(said, "⏺"), do: stream_said(show_asked(state, asked), said), else: state
+  end
+
+  defp stream_said(state, said) do
+
+    whole =
+      case :binary.matches(said, "\n") do
+        [] -> ""
+        ms -> binary_part(said, 0, elem(List.last(ms), 0) + 1)
+      end
+
+    gain(state, whole)
+  end
+
+  defp gain(state, now) do
+    if byte_size(now) > byte_size(state.sent) and String.starts_with?(now, state.sent) do
+      more = binary_part(now, byte_size(state.sent), byte_size(now) - byte_size(state.sent))
+      state = %{state | sent: now}
+      if state.sent == more, do: emit(state, type: :chunk, text: String.trim_leading(more, "\n")), else: emit(state, type: :chunk, text: more)
+    else
+      state
+    end
+  end
+
   defp end_turn(%{turn: nil} = state, _), do: state
-  defp end_turn(state, reason), do: %{state | turn: nil} |> emit(type: :"turn-end", "stop-reason": reason)
+  defp end_turn(state, reason),
+    do: %{state | turn: nil, sent: "", asked: false} |> emit(type: :"turn-end", "stop-reason": reason)
 
   # the text above Claude Code's input box: the box is a rule, the ❯ line,
   # a rule, and the status lines under it

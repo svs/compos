@@ -102,6 +102,8 @@ defmodule Compos.Core.Rex.Block do
       resize_timer: nil,
       mark: 0,
       subscribers: %{},
+      # processes told of every screen this block settles on (a rex chat)
+      watchers: [],
       raw_pending: [],
       raw_timer: nil,
       history: :queue.new(),
@@ -136,6 +138,12 @@ defmodule Compos.Core.Rex.Block do
   end
 
   @impl true
+  # PID gets {:rex_screen, BLOCK, TEXT} each time the screen settles
+  def handle_call({:watch, pid}, _from, state) do
+    Process.monitor(pid)
+    {:reply, :ok, %{state | watchers: Enum.uniq([pid | state.watchers])}}
+  end
+
   def handle_call({:send, text}, _from, state) do
     state = claim(state)
     method(state, "com.superlogical.terminal.write", %{data: text})
@@ -288,7 +296,7 @@ defmodule Compos.Core.Rex.Block do
   end
 
   def handle_info({:DOWN, _ref, :process, pid, _}, state),
-    do: {:noreply, %{state | subscribers: Map.delete(state.subscribers, pid)}}
+    do: {:noreply, %{state | subscribers: Map.delete(state.subscribers, pid), watchers: List.delete(state.watchers, pid)}}
 
   def handle_info(_other, state), do: {:noreply, state}
 
@@ -553,6 +561,7 @@ defmodule Compos.Core.Rex.Block do
 
     if Buffer.text(state.buffer) != text do
       Buffer.replace_range(state.buffer, 0, Buffer.byte_size(state.buffer), text, source: :process)
+      Enum.each(state.watchers, &send(&1, {:rex_screen, state.block, text}))
     end
 
     state =

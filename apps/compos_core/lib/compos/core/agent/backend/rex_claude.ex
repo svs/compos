@@ -515,15 +515,13 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     if String.starts_with?(said, "⏺"), do: stream_said(show_asked(state, asked), said), else: state
   end
 
+  # only the reply's finished parts: every ⏺ item but the last, which may
+  # still change (a tool waiting for its output, text still coming)
   defp stream_said(state, said) do
-
-    whole =
-      case :binary.matches(said, "\n") do
-        [] -> ""
-        ms -> binary_part(said, 0, elem(List.last(ms), 0) + 1)
-      end
-
-    gain(state, whole)
+    case :binary.matches(said, "\n⏺") do
+      [] -> state
+      ms -> gain(state, binary_part(said, 0, elem(List.last(ms), 0) + 1))
+    end
   end
 
   defp gain(state, now) do
@@ -579,10 +577,18 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     end
   end
 
+  # the spinner and what hangs under it (a tip, a hint) are the live foot of
+  # a turn, never its text
   defp drop_spinner(lines) do
+    lines =
+      case Enum.find_index(Enum.reverse(lines), &spinner?/1) do
+        nil -> lines
+        from_end -> Enum.take(lines, length(lines) - 1 - from_end)
+      end
+
     lines
     |> Enum.reverse()
-    |> Enum.drop_while(&(String.trim(&1) == "" or spinner?(&1)))
+    |> Enum.drop_while(&(String.trim(&1) == ""))
     |> Enum.reverse()
   end
 

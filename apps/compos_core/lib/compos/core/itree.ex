@@ -94,20 +94,7 @@ defmodule Compos.Core.Itree do
   end
 
   @doc "Every range in begin order, at its true position."
-  def to_list(t), do: t |> walk(0, []) |> rev()
-
-  # Enum.reverse/1 reverses a list through :lists.reverse/2. Lynx models that
-  # call. The compiler inlines the other clause into Enum.reverse/1. That
-  # clause builds an anonymous function, and Lynx then gives the caller a
-  # dispatcher argument. Cutting off Enumerable stops the module cycle. It
-  # does not remove the anonymous function. This reverse stands in for it.
-  # TODO: check whether a newer Lynx translates the list clauses of
-  # Enum.reverse/1 and leaves the inlined catch-all out. Delete this stand-in
-  # if it does. josevalim/lynx#17 describes Enum module cycles and is closed.
-  # That issue does not name Enum.reverse/1.
-  defp rev(list), do: rev(list, [])
-  defp rev([], acc), do: acc
-  defp rev([head | tail], acc), do: rev(tail, [head | acc])
+  def to_list(t), do: t |> walk(0, []) |> :lists.reverse([])
 
   defp walk(nil, _, acc), do: acc
 
@@ -121,7 +108,7 @@ defmodule Compos.Core.Itree do
   The ranges that touch START..STOP, in begin order: `begin < STOP` and
   `end > START`. A point at START counts. A point at STOP does not.
   """
-  def query(t, start, stop), do: t |> q(start, stop, 0, []) |> rev()
+  def query(t, start, stop), do: t |> q(start, stop, 0, []) |> :lists.reverse([])
 
   defp q(nil, _, _, _, acc), do: acc
 

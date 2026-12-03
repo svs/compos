@@ -10,6 +10,8 @@ mix run --no-halt
 open -na "Google Chrome" --args --app=http://localhost:4004
 ```
 
+`mix test` compiles the interval-tree laws. Install Elan first. The `lean-toolchain` file selects the Lean version.
+
 The daemon watches `apps/*/lib`, `apps/compos_core/priv`, `scheme/`, and the
 config home. When you save a file, the daemon reloads it without a restart.
 Browser clients reload themselves through a boot-id check.

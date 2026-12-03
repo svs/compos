@@ -93,13 +93,15 @@ defmodule Compos.ItreeLawsTest do
     end
   end
 
+  # Mix treats a proof edit as stale only when the test module names the file.
+  @external_resource Path.expand("itree/postlude/Gaps.lean", __DIR__)
+
   laws "gaps" do
     postlude "itree/postlude"
     termination_suffix &Itree.ig/4, ~LEAN"partial_fixpoint"
     termination_suffix &Itree.dg/3, ~LEAN"partial_fixpoint"
     termination_suffix &Itree.q/5, ~LEAN"partial_fixpoint"
     termination_suffix &Itree.walk/3, ~LEAN"partial_fixpoint"
-    termination_suffix &Itree.rev/2, ~LEAN"partial_fixpoint"
     termination_suffix &Itree.link/5, ~LEAN"partial_fixpoint"
     termination_suffix &Itree.merge/2, ~LEAN"partial_fixpoint"
     termination_suffix &Itree.delete_min/1, ~LEAN"partial_fixpoint"
@@ -121,7 +123,7 @@ defmodule Compos.ItreeLawsTest do
       simp [«insert_arity:requires/3», Lynx.Except.andAlso_eq_true] at requires
       cases pos <;> simp [Erlang.erlang.«is_integer/1»] at requires
       rename_i p
-      cases len <;> simp [Erlang.erlang.«is_integer/1»] at requires
+      cases len <;> simp at requires
       rename_i n
       obtain ⟨⟨htree, _hp⟩, _hn⟩ := requires
       obtain ⟨s⟩ := tree_shape tree htree

@@ -32,6 +32,7 @@
   '(("RET" "rex-open" "open")
     ("n" "rex-new-terminal" "new terminal")
     ("c" "rex-new-session" "new session")
+    ("o" "rex-open-chat" "open its chat")
     ("r" "rex-rename" "rename")
     ("k" "rex-close" "close block")
     ("K" "rex-kill-session" "kill session")
@@ -727,6 +728,25 @@
 
 (define-command "rex-open" "Show the Rex block at point beside the list"
   (lambda () (let ((r (rex--at))) (if (and r (not (rex--sep? r))) (rex-show-block! r) (message "No block here")))))
+
+;;;###autoload
+(define-command "rex-chat" "Start a chat whose agent is Claude Code, live in a Rex block of this group"
+  (lambda ()
+    (let* ((g (frame-group))
+           (chat (group-chat-new-name g)))
+      (buffer-create chat)
+      (group-chat-init! chat g)
+      (chat-set-group! chat g)
+      (chat-attach-agent! chat "rex")
+      (switch-to-buffer! chat))))
+
+(define-command "rex-open-chat" "Show the chat that drives the Rex block at point beside the list"
+  (lambda ()
+    (let* ((r (rex--at))
+           (chat (and r (not (rex--sep? r)) (rex-agent-chat (plist-get r 'id)))))
+      (if chat
+          (display-buffer-other-window! chat)
+          (message "No chat drives this block")))))
 
 (define-command "rex-new-terminal" "Start a terminal in the Rex session at point"
   (lambda ()

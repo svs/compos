@@ -1025,6 +1025,11 @@
         'require-match #t))))
 
 (effects! '(write display external))
+(define (rex-agent-session-label buf)
+  "(rex-agent-session-label BUF) -- the Rex session a rex chat BUF runs its program in: its group's"
+  (let ((g (and (buffer-known? buf) (buffer-group buf))))
+    (or (and g (group-name g)) "compos")))
+
 (define (rex-agent! group . rest)
   "(rex-agent! GROUP [COMMAND] [DIR]) -- start an agent in GROUP's Rex session with GROUP's MCP servers and show it"
   (let* ((server (caar rex-servers))

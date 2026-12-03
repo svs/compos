@@ -198,6 +198,7 @@ defmodule Compos.Core.Agent.Backend do
       "req-llm" -> __MODULE__.ReqLLM
       "chrome-gemini-nano" -> __MODULE__.ChromeGeminiNano
       "codex-app-server" -> __MODULE__.CodexAppServer
+      "rex-claude" -> __MODULE__.RexClaude
       _ -> __MODULE__.ACP
     end
   end

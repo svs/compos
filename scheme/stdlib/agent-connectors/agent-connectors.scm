@@ -98,6 +98,19 @@ nonstandard install out of the built-in connector catalog."
                                       "ListMcpResourcesTool"
                                       "ReadMcpResourceTool"))))))
 
+;; Claude Code itself, the interactive program, live in a Rex block: the
+;; chat pastes each prompt into its terminal and reads the session's own
+;; transcript and hooks (rex_claude.ex). The user's settings, CLAUDE.md
+;; and tools stay, as in a shell; the block survives compos and can be
+;; opened as a terminal at any time.
+(define-connector! "rex"
+  '(backend "rex-claude"
+    description "Claude Code, live in a Rex block"
+    model-config #t
+    accepts "^(claude-|opus|sonnet|haiku|default)"
+    install (("claude" "curl -fsSL https://claude.ai/install.sh | bash"))
+    signin "claude"))
+
 (define *codex-app-server-connector*
   '(backend "codex-app-server" cmd "codex app-server"
     description "Codex App Server — ChatGPT subscription"

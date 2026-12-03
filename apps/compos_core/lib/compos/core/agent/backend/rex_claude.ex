@@ -1,27 +1,20 @@
 defmodule Compos.Core.Agent.Backend.RexClaude do
   @moduledoc """
-  Claude Code, live: the real interactive `claude` running in a Rex block,
-  driven the way a person drives it in a shell. No adapter and no protocol
-  between compos and the program: a prompt is pasted into the block's
-  terminal and Enter pressed; Esc cancels; a permission is answered with
-  the key the dialog names.
+  Claude Code, live: the real interactive `claude` in a Rex block, driven
+  through its terminal and read from its screen. Nothing but Rex:
 
-  What the chat draws comes from the program's own records, never from the
-  screen:
+    * a prompt is keystrokes, pasted into the terminal with Enter after
+      it; Esc cancels; a permission is answered with the key its dialog
+      names (1, 2, Esc)
+    * the turn's state is the record Claude Code keeps on the block, which
+      Rex sends as program_status_changed: working, blocked, done
+    * the turn's text is the screen: when the record says done, the text
+      the block's scrollback gained since the turn began, as Rex formats
+      it (`format` "text"), without the input box at its foot
 
-    * the session transcript Claude Code writes, `~/.claude/projects/...
-      /SESSION.jsonl`, followed with `tail -F` from where this thread
-      attached: text, thinking, tool calls and their results, usage
-    * the hooks this backend installs with `--settings`: SessionStart says
-      the program is up and where its transcript is, Stop ends the turn,
-      PreToolUse and Notification make a permission prompt
-
-  The block outlives compos. The thread keeps the Claude session id
-  (`session` event, then `resume-session`), and this backend keeps which
-  block runs it: a thread that comes back attaches to the same live
-  program, or runs `claude --resume` in a new block when it is gone. The
-  person can open the block's terminal at any time and type into the same
-  session.
+  A turn typed in the terminal itself shows in the chat the same way. The
+  block outlives compos: a thread that comes back drives the same block
+  (`rex-block` and `rex-session` in its config name one started by hand).
   """
 
   use Compos.Core.Agent.Backend
@@ -33,6 +26,7 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   alias Compos.Core.Rex, as: RexConn
 
   @flavor "com.superlogical.terminal.shell"
+  @chunk 262_144
 
   # --- behaviour --------------------------------------------------------------
 
@@ -42,7 +36,7 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   @impl Backend
   def set_model(pid, model_id), do: GenServer.call(pid, {:set_model, model_id})
 
-  @doc "The Rex block this thread's program runs in: {server, session, block}, or nil."
+  @doc "The Rex block this thread drives: {server, session, block}, or nil."
   def block(pid), do: GenServer.call(pid, :block)
 
   # --- server -----------------------------------------------------------------
@@ -59,47 +53,50 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
       sid: sid,
       rex_session: nil,
       block: nil,
-      # the program has said SessionStart: typing now reaches its prompt
+      # Claude Code has put its record on the block: it reads keys now
       up: false,
-      # prompts that came before the program was up, oldest first
+      # prompts that came before it was up, oldest first
       waiting: [],
-      turn: false,
-      tool_started: %{},
-      seen: MapSet.new(),
-      usage: %{},
-      transcript: nil,
-      tails: %{},
-      partial: %{},
-      last_tool: nil,
+      # a turn is open: ours (we typed), or one typed in the terminal
+      turn: nil,
+      # where the turn's text starts in the screen text
+      mark: 0,
+      program: nil,
       perm: 0
     }
 
     File.mkdir_p!(dir())
     RexConn.subscribe(state.server, self())
 
-    state =
-      case {resume, live_block(state.server, sid)} do
-        {r, {rs, block}} when is_binary(r) ->
-          # the program never stopped: attach to it, and its transcript is
-          # where its SessionStart said it was
-          state = %{state | rex_session: rs, block: block, up: true}
-          state = follow_events(state)
-          follow_transcript(state, read_transcript_path(sid))
+    attach = present(Map.get(config, "rex-block"))
 
-        _ ->
-          launch(state, resume)
+    state =
+      case {attach && present(Map.get(config, "rex-session")), live_block(state.server, sid)} do
+        # a block named by the chat, or the one this thread left running:
+        # drive it as it is
+        {rs, _} when is_binary(rs) -> attached(state, rs, attach)
+        {_, {rs, block}} when is_binary(resume) -> attached(state, rs, block)
+        _ -> launch(state, resume)
       end
 
     emit(state, type: :session, id: sid, resumed: is_binary(resume), loadable: true)
     {:ok, emit(state, type: :ready)}
   end
 
+  defp attached(state, rs, block) do
+    remember_block(state.server, state.sid, rs, block)
+    tell_chat(state.config, block)
+    state = %{state | rex_session: rs, block: block, up: true}
+    screen(state, :mark)
+    state
+  end
+
   @impl GenServer
   def handle_call({:prompt, text, _context}, _from, %{up: false} = state),
-    do: {:reply, :ok, %{state | waiting: state.waiting ++ [text], turn: true}}
+    do: {:reply, :ok, %{state | waiting: state.waiting ++ [text], turn: :ours}}
 
   def handle_call({:prompt, text, _context}, _from, state),
-    do: {:reply, :ok, type_prompt(%{state | turn: true}, text)}
+    do: {:reply, :ok, type_prompt(%{state | turn: :ours}, text)}
 
   def handle_call(:cancel, _from, state) do
     write(state, "\e")
@@ -124,20 +121,11 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     do: {:reply, state.block && {state.server, state.rex_session, state.block}, state}
 
   @impl GenServer
-  def handle_info({port, {:data, data}}, state) when is_port(port) do
-    case Map.get(state.tails, port) do
-      nil -> {:noreply, state}
-      kind -> {:noreply, ingest(state, port, kind, data)}
-    end
-  end
-
-  def handle_info({port, {:exit_status, _}}, state) when is_port(port),
-    do: {:noreply, %{state | tails: Map.delete(state.tails, port)}}
-
   def handle_info({:rex_event, _name, json}, state), do: {:noreply, rex_event(state, json)}
 
   def handle_info({:launched, rs, block}, state) do
     remember_block(state.server, state.sid, rs, block)
+    tell_chat(state.config, block)
     {:noreply, %{state | rex_session: rs, block: block}}
   end
 
@@ -147,19 +135,20 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     {:noreply, state}
   end
 
-  def handle_info(_msg, state), do: {:noreply, state}
+  # the screen, read for a purpose: where a turn starts, what it said, what
+  # a dialog asks
+  def handle_info({:screen, why, {:ok, text}}, state), do: {:noreply, screen_read(state, why, text)}
 
-  @impl GenServer
-  def terminate(_reason, state) do
-    # the program stays: it is the person's as much as the chat's
-    Enum.each(Map.keys(state.tails), &stop_tail/1)
-    :ok
+  def handle_info({:screen, why, {:error, msg}}, state) do
+    Logger.debug("rex-claude screen #{inspect(why)}: #{msg}")
+    {:noreply, if(why == :done, do: end_turn(state, "end_turn"), else: state)}
   end
+
+  def handle_info(_msg, state), do: {:noreply, state}
 
   # --- launch -----------------------------------------------------------------
 
   defp launch(state, resume) do
-    state = follow_events(state)
     cfg = state.config
     words = command(cfg, state.sid, resume)
     cwd = Map.get(cfg, "cwd") || File.cwd!()
@@ -224,14 +213,11 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
 
   @doc false
   def command(cfg, sid, resume) do
-    env =
-      for [k, v] <- Map.get(cfg, "env") || [], do: "#{k}=#{v}"
-
+    env = for [k, v] <- Map.get(cfg, "env") || [], do: "#{k}=#{v}"
     claude = present(Map.get(cfg, "claude")) || "claude"
 
     args =
       if(resume, do: ["--resume", sid], else: ["--session-id", sid]) ++
-        ["--settings", settings_file(sid)] ++
         mcp_args(cfg, sid) ++
         opt("--model", present(Map.get(cfg, "model"))) ++
         opt("--append-system-prompt", present(Map.get(cfg, "system"))) ++
@@ -267,35 +253,26 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
 
   defp mcp_entry(m, slug) do
     env = pairs(m["env"])
-    env = if slug && !Map.has_key?(env, "COMPOS_AGENT"), do: Map.put(env, "COMPOS_AGENT", to_string(slug)), else: env
+
+    env =
+      if slug && !Map.has_key?(env, "COMPOS_AGENT"),
+        do: Map.put(env, "COMPOS_AGENT", to_string(slug)),
+        else: env
+
     %{"command" => m["command"], "args" => m["args"] || [], "env" => env}
   end
 
   defp pairs(list), do: Map.new(for [k, v] <- list || [], do: {to_string(k), to_string(v)})
 
-  # the hooks append what Claude Code tells them, one JSON line each, to
-  # this session's events file, which follow_events reads
-  defp settings_file(sid) do
-    events = events_file(sid)
-    cmd = "{ cat; echo; } >> '" <> events <> "'"
-    hook = [%{"hooks" => [%{"type" => "command", "command" => cmd}]}]
-    all = [%{"matcher" => "*", "hooks" => [%{"type" => "command", "command" => cmd}]}]
+  # the chat learns its block, so the Rex list can name the block after it
+  defp tell_chat(cfg, block) do
+    case Map.get(cfg, "buffer") do
+      buf when is_binary(buf) ->
+        Backend.scheme("(lambda (b id) (if (boundp 'rex-agent-block!) (rex-agent-block! b id) #f))", [buf, block])
 
-    path = Path.join(dir(), sid <> ".settings.json")
-
-    File.write!(
-      path,
-      Jason.encode!(%{
-        "hooks" => %{
-          "SessionStart" => hook,
-          "Stop" => hook,
-          "Notification" => hook,
-          "PreToolUse" => all
-        }
-      })
-    )
-
-    path
+      _ ->
+        :ok
+    end
   end
 
   defp session_label(cfg) do
@@ -310,18 +287,22 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     end
   end
 
-  # --- typing -----------------------------------------------------------------
+  # --- keys -------------------------------------------------------------------
 
+  # where the turn starts is read first, then the prompt goes in: a paste,
+  # so its newlines stay in it, and Enter once the paste is in
   defp type_prompt(state, text) do
-    # a paste, so newlines stay in the prompt; Enter goes once the paste is in
+    screen(state, {:type, text})
+    state
+  end
+
+  defp paste(state, text) do
     me = {state.server, state.rex_session, state.block}
 
     method(me, "\e[200~" <> text <> "\e[201~", fn
       {:ok, _} -> method(me, "\r", fn _ -> :ok end)
       _ -> :ok
     end)
-
-    state
   end
 
   defp write(%{block: nil}, _), do: :ok
@@ -336,217 +317,6 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     )
   end
 
-  # --- following --------------------------------------------------------------
-
-  defp follow_events(state) do
-    path = events_file(state.sid)
-    unless File.exists?(path), do: File.write!(path, "")
-    # only what happens from now on: an old SessionStart says nothing new
-    tail(state, path, :events, File.stat!(path).size)
-  end
-
-  defp follow_transcript(state, nil), do: state
-  defp follow_transcript(%{transcript: path} = state, path), do: state
-
-  defp follow_transcript(state, path) do
-    size =
-      case File.stat(path) do
-        {:ok, %{size: s}} -> s
-        _ -> 0
-      end
-
-    tail(%{state | transcript: path}, path, :transcript, size)
-  end
-
-  defp tail(state, path, kind, from) do
-    exe = System.find_executable("tail") || "/usr/bin/tail"
-
-    port =
-      Port.open({:spawn_executable, exe}, [
-        :binary,
-        :exit_status,
-        args: ["-c", "+#{from + 1}", "-F", path]
-      ])
-
-    %{state | tails: Map.put(state.tails, port, kind)}
-  end
-
-  defp stop_tail(port) do
-    case Port.info(port, :os_pid) do
-      {:os_pid, pid} -> System.cmd("kill", [to_string(pid)], stderr_to_stdout: true)
-      _ -> :ok
-    end
-
-    Port.close(port)
-  catch
-    _, _ -> :ok
-  end
-
-  defp ingest(state, port, kind, data) do
-    {lines, rest} = split(Map.get(state.partial, port, "") <> data)
-    state = %{state | partial: Map.put(state.partial, port, rest)}
-
-    Enum.reduce(lines, state, fn line, st ->
-      case Jason.decode(line) do
-        {:ok, json} when kind == :events -> hook(st, json)
-        {:ok, json} -> record(st, json)
-        _ -> st
-      end
-    end)
-  end
-
-  defp split(buf) do
-    parts = String.split(buf, "\n")
-    {Enum.reject(Enum.drop(parts, -1), &(&1 == "")), List.last(parts)}
-  end
-
-  # --- hooks ------------------------------------------------------------------
-
-  defp hook(state, %{"hook_event_name" => "SessionStart"} = j) do
-    if path = present(j["transcript_path"]), do: File.write!(transcript_note(state.sid), path)
-    state = follow_transcript(state, present(j["transcript_path"]))
-    waiting = state.waiting
-    state = %{state | up: true, waiting: []}
-    Enum.reduce(waiting, state, &type_prompt(&2, &1))
-  end
-
-  # Stop does not end the turn: Claude Code buffers its transcript, and the
-  # turn's last lines land after the hook has run. The Stop hook is there
-  # for what it writes to the transcript, a stop_hook_summary, which comes
-  # after those lines (see entry/2).
-  defp hook(state, %{"hook_event_name" => "Stop"}), do: state
-
-  defp hook(state, %{"hook_event_name" => "PreToolUse"} = j),
-    do: %{state | last_tool: j}
-
-  defp hook(state, %{"hook_event_name" => "Notification"} = j) do
-    msg = j["message"] || ""
-
-    if j["notification_type"] == "permission_prompt" or msg =~ ~r/permission/i do
-      tool = state.last_tool || %{}
-      n = state.perm + 1
-
-      %{state | perm: n}
-      |> emit(
-        type: :permission,
-        "rpc-id": n,
-        title: msg,
-        kind: tool["tool_name"] || "",
-        raw: Jason.encode!(%{"name" => tool["tool_name"], "input" => tool["tool_input"]}),
-        options: [["1", "Yes", "allow_once"], ["2", "Yes, and don't ask again", "allow_always"], ["no", "No", "reject_once"]]
-      )
-    else
-      state
-    end
-  end
-
-  defp hook(state, _), do: state
-
-  # --- transcript -------------------------------------------------------------
-
-  defp record(state, %{"uuid" => uuid} = j) do
-    if MapSet.member?(state.seen, uuid) or not state.turn do
-      state
-    else
-      entry(%{state | seen: MapSet.put(state.seen, uuid)}, j)
-    end
-  end
-
-  defp record(state, _), do: state
-
-  defp entry(state, %{"type" => "assistant", "message" => m}) when is_map(m) do
-    state = track_usage(state, m)
-
-    Enum.reduce(List.wrap(m["content"]), state, fn
-      %{"type" => "text", "text" => t}, st ->
-        emit(st, type: :chunk, text: t)
-
-      %{"type" => "thinking", "thinking" => t}, st ->
-        emit(st, type: :thought, text: t)
-
-      %{"type" => "tool_use", "id" => id, "name" => name} = c, st ->
-        emit(st,
-          type: :"tool-call",
-          id: id,
-          name: name,
-          input: Jason.encode!(c["input"] || %{}),
-          title: name,
-          kind: "",
-          status: "in_progress"
-        )
-
-      _, st ->
-        st
-    end)
-  end
-
-  defp entry(state, %{"type" => "user", "message" => %{"content" => content}}) when is_binary(content) do
-    if String.starts_with?(content, "[Request interrupted"), do: end_turn(state, "cancelled"), else: state
-  end
-
-  defp entry(state, %{"type" => "user", "message" => %{"content" => content}}) when is_list(content) do
-    if Enum.any?(content, &match?(%{"type" => "text", "text" => "[Request interrupted" <> _}, &1)) do
-      end_turn(state, "cancelled")
-    else
-      entry_results(state, content)
-    end
-  end
-
-  # the transcript's own end of a turn: after the reply, always
-  defp entry(state, %{"type" => "system", "subtype" => sub}) when sub in ["stop_hook_summary", "turn_duration"],
-    do: end_turn(state, "end_turn")
-
-  defp entry(state, _), do: state
-
-  defp entry_results(state, content) do
-    Enum.reduce(content, state, fn
-      %{"type" => "tool_result", "tool_use_id" => id} = c, st ->
-        emit(st,
-          type: :"tool-update",
-          id: id,
-          status: if(c["is_error"], do: "failed", else: "completed"),
-          text: result_text(c["content"])
-        )
-
-      _, st ->
-        st
-    end)
-  end
-
-  defp end_turn(%{turn: false} = state, _), do: state
-
-  defp end_turn(state, reason) do
-    state = emit_usage(state)
-    %{state | turn: false, usage: %{}} |> emit(type: :"turn-end", "stop-reason": reason)
-  end
-
-  defp result_text(s) when is_binary(s), do: s
-
-  defp result_text(list) when is_list(list),
-    do: Enum.map_join(list, "\n", fn %{"type" => "text", "text" => t} -> t; _ -> "" end)
-
-  defp result_text(_), do: ""
-
-  # one API message is written as many entries, each with the same usage
-  defp track_usage(state, %{"id" => id, "usage" => u}) when is_map(u),
-    do: %{state | usage: Map.put(state.usage, id, u)}
-
-  defp track_usage(state, _), do: state
-
-  defp emit_usage(%{usage: u} = state) when map_size(u) == 0, do: state
-
-  defp emit_usage(state) do
-    sum = fn key -> state.usage |> Map.values() |> Enum.map(&(&1[key] || 0)) |> Enum.sum() end
-
-    emit(state,
-      type: :usage,
-      input: sum.("input_tokens"),
-      output: sum.("output_tokens"),
-      "cache-read": sum.("cache_read_input_tokens"),
-      "cache-write": sum.("cache_creation_input_tokens")
-    )
-  end
-
   # --- Rex events -------------------------------------------------------------
 
   defp rex_event(state, %{"type" => "event", "payload" => %{"type" => "session_event", "payload" => p}}) do
@@ -554,14 +324,57 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     inner = ev["payload"] || %{}
 
     cond do
-      inner["block_id"] != state.block or is_nil(state.block) -> state
+      is_nil(state.block) or inner["block_id"] != state.block -> state
       ev["type"] == "block_closed" -> gone(state, 0)
-      ev["type"] == "block_event" and inner["name"] == "child_exited" -> gone(state, get_in(inner, ["payload", "exit_code"]) || 0)
+      ev["type"] != "block_event" -> state
+      inner["name"] == "child_exited" -> gone(state, get_in(inner, ["payload", "exit_code"]) || 0)
+      inner["name"] == "program_status_changed" -> program(state, get_in(inner, ["payload", "record"]) || %{})
+      # Claude Code titles its terminal as it starts: it reads keys now
+      inner["name"] == "title_changed" and not state.up -> up(state)
       true -> state
     end
   end
 
   defp rex_event(state, _), do: state
+
+  # Claude Code's own record of what it is doing
+  defp program(state, record) do
+    was = state.program
+    now = record["state"]
+    state = %{state | program: now}
+
+    cond do
+      # the first record: Claude Code is up and reads keys
+      not state.up ->
+        up(state)
+
+      now == was ->
+        state
+
+      # a turn nobody here typed: it was typed in the terminal
+      now == "working" and is_nil(state.turn) ->
+        %{state | turn: :theirs}
+
+      now == "blocked" ->
+        screen(state, :blocked)
+        state
+
+      now in ["done", "idle"] and not is_nil(state.turn) ->
+        screen(state, :done)
+        state
+
+      true ->
+        state
+    end
+  end
+
+  defp up(state) do
+    waiting = state.waiting
+    state = %{state | up: true, waiting: []}
+    screen(state, :mark)
+    Enum.each(waiting, &screen(state, {:type, &1}))
+    state
+  end
 
   defp gone(state, code) do
     forget_block(state.sid)
@@ -572,22 +385,142 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
         else: state
 
     emit(state, type: :dead, exit: code)
-    %{state | block: nil, turn: false}
+    %{state | block: nil, turn: nil}
   end
+
+  # --- the screen -------------------------------------------------------------
+
+  # the block's whole text, scrollback and screen, as Rex formats it; the
+  # answer comes back as {:screen, WHY, result}
+  defp screen(%{block: nil}, _why), do: :ok
+
+  defp screen(state, why) do
+    me = self()
+    where = %{session_id: state.rex_session, block_id: state.block}
+    server = state.server
+
+    Task.start(fn ->
+      result =
+        with {:ok, v} <-
+               RexConn.call(
+                 server,
+                 "com.superlogical.terminal.format",
+                 Map.put(where, :args, %{format: "text", unwrap: true, max_bytes: @chunk})
+               ) do
+          rest(server, where, v["id"], v["content"] || "", v["total"] || 0)
+        end
+
+      send(me, {:screen, why, result})
+    end)
+  end
+
+  defp rest(_server, _where, _id, got, total) when byte_size(got) >= total, do: {:ok, got}
+  defp rest(_server, _where, nil, got, _total), do: {:ok, got}
+
+  defp rest(server, where, id, got, total) do
+    args = %{id: id, offset: byte_size(got), max_bytes: @chunk}
+
+    case RexConn.call(server, "com.superlogical.terminal.blob_read", Map.put(where, :args, args)) do
+      {:ok, %{"content" => more}} when is_binary(more) and more != "" -> rest(server, where, id, got <> more, total)
+      {:ok, %{"data" => more}} when is_binary(more) and more != "" -> rest(server, where, id, got <> more, total)
+      _ -> {:ok, got}
+    end
+  end
+
+  defp screen_read(state, :mark, text), do: %{state | mark: byte_size(body(text))}
+
+  defp screen_read(state, {:type, prompt}, text) do
+    state = %{state | mark: byte_size(body(text))}
+    paste(state, prompt)
+    state
+  end
+
+  defp screen_read(state, :done, text) do
+    b = body(text)
+    new = if byte_size(b) > state.mark, do: binary_part(b, state.mark, byte_size(b) - state.mark), else: ""
+    {asked, said} = split_prompt(new)
+
+    state =
+      if state.turn == :theirs and asked != "",
+        do: emit(state, type: :"user-msg", text: asked),
+        else: state
+
+    state = if String.trim(said) == "", do: state, else: emit(state, type: :chunk, text: String.trim(said))
+    end_turn(%{state | mark: byte_size(b)}, "end_turn")
+  end
+
+  defp screen_read(state, :blocked, text) do
+    n = state.perm + 1
+    # the dialog is at the foot of the screen
+    ask = text |> String.trim_trailing() |> String.split("\n") |> Enum.take(-14) |> Enum.join("\n")
+
+    %{state | perm: n}
+    |> emit(
+      type: :permission,
+      "rpc-id": n,
+      title: ask,
+      kind: "",
+      raw: ask,
+      options: [["1", "Yes", "allow_once"], ["2", "Yes, and don't ask again", "allow_always"], ["no", "No", "reject_once"]]
+    )
+  end
+
+  defp end_turn(%{turn: nil} = state, _), do: state
+  defp end_turn(state, reason), do: %{state | turn: nil} |> emit(type: :"turn-end", "stop-reason": reason)
+
+  # the text above Claude Code's input box: the box is a rule, the ❯ line,
+  # a rule, and the status lines under it
+  @doc false
+  def body(text) do
+    lines = String.split(text, "\n")
+    rule? = &String.starts_with?(String.trim_leading(&1), "────")
+
+    case Enum.find_index(Enum.reverse(lines), &String.starts_with?(&1, "❯")) do
+      nil ->
+        text
+
+      from_end ->
+        at = length(lines) - 1 - from_end
+        top = if at > 0 and rule?.(Enum.at(lines, at - 1)), do: at - 1, else: at
+        lines |> Enum.take(top) |> Enum.join("\n")
+    end
+  end
+
+  # a turn's text is the prompt as the screen echoes it, then the reply,
+  # whose every part Claude Code opens with ⏺; a spinner may still trail it
+  @doc false
+  def split_prompt(text) do
+    lines = text |> String.split("\n") |> drop_spinner()
+
+    case Enum.split_while(lines, &(not String.starts_with?(&1, "⏺"))) do
+      {_, []} ->
+        {"", Enum.join(lines, "\n")}
+
+      {asked, said} ->
+        asked =
+          asked
+          |> Enum.map(&(&1 |> String.replace_prefix("❯", "") |> String.trim()))
+          |> Enum.join("\n")
+          |> String.trim()
+
+        {asked, Enum.join(said, "\n")}
+    end
+  end
+
+  defp drop_spinner(lines) do
+    lines
+    |> Enum.reverse()
+    |> Enum.drop_while(&(String.trim(&1) == "" or spinner?(&1)))
+    |> Enum.reverse()
+  end
+
+  # ✢ Working… (running Stop hook · 1s)
+  defp spinner?(line), do: Regex.match?(~r/^[✢✳✶✻✽·*] \S.*…/u, line)
 
   # --- where things are ---------------------------------------------------------
 
   defp dir, do: Path.join(System.tmp_dir!(), "compos-rex-claude")
-  defp events_file(sid), do: Path.join(dir(), sid <> ".events")
-  defp transcript_note(sid), do: Path.join(dir(), sid <> ".transcript")
   defp block_note(sid), do: Path.join(dir(), sid <> ".block")
-
-  defp read_transcript_path(sid) do
-    case File.read(transcript_note(sid)) do
-      {:ok, p} -> present(String.trim(p))
-      _ -> nil
-    end
-  end
 
   defp remember_block(server, sid, rs, block),
     do: File.write!(block_note(sid), Jason.encode!(%{server: server, session: rs, block: block}))
@@ -609,9 +542,8 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   # --- helpers ------------------------------------------------------------------
 
   defp emit(state, kvs) do
-    {kvs, started} = Backend.time_tool(kvs, Map.get(state, :tool_started, %{}))
     send(state.owner, {:backend_event, Backend.plist(kvs)})
-    Map.put(state, :tool_started, started)
+    state
   end
 
   defp present(v) when is_binary(v) and v != "", do: v

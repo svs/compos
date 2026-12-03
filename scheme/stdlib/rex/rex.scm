@@ -457,10 +457,19 @@
 (define rex-shell-names
   '("zsh" "-zsh" "bash" "-bash" "fish" "sh" "dash" "ksh" "tcsh" "csh" "nu" "elvish" "xonsh" "login"))
 
+(effects! '(read))
 (define (rex-block-name b)
-  "the name a reader knows a block by: its title, else its label"
-  (let ((t (plist-get b 'title)))
-    (if (and (string? t) (not (equal? t ""))) t (plist-get b 'label))))
+  "the name a reader knows a block by: the chat it runs, else its title, else its label"
+  (let ((chat (rex-agent-chat (plist-get b 'id)))
+        (t (plist-get b 'title)))
+    (cond (chat chat)
+          ((and (string? t) (not (equal? t ""))) t)
+          (else (plist-get b 'label)))))
+
+(define (rex-agent-chat id)
+  "(rex-agent-chat BLOCK-ID) -- the chat whose agent runs in block BLOCK-ID, or #f"
+  (and id (find (lambda (buf) (equal? (buffer-local-value 'rex-agent-block buf) id)) (buffer-list))))
+(effects! '(pure))
 
 (define (rex--short id)
   (let ((n (string-length id))) (substring id (max 0 (- n 4)) n)))
@@ -1029,6 +1038,13 @@
   "(rex-agent-session-label BUF) -- the Rex session a rex chat BUF runs its program in: its group's"
   (let ((g (and (buffer-known? buf) (buffer-group buf))))
     (or (and g (group-name g)) "compos")))
+
+(define (rex-agent-block! buf id)
+  "(rex-agent-block! BUF BLOCK-ID) -- BUF, a rex chat, runs its agent in block BLOCK-ID: the Rex list names the block after the chat"
+  (when (buffer-known? buf)
+    (buffer-set-local! buf 'rex-agent-block id)
+    (rex--redraw!))
+  #t)
 
 (define (rex-agent! group . rest)
   "(rex-agent! GROUP [COMMAND] [DIR]) -- start an agent in GROUP's Rex session with GROUP's MCP servers and show it"

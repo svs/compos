@@ -151,6 +151,34 @@ theorem nesting_right (b e off lim sz : Int) (d l r : Term) :
   rw [nesting_fields]
   omega
 
+theorem norm_step (b e off lim sz : Int) (d l r l' r' : Term) (hoff : ¬ off = 0)
+    (hls : «shift/2» l (.integer off) = .ok l')
+    (hrs : «shift/2» r (.integer off) = .ok r') :
+    «norm/1» (.tuple #[.integer b, .integer e, d, .integer off, .integer lim, .integer sz, l, r]) =
+      .ok (.tuple #[.integer (b + off), .integer (e + off), d, .integer 0,
+        .integer (lim + off), .integer sz, l', r']) := by
+  rw [«norm/1».eq_def]
+  simp [hoff, «+/2_integers», hls, hrs]
+
+theorem shifted_fuel {n' n node : Term} {fuel : Nat}
+    (hle : n'.nesting ≤ n.nesting) (h : n.nesting < node.nesting)
+    (hfuel : node.nesting = fuel) : n'.nesting < fuel := by
+  omega
+
+theorem under_fuel {n node : Term} {fuel : Nat}
+    (h : n.nesting < node.nesting) (hfuel : node.nesting = fuel) : n.nesting < fuel := by
+  omega
+
+theorem sum_fuel {a b' b parent : Term} {fuel : Nat}
+    (hb : b'.nesting ≤ b.nesting) (hparent : b.nesting < parent.nesting)
+    (hsum : a.nesting + parent.nesting = fuel) : a.nesting + b'.nesting < fuel := by
+  omega
+
+theorem sum_fuel_left {l' l r node : Term} {fuel : Nat}
+    (hl : l'.nesting ≤ l.nesting) (hnode : l.nesting < node.nesting)
+    (hsum : node.nesting + r.nesting = fuel) : l'.nesting + r.nesting < fuel := by
+  omega
+
 def limVal : (t : Term) → Shape t → Int
   | _, .nil => -1
   | _, .node _ _ off lim _ _ _ _ _ _ => lim + off
@@ -231,8 +259,7 @@ theorem norm_node (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : Sha
     obtain ⟨r', hrs, ⟨hr'⟩⟩ := shift_shape hr off
     refine ⟨l', r', hl', hr', ?_, shift_nesting hl off l' hls, shift_nesting hr off r' hrs,
       size_shift hl off l' hl' hls, size_shift hr off r' hr' hrs⟩
-    rw [«norm/1».eq_def]
-    simp [hoff, «+/2_integers», hls, hrs]
+    exact norm_step b e off lim sz d l r l' r' hoff hls hrs
 
 def endChoice (flag : Term) (e0 n : Int) : Except Exception Term :=
   match
@@ -294,12 +321,8 @@ theorem ig_returns (t : Term) (s : Shape t) (p n : Int) (ra : Term)
       · exact ⟨_, ig_below b e off lim sz d l r p n ra hbelow,
           ⟨.node b e off lim sz d l r hl hr⟩⟩
       · obtain ⟨l', r', hl', hr', hnorm, hln, hrn⟩ := norm_node b e off lim sz d l r hl hr
-        have lsmall : l'.nesting < fuel := by
-          have hnest := nesting_left b e off lim sz d l r
-          omega
-        have rsmall : r'.nesting < fuel := by
-          have hnest := nesting_right b e off lim sz d l r
-          omega
+        have lsmall := shifted_fuel hln (nesting_left b e off lim sz d l r) hfuel
+        have rsmall := shifted_fuel hrn.1 (nesting_right b e off lim sz d l r) hfuel
         obtain ⟨lv, hlv, ⟨slv⟩⟩ := ih l'.nesting lsmall l' hl' p n ra hra rfl
         rw [«ig/4».eq_def]
         simp [«+/2_integers», «</2_integers», hbelow, hnorm, hlv]
@@ -350,92 +373,6 @@ theorem of_length_eight (ys : List Term) (h : ys.length = 8) :
   | [_, _, _, _, _, _, _] => simp at h
   | _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ => simp at h
 
-theorem shape_of_node (b e d off lim sz l r : Term) (k : Int) (v : Term)
-    (h : check2 (.tuple ⟨[b, e, d, off, lim, sz, l, r]⟩) (.integer k) = .ok v)
-    (hne : v ≠ .atom "error")
-    (ih : ∀ (t : Term) (k : Int) (v : Term),
-      t.nesting < (Term.tuple ⟨[b, e, d, off, lim, sz, l, r]⟩).nesting →
-      check2 t (.integer k) = .ok v → v ≠ .atom "error" → Nonempty (Shape t)) :
-    Nonempty (Shape (.tuple ⟨[b, e, d, off, lim, sz, l, r]⟩)) := by
-  unfold check2 at h
-  rw [_root_.Elixir.Compos.ItreeLawsTest.«check/2».eq_def] at h
-  cases b <;> try (simp [«is_integer/1», andAlso_false] at h; cases h; exact absurd rfl hne)
-  cases e <;> try (simp [«is_integer/1», andAlso_false] at h; cases h; exact absurd rfl hne)
-  cases off <;> try (simp [«is_integer/1», andAlso_false] at h; cases h; exact absurd rfl hne)
-  cases lim <;> try (simp [«is_integer/1», andAlso_false] at h; cases h; exact absurd rfl hne)
-  cases sz <;> try (simp [«is_integer/1», andAlso_false] at h; cases h; exact absurd rfl hne)
-  simp [«is_integer/1», andAlso_true, «+/2_integers», pure_eq_ok] at h
-  rename_i bi ei oi li si
-  obtain ⟨lv, hlv, hrest⟩ := (bind_eq_ok _ _ _).1 h
-  have lne : lv ≠ .atom "error" := by
-    rintro rfl
-    simp at hrest
-    cases hrest
-    exact absurd rfl hne
-  have hsl : Nonempty (Shape l) :=
-    ih l (k + oi) lv (nesting_left bi ei oi li si d l r) (by unfold check2; exact hlv) lne
-  obtain ⟨sl⟩ := hsl
-  cases lv with
-  | tuple lxs =>
-    obtain ⟨lys⟩ := lxs
-    match lys with
-    | [lmin, lmax, llim, lsz] =>
-      obtain ⟨rv, hrv, hrest2⟩ := (bind_eq_ok _ _ _).1 hrest
-      have rne : rv ≠ .atom "error" := by
-        rintro rfl
-        simp at hrest2
-        cases hrest2
-        exact absurd rfl hne
-      have hsr : Nonempty (Shape r) :=
-        ih r (k + oi) rv (nesting_right bi ei oi li si d l r) (by unfold check2; exact hrv) rne
-      obtain ⟨sr⟩ := hsr
-      exact ⟨.node bi ei oi li si d l r sl sr⟩
-    | [] => simp at hrest
-    | [_] => simp at hrest
-    | [_, _] => simp at hrest
-    | [_, _, _] => simp at hrest
-    | _ :: _ :: _ :: _ :: _ :: _ => simp at hrest
-  | _ =>
-    simp at hrest
-
-theorem shape_of_check (t : Term) (k : Int) (v : Term)
-    (h : _root_.Elixir.Compos.ItreeLawsTest.«check/2» t (.integer k) = .ok v)
-    (hne : v ≠ .atom "error") : Nonempty (Shape t) := by
-  induction hfuel : t.nesting using Nat.strongRecOn generalizing t k v with
-  | ind fuel ih =>
-    cases t with
-    | atom name =>
-      rw [_root_.Elixir.Compos.ItreeLawsTest.«check/2».eq_def] at h
-      by_cases hnil : name = "nil"
-      · subst hnil
-        exact ⟨.nil⟩
-      · simp [hnil] at h
-        cases h
-        exact absurd rfl hne
-    | tuple xs =>
-      obtain ⟨ys⟩ := xs
-      by_cases h8 : ys.length = 8
-      · obtain ⟨b, e, d, off, lim, sz, l, r, rfl⟩ := of_length_eight ys h8
-        refine shape_of_node b e d off lim sz l r k v h hne ?_
-        intro t k v hsmall hcheck hnev
-        exact ih t.nesting (by omega) t k v (by unfold check2 at hcheck; exact hcheck) hnev rfl
-      · have herr := check_bad ys k h8
-        unfold check2 at herr
-        rw [herr] at h
-        cases h
-        exact absurd rfl hne
-    | _ =>
-      rw [_root_.Elixir.Compos.ItreeLawsTest.«check/2».eq_def] at h
-      simp at h
-      cases h
-      exact absurd rfl hne
-
-theorem tree_shape (t : Term) (h : _root_.Elixir.Compos.ItreeLawsTest.«tree?/1» t = .ok (.atom "true")) :
-    Nonempty (Shape t) := by
-  simp [_root_.Elixir.Compos.ItreeLawsTest.«tree?/1»] at h
-  obtain ⟨v, hv, hneq⟩ := (bind_eq_ok _ _ _).1 h
-  exact shape_of_check t 0 v hv ((not_error v).1 hneq)
-
 theorem gap_returns (t : Term) (s : Shape t) (p n : Int) (ra : Term)
     (hra : ra = .atom "true" ∨ ra = .atom "false") :
     ∃ v, «insert_gap/4» t (.integer p) (.integer n) ra = .ok v := by
@@ -474,13 +411,15 @@ theorem rev_list : (xs acc : List Term) →
   | [], acc => by rw [«rev/2».eq_def]; simp
   | x :: xs, acc => by rw [«rev/2».eq_def]; simp [rev_list xs (x :: acc), List.reverse_cons]
 
+theorem rev_finish (xs : List Term) :
+    «rev/2» (Term.list xs.reverse) (Term.list []) = .ok (Term.list xs) := by
+  simpa [List.append_nil, List.reverse_reverse] using rev_list xs.reverse []
+
 theorem to_list_ranges (t : Term) (s : Shape t) :
     «to_list/1» t = .ok (Term.list (ranges t s 0)) := by
   rw [«to_list/1».eq_def]
   simp [walk_acc t s 0 [], «rev/1»]
-  have hrev := rev_list ((ranges t s 0).reverse) []
-  simp [List.append_nil, List.reverse_reverse] at hrev
-  exact hrev
+  exact rev_finish (ranges t s 0)
 
 def begins : (t : Term) → Shape t → Int → List Int
   | _, .nil, _ => []
@@ -654,8 +593,7 @@ theorem norm_ranges (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : S
     refine ⟨.tuple #[.integer (b + off), .integer (e + off), d, .integer 0,
         .integer (lim + off), .integer sz, l', r'],
       .node (b + off) (e + off) 0 (lim + off) sz d l' r' sl' sr', ?_, ?_⟩
-    · rw [«norm/1».eq_def]
-      simp [hoff, «+/2_integers», hls, hrs]
+    · exact norm_step b e off lim sz d l r l' r' hoff hls hrs
     · simp [ranges, hleq, hreq, Int.add_zero]
       have hb : b + off + base = b + (base + off) := by omega
       have he : e + off + base = e + (base + off) := by omega
@@ -801,6 +739,18 @@ theorem minB_some {t : Term} (s : Shape t) (k : Int) (h : begins t s k ≠ []) :
     simp [minB]
     cases minB l hl (k + off) <;> simp
 
+theorem ends_of_min_none {t : Term} (s : Shape t) (k : Int) (h : minB t s k = none) :
+    ends t s k = [] := by
+  have hb := minB_empty s k h
+  cases s with
+  | nil => simp [ends]
+  | node b e off lim sz d l r hl hr =>
+    have hmem : b + (k + off) ∈
+        begins _
+          (.node b e off lim sz d l r hl hr) k := by
+      simp [begins, List.mem_append, List.mem_singleton]
+    simp [hb] at hmem
+
 theorem ends_ge {t : Term} (s : Shape t) (k : Int) (ho : Ordered t s k) :
     ∀ x ∈ ends t s k, ∀ m, minB t s k = some m → m ≤ x := by
   induction s generalizing k with
@@ -817,29 +767,10 @@ theorem ends_ge {t : Term} (s : Shape t) (k : Int) (ho : Ordered t s k) :
     cases hminl : minB l hl (k + off) <;> simp [hminl] at hm
     · cases hm
       rcases hx' with hx' | hx' | hx'
-      · cases hl with
-        | nil => simp [ends] at hx'
-        | node b' e' off' lim' sz' d' l' r' hl' hr' =>
-          have hempty := minB_empty (.node b' e' off' lim' sz' d' l' r' hl' hr') (k + off) hminl
-          have hmem : b' + (k + off + off') ∈
-              begins (.tuple #[.integer b', .integer e', d', .integer off', .integer lim',
-                .integer sz', l', r'])
-                (.node b' e' off' lim' sz' d' l' r' hl' hr') (k + off) := by
-            simp [begins, List.mem_append, List.mem_singleton]
-          simp [hempty] at hmem
+      · simp [ends_of_min_none hl (k + off) hminl] at hx'
       · omega
       · cases hminrr : minB r hr (k + off) with
-        | none =>
-          cases hr with
-          | nil => simp [ends] at hx'
-          | node b' e' off' lim' sz' d' l' r' hl' hr' =>
-            have hempty := minB_empty (.node b' e' off' lim' sz' d' l' r' hl' hr') (k + off) hminrr
-            have hmem : b' + (k + off + off') ∈
-                begins (.tuple #[.integer b', .integer e', d', .integer off', .integer lim',
-                  .integer sz', l', r'])
-                  (.node b' e' off' lim' sz' d' l' r' hl' hr') (k + off) := by
-              simp [begins, List.mem_append, List.mem_singleton]
-            simp [hempty] at hmem
+        | none => simp [ends_of_min_none hr (k + off) hminrr] at hx'
         | some mr =>
           have hge := ihr (k + off) hor x hx' mr hminrr
           simp [optGe, hminrr] at hminr
@@ -855,17 +786,7 @@ theorem ends_ge {t : Term} (s : Shape t) (k : Int) (ho : Ordered t s k) :
       · exact ihl (k + off) hol x hx' m hminl
       · omega
       · cases hminrr : minB r hr (k + off) with
-        | none =>
-          cases hr with
-          | nil => simp [ends] at hx'
-          | node b' e' off' lim' sz' d' l' r' hl' hr' =>
-            have hempty := minB_empty (.node b' e' off' lim' sz' d' l' r' hl' hr') (k + off) hminrr
-            have hmem : b' + (k + off + off') ∈
-                begins (.tuple #[.integer b', .integer e', d', .integer off', .integer lim',
-                  .integer sz', l', r'])
-                  (.node b' e' off' lim' sz' d' l' r' hl' hr') (k + off) := by
-              simp [begins, List.mem_append, List.mem_singleton]
-            simp [hempty] at hmem
+        | none => simp [ends_of_min_none hr (k + off) hminrr] at hx'
         | some mr =>
           have hge := ihr (k + off) hor x hx' mr hminrr
           simp [optGe, hminrr] at hminr
@@ -900,23 +821,23 @@ def addSpan (n : Int) : List Term → List Term
     | some (s, e, d) => .tuple #[.integer (s + n), .integer (e + n), d] :: addSpan n xs
     | none => x :: addSpan n xs
 
+macro "span_append" fn:ident xs:ident : tactic =>
+  `(tactic| ({
+      induction $xs:ident with
+      | nil => simp [$fn:ident]
+      | cons x xs ih =>
+        simp only [List.cons_append]
+        simp [$fn:ident, ih]
+        cases isSpan x <;> simp
+    }))
+
 theorem mapMove_append (p n : Int) (rear : Bool) (xs ys : List Term) :
     mapMove p n rear (xs ++ ys) = mapMove p n rear xs ++ mapMove p n rear ys := by
-  induction xs with
-  | nil => simp [mapMove]
-  | cons x xs ih =>
-    simp only [List.cons_append]
-    simp [mapMove, ih]
-    cases isSpan x <;> simp
+  span_append mapMove xs
 
 theorem addSpan_append (n : Int) (xs ys : List Term) :
     addSpan n (xs ++ ys) = addSpan n xs ++ addSpan n ys := by
-  induction xs with
-  | nil => simp [addSpan]
-  | cons x xs ih =>
-    simp only [List.cons_append]
-    simp [addSpan, ih]
-    cases isSpan x <;> simp
+  span_append addSpan xs
 
 theorem ranges_base_add {t : Term} (s : Shape t) (base dk : Int) :
     ranges t s (base + dk) = addSpan dk (ranges t s base) := by
@@ -933,8 +854,8 @@ theorem ranges_base_add {t : Term} (s : Shape t) (base dk : Int) :
       (Term.tuple #[Term.integer (b + (base + off)), Term.integer (e + (base + off)), d] ::
         ranges r hr (base + off))]
     simp [addSpan, isSpan, spanOf]
-    have hb : b + (base + off + dk) = b + (base + off) + dk := by omega
-    have he : e + (base + off + dk) = e + (base + off) + dk := by omega
+    have hb : b + ((base + off) + dk) = b + (base + off) + dk := by omega
+    have he : e + ((base + off) + dk) = e + (base + off) + dk := by omega
     simp [hb, he]
 
 theorem mapMove_still {t : Term} (s : Shape t) (k p n : Int) (rear : Bool) (ho : Ordered t s k)
@@ -944,16 +865,8 @@ theorem mapMove_still {t : Term} (s : Shape t) (k p n : Int) (rear : Bool) (ho :
   | node b e off lim sz d l r hl hr ihl ihr =>
     simp [Ordered] at ho
     have hlimk : lim + (k + off) < p := by simp [limAt] at hlim; exact hlim
-    have hleft : limAt l hl (k + off) < p := by
-      have hbound := ho.2.2.2.2.1
-      simp [limAt] at hbound
-      simp [limAt]
-      omega
-    have hright : limAt r hr (k + off) < p := by
-      have hbound := ho.2.2.2.2.2.1
-      simp [limAt] at hbound
-      simp [limAt]
-      omega
+    have hleft : limAt l hl (k + off) < p := by omega
+    have hright : limAt r hr (k + off) < p := by omega
     have hl := ihl (k + off) ho.2.2.2.2.2.2.1 hleft
     have hr := ihr (k + off) ho.2.2.2.2.2.2.2 hright
     have hs : ¬ p ≤ b + (k + off) := by
@@ -968,6 +881,44 @@ theorem mapMove_still {t : Term} (s : Shape t) (k p n : Int) (rear : Bool) (ho :
       omega
     simp [ranges, mapMove, mapMove_append, isSpan, spanOf, moveBegin, moveEnd, hl, hr, hs, hlt, hneq]
 
+theorem node_min_ge (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
+    (k bound : Int)
+    (ho : Ordered (.tuple #[.integer b, .integer e, d, .integer off, .integer lim, .integer sz, l, r])
+      (.node b e off lim sz d l r hl hr) k)
+    (hmin : ∀ m,
+      minB (.tuple #[.integer b, .integer e, d, .integer off, .integer lim, .integer sz, l, r])
+        (.node b e off lim sz d l r hl hr) k = some m → bound ≤ m) :
+    bound ≤ b + (k + off) ∧ bound ≤ e + (k + off) ∧
+      (∀ m, minB l hl (k + off) = some m → bound ≤ m) ∧
+      (∀ m, minB r hr (k + off) = some m → bound ≤ m) := by
+  have ho0 := ho
+  simp [Ordered] at ho
+  obtain ⟨_, _, _, hminr, _, _, _, _⟩ := ho
+  have hbmem : b + (k + off) ∈
+      begins _
+        (.node b e off lim sz d l r hl hr) k := by
+    simp [begins, List.mem_append, List.mem_singleton]
+  have hne : begins _ (.node b e off lim sz d l r hl hr) k ≠ [] := by
+    intro hempty
+    simp [hempty] at hbmem
+  obtain ⟨mn, hmn⟩ := minB_some (.node b e off lim sz d l r hl hr) k hne
+  have hp0 := hmin mn hmn
+  have hp : bound ≤ b + (k + off) := by
+    have hge := (begin_facts (.node b e off lim sz d l r hl hr) k ho0).1
+      (b + (k + off)) hbmem mn hmn
+    omega
+  have hend : bound ≤ e + (k + off) := by
+    have hx : e + (k + off) ∈ ends _ (.node b e off lim sz d l r hl hr) k := by
+      simp [ends, List.mem_append, List.mem_singleton]
+    have hge := ends_ge (.node b e off lim sz d l r hl hr) k ho0 (e + (k + off)) hx mn hmn
+    omega
+  refine ⟨hp, hend, ?_, ?_⟩
+  · intro m hm
+    exact hmin m (by simp [minB, hm])
+  · intro m hm
+    have hge : b + (k + off) ≤ m := by simp [optGe, hm] at hminr; exact hminr
+    omega
+
 theorem mapMove_slide {t : Term} (s : Shape t) (k p n : Int) (rear : Bool) (ho : Ordered t s k)
     (hmin : ∀ m, minB t s k = some m → p ≤ m) :
     mapMove p n rear (ranges t s k) = addSpan n (ranges t s k) := by
@@ -976,30 +927,9 @@ theorem mapMove_slide {t : Term} (s : Shape t) (k p n : Int) (rear : Bool) (ho :
   | node b e off lim sz d l r hl hr ihl ihr =>
     have ho0 := ho
     simp [Ordered] at ho
-    obtain ⟨hbe, _, _, hminr, _, _, hol, hor⟩ := ho
-    have hbmem : b + (k + off) ∈ begins _ (.node b e off lim sz d l r hl hr) k := by
-      simp [begins, List.mem_append, List.mem_singleton]
-    have hne : begins _ (.node b e off lim sz d l r hl hr) k ≠ [] := by
-      intro hempty
-      simp [hempty] at hbmem
-    obtain ⟨mn, hmn⟩ := minB_some (.node b e off lim sz d l r hl hr) k hne
-    have hp0 : p ≤ mn := hmin mn hmn
-    have hp : p ≤ b + (k + off) := by
-      have hge := (begin_facts (.node b e off lim sz d l r hl hr) k ho0).1
-        (b + (k + off)) hbmem mn hmn
-      omega
-    have hend : p ≤ e + (k + off) := by
-      have hx : e + (k + off) ∈ ends _ (.node b e off lim sz d l r hl hr) k := by
-        simp [ends, List.mem_append, List.mem_singleton]
-      have hge := ends_ge (.node b e off lim sz d l r hl hr) k ho0 (e + (k + off)) hx mn hmn
-      omega
-    have hleft : ∀ m, minB l hl (k + off) = some m → p ≤ m := by
-      intro m hm
-      exact hmin m (by simp [minB, hm])
-    have hright : ∀ m, minB r hr (k + off) = some m → p ≤ m := by
-      intro m hm
-      have hge : b + (k + off) ≤ m := by simp [optGe, hm] at hminr; exact hminr
-      omega
+    obtain ⟨hbe, _, _, _, _, _, hol, hor⟩ := ho
+    obtain ⟨hp, _, hleft, hright⟩ :=
+      node_min_ge b e off lim sz d l r hl hr k p ho0 hmin
     have hl := ihl (k + off) hol hleft
     have hr := ihr (k + off) hor hright
     have hmove : moveEnd (b + (k + off)) (e + (k + off)) p n rear = e + (k + off) + n := by
@@ -1051,16 +981,8 @@ theorem deleteMove_still {t : Term} (s : Shape t) (k p n : Int) (ho : Ordered t 
   | node b e off lim sz d l r hl hr ihl ihr =>
     simp [Ordered] at ho
     have hlimk : lim + (k + off) < p := by simp [limAt] at hlim; exact hlim
-    have hleft : limAt l hl (k + off) < p := by
-      have hbound := ho.2.2.2.2.1
-      simp [limAt] at hbound
-      simp [limAt]
-      omega
-    have hright : limAt r hr (k + off) < p := by
-      have hbound := ho.2.2.2.2.2.1
-      simp [limAt] at hbound
-      simp [limAt]
-      omega
+    have hleft : limAt l hl (k + off) < p := by omega
+    have hright : limAt r hr (k + off) < p := by omega
     have hl := ihl (k + off) ho.2.2.2.2.2.2.1 hleft
     have hr := ihr (k + off) ho.2.2.2.2.2.2.2 hright
     have hbe := ho.1
@@ -1089,30 +1011,9 @@ theorem deleteMove_slide {t : Term} (s : Shape t) (k p n : Int) (hn : 0 ≤ n) (
   | node b e off lim sz d l r hl hr ihl ihr =>
     have ho0 := ho
     simp [Ordered] at ho
-    obtain ⟨hbe, _, _, hminr, _, _, hol, hor⟩ := ho
-    have hbmem : b + (k + off) ∈ begins _ (.node b e off lim sz d l r hl hr) k := by
-      simp [begins, List.mem_append, List.mem_singleton]
-    have hne : begins _ (.node b e off lim sz d l r hl hr) k ≠ [] := by
-      intro hempty
-      simp [hempty] at hbmem
-    obtain ⟨mn, hmn⟩ := minB_some (.node b e off lim sz d l r hl hr) k hne
-    have hp0 : p + n ≤ mn := hmin mn hmn
-    have hp : p + n ≤ b + (k + off) := by
-      have hge := (begin_facts (.node b e off lim sz d l r hl hr) k ho0).1
-        (b + (k + off)) hbmem mn hmn
-      omega
-    have hend : p + n ≤ e + (k + off) := by
-      have hx : e + (k + off) ∈ ends _ (.node b e off lim sz d l r hl hr) k := by
-        simp [ends, List.mem_append, List.mem_singleton]
-      have hge := ends_ge (.node b e off lim sz d l r hl hr) k ho0 (e + (k + off)) hx mn hmn
-      omega
-    have hleft : ∀ m, minB l hl (k + off) = some m → p + n ≤ m := by
-      intro m hm
-      exact hmin m (by simp [minB, hm])
-    have hright : ∀ m, minB r hr (k + off) = some m → p + n ≤ m := by
-      intro m hm
-      have hge : b + (k + off) ≤ m := by simp [optGe, hm] at hminr; exact hminr
-      omega
+    obtain ⟨hbe, _, _, _, _, _, hol, hor⟩ := ho
+    obtain ⟨hp, hend, hleft, hright⟩ :=
+      node_min_ge b e off lim sz d l r hl hr k (p + n) ho0 hmin
     have hl := ihl (k + off) hol hleft
     have hr := ihr (k + off) hor hright
     have hadjs : adjPos p n (b + (k + off)) = b + (k + off) - n := by
@@ -1160,22 +1061,25 @@ theorem deleteMove_cat (p n : Int) (xs ys : List Term) (a : Term) :
       (deleteMove p n xs ++ deleteMove p n [a]) ++ deleteMove p n ys := by
   rw [deleteMove_append, deleteMove_append]
 
+theorem deleteMove_focus (p n b0 e0 : Int) (d : Term) (xs ys : List Term) :
+    deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) =
+      deleteMove p n xs ++
+        deleteMove p n [.tuple #[.integer b0, .integer e0, d]] ++ deleteMove p n ys := by
+  simpa [List.append_assoc, List.singleton_append] using
+    deleteMove_cat p n xs ys (.tuple #[.integer b0, .integer e0, d])
+
 theorem delete_keep (p n b0 e0 : Int) (d : Term) (xs ys : List Term) (hpoint : b0 = e0) :
     deleteMove p n xs ++
         .tuple #[.integer (adjPos p n b0), .integer (adjPos p n e0), d] :: deleteMove p n ys =
       deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) := by
-  have hcat := deleteMove_cat p n xs ys (.tuple #[.integer b0, .integer e0, d])
-  simp [List.append_assoc, List.singleton_append] at hcat
-  rw [hcat]
+  rw [deleteMove_focus p n b0 e0 d xs ys]
   simp [deleteMove, isSpan, spanOf, hpoint]
 
 theorem delete_drop (p n b0 e0 : Int) (d : Term) (xs ys : List Term)
     (hneq : ¬ b0 = e0) (hclosed : adjPos p n e0 ≤ adjPos p n b0) :
     deleteMove p n xs ++ deleteMove p n ys =
       deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) := by
-  have hcat := deleteMove_cat p n xs ys (.tuple #[.integer b0, .integer e0, d])
-  simp [List.append_assoc, List.singleton_append] at hcat
-  rw [hcat]
+  rw [deleteMove_focus p n b0 e0 d xs ys]
   simp [deleteMove, isSpan, spanOf, hneq, hclosed]
 
 theorem delete_open (p n b0 e0 : Int) (d : Term) (xs ys : List Term)
@@ -1183,9 +1087,7 @@ theorem delete_open (p n b0 e0 : Int) (d : Term) (xs ys : List Term)
     deleteMove p n xs ++
         .tuple #[.integer (adjPos p n b0), .integer (adjPos p n e0), d] :: deleteMove p n ys =
       deleteMove p n (xs ++ .tuple #[.integer b0, .integer e0, d] :: ys) := by
-  have hcat := deleteMove_cat p n xs ys (.tuple #[.integer b0, .integer e0, d])
-  simp [List.append_assoc, List.singleton_append] at hcat
-  rw [hcat]
+  rw [deleteMove_focus p n b0 e0 d xs ys]
   simp [deleteMove, isSpan, spanOf, hneq, hopen]
 
 theorem ordered_base {t : Term} (s : Shape t) {k1 k2 : Int} (h : k1 = k2) :
@@ -1230,16 +1132,8 @@ theorem kept_below {t : Term} (s : Shape t) (k start stop : Int) (ho : Ordered t
   | node b e off lim sz d l r hl hr ihl ihr =>
     simp [Ordered] at ho
     have hlimk : lim + (k + off) < start := by simp [limAt] at hlim; exact hlim
-    have hleft : limAt l hl (k + off) < start := by
-      have hbound := ho.2.2.2.2.1
-      simp [limAt] at hbound
-      simp [limAt]
-      omega
-    have hright : limAt r hr (k + off) < start := by
-      have hbound := ho.2.2.2.2.2.1
-      simp [limAt] at hbound
-      simp [limAt]
-      omega
+    have hleft : limAt l hl (k + off) < start := by omega
+    have hright : limAt r hr (k + off) < start := by omega
     have hl := ihl (k + off) ho.2.2.2.2.2.2.1 hleft
     have hr := ihr (k + off) ho.2.2.2.2.2.2.2 hright
     have hlt : ¬ start < e + (k + off) := by
@@ -1259,25 +1153,9 @@ theorem kept_ge {t : Term} (s : Shape t) (k start stop : Int) (ho : Ordered t s 
   | node b e off lim sz d l r hl hr ihl ihr =>
     have ho0 := ho
     simp [Ordered] at ho
-    obtain ⟨_, _, _, hminr, _, _, hol, hor⟩ := ho
-    have hbmem : b + (k + off) ∈ begins _ (.node b e off lim sz d l r hl hr) k := by
-      simp [begins, List.mem_append, List.mem_singleton]
-    have hne : begins _ (.node b e off lim sz d l r hl hr) k ≠ [] := by
-      intro hempty
-      simp [hempty] at hbmem
-    obtain ⟨mn, hmn⟩ := minB_some (.node b e off lim sz d l r hl hr) k hne
-    have hp0 : stop ≤ mn := hmin mn hmn
-    have hp : stop ≤ b + (k + off) := by
-      have hge := (begin_facts (.node b e off lim sz d l r hl hr) k ho0).1
-        (b + (k + off)) hbmem mn hmn
-      omega
-    have hleft : ∀ m, minB l hl (k + off) = some m → stop ≤ m := by
-      intro m hm
-      exact hmin m (by simp [minB, hm])
-    have hright : ∀ m, minB r hr (k + off) = some m → stop ≤ m := by
-      intro m hm
-      have hge : b + (k + off) ≤ m := by simp [optGe, hm] at hminr; exact hminr
-      omega
+    obtain ⟨_, _, _, _, _, _, hol, hor⟩ := ho
+    obtain ⟨hp, _, hleft, hright⟩ :=
+      node_min_ge b e off lim sz d l r hl hr k stop ho0 hmin
     have hl := ihl (k + off) hol hleft
     have hr := ihr (k + off) hor hright
     have hns : ¬ b + (k + off) < stop := by omega
@@ -1375,9 +1253,7 @@ theorem query_eq (t : Term) (s : Shape t) (start stop : Int) (ho : Ordered t s 0
       .ok (Term.list (kept start stop (ranges t s 0))) := by
   rw [«query/3».eq_def]
   simp [q_acc t s 0 start stop [] ho, «rev/1»]
-  have hrev := rev_list (List.reverse (kept start stop (ranges t s 0))) []
-  simp [List.append_nil, List.reverse_reverse] at hrev
-  exact hrev
+  exact rev_finish (kept start stop (ranges t s 0))
 
 theorem ranges_span {t : Term} (s : Shape t) (k : Int) :
     ∀ x ∈ ranges t s k, ∃ s0 e d, x = .tuple #[.integer s0, .integer e, d] := by
@@ -1391,6 +1267,12 @@ theorem ranges_span {t : Term} (s : Shape t) (k : Int) :
     · exact ⟨b + (k + off), e + (k + off), d, hx⟩
     · exact ihr (k + off) x hx
 
+theorem span_tail {x : Term} {xs : List Term}
+    (hspan : ∀ y ∈ x :: xs, ∃ s e d, y = .tuple #[.integer s, .integer e, d]) :
+    ∀ y ∈ xs, ∃ s e d, y = .tuple #[.integer s, .integer e, d] := by
+  intro y hy
+  exact hspan y (by simp [hy])
+
 theorem query_ranges_spec (xs : List Term) (start stop : Int)
     (hspan : ∀ x ∈ xs, ∃ s e d, x = .tuple #[.integer s, .integer e, d]) :
     «query_ranges/3» (Term.list xs) (.integer start) (.integer stop) =
@@ -1401,9 +1283,7 @@ theorem query_ranges_spec (xs : List Term) (start stop : Int)
     simp [kept]
   | cons x xs ih =>
     rcases hspan x (by simp) with ⟨s, e, d, rfl⟩
-    have htail : ∀ y ∈ xs, ∃ s e d, y = .tuple #[.integer s, .integer e, d] := by
-      intro y hy
-      exact hspan y (by simp [hy])
+    have htail := span_tail hspan
     have ih := ih htail
     rw [«query_ranges/3».eq_def]
     simp [Term.list_cons, «</2_integers», «>/2_integers», «==/2_integers», «>=/2_integers»,
@@ -1444,6 +1324,10 @@ theorem sized_here {l r : Term} {sl : Shape l} {sr : Shape r}
     Sized (.node b e off lim si d l r sl sr) := by
   unfold Sized
   exact ⟨size_nonneg _ hsl, size_nonneg _ hsr, hsz, hsl, hsr⟩
+
+theorem tuple_not_nil (xs : Array Term) : Term.tuple xs ≠ .atom "nil" := by
+  intro h
+  cases h
 
 theorem ordered_of_node (b e d off lim sz l r : Term) (k : Int) (v : Term)
     (h : check2 (.tuple ⟨[b, e, d, off, lim, sz, l, r]⟩) (.integer k) = .ok v)
@@ -1498,8 +1382,8 @@ theorem ordered_of_node (b e d off lim sz l r : Term) (k : Int) (v : Term)
           · simp [hbe, hsz, hlim] at hrest2
             cases hrest2
             have hle_end : ei ≤ li := by
-              have hle : ei + (k + oi) ≤ max (ei + (k + oi)) (-1) := Int.le_max_left _ _
-              have : ei + (k + oi) ≤ li + (k + oi) := by simpa [hlim] using hle
+              have hsum : ei + (k + oi) ≤ li + (k + oi) := by
+                simpa [hlim] using Int.le_max_left (ei + (k + oi)) (-1)
               omega
             have hlim_ge : -1 ≤ li + (k + oi) := by
               have hge : -1 ≤ max (ei + (k + oi)) (-1) := Int.le_max_right _ _
@@ -1532,27 +1416,18 @@ theorem ordered_of_node (b e d off lim sz l r : Term) (k : Int) (v : Term)
             li + (k + oi) = max (ei + (k + oi)) (max (-1) (lim2 + (k + oi + off2)))
           · by_cases hge : bi + (k + oi) ≤ rmin
             · have hle_end : ei ≤ li := by
-                have hle : ei + (k + oi) ≤
-                    max (ei + (k + oi)) (max (-1) (lim2 + (k + oi + off2))) :=
-                  Int.le_max_left _ _
-                have : ei + (k + oi) ≤ li + (k + oi) := by simpa [hlim] using hle
+                have hsum : ei + (k + oi) ≤ li + (k + oi) := by
+                  simpa [hlim] using Int.le_max_left (ei + (k + oi))
+                    (max (-1) (lim2 + (k + oi + off2)))
                 omega
               have hrlim : lim2 + (k + oi + off2) ≤ li + (k + oi) := by
-                have h1 : lim2 + (k + oi + off2) ≤ max (-1) (lim2 + (k + oi + off2)) :=
-                  Int.le_max_right _ _
-                have h2 : max (-1) (lim2 + (k + oi + off2)) ≤
-                    max (ei + (k + oi)) (max (-1) (lim2 + (k + oi + off2))) :=
-                  Int.le_max_right _ _
-                have : lim2 + (k + oi + off2) ≤ li + (k + oi) := by
-                  simpa [hlim] using Int.le_trans h1 h2
-                omega
+                simpa [hlim] using Int.le_trans
+                  (Int.le_max_right (-1) (lim2 + (k + oi + off2)))
+                  (Int.le_max_right (ei + (k + oi)) (max (-1) (lim2 + (k + oi + off2))))
               have hneg : -1 ≤ li + (k + oi) := by
-                have h1 : -1 ≤ max (-1) (lim2 + (k + oi + off2)) := Int.le_max_left _ _
-                have h2 : max (-1) (lim2 + (k + oi + off2)) ≤
-                    max (ei + (k + oi)) (max (-1) (lim2 + (k + oi + off2))) :=
-                  Int.le_max_right _ _
-                have : -1 ≤ li + (k + oi) := by simpa [hlim] using Int.le_trans h1 h2
-                exact this
+                simpa [hlim] using Int.le_trans
+                  (Int.le_max_left (-1) (lim2 + (k + oi + off2)))
+                  (Int.le_max_right (ei + (k + oi)) (max (-1) (lim2 + (k + oi + off2))))
               by_cases hsmall : sz2 ≤ 1
               · simp [hbe, hsz, hlim, hge, hsmall] at hrest2
                 cases hrest2
@@ -1579,29 +1454,8 @@ theorem ordered_of_node (b e d off lim sz l r : Term) (k : Int) (v : Term)
                   simp [hparent, maxTerm]
               · by_cases hpos : 0 ≤ 3 * sz2
                 · by_cases hnonpos : sz2 ≤ 0
-                  · simp [hbe, hsz, hlim, hge, hsmall, hpos, hnonpos] at hrest2
-                    cases hrest2
-                    refine ⟨.node bi ei oi li si d (.atom "nil")
-                  (.tuple #[.integer b2, .integer e2, d2, .integer off2, .integer lim2,
-                    .integer sz2, l2, r2])
-                  .nil (.node b2 e2 off2 lim2 sz2 d2 l2 r2 hl2 hr2), ?_, ?_,
-                    sized_here hsl hsr (by simp [sizeVal]; omega)⟩
-                    · unfold Ordered
-                      simp only [minB, maxB, limAt, optLe, optGe, minB_of, maxB_of, hol]
-                      have hunfold : (match minBOf hl2 (k + oi + off2) with
-                          | none => some (b2 + (k + oi + off2))
-                          | some m => some m) = some rmin := by simpa [minBOf] using hrmin
-                      simp [hunfold, hbe, hle_end, hge, hrlim, hneg, hor]
-                    · simp [summary, minTerm, hlim, hsz, minBOf]
-                      have hparent : maxBOf (.node bi ei oi li si d (.atom "nil")
-                          (.tuple #[.integer b2, .integer e2, d2, .integer off2, .integer lim2,
-                            .integer sz2, l2, r2])
-                          .nil (.node b2 e2 off2 lim2 sz2 d2 l2 r2 hl2 hr2)) k = some rmax := by
-                        have hinner : (match maxBOf hr2 (k + oi + off2) with
-                            | none => some (b2 + (k + oi + off2))
-                            | some m => some m) = some rmax := by simpa [maxBOf] using hrmax
-                        simp [maxBOf, hinner]
-                      simp [hparent, maxTerm]
+                  · exfalso
+                    omega
                   · simp [hbe, hsz, hlim, hge, hsmall, hpos, hnonpos] at hrest2
                     cases hrest2
                     exact absurd rfl hne
@@ -1647,26 +1501,18 @@ theorem ordered_of_node (b e d off lim sz l r : Term) (k : Int) (v : Term)
             max (ei + (k + oi)) (max (lim1 + (k + oi + off1)) (-1))
           · by_cases hmaxle : lmax ≤ bi + (k + oi)
             · have hle_end : ei ≤ li := by
-                have hle : ei + (k + oi) ≤
-                    max (ei + (k + oi)) (max (lim1 + (k + oi + off1)) (-1)) :=
-                  Int.le_max_left _ _
-                have : ei + (k + oi) ≤ li + (k + oi) := by simpa [hlim] using hle
+                have hsum : ei + (k + oi) ≤ li + (k + oi) := by
+                  simpa [hlim] using Int.le_max_left (ei + (k + oi))
+                    (max (lim1 + (k + oi + off1)) (-1))
                 omega
               have hllim : lim1 + (k + oi + off1) ≤ li + (k + oi) := by
-                have h1 : lim1 + (k + oi + off1) ≤ max (lim1 + (k + oi + off1)) (-1) :=
-                  Int.le_max_left _ _
-                have h2 : max (lim1 + (k + oi + off1)) (-1) ≤
-                    max (ei + (k + oi)) (max (lim1 + (k + oi + off1)) (-1)) :=
-                  Int.le_max_right _ _
-                have : lim1 + (k + oi + off1) ≤ li + (k + oi) := by
-                  simpa [hlim] using Int.le_trans h1 h2
-                omega
+                simpa [hlim] using Int.le_trans
+                  (Int.le_max_left (lim1 + (k + oi + off1)) (-1))
+                  (Int.le_max_right (ei + (k + oi)) (max (lim1 + (k + oi + off1)) (-1)))
               have hneg : -1 ≤ li + (k + oi) := by
-                have h1 : -1 ≤ max (lim1 + (k + oi + off1)) (-1) := Int.le_max_right _ _
-                have h2 : max (lim1 + (k + oi + off1)) (-1) ≤
-                    max (ei + (k + oi)) (max (lim1 + (k + oi + off1)) (-1)) :=
-                  Int.le_max_right _ _
-                simpa [hlim] using Int.le_trans h1 h2
+                simpa [hlim] using Int.le_trans
+                  (Int.le_max_right (lim1 + (k + oi + off1)) (-1))
+                  (Int.le_max_right (ei + (k + oi)) (max (lim1 + (k + oi + off1)) (-1)))
               by_cases hsmall : sz1 ≤ 1
               · simp [hbe, hsz, hlim, hmaxle, hsmall] at hrest2
                 cases hrest2
@@ -1688,24 +1534,8 @@ theorem ordered_of_node (b e d off lim sz l r : Term) (k : Int) (v : Term)
                   simp [hmininner, minTerm]
               · by_cases hls : sz1 ≤ 0
                 · by_cases hrs : 0 ≤ 3 * sz1
-                  · simp [hbe, hsz, hlim, hmaxle, hsmall, hls, hrs] at hrest2
-                    cases hrest2
-                    refine ⟨.node bi ei oi li si d
-                      (.tuple #[.integer b1, .integer e1, d1, .integer off1, .integer lim1,
-                        .integer sz1, l1, r1])
-                      (.atom "nil") (.node b1 e1 off1 lim1 sz1 d1 l1 r1 hl1 hr1) .nil, ?_, ?_,
-                        sized_here hsl hsr (by simp [sizeVal]; omega)⟩
-                    · unfold Ordered
-                      simp only [minB, maxB, limAt, optLe, optGe, minB_of, maxB_of, hor]
-                      have hunfold : (match maxBOf hr1 (k + oi + off1) with
-                          | none => some (b1 + (k + oi + off1))
-                          | some m => some m) = some lmax := by simpa [maxBOf] using hlmax
-                      simp [hunfold, hbe, hle_end, hmaxle, hllim, hneg, hol]
-                    · simp [summary, minTerm, maxTerm, minBOf, maxBOf, hlmin, hlim, hsz]
-                      have hmininner : (match minBOf hl1 (k + oi + off1) with
-                          | none => some (b1 + (k + oi + off1))
-                          | some m => some m) = some lmin := by simpa [minBOf] using hlmin
-                      simp [hmininner, minTerm]
+                  · exfalso
+                    omega
                   · simp [hbe, hsz, hlim, hmaxle, hsmall, hls, hrs] at hrest2
                     cases hrest2
                     exact absurd rfl hne
@@ -1739,36 +1569,36 @@ theorem ordered_of_node (b e d off lim sz l r : Term) (k : Int) (v : Term)
           · by_cases hmaxle : lmax ≤ bi + (k + oi)
             · by_cases hge : bi + (k + oi) ≤ rmin
               · have hle_end : ei ≤ li := by
-                  have hle : ei + (k + oi) ≤ max (ei + (k + oi))
-                      (max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2))) :=
-                    Int.le_max_left _ _
-                  have : ei + (k + oi) ≤ li + (k + oi) := by simpa [hlim] using hle
+                  have hsum : ei + (k + oi) ≤ li + (k + oi) := by
+                    simpa [hlim] using Int.le_max_left (ei + (k + oi))
+                      (max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2)))
                   omega
                 have hllim : lim1 + (k + oi + off1) ≤ li + (k + oi) := by
-                  have h1 : lim1 + (k + oi + off1) ≤
-                      max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2)) :=
-                    Int.le_max_left _ _
-                  have h2 : max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2)) ≤
-                      max (ei + (k + oi))
-                        (max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2))) :=
-                    Int.le_max_right _ _
-                  have : lim1 + (k + oi + off1) ≤ li + (k + oi) := by
-                    simpa [hlim] using Int.le_trans h1 h2
-                  omega
+                  simpa [hlim] using Int.le_trans
+                    (Int.le_max_left (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2)))
+                    (Int.le_max_right (ei + (k + oi))
+                      (max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2))))
                 have hrlim : lim2 + (k + oi + off2) ≤ li + (k + oi) := by
-                  have h1 : lim2 + (k + oi + off2) ≤
-                      max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2)) :=
-                    Int.le_max_right _ _
-                  have h2 : max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2)) ≤
-                      max (ei + (k + oi))
-                        (max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2))) :=
-                    Int.le_max_right _ _
-                  have : lim2 + (k + oi + off2) ≤ li + (k + oi) := by
-                    simpa [hlim] using Int.le_trans h1 h2
-                  omega
-                by_cases hsmall : sz1 + sz2 ≤ 1
-                · simp [hbe, hsz, hlim, hmaxle, hge, hsmall] at hrest2
-                  cases hrest2
+                  simpa [hlim] using Int.le_trans
+                    (Int.le_max_right (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2)))
+                    (Int.le_max_right (ei + (k + oi))
+                      (max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2))))
+                let tree : Term :=
+                  .tuple #[.integer bi, .integer ei, d, .integer oi, .integer li, .integer si,
+                    .tuple #[.integer b1, .integer e1, d1, .integer off1, .integer lim1,
+                      .integer sz1, l1, r1],
+                    .tuple #[.integer b2, .integer e2, d2, .integer off2, .integer lim2,
+                      .integer sz2, l2, r2]]
+                have hboth :
+                    ∃ s : Shape tree,
+                      Ordered tree s k ∧
+                        .tuple #[.integer lmin, .integer rmax,
+                            .integer (max (ei + (k + oi))
+                              (max (lim1 + (k + oi + off1)) (lim2 + (k + oi + off2)))),
+                            .integer (sz1 + sz2 + 1)] =
+                          summary tree s k ∧
+                        Sized s := by
+                  unfold tree
                   refine ⟨.node bi ei oi li si d
                     (.tuple #[.integer b1, .integer e1, d1, .integer off1, .integer lim1,
                       .integer sz1, l1, r1])
@@ -1814,55 +1644,15 @@ theorem ordered_of_node (b e d off lim sz l r : Term) (k : Int) (v : Term)
                         | none => some (b1 + (k + oi + off1))
                         | some m => some m) = some lmin := by simpa [minBOf] using hlmin
                     simp [hmininner, minTerm]
+                by_cases hsmall : sz1 + sz2 ≤ 1
+                · simp [hbe, hsz, hlim, hmaxle, hge, hsmall] at hrest2
+                  cases hrest2
+                  exact hboth
                 · by_cases hls : sz1 ≤ 3 * sz2
                   · by_cases hrs : sz2 ≤ 3 * sz1
                     · simp [hbe, hsz, hlim, hmaxle, hge, hsmall, hls, hrs] at hrest2
                       cases hrest2
-                      refine ⟨.node bi ei oi li si d
-                        (.tuple #[.integer b1, .integer e1, d1, .integer off1, .integer lim1,
-                          .integer sz1, l1, r1])
-                        (.tuple #[.integer b2, .integer e2, d2, .integer off2, .integer lim2,
-                          .integer sz2, l2, r2])
-                        (.node b1 e1 off1 lim1 sz1 d1 l1 r1 hl1 hr1)
-                        (.node b2 e2 off2 lim2 sz2 d2 l2 r2 hl2 hr2), ?_, ?_,
-                          sized_here hsl hsr (by simp [sizeVal]; omega)⟩
-                      · unfold Ordered
-                        simp only [minB, maxB, limAt, optLe, optGe, minB_of, maxB_of]
-                        have hleft : (match maxBOf hr1 (k + oi + off1) with
-                            | none => some (b1 + (k + oi + off1))
-                            | some m => some m) = some lmax := by simpa [maxBOf] using hlmax
-                        have hrightm : (match minBOf hl2 (k + oi + off2) with
-                            | none => some (b2 + (k + oi + off2))
-                            | some m => some m) = some rmin := by simpa [minBOf] using hrmin
-                        simp [hleft, hrightm, hbe, hle_end, hmaxle, hge, hllim, hrlim, hol, hor]
-                      · simp [summary, minTerm, hlim, hsz, minBOf]
-                        have hminp : minBOf (.node bi ei oi li si d
-                            (.tuple #[.integer b1, .integer e1, d1, .integer off1, .integer lim1,
-                              .integer sz1, l1, r1])
-                            (.tuple #[.integer b2, .integer e2, d2, .integer off2, .integer lim2,
-                              .integer sz2, l2, r2])
-                            (.node b1 e1 off1 lim1 sz1 d1 l1 r1 hl1 hr1)
-                            (.node b2 e2 off2 lim2 sz2 d2 l2 r2 hl2 hr2)) k = some lmin := by
-                          have hinner : (match minBOf hl1 (k + oi + off1) with
-                              | none => some (b1 + (k + oi + off1))
-                              | some m => some m) = some lmin := by simpa [minBOf] using hlmin
-                          simp [minBOf, hinner]
-                        have hmaxp : maxBOf (.node bi ei oi li si d
-                            (.tuple #[.integer b1, .integer e1, d1, .integer off1, .integer lim1,
-                              .integer sz1, l1, r1])
-                            (.tuple #[.integer b2, .integer e2, d2, .integer off2, .integer lim2,
-                              .integer sz2, l2, r2])
-                            (.node b1 e1 off1 lim1 sz1 d1 l1 r1 hl1 hr1)
-                            (.node b2 e2 off2 lim2 sz2 d2 l2 r2 hl2 hr2)) k = some rmax := by
-                          have hinner : (match maxBOf hr2 (k + oi + off2) with
-                              | none => some (b2 + (k + oi + off2))
-                              | some m => some m) = some rmax := by simpa [maxBOf] using hrmax
-                          simp [maxBOf, hinner]
-                        simp [hminp, hmaxp, maxTerm]
-                        have hmininner : (match minBOf hl1 (k + oi + off1) with
-                            | none => some (b1 + (k + oi + off1))
-                            | some m => some m) = some lmin := by simpa [minBOf] using hlmin
-                        simp [hmininner, minTerm]
+                      exact hboth
                     · simp [hbe, hsz, hlim, hmaxle, hge, hsmall, hls, hrs] at hrest2
                       cases hrest2
                       exact absurd rfl hne
@@ -1921,6 +1711,18 @@ theorem ordered_of_check (t : Term) (k : Int) (v : Term)
       simp at h
       cases h
       exact absurd rfl hne
+
+theorem shape_of_check (t : Term) (k : Int) (v : Term)
+    (h : check2 t (.integer k) = .ok v) (hne : v ≠ .atom "error") : Nonempty (Shape t) := by
+  obtain ⟨s, _, _, _⟩ := ordered_of_check t k v h hne
+  exact ⟨s⟩
+
+theorem tree_shape (t : Term)
+    (h : _root_.Elixir.Compos.ItreeLawsTest.«tree?/1» t = .ok (.atom "true")) :
+    Nonempty (Shape t) := by
+  simp [_root_.Elixir.Compos.ItreeLawsTest.«tree?/1»] at h
+  obtain ⟨v, hv, hneq⟩ := (bind_eq_ok _ _ _).1 h
+  exact shape_of_check t 0 v hv ((not_error v).1 hneq)
 
 theorem maxB_raise (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
     (base k : Int) :
@@ -2002,8 +1804,7 @@ theorem norm_ordered (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : 
   · obtain ⟨l', sl', hls, hol', hlr, hln⟩ := shift_ordered hl off base ho.2.2.2.2.2.2.1
     obtain ⟨r', sr', hrs, hor', hrr, hrn⟩ := shift_ordered hr off base ho.2.2.2.2.2.2.2
     refine ⟨l', r', sl', sr', ?_, hol', hor', hlr, hrr, hln, hrn, ?_⟩
-    · rw [«norm/1».eq_def]
-      simp [hoff, «+/2_integers», hls, hrs]
+    · exact norm_step b e off lim sz d l r l' r' hoff hls hrs
     · simp [ranges, hlr, hrr, Int.add_zero]
       have hb : b + off + base = b + (base + off) := by omega
       have he : e + off + base = e + (base + off) := by omega
@@ -2032,6 +1833,57 @@ theorem close_edit (b2 e2 : Int) (d lv rv : Term) (slv : Shape lv) (srv : Shape 
   exact ⟨v, hv, sv, hlist ▸ hr⟩
 
 
+/-- The four ways an insert moves the end. `b2` is the adjusted begin. -/
+macro "close_ig" b2:term:max p:term:max e:term:max off:term:max rear:term:max
+    b:term:max n:term:max d:term:max lv:term:max rv:term:max
+    slv:term:max srv:term:max hparts:ident : tactic =>
+  `(tactic| ({
+      by_cases hlt : $p < $e + $off
+      · have hcond : $p < $e + $off ∨ $e + $off = $p ∧ ($rear = true ∨ $b + $off = $p) :=
+          Or.inl hlt
+        have hend : moveEnd ($b + $off) ($e + $off) $p $n $rear = $e + $off + $n := by
+          simp [moveEnd, hcond]
+        simp [hlt, Term.compareExact_atoms, hend] at $hparts:ident ⊢
+        exact close_edit $b2 ($e + $off + $n) $d $lv $rv $slv $srv _ $hparts
+      · by_cases heq : $e + $off = $p
+        · by_cases hrear : $rear = true
+          · have hcond : $p < $e + $off ∨ $e + $off = $p ∧ ($rear = true ∨ $b + $off = $p) :=
+              Or.inr ⟨heq, Or.inl hrear⟩
+            have hend : moveEnd ($b + $off) ($e + $off) $p $n $rear = $e + $off + $n := by
+              simp [moveEnd, hcond]
+            simp [hend] at $hparts:ident
+            simp only [if_neg hlt, if_pos heq, if_pos hrear, Term.compareExact_atoms]
+            exact close_edit $b2 ($e + $off + $n) $d $lv $rv $slv $srv _ $hparts
+          · by_cases hp : $b + $off = $p
+            · have hcond : $p < $e + $off ∨ $e + $off = $p ∧ ($rear = true ∨ $b + $off = $p) :=
+                Or.inr ⟨heq, Or.inr hp⟩
+              have hend : moveEnd ($b + $off) ($e + $off) $p $n $rear = $e + $off + $n := by
+                simp [moveEnd, hcond]
+              simp [hend] at $hparts:ident
+              simp only [if_neg hlt, if_pos heq, if_neg hrear, if_pos hp, Term.compareExact_atoms]
+              exact close_edit $b2 ($e + $off + $n) $d $lv $rv $slv $srv _ $hparts
+            · have hnot : ¬ ($p < $e + $off ∨ $e + $off = $p ∧ ($rear = true ∨ $b + $off = $p)) := by
+                intro hcond
+                rcases hcond with hlt' | ⟨_, hflag⟩
+                · exact hlt hlt'
+                · rcases hflag with hr | hs
+                  · exact absurd hr hrear
+                  · exact hp hs
+              have hend : moveEnd ($b + $off) ($e + $off) $p $n $rear = $e + $off := by
+                simp [moveEnd, hnot]
+              simp [hend] at $hparts:ident
+              simp only [if_neg hlt, if_pos heq, if_neg hrear, if_neg hp, Term.compareExact_atoms]
+              exact close_edit $b2 ($e + $off) $d $lv $rv $slv $srv _ $hparts
+        · have hnot : ¬ ($p < $e + $off ∨ $e + $off = $p ∧ ($rear = true ∨ $b + $off = $p)) := by
+            intro hcond
+            rcases hcond with hlt' | ⟨heq', _⟩
+            · exact hlt hlt'
+            · exact heq heq'
+          have hend : moveEnd ($b + $off) ($e + $off) $p $n $rear = $e + $off := by
+            simp [moveEnd, hnot]
+          simp [hlt, heq, Term.compareExact_atoms, hend] at $hparts:ident ⊢
+          exact close_edit $b2 ($e + $off) $d $lv $rv $slv $srv _ $hparts }))
+
 theorem ig_ranges (t : Term) (s : Shape t) (p n : Int) (rear : Bool) (ho : Ordered t s 0) :
     ∃ v, ∃ sv : Shape v,
       «ig/4» t (.integer p) (.integer n) (if rear then .atom "true" else .atom "false") = .ok v ∧
@@ -2057,12 +1909,8 @@ theorem ig_ranges (t : Term) (s : Shape t) (p n : Int) (rear : Bool) (ho : Order
         have ho0 := ho
         simp [Ordered] at ho0
         obtain ⟨_, _, _, hminr, _, _, _hol, hor⟩ := ho0
-        have lsmall : l'.nesting < fuel := by
-          have hnest := nesting_left b e off lim sz d l r
-          omega
-        have rsmall : r'.nesting < fuel := by
-          have hnest := nesting_right b e off lim sz d l r
-          omega
+        have lsmall := shifted_fuel hln (nesting_left b e off lim sz d l r) hfuel
+        have rsmall := shifted_fuel hrn (nesting_right b e off lim sz d l r) hfuel
         obtain ⟨lv, slv, hlv, hlrange⟩ := ih l'.nesting lsmall l' sl' p n rear hol' rfl
         have hsrc :
             ranges l' sl' 0 ++
@@ -2092,52 +1940,7 @@ theorem ig_ranges (t : Term) (s : Shape t) (p n : Int) (rear : Bool) (ho : Order
                   ranges rv srv 0 := by
             rw [← hsrc, mapMove_append, mapMove_append, ← hlrange, ← hR]
             simp [mapMove, isSpan, spanOf, moveBegin, hb]
-          by_cases hlt : p < e + off
-          · have hcond : p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p) := Or.inl hlt
-            have hend : moveEnd (b + off) (e + off) p n rear = e + off + n := by
-              simp [moveEnd, hcond]
-            simp [hlt, Term.compareExact_atoms, hend] at hparts ⊢
-            exact close_edit (b + off + n) (e + off + n) d lv rv slv srv _ hparts
-          · by_cases heq : e + off = p
-            · by_cases hrear : rear = true
-              · have hcond : p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p) :=
-                  Or.inr ⟨heq, Or.inl hrear⟩
-                have hend : moveEnd (b + off) (e + off) p n rear = e + off + n := by
-                  simp [moveEnd, hcond]
-                simp [hend] at hparts
-                simp only [if_neg hlt, if_pos heq, if_pos hrear, Term.compareExact_atoms]
-                exact close_edit (b + off + n) (e + off + n) d lv rv slv srv _ hparts
-              · by_cases hp : b + off = p
-                · have hcond : p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p) :=
-                    Or.inr ⟨heq, Or.inr hp⟩
-                  have hend : moveEnd (b + off) (e + off) p n rear = e + off + n := by
-                    simp [moveEnd, hcond]
-                  simp [hend] at hparts
-                  simp only [if_neg hlt, if_pos heq, if_neg hrear, if_pos hp,
-                    Term.compareExact_atoms]
-                  exact close_edit (b + off + n) (e + off + n) d lv rv slv srv _ hparts
-                · have hnot : ¬ (p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p)) := by
-                    intro hcond
-                    rcases hcond with hlt' | ⟨_, hflag⟩
-                    · exact hlt hlt'
-                    · rcases hflag with hr | hs
-                      · exact absurd hr hrear
-                      · exact hp hs
-                  have hend : moveEnd (b + off) (e + off) p n rear = e + off := by
-                    simp [moveEnd, hnot]
-                  simp [hend] at hparts
-                  simp only [if_neg hlt, if_pos heq, if_neg hrear, if_neg hp,
-                    Term.compareExact_atoms]
-                  exact close_edit (b + off + n) (e + off) d lv rv slv srv _ hparts
-            · have hnot : ¬ (p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p)) := by
-                intro hcond
-                rcases hcond with hlt' | ⟨heq', _⟩
-                · exact hlt hlt'
-                · exact heq heq'
-              have hend : moveEnd (b + off) (e + off) p n rear = e + off := by
-                simp [moveEnd, hnot]
-              simp [hlt, heq, Term.compareExact_atoms, hend] at hparts ⊢
-              exact close_edit (b + off + n) (e + off) d lv rv slv srv _ hparts
+          close_ig (b + off + n) p e off rear b n d lv rv slv srv hparts
         · simp [hb]
           obtain ⟨rv, srv, hrv, hrangesR⟩ := ih r'.nesting rsmall r' sr' p n rear hor' rfl
           simp [hrv]
@@ -2149,52 +1952,7 @@ theorem ig_ranges (t : Term) (s : Shape t) (p n : Int) (rear : Bool) (ho : Order
                   ranges rv srv 0 := by
             rw [← hsrc, mapMove_append, mapMove_append, ← hlrange, ← hrangesR]
             simp [mapMove, isSpan, spanOf, moveBegin, hb]
-          by_cases hlt : p < e + off
-          · have hcond : p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p) := Or.inl hlt
-            have hend : moveEnd (b + off) (e + off) p n rear = e + off + n := by
-              simp [moveEnd, hcond]
-            simp [hlt, Term.compareExact_atoms, hend] at hparts ⊢
-            exact close_edit (b + off) (e + off + n) d lv rv slv srv _ hparts
-          · by_cases heq : e + off = p
-            · by_cases hrear : rear = true
-              · have hcond : p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p) :=
-                  Or.inr ⟨heq, Or.inl hrear⟩
-                have hend : moveEnd (b + off) (e + off) p n rear = e + off + n := by
-                  simp [moveEnd, hcond]
-                simp [hend] at hparts
-                simp only [if_neg hlt, if_pos heq, if_pos hrear, Term.compareExact_atoms]
-                exact close_edit (b + off) (e + off + n) d lv rv slv srv _ hparts
-              · by_cases hp : b + off = p
-                · have hcond : p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p) :=
-                    Or.inr ⟨heq, Or.inr hp⟩
-                  have hend : moveEnd (b + off) (e + off) p n rear = e + off + n := by
-                    simp [moveEnd, hcond]
-                  simp [hend] at hparts
-                  simp only [if_neg hlt, if_pos heq, if_neg hrear, if_pos hp,
-                    Term.compareExact_atoms]
-                  exact close_edit (b + off) (e + off + n) d lv rv slv srv _ hparts
-                · have hnot : ¬ (p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p)) := by
-                    intro hcond
-                    rcases hcond with hlt' | ⟨_, hflag⟩
-                    · exact hlt hlt'
-                    · rcases hflag with hr | hs
-                      · exact absurd hr hrear
-                      · exact hp hs
-                  have hend : moveEnd (b + off) (e + off) p n rear = e + off := by
-                    simp [moveEnd, hnot]
-                  simp [hend] at hparts
-                  simp only [if_neg hlt, if_pos heq, if_neg hrear, if_neg hp,
-                    Term.compareExact_atoms]
-                  exact close_edit (b + off) (e + off) d lv rv slv srv _ hparts
-            · have hnot : ¬ (p < e + off ∨ e + off = p ∧ (rear = true ∨ b + off = p)) := by
-                intro hcond
-                rcases hcond with hlt' | ⟨heq', _⟩
-                · exact hlt hlt'
-                · exact heq heq'
-              have hend : moveEnd (b + off) (e + off) p n rear = e + off := by
-                simp [moveEnd, hnot]
-              simp [hlt, heq, Term.compareExact_atoms, hend] at hparts ⊢
-              exact close_edit (b + off) (e + off) d lv rv slv srv _ hparts
+          close_ig (b + off) p e off rear b n d lv rv slv srv hparts
 
 theorem map_insert_spec (xs : List Term) (p n : Int) (rear : Bool)
     (hspan : ∀ x ∈ xs, ∃ s e d, x = .tuple #[.integer s, .integer e, d]) :
@@ -2207,9 +1965,7 @@ theorem map_insert_spec (xs : List Term) (p n : Int) (rear : Bool)
     simp [mapMove, pure_eq_ok]
   | cons x xs ih =>
     rcases hspan x (by simp) with ⟨s, e, d, rfl⟩
-    have htail : ∀ y ∈ xs, ∃ s e d, y = .tuple #[.integer s, .integer e, d] := by
-      intro y hy
-      exact hspan y (by simp [hy])
+    have htail := span_tail hspan
     have ih := ih htail
     rw [Term.list_cons, «map_insert/4».eq_def]
     simp [«>=/2_integers», «>/2_integers», «==/2_integers», orElse_ite, andAlso_ite, ih, mapMove,
@@ -2298,8 +2054,70 @@ theorem norm_sized (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : Sh
       sized_shift hl off hs.2.2.2.1 ls sls hls,
       sized_shift hr off hs.2.2.2.2 rs srs hrs,
       shift_nesting hl off ls hls, shift_nesting hr off rs hrs⟩
-    rw [«norm/1».eq_def]
-    simp [hoff, «+/2_integers», hls, hrs]
+    exact norm_step b e off lim sz d l r ls rs hoff hls hrs
+
+theorem norm_flat (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
+    (l' r' : Term) (hl' : Shape l') (hr' : Shape r')
+    (hn : «norm/1» (.tuple #[.integer b, .integer e, d, .integer off, .integer lim, .integer sz, l, r]) =
+      .ok (.tuple #[.integer (b + off), .integer (e + off), d, .integer 0,
+        .integer (lim + off), .integer sz, l', r'])) :
+    ranges l' hl' 0 ++
+        .tuple #[.integer (b + off), .integer (e + off), d] :: ranges r' hr' 0 =
+      ranges (.tuple #[.integer b, .integer e, d, .integer off, .integer lim, .integer sz, l, r])
+        (.node b e off lim sz d l r hl hr) 0 := by
+  obtain ⟨normed, sn, hnorm2, hreq⟩ := norm_ranges b e off lim sz d l r hl hr 0
+  have heq : normed =
+      .tuple #[.integer (b + off), .integer (e + off), d, .integer 0,
+        .integer (lim + off), .integer sz, l', r'] := by
+    have h := hnorm2
+    simp [hn] at h
+    cases h
+    rfl
+  subst heq
+  cases sn with
+  | node _ _ _ _ _ _ _ _ hL hR =>
+    have hsL := shape_uniq hl' hL
+    have hsR := shape_uniq hr' hR
+    simpa [ranges, Int.add_zero, hsL, hsR] using hreq
+
+theorem norm_light_safe (light heavy light' heavy' : Term)
+    (sl : Shape light) (sh : Shape heavy) (sl' : Shape light') (sh' : Shape heavy')
+    (sz outer : Int)
+    (hszLight : sizeVal light' sl' = sizeVal light sl)
+    (hszHeavy : sizeVal heavy' sh' = sizeVal heavy sh)
+    (hnnHeavy : 0 ≤ sizeVal heavy sh)
+    (heq : sz = sizeVal light sl + sizeVal heavy sh + 1)
+    (hbig : sz > 3 * outer) (hsum : ¬ outer + sz ≤ 1) (hnnOuter : 0 ≤ outer) :
+    sizeVal light' sl' < 2 * sizeVal heavy' sh' ∨ light' ≠ .atom "nil" := by
+  by_cases hnil : light' = .atom "nil"
+  · left
+    have hz : sizeVal light' sl' = 0 := by
+      cases sl' with
+      | nil => rfl
+      | node _ _ _ _ _ _ _ _ _ _ => cases hnil
+    have hpos : 0 < sizeVal heavy' sh' := by
+      rw [hszHeavy]
+      by_cases hgt : 0 < sizeVal heavy sh
+      · exact hgt
+      · exfalso
+        have hheavyZ : sizeVal heavy sh = 0 := by omega
+        have hlightZ : sizeVal light sl = 0 := by
+          rw [← hszLight]
+          exact hz
+        have hsz1 : sz = 1 := by omega
+        omega
+    omega
+  · exact Or.inr hnil
+
+theorem plain_node (b e : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
+    (hsl : Sized hl) (hsr : Sized hr) :
+    ∃ v, ∃ sv : Shape v,
+      «node/5» (.integer b) (.integer e) d l r = .ok v ∧
+      ranges v sv 0 =
+        ranges l hl 0 ++ .tuple #[.integer b, .integer e, d] :: ranges r hr 0 ∧
+      Sized sv := by
+  obtain ⟨v, sv, hv, hrng⟩ := node_ranges b e e d l r hl hr rfl
+  refine ⟨v, sv, hv, hrng, sized_of_node b e d l r hl hr hsl hsr v sv hv⟩
 
 theorem rotate_l_ranges (b e : Int) (d l : Term) (hl : Shape l)
     (rb re rlim rsz : Int) (rd rl rr : Term) (hrl : Shape rl) (hrr : Shape rr)
@@ -2334,17 +2152,9 @@ theorem rotate_l_ranges (b e : Int) (d l : Term) (hl : Shape l)
     | node mb me moff mlim msz md ml mr hml hmr =>
       obtain ⟨ml', mr', sml, smr, hnorm, _, _, hsml, hsmr, _, _⟩ :=
         norm_sized mb me moff mlim msz md ml mr hml hmr hsrl
-      obtain ⟨normed, sn, hnorm2, hreq⟩ :=
-        norm_ranges mb me moff mlim msz md ml mr hml hmr 0
-      have heq : normed =
-          .tuple #[.integer (mb + moff), .integer (me + moff), md, .integer 0,
-            .integer (mlim + moff), .integer msz, ml', mr'] := by
-        have h := hnorm2
-        simp [hnorm] at h
-        cases h
-        rfl
-      subst heq
       simp [hnorm]
+      have hflat :=
+        norm_flat mb me moff mlim msz md ml mr hml hmr ml' mr' sml smr hnorm
       obtain ⟨leftN, sl, hleft, hleftR⟩ := node_ranges b e e d l ml' hl sml rfl
       obtain ⟨rightN, sr, hright, hrightR⟩ := node_ranges rb re re rd mr' rr smr hrr rfl
       obtain ⟨v, sv, hv, hr⟩ :=
@@ -2352,18 +2162,6 @@ theorem rotate_l_ranges (b e : Int) (d l : Term) (hl : Shape l)
       refine ⟨v, ?_, sv, ?_, ?_⟩
       · simp [hleft, hright, hv]
       · rw [hr, hleftR, hrightR, nest_cons]
-        have hflat :
-            ranges ml' sml 0 ++
-                .tuple #[.integer (mb + moff), .integer (me + moff), md] :: ranges mr' smr 0 =
-              ranges
-                (.tuple #[.integer mb, .integer me, md, .integer moff, .integer mlim,
-                  .integer msz, ml, mr])
-                (.node mb me moff mlim msz md ml mr hml hmr) 0 := by
-          cases sn with
-          | node _ _ _ _ _ _ _ _ hl' hr' =>
-            have hsL := shape_uniq sml hl'
-            have hsR := shape_uniq smr hr'
-            simpa [ranges, Int.add_zero, hsL, hsR] using hreq
         have hassoc :
             ranges ml' sml 0 ++
                 .tuple #[.integer (mb + moff), .integer (me + moff), md] ::
@@ -2412,17 +2210,9 @@ theorem rotate_r_ranges (b e : Int) (d r : Term) (hr : Shape r)
     | node mb me moff mlim msz md ml mr hml hmr =>
       obtain ⟨ml', mr', sml, smr, hnorm, _, _, hsml, hsmr, _, _⟩ :=
         norm_sized mb me moff mlim msz md ml mr hml hmr hslr
-      obtain ⟨normed, sn, hnorm2, hreq⟩ :=
-        norm_ranges mb me moff mlim msz md ml mr hml hmr 0
-      have heq : normed =
-          .tuple #[.integer (mb + moff), .integer (me + moff), md, .integer 0,
-            .integer (mlim + moff), .integer msz, ml', mr'] := by
-        have h := hnorm2
-        simp [hnorm] at h
-        cases h
-        rfl
-      subst heq
       simp [hnorm]
+      have hflat :=
+        norm_flat mb me moff mlim msz md ml mr hml hmr ml' mr' sml smr hnorm
       obtain ⟨leftN, sln, hleft, hleftR⟩ := node_ranges lb le le ld ll ml' hll sml rfl
       obtain ⟨rightN, srn, hright, hrightR⟩ := node_ranges b e e d mr' r smr hr rfl
       obtain ⟨v, sv, hv, hrng⟩ :=
@@ -2430,18 +2220,6 @@ theorem rotate_r_ranges (b e : Int) (d r : Term) (hr : Shape r)
       refine ⟨v, ?_, sv, ?_, ?_⟩
       · simp [hleft, hright, hv]
       · rw [hrng, hleftR, hrightR, nest_cons]
-        have hflat :
-            ranges ml' sml 0 ++
-                .tuple #[.integer (mb + moff), .integer (me + moff), md] :: ranges mr' smr 0 =
-              ranges
-                (.tuple #[.integer mb, .integer me, md, .integer moff, .integer mlim,
-                  .integer msz, ml, mr])
-                (.node mb me moff mlim msz md ml mr hml hmr) 0 := by
-          cases sn with
-          | node _ _ _ _ _ _ _ _ hl' hr' =>
-            have hsL := shape_uniq sml hl'
-            have hsR := shape_uniq smr hr'
-            simpa [ranges, Int.add_zero, hsL, hsR] using hreq
         have hinner :
             ranges ml' sml 0 ++
                 .tuple #[.integer (mb + moff), .integer (me + moff), md] ::
@@ -2474,20 +2252,19 @@ theorem balance_ranges (b e : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
   simp [size_spec hl, size_spec hr, «+/2_integers», «=</2_integers»]
   by_cases hsum : sizeVal l hl + sizeVal r hr ≤ 1
   · simp [hsum]
-    obtain ⟨v, sv, hv, hrng⟩ := node_ranges b e e d l r hl hr rfl
+    obtain ⟨v, sv, hv, hrng, hsv⟩ := plain_node b e d l r hl hr hsl hsr
     refine ⟨v, ?_, sv, ?_, ?_⟩
     · simp [hv]
     · exact hrng
-    · exact sized_of_node b e d l r hl hr hsl hsr v sv hv
+    · exact hsv
   · simp [hsum, «*/2_integers», «>/2_integers»]
     by_cases hbigR : sizeVal r hr > 3 * sizeVal l hl
     · simp [hbigR]
       cases hr with
       | nil =>
         exfalso
+        have hz : sizeVal (.atom "nil") .nil = 0 := rfl
         have hnn := size_nonneg hl hsl
-        have hzero : sizeVal (.atom "nil") .nil = 0 := rfl
-        rw [hzero] at hbigR
         omega
       | node rb re roff rlim rsz rd rl rr hrl hrr =>
         have hsNode := hsr
@@ -2498,60 +2275,17 @@ theorem balance_ranges (b e : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
         rw [hself] at hbigR hsum
         obtain ⟨rl', rr', srl, srr, hnorm, hszL, hszR, hsrl, hsrr, _, _⟩ :=
           norm_sized rb re roff rlim rsz rd rl rr hrl hrr hsNode
-        obtain ⟨normed, sn, hnorm2, hreq⟩ :=
-          norm_ranges rb re roff rlim rsz rd rl rr hrl hrr 0
-        have heq : normed =
-            .tuple #[.integer (rb + roff), .integer (re + roff), rd, .integer 0,
-              .integer (rlim + roff), .integer rsz, rl', rr'] := by
-          have h := hnorm2
-          simp [hnorm] at h
-          cases h
-          rfl
-        subst heq
-        have hsafe : sizeVal rl' srl < 2 * sizeVal rr' srr ∨ rl' ≠ .atom "nil" := by
-          by_cases hnil : rl' = .atom "nil"
-          · left
-            have hz : sizeVal rl' srl = 0 := by
-              cases srl with
-              | nil => rfl
-              | node _ _ _ _ _ _ _ _ _ _ => cases hnil
-            have hpos : 0 < sizeVal rr' srr := by
-              rw [hszR]
-              by_cases hgt : 0 < sizeVal rr hrr
-              · exact hgt
-              · exfalso
-                have hrrZ : sizeVal rr hrr = 0 := by
-                  have hnn := hsr.2.1
-                  omega
-                have hrlZ : sizeVal rl hrl = 0 := by
-                  rw [← hszL]
-                  exact hz
-                have hrsz1 : rsz = 1 := by
-                  have heqSz := hsr.2.2.1
-                  omega
-                omega
-            have : sizeVal rl' srl < 2 * sizeVal rr' srr := by
-              omega
-            exact this
-          · exact Or.inr hnil
+        have hsafe :=
+          norm_light_safe rl rr rl' rr' hrl hrr srl srr rsz (sizeVal l hl)
+            hszL hszR hsr.2.1 hsr.2.2.1 hbigR hsum (size_nonneg hl hsl)
         obtain ⟨v, sv, hv, hrng, hsv⟩ :=
           rotate_l_ranges b e d l hl (rb + roff) (re + roff) (rlim + roff) rsz rd rl' rr'
             srl srr hsl hsrl hsrr hsafe
         refine ⟨v, ?_, sv, ?_, ?_⟩
         · simp [hnorm, hv]
         · rw [hrng]
-          have hflat :
-              ranges rl' srl 0 ++
-                  .tuple #[.integer (rb + roff), .integer (re + roff), rd] :: ranges rr' srr 0 =
-                ranges
-                  (.tuple #[.integer rb, .integer re, rd, .integer roff, .integer rlim,
-                    .integer rsz, rl, rr])
-                  (.node rb re roff rlim rsz rd rl rr hrl hrr) 0 := by
-            cases sn with
-            | node _ _ _ _ _ _ _ _ hl' hr' =>
-              have hsL := shape_uniq srl hl'
-              have hsR := shape_uniq srr hr'
-              simpa [ranges, Int.add_zero, hsL, hsR] using hreq
+          have hflat :=
+            norm_flat rb re roff rlim rsz rd rl rr hrl hrr rl' rr' srl srr hnorm
           rw [hflat]
         · exact hsv
     · simp [hbigR, «*/2_integers», «>/2_integers»]
@@ -2560,9 +2294,8 @@ theorem balance_ranges (b e : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
         cases hl with
         | nil =>
           exfalso
+          have hz : sizeVal (.atom "nil") .nil = 0 := rfl
           have hnn := size_nonneg hr hsr
-          have hzero : sizeVal (.atom "nil") .nil = 0 := rfl
-          rw [hzero] at hbigL
           omega
         | node lb le loff llim lsz ld ll lr hll hlr =>
           have hsNode := hsl
@@ -2573,92 +2306,28 @@ theorem balance_ranges (b e : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
           rw [hself] at hbigL hsum
           obtain ⟨ll', lr', sll, slr, hnorm, hszL, hszR, hsll, hslr, _, _⟩ :=
             norm_sized lb le loff llim lsz ld ll lr hll hlr hsNode
-          obtain ⟨normed, sn, hnorm2, hreq⟩ :=
-            norm_ranges lb le loff llim lsz ld ll lr hll hlr 0
-          have heq : normed =
-              .tuple #[.integer (lb + loff), .integer (le + loff), ld, .integer 0,
-                .integer (llim + loff), .integer lsz, ll', lr'] := by
-            have h := hnorm2
-            simp [hnorm] at h
-            cases h
-            rfl
-          subst heq
-          have hsafe : sizeVal lr' slr < 2 * sizeVal ll' sll ∨ lr' ≠ .atom "nil" := by
-            by_cases hnil : lr' = .atom "nil"
-            · left
-              have hz : sizeVal lr' slr = 0 := by
-                cases slr with
-                | nil => rfl
-                | node _ _ _ _ _ _ _ _ _ _ => cases hnil
-              have hpos : 0 < sizeVal ll' sll := by
-                rw [hszL]
-                by_cases hgt : 0 < sizeVal ll hll
-                · exact hgt
-                · exfalso
-                  have hllZ : sizeVal ll hll = 0 := by
-                    have hnn := hsl.1
-                    omega
-                  have hlrZ : sizeVal lr hlr = 0 := by
-                    rw [← hszR]
-                    exact hz
-                  have hlsz1 : lsz = 1 := by
-                    have heqSz := hsl.2.2.1
-                    omega
-                  omega
-              have : sizeVal lr' slr < 2 * sizeVal ll' sll := by
-                omega
-              exact this
-            · exact Or.inr hnil
+          have hsafe :=
+            norm_light_safe lr ll lr' ll' hlr hll slr sll lsz (sizeVal r hr)
+              hszR hszL hsl.1 (by
+                have heqSz := hsl.2.2.1
+                omega) hbigL (by
+                simpa [Int.add_comm] using hsum) (size_nonneg hr hsr)
           obtain ⟨v, sv, hv, hrng, hsv⟩ :=
             rotate_r_ranges b e d r hr (lb + loff) (le + loff) (llim + loff) lsz ld ll' lr'
               sll slr hsll hslr hsr hsafe
           refine ⟨v, ?_, sv, ?_, ?_⟩
           · simp [hnorm, hv]
           · rw [hrng]
-            have hflat :
-                ranges ll' sll 0 ++
-                    .tuple #[.integer (lb + loff), .integer (le + loff), ld] :: ranges lr' slr 0 =
-                  ranges
-                    (.tuple #[.integer lb, .integer le, ld, .integer loff, .integer llim,
-                      .integer lsz, ll, lr])
-                    (.node lb le loff llim lsz ld ll lr hll hlr) 0 := by
-              cases sn with
-              | node _ _ _ _ _ _ _ _ hl' hr' =>
-                have hsL := shape_uniq sll hl'
-                have hsR := shape_uniq slr hr'
-                simpa [ranges, Int.add_zero, hsL, hsR] using hreq
+            have hflat :=
+              norm_flat lb le loff llim lsz ld ll lr hll hlr ll' lr' sll slr hnorm
             rw [hflat]
           · exact hsv
       · simp [hbigL]
-        obtain ⟨v, sv, hv, hrng⟩ := node_ranges b e e d l r hl hr rfl
+        obtain ⟨v, sv, hv, hrng, hsv⟩ := plain_node b e d l r hl hr hsl hsr
         refine ⟨v, ?_, sv, ?_, ?_⟩
         · simp [hv]
         · exact hrng
-        · exact sized_of_node b e d l r hl hr hsl hsr v sv hv
-
-theorem norm_flat (b e off lim sz : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
-    (l' r' : Term) (hl' : Shape l') (hr' : Shape r')
-    (hn : «norm/1» (.tuple #[.integer b, .integer e, d, .integer off, .integer lim, .integer sz, l, r]) =
-      .ok (.tuple #[.integer (b + off), .integer (e + off), d, .integer 0,
-        .integer (lim + off), .integer sz, l', r'])) :
-    ranges l' hl' 0 ++
-        .tuple #[.integer (b + off), .integer (e + off), d] :: ranges r' hr' 0 =
-      ranges (.tuple #[.integer b, .integer e, d, .integer off, .integer lim, .integer sz, l, r])
-        (.node b e off lim sz d l r hl hr) 0 := by
-  obtain ⟨normed, sn, hnorm2, hreq⟩ := norm_ranges b e off lim sz d l r hl hr 0
-  have heq : normed =
-      .tuple #[.integer (b + off), .integer (e + off), d, .integer 0,
-        .integer (lim + off), .integer sz, l', r'] := by
-    have h := hnorm2
-    simp [hn] at h
-    cases h
-    rfl
-  subst heq
-  cases sn with
-  | node _ _ _ _ _ _ _ _ hL hR =>
-    have hsL := shape_uniq hl' hL
-    have hsR := shape_uniq hr' hR
-    simpa [ranges, Int.add_zero, hsL, hsR] using hreq
+        · exact hsv
 
 theorem insert_min_ranges (b e : Int) (d t : Term) (s : Shape t) (hs : Sized s) :
     ∃ v, ∃ sv : Shape v,
@@ -2680,9 +2349,7 @@ theorem insert_min_ranges (b e : Int) (d t : Term) (s : Shape t) (hs : Sized s) 
     | node tb te toff tlim tsz td tl tr htl htr =>
       obtain ⟨tl', tr', stl, str, hnorm, _, _, htlS, htrS, hln, _⟩ :=
         norm_sized tb te toff tlim tsz td tl tr htl htr hs
-      have lsmall : tl'.nesting < fuel := by
-        have hleft := nesting_left tb te toff tlim tsz td tl tr
-        omega
+      have lsmall := shifted_fuel hln (nesting_left tb te toff tlim tsz td tl tr) hfuel
       obtain ⟨lv, slv, hlv, hlrange, hsv⟩ :=
         ih tl'.nesting lsmall b e d tl' stl htlS rfl
       obtain ⟨v, sv, hv, hrng, hvs⟩ :=
@@ -2716,9 +2383,7 @@ theorem insert_max_ranges (b e : Int) (d t : Term) (s : Shape t) (hs : Sized s) 
     | node tb te toff tlim tsz td tl tr htl htr =>
       obtain ⟨tl', tr', stl, str, hnorm, _, _, htlS, htrS, _, hrn⟩ :=
         norm_sized tb te toff tlim tsz td tl tr htl htr hs
-      have rsmall : tr'.nesting < fuel := by
-        have hright := nesting_right tb te toff tlim tsz td tl tr
-        omega
+      have rsmall := shifted_fuel hrn (nesting_right tb te toff tlim tsz td tl tr) hfuel
       obtain ⟨rv, srv, hrv, hrrange, hsv⟩ :=
         ih tr'.nesting rsmall b e d tr' str htrS rfl
       obtain ⟨v, sv, hv, hrng, hvs⟩ :=
@@ -2777,11 +2442,8 @@ theorem link_ranges (b e : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
           obtain ⟨rl', rr', srl, srr, hnorm, _, _, hsrl, hsrr, hln, _⟩ :=
             norm_sized rb re roff rlim rsz rd rl rr hrl hrr hsr
           have hsmall : lT.nesting + rl'.nesting < fuel := by
-            have hleft := nesting_left rb re roff rlim rsz rd rl rr
-            have hsum : lT.nesting + rT.nesting = fuel := hfuel
             unfold lT at ⊢
-            unfold lT rT at hsum
-            omega
+            exact sum_fuel hln (nesting_left rb re roff rlim rsz rd rl rr) hfuel
           obtain ⟨linked, slink, hlink, hlinkR, hslink⟩ :=
             ih (lT.nesting + rl'.nesting) hsmall lT rl'
               (.node lb le loff llim lsz ld ll lr hll hlr) srl hsl hsrl rfl
@@ -2800,11 +2462,8 @@ theorem link_ranges (b e : Int) (d l r : Term) (hl : Shape l) (hr : Shape r)
             obtain ⟨ll', lr', sll, slr, hnorm, _, _, hsll, hslr, _, hrn⟩ :=
               norm_sized lb le loff llim lsz ld ll lr hll hlr hsl
             have hsmall : lr'.nesting + rT.nesting < fuel := by
-              have hright := nesting_right lb le loff llim lsz ld ll lr
-              have hsum : lT.nesting + rT.nesting = fuel := hfuel
               unfold rT at ⊢
-              unfold lT rT at hsum
-              omega
+              exact sum_fuel_left hrn (nesting_right lb le loff llim lsz ld ll lr) hfuel
             obtain ⟨linked, slink, hlink, hlinkR, hslink⟩ :=
               ih (lr'.nesting + rT.nesting) hsmall lr' rT slr
                 (.node rb re roff rlim rsz rd rl rr hrl hrr) hslr hsr rfl
@@ -2864,10 +2523,7 @@ theorem delete_min_ranges (t : Term) (s : Shape t) (hs : Sized s) (hn : t ≠ .a
           have hleft := nesting_left b e off lim sz d l r
           unfold lT at ⊢
           omega
-        have hnot : lT ≠ .atom "nil" := by
-          intro h
-          unfold lT at h
-          cases h
+        have hnot : lT ≠ .atom "nil" := by unfold lT; exact tuple_not_nil _
         obtain ⟨mb, me, md, restL, srest, hdel, hrange, hsrest⟩ :=
           ih lT.nesting hsmall lT (.node lb le loff llim lsz ld ll lr hll hlr) hsl hnot rfl
         obtain ⟨balanced, sb, hb, hbr, hsb⟩ :=
@@ -2911,10 +2567,7 @@ theorem delete_max_ranges (t : Term) (s : Shape t) (hs : Sized s) (hn : t ≠ .a
           have hright := nesting_right b e off lim sz d l r
           unfold rT at ⊢
           omega
-        have hnot : rT ≠ .atom "nil" := by
-          intro h
-          unfold rT at h
-          cases h
+        have hnot : rT ≠ .atom "nil" := by unfold rT; exact tuple_not_nil _
         obtain ⟨mb, me, md, restR, srest, hdel, hrange, hsrest⟩ :=
           ih rT.nesting hsmall rT (.node rb re roff rlim rsz rd rl rr hrl hrr) hsr hnot rfl
         obtain ⟨balanced, sb, hb, hbr, hsb⟩ :=
@@ -2960,10 +2613,7 @@ theorem glue_ranges (l r : Term) (hl : Shape l) (hr : Shape r) (hsl : Sized hl) 
         size_spec (.node rb re roff rlim rsz rd rl rr hrl hrr), sizeVal, «>/2_integers»]
       by_cases hbig : rsz < lsz
       · simp [hbig]
-        have hnot : lT ≠ .atom "nil" := by
-          intro h
-          unfold lT at h
-          cases h
+        have hnot : lT ≠ .atom "nil" := by unfold lT; exact tuple_not_nil _
         obtain ⟨mb, me, md, restL, srest, hdel, hrange, hsrest⟩ :=
           delete_max_ranges lT (.node lb le loff llim lsz ld ll lr hll hlr) hsl hnot
         obtain ⟨v, sv, hv, hrng, hvs⟩ :=
@@ -2981,10 +2631,7 @@ theorem glue_ranges (l r : Term) (hl : Shape l) (hr : Shape r) (hsl : Sized hl) 
           unfold lT at hrange
           rw [← hjoin, hrange]
       · simp [hbig]
-        have hnot : rT ≠ .atom "nil" := by
-          intro h
-          unfold rT at h
-          cases h
+        have hnot : rT ≠ .atom "nil" := by unfold rT; exact tuple_not_nil _
         obtain ⟨mb, me, md, restR, srest, hdel, hrange, hsrest⟩ :=
           delete_min_ranges rT (.node rb re roff rlim rsz rd rl rr hrl hrr) hsr hnot
         obtain ⟨v, sv, hv, hrng, hvs⟩ :=
@@ -3028,11 +2675,8 @@ theorem merge_ranges (l r : Term) (hl : Shape l) (hr : Shape r) (hsl : Sized hl)
           obtain ⟨rl', rr', srl, srr, hnorm, _, _, hsrl, hsrr, hln, _⟩ :=
             norm_sized rb re roff rlim rsz rd rl rr hrl hrr hsr
           have hsmall : lT.nesting + rl'.nesting < fuel := by
-            have hleft := nesting_left rb re roff rlim rsz rd rl rr
-            have hsum : lT.nesting + rT.nesting = fuel := hfuel
             unfold lT at ⊢
-            unfold lT rT at hsum
-            omega
+            exact sum_fuel hln (nesting_left rb re roff rlim rsz rd rl rr) hfuel
           obtain ⟨merged, sm, hm, hmr, hsm⟩ :=
             ih (lT.nesting + rl'.nesting) hsmall lT rl'
               (.node lb le loff llim lsz ld ll lr hll hlr) srl hsl hsrl rfl
@@ -3050,11 +2694,8 @@ theorem merge_ranges (l r : Term) (hl : Shape l) (hr : Shape r) (hsl : Sized hl)
             obtain ⟨ll', lr', sll, slr, hnorm, _, _, hsll, hslr, _, hrn⟩ :=
               norm_sized lb le loff llim lsz ld ll lr hll hlr hsl
             have hsmall : lr'.nesting + rT.nesting < fuel := by
-              have hright := nesting_right lb le loff llim lsz ld ll lr
-              have hsum : lT.nesting + rT.nesting = fuel := hfuel
               unfold rT at ⊢
-              unfold lT rT at hsum
-              omega
+              exact sum_fuel_left hrn (nesting_right lb le loff llim lsz ld ll lr) hfuel
             obtain ⟨merged, sm, hm, hmr, hsm⟩ :=
               ih (lr'.nesting + rT.nesting) hsmall lr' rT slr
                 (.node rb re roff rlim rsz rd rl rr hrl hrr) hslr hsr rfl
@@ -3116,6 +2757,76 @@ theorem span_edit (p n b e : Int) (d lv rv : Term) (slv : Shape lv) (srv : Shape
       refine ⟨v, hv, sv, ?_, hsv⟩
       rw [hrng, hlrange, hrrange, delete_open p n b e d xs ys hpoint hclosed]
 
+/-- The generated `match` on the point test and the closed test is the `if` proved by `span_edit`. -/
+theorem span_match (b e off p n : Int) (d lv rv v : Term)
+    (hv :
+      (if b + off = e + off then
+          «link/5» (.integer (adjPos p n (b + off))) (.integer (adjPos p n (e + off))) d lv rv
+        else if adjPos p n (e + off) ≤ adjPos p n (b + off) then «merge/2» lv rv
+        else
+          «link/5» (.integer (adjPos p n (b + off))) (.integer (adjPos p n (e + off))) d lv rv) =
+        .ok v) :
+    (match if b = e then Term.atom "true" else Term.atom "false" with
+      | Term.atom "true" =>
+        «link/5» (.integer (adjPos p n (b + off))) (.integer (adjPos p n (e + off))) d lv rv
+      | Term.atom "false" =>
+        match
+          if adjPos p n (e + off) ≤ adjPos p n (b + off) then Term.atom "true" else
+            Term.atom "false" with
+        | Term.atom "true" => «merge/2» lv rv
+        | Term.atom "false" =>
+          «link/5» (.integer (adjPos p n (b + off))) (.integer (adjPos p n (e + off))) d lv rv
+        | other => Except.error (Exception.error (Term.tuple #[Term.atom "case_clause", other]))
+      | other => Except.error (Exception.error (Term.tuple #[Term.atom "case_clause", other]))) =
+      .ok v := by
+  by_cases hpoint : b = e
+  · have hsum : b + off = e + off := by omega
+    simp [hpoint, hsum] at hv ⊢
+    exact hv
+  · have hneq : ¬ b + off = e + off := by omega
+    simp [hpoint, hneq] at hv ⊢
+    by_cases hclosed : adjPos p n (e + off) ≤ adjPos p n (b + off)
+    · simp [hclosed] at hv ⊢
+      exact hv
+    · simp [hclosed] at hv ⊢
+      exact hv
+
+theorem adjPos_past (key p n : Int) (hgt : p < key) :
+    max p (key - n) = adjPos p n key := by
+  simpa [hgt] using adj_code key p n
+
+theorem adjPos_before (key p n : Int) (hgt : ¬ p < key) :
+    key = adjPos p n key := by
+  symm
+  have hle : key ≤ p := by omega
+  simp [adjPos, hle]
+
+/-- Both adjusted ends, then the point test, then the closed test. -/
+macro "close_dg" b:term:max e:term:max off:term:max p:term:max n:term:max
+    d:term:max lv:term:max rv:term:max v:term:max hv:term:max : tactic =>
+  `(tactic| ({
+      by_cases hgtB : $p < $b + $off <;> by_cases hgtE : $p < $e + $off
+      · simp [hgtB, hgtE]
+        rw [adjPos_past ($b + $off) $p $n hgtB, adjPos_past ($e + $off) $p $n hgtE]
+        try simp [«>=/2_integers»]
+        exact span_match $b $e $off $p $n $d $lv $rv $v $hv
+      · simp [hgtB, hgtE]
+        rw [adjPos_past ($b + $off) $p $n hgtB, adjPos_before ($e + $off) $p $n hgtE]
+        try simp [«>=/2_integers»]
+        exact span_match $b $e $off $p $n $d $lv $rv $v $hv
+      · simp [hgtB, hgtE]
+        rw [adjPos_before ($b + $off) $p $n hgtB, adjPos_past ($e + $off) $p $n hgtE]
+        try simp [«>=/2_integers»]
+        exact span_match $b $e $off $p $n $d $lv $rv $v $hv
+      · have hB := adjPos_before ($b + $off) $p $n hgtB
+        have hE := adjPos_before ($e + $off) $p $n hgtE
+        have hcmp : ($e ≤ $b) ↔ adjPos $p $n ($e + $off) ≤ adjPos $p $n ($b + $off) := by
+          rw [← hB, ← hE]
+          constructor <;> intro hle <;> omega
+        simp [hgtB, hgtE]
+        rw [hB, hE]
+        simp [hcmp]
+        exact span_match $b $e $off $p $n $d $lv $rv $v $hv }))
 
 theorem dg_core (b e off lim sz : Int) (d l r l' r' : Term) (hl : Shape l) (hr : Shape r)
     (sl' : Shape l') (sr' : Shape r') (p n : Int) (hn : 0 ≤ n) (fuel : Nat)
@@ -3161,99 +2872,9 @@ theorem dg_core (b e off lim sz : Int) (d l r l' r' : Term) (hl : Shape l) (hr :
         (ranges l' sl' 0) (ranges r' sr' 0) hlrange hright
     refine ⟨v, sv, ?_, ?_, hsv⟩
     · rw [«dg/3».eq_def]
-      simp [«+/2_integers», «</2_integers», hbelow, hnorm, hlv, «>=/2_integers», hslide,
+      simp [«+/2_integers», «</2_integers», hbelow, hnorm, hlv, hslide,
         «-/1_integer», hsh, «>/2_integers», «-/2_integers», «==/2_integers», max_int, pure_eq_ok]
-      by_cases hgtB : p < b + off
-      · simp [hgtB]
-        have hB : max p ((b + off) - n) = adjPos p n (b + off) := by
-          have hc := adj_code (b + off) p n
-          simp [hgtB] at hc
-          exact hc
-        by_cases hgtE : p < e + off
-        · simp [hgtE]
-          have hE : max p ((e + off) - n) = adjPos p n (e + off) := by
-            have hc := adj_code (e + off) p n
-            simp [hgtE] at hc
-            exact hc
-          simp [hB, hE, «>=/2_integers»]
-          by_cases hpoint : b = e
-          · have hsum : b + off = e + off := by omega
-            first
-            | exfalso; omega
-            | simp [hpoint, hsum] at hv ⊢; simp [hv]
-          · have hneq : ¬ b + off = e + off := by omega
-            by_cases hclosed : adjPos p n (e + off) ≤ adjPos p n (b + off)
-            · simp [hpoint, hneq, hclosed] at hv ⊢
-              simp [hv]
-            · simp [hpoint, hneq, hclosed] at hv ⊢
-              simp [hv]
-        · simp [hgtE]
-          have hE : adjPos p n (e + off) = e + off := by
-            have hle : e + off ≤ p := by omega
-            simp [adjPos, hle]
-          simp [hB, hE, «>=/2_integers»]
-          by_cases hpoint : b = e
-          · have hsum : b + off = e + off := by omega
-            first
-            | exfalso; omega
-            | simp [hpoint, hsum] at hv ⊢; simp [hv]
-          · have hneq : ¬ b + off = e + off := by omega
-            by_cases hcmp : e + off ≤ adjPos p n (b + off)
-            · have hclosed : adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                simpa [hE] using hcmp
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-            · have hclosed : ¬ adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                simpa [hE] using hcmp
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-      · simp [hgtB]
-        have hB : adjPos p n (b + off) = b + off := by
-          have hle : b + off ≤ p := by omega
-          simp [adjPos, hle]
-        by_cases hgtE : p < e + off
-        · simp [hgtE]
-          have hE : max p ((e + off) - n) = adjPos p n (e + off) := by
-            have hc := adj_code (e + off) p n
-            simp [hgtE] at hc
-            exact hc
-          simp [hB, hE, «>=/2_integers»]
-          by_cases hpoint : b = e
-          · have hsum : b + off = e + off := by omega
-            first
-            | exfalso; omega
-            | simp [hpoint, hsum] at hv ⊢; simp [hv]
-          · have hneq : ¬ b + off = e + off := by omega
-            by_cases hcmp : adjPos p n (e + off) ≤ b + off
-            · have hclosed : adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                simpa [hB] using hcmp
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-            · have hclosed : ¬ adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                simpa [hB] using hcmp
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-        · simp [hgtE]
-          have hE : adjPos p n (e + off) = e + off := by
-            have hle : e + off ≤ p := by omega
-            simp [adjPos, hle]
-          by_cases hpoint : b = e
-          · have hsum : b + off = e + off := by omega
-            simp [hpoint, hsum, hB, hE] at hv ⊢
-            simp [hv]
-          · have hneq : ¬ b + off = e + off := by omega
-            by_cases hcmp : e ≤ b
-            · have hclosed : adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                rw [hB, hE]
-                omega
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-            · have hclosed : ¬ adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                rw [hB, hE]
-                intro hle
-                exact hcmp (by omega)
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
+      close_dg b e off p n d lv rv v hv
     · rw [hrngV, hsrc]
   · obtain ⟨rv, srv, hrv, hrrange, hsrv⟩ := ih r'.nesting hrn r' sr' p n hn hor' hsr' rfl
     obtain ⟨v, sv, hv, hrngV, hsv⟩ :=
@@ -3261,99 +2882,9 @@ theorem dg_core (b e off lim sz : Int) (d l r l' r' : Term) (hl : Shape l) (hr :
         (ranges l' sl' 0) (ranges r' sr' 0) hlrange hrrange
     refine ⟨v, sv, ?_, ?_, hsv⟩
     · rw [«dg/3».eq_def]
-      simp [«+/2_integers», «</2_integers», hbelow, hnorm, hlv, «>=/2_integers», hslide, hrv,
+      simp [«+/2_integers», «</2_integers», hbelow, hnorm, hlv, hslide, hrv,
         «>/2_integers», «-/2_integers», «==/2_integers», max_int, pure_eq_ok]
-      by_cases hgtB : p < b + off
-      · simp [hgtB]
-        have hB : max p ((b + off) - n) = adjPos p n (b + off) := by
-          have hc := adj_code (b + off) p n
-          simp [hgtB] at hc
-          exact hc
-        by_cases hgtE : p < e + off
-        · simp [hgtE]
-          have hE : max p ((e + off) - n) = adjPos p n (e + off) := by
-            have hc := adj_code (e + off) p n
-            simp [hgtE] at hc
-            exact hc
-          simp [hB, hE, «>=/2_integers»]
-          by_cases hpoint : b = e
-          · have hsum : b + off = e + off := by omega
-            first
-            | exfalso; omega
-            | simp [hpoint, hsum] at hv ⊢; simp [hv]
-          · have hneq : ¬ b + off = e + off := by omega
-            by_cases hclosed : adjPos p n (e + off) ≤ adjPos p n (b + off)
-            · simp [hpoint, hneq, hclosed] at hv ⊢
-              simp [hv]
-            · simp [hpoint, hneq, hclosed] at hv ⊢
-              simp [hv]
-        · simp [hgtE]
-          have hE : adjPos p n (e + off) = e + off := by
-            have hle : e + off ≤ p := by omega
-            simp [adjPos, hle]
-          simp [hB, hE, «>=/2_integers»]
-          by_cases hpoint : b = e
-          · have hsum : b + off = e + off := by omega
-            first
-            | exfalso; omega
-            | simp [hpoint, hsum] at hv ⊢; simp [hv]
-          · have hneq : ¬ b + off = e + off := by omega
-            by_cases hcmp : e + off ≤ adjPos p n (b + off)
-            · have hclosed : adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                simpa [hE] using hcmp
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-            · have hclosed : ¬ adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                simpa [hE] using hcmp
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-      · simp [hgtB]
-        have hB : adjPos p n (b + off) = b + off := by
-          have hle : b + off ≤ p := by omega
-          simp [adjPos, hle]
-        by_cases hgtE : p < e + off
-        · simp [hgtE]
-          have hE : max p ((e + off) - n) = adjPos p n (e + off) := by
-            have hc := adj_code (e + off) p n
-            simp [hgtE] at hc
-            exact hc
-          simp [hB, hE, «>=/2_integers»]
-          by_cases hpoint : b = e
-          · have hsum : b + off = e + off := by omega
-            first
-            | exfalso; omega
-            | simp [hpoint, hsum] at hv ⊢; simp [hv]
-          · have hneq : ¬ b + off = e + off := by omega
-            by_cases hcmp : adjPos p n (e + off) ≤ b + off
-            · have hclosed : adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                simpa [hB] using hcmp
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-            · have hclosed : ¬ adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                simpa [hB] using hcmp
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-        · simp [hgtE]
-          have hE : adjPos p n (e + off) = e + off := by
-            have hle : e + off ≤ p := by omega
-            simp [adjPos, hle]
-          by_cases hpoint : b = e
-          · have hsum : b + off = e + off := by omega
-            simp [hpoint, hsum, hB, hE] at hv ⊢
-            simp [hv]
-          · have hneq : ¬ b + off = e + off := by omega
-            by_cases hcmp : e ≤ b
-            · have hclosed : adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                rw [hB, hE]
-                omega
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
-            · have hclosed : ¬ adjPos p n (e + off) ≤ adjPos p n (b + off) := by
-                rw [hB, hE]
-                intro hle
-                exact hcmp (by omega)
-              simp [hpoint, hneq, hcmp, hclosed] at hv ⊢
-              simpa [hE, hB] using hv
+      close_dg b e off p n d lv rv v hv
     · rw [hrngV, hsrc]
 
 theorem dg_ranges (t : Term) (s : Shape t) (p n : Int) (hn : 0 ≤ n) (ho : Ordered t s 0)
@@ -3391,12 +2922,8 @@ theorem dg_ranges (t : Term) (s : Shape t) (p n : Int) (hn : 0 ≤ n) (ho : Orde
         obtain ⟨_, _, _, hminr, _, _, hol, hor⟩ := ho0
         by_cases hoff : off = 0
         · subst hoff
-          have hln : l.nesting < fuel := by
-            have hleft := nesting_left b e 0 lim sz d l r
-            omega
-          have hrn : r.nesting < fuel := by
-            have hright := nesting_right b e 0 lim sz d l r
-            omega
+          have hln := under_fuel (nesting_left b e 0 lim sz d l r) hfuel
+          have hrn := under_fuel (nesting_right b e 0 lim sz d l r) hfuel
           have hnorm : «norm/1»
               (.tuple #[.integer b, .integer e, d, .integer 0, .integer lim, .integer sz, l, r]) =
               .ok (.tuple #[.integer (b + 0), .integer (e + 0), d, .integer 0, .integer (lim + 0),
@@ -3417,18 +2944,10 @@ theorem dg_ranges (t : Term) (s : Shape t) (p n : Int) (hn : 0 ≤ n) (ho : Orde
           have hrR : ranges r' sr' 0 = ranges r hr off := by simpa [Int.zero_add] using hrR0
           have hsl' : Sized sl' := sized_shift hl off hs.2.2.2.1 l' sl' hls
           have hsr' : Sized sr' := sized_shift hr off hs.2.2.2.2 r' sr' hrs
-          have hln : l'.nesting < fuel := by
-            have hleft := nesting_left b e off lim sz d l r
-            omega
-          have hrn : r'.nesting < fuel := by
-            have hright := nesting_right b e off lim sz d l r
-            omega
-          have hnorm : «norm/1»
-              (.tuple #[.integer b, .integer e, d, .integer off, .integer lim, .integer sz, l, r]) =
-              .ok (.tuple #[.integer (b + off), .integer (e + off), d, .integer 0,
-                .integer (lim + off), .integer sz, l', r']) := by
-            rw [«norm/1».eq_def]
-            simp [hoff, «+/2_integers», hls, hrs]
+          have hln := shifted_fuel hln0 (nesting_left b e off lim sz d l r) hfuel
+          have hrn := shifted_fuel hrn0 (nesting_right b e off lim sz d l r) hfuel
+          have hnorm :=
+            norm_step b e off lim sz d l r l' r' hoff hls hrs
           have hsrc : ranges l' sl' 0 ++ .tuple #[.integer (b + off), .integer (e + off), d] ::
               ranges r' sr' 0 =
               ranges (.tuple #[.integer b, .integer e, d, .integer off, .integer lim, .integer sz, l, r])
@@ -3463,9 +2982,7 @@ theorem map_delete_spec (xs : List Term) (p n : Int)
     simp [markDelete, pure_eq_ok]
   | cons x xs ih =>
     rcases hspan x (by simp) with ⟨s, e, d, rfl⟩
-    have htail : ∀ y ∈ xs, ∃ s e d, y = .tuple #[.integer s, .integer e, d] := by
-      intro y hy
-      exact hspan y (by simp [hy])
+    have htail := span_tail hspan
     have ih := ih htail
     rw [Term.list_cons, «map_delete/3».eq_def]
     simp [adj_eval, «==/2_integers», ih, markDelete, isSpan, spanOf, pure_eq_ok, Term.list_cons]
@@ -3480,9 +2997,7 @@ theorem drop_marked (xs : List Term) (p n : Int)
     simp [markDelete, deleteMove, pure_eq_ok]
   | cons x xs ih =>
     rcases hspan x (by simp) with ⟨s, e, d, rfl⟩
-    have htail : ∀ y ∈ xs, ∃ s e d, y = .tuple #[.integer s, .integer e, d] := by
-      intro y hy
-      exact hspan y (by simp [hy])
+    have htail := span_tail hspan
     have ih := ih htail
     rw [«drop_closed/1».eq_def]
     simp [markDelete, isSpan, spanOf, Term.list_cons, «>=/2_integers», «not/1», andAlso_ite, ih,
@@ -3497,12 +3012,17 @@ theorem delete_model (xs : List Term) (p n : Int) (hn : n ≠ 0)
   rw [«delete_ranges/3».eq_def]
   simp [hn, map_delete_spec xs p n hspan, drop_marked xs p n hspan]
 
+theorem tree_ordered (t : Term) (h : «tree?/1» t = .ok (.atom "true")) :
+    ∃ s : Shape t, Ordered t s 0 ∧ Sized s := by
+  unfold «tree?/1» at h
+  obtain ⟨v, hv, hneq⟩ := (bind_eq_ok _ _ _).1 h
+  obtain ⟨s, ho, _, hs⟩ := ordered_of_check t 0 v hv ((not_error v).1 hneq)
+  exact ⟨s, ho, hs⟩
+
 theorem delete_from (tree : Term) (p n : Int)
     (htree : «tree?/1» tree = .ok (.atom "true")) (hn : 0 ≤ n) :
     «delete_agrees:ensures/3» tree (.integer p) (.integer n) = .ok (.atom "true") := by
-  unfold «tree?/1» at htree
-  obtain ⟨v, hv, hneq⟩ := (bind_eq_ok _ _ _).1 htree
-  obtain ⟨sh, ho, _, hs⟩ := ordered_of_check tree 0 v hv ((not_error v).1 hneq)
+  obtain ⟨sh, ho, hs⟩ := tree_ordered tree htree
   by_cases hzero : n = 0
   · subst hzero
     simp [«delete_agrees:ensures/3», Elixir.Compos.Core.Itree.«delete_gap/3», «delete_ranges/3»,
@@ -3530,9 +3050,7 @@ theorem insert_from (tree : Term) (p n : Int) (rearB : Bool)
     «insert_agrees:ensures/4» tree (.integer p) (.integer n)
         (if rearB then .atom "true" else .atom "false") =
       .ok (.atom "true") := by
-  unfold «tree?/1» at htree
-  obtain ⟨v, hv, hneq⟩ := (bind_eq_ok _ _ _).1 htree
-  obtain ⟨sh, ho, _⟩ := ordered_of_check tree 0 v hv ((not_error v).1 hneq)
+  obtain ⟨sh, ho, _⟩ := tree_ordered tree htree
   by_cases hn : n = 0
   · subst hn
     simp [«insert_agrees:ensures/4», «insert_gap/4», «insert_ranges/4»,

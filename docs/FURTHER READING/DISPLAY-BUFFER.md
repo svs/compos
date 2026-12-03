@@ -66,6 +66,7 @@ The actions:
 | `same-window` | the selected window (`same` is the same action) |
 | `shaped` | the dock or the float, by the buffer's `window-shape` |
 | `popper-bottom` | the popup window at the bottom of the frame (popper.scm, docs/POPUPS.md) |
+| `sidebar` | the sidebar: a fixed column on one edge, outside the panes (sidebar.scm) |
 
 `define-display-action!` adds one. An action is a function of the name and the alist that returns a window or `#f`.
 

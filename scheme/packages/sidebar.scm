@@ -1,0 +1,218 @@
+;;; sidebar.scm --- the sidebar: one fixed column on an edge of the frame.
+;;;
+;;; A popup floats over the panes and moves from edge to edge. The sidebar
+;;; does not move: it is one column on sidebar-side, sidebar-width of the
+;;; frame wide, and the panes share the rest. It stays through a change of
+;;; layout and a change of group: the layout draw keeps it in the line
+;;; (panes--draw!, sidebar-line). It is no pane, so the layout does not
+;;; tile it and a display of another buffer does not take it.
+;;;
+;;; The list sidebar-buffers names the buffers that show in the sidebar, as
+;;; popper-reference-buffers names popups: a string is a regexp on the
+;;; buffer name, a symbol is a major mode, a procedure takes the name.
+;;; sidebar-toggle-type puts one buffer in, or takes it out.
+;;;
+;;; A display into the sidebar keeps the focus where it is. sidebar-select
+;;; goes into the sidebar and back. sidebar-toggle closes it and opens it
+;;; again on the buffer it showed last.
+
+(require 'groups)
+(require 'window)
+(require 'popper)
+
+(domain! 'windows)
+(effects! '(read))
+
+(defcustom 'sidebar-buffers '()
+  "The buffers that show in the sidebar. A string is a regexp on the buffer name, a symbol is a major mode, and a procedure takes the name. sidebar-toggle-type overrides the list for one buffer. Example: '(\"\\\\*chat-list\\\\*\" dired-mode)."
+  'group 'windows 'type 'list)
+
+(defcustom 'sidebar-side "left"
+  "The edge of the frame the sidebar stands on: \"left\" or \"right\"."
+  'group 'windows 'type 'string)
+
+(defcustom 'sidebar-width 0.2
+  "The share of the frame's width the sidebar takes, from 0.1 to 0.5."
+  'group 'windows 'type 'number)
+
+;; the sidebar's share of the width, kept in its bounds
+(define (sidebar--share)
+  (max 0.1 (min 0.5 (if (number? sidebar-width) sidebar-width 0.2))))
+
+;; the sidebar window of this frame, while it is on screen, else #f
+(define (sidebar-window)
+  (let ((w (frame-local 'sidebar-window)))
+    (and w (assoc w (window-list)) w)))
+
+;; the buffer the sidebar shows, else #f
+(define (sidebar-buffer)
+  (let ((w (sidebar-window))) (and w (window-buffer w))))
+
+;; The layout's line with the sidebar in it: WIN on its edge at its share,
+;; the columns COLS sharing the rest by SHARES. Answers (SHARES COLS).
+(define (sidebar-line win shares cols)
+  (let* ((s (sidebar--share))
+         (rest (map (lambda (x) (* x (- 1 s))) shares)))
+    (if (equal? sidebar-side "right")
+        (list (append rest (list s)) (append cols (list win)))
+        (list (cons s rest) (cons win cols)))))
+
+;; the list's answer for BUF
+(define (sidebar--listed? buf)
+  (let ((mode (buffer-local-value 'mode-name buf)))
+    (let loop ((refs sidebar-buffers))
+      (cond ((null? refs) #f)
+            ((cond ((string? (car refs)) (re-match? (car refs) buf))
+                   ((symbol? (car refs))
+                    (and (string? mode) (derived-mode? mode (symbol->string (car refs)))))
+                   ((procedure? (car refs)) ((car refs) buf))
+                   (else #f))
+             #t)
+            (else (loop (cdr refs)))))))
+
+;; A sidebar buffer. The buffer's own status wins over the list:
+;; sidebar-toggle-type writes 'sidebar-status, 'sidebar or 'raised.
+(define (sidebar-buffer? buf)
+  (and (string? buf) (buffer-known? buf)
+       (not (string-prefix? " " buf))
+       (let ((status (buffer-local-value 'sidebar-status buf)))
+         (cond ((equal? status 'sidebar) #t)
+               ((equal? status 'raised) #f)
+               (else (sidebar--listed? buf))))))
+
+;; the frame drawn again as its layout, which places the sidebar
+(define (sidebar--redraw!)
+  (when (boundp 'panes-apply!) (panes-apply! (panes-layout))))
+
+;; Show BUF in the sidebar, making the sidebar when there is none. The
+;; focus stays where it was. Answers the sidebar window.
+(define (sidebar-show! buf)
+  (let ((me (active-window))
+        (w (sidebar-window)))
+    (if w
+        (unless (equal? (window-buffer w) buf) (window-set-buffer! w buf))
+        ;; the raw split, not split-window!, which adds a pane to the
+        ;; model; the draw then puts the new window on its edge
+        (let ((before (map car (window-list))))
+          (builtin-split-window! 'h (- 1 (sidebar--share)))
+          (set! w (find (lambda (x) (not (member x before))) (map car (window-list))))
+          (when w
+            (window-set-buffer! w buf)
+            (set-frame-local! 'sidebar-window w)
+            (sidebar--redraw!))))
+    (set-frame-local! 'sidebar-last buf)
+    (when (and me (window-exists? me) (not (equal? me w))) (select-window! me))
+    (window-state-changed!)
+    w))
+
+;; Close the sidebar. The focus goes back to the window it came from when
+;; it was in the sidebar.
+(define (sidebar-close!)
+  (let ((w (sidebar-window)))
+    (when w
+      (let ((had-focus (equal? (active-window) w))
+            (back (sidebar--return-window)))
+        (set-frame-local! 'sidebar-last (window-buffer w))
+        (set-frame-local! 'sidebar-window #f)
+        (sidebar--redraw!)
+        ;; a draw that could not arrange leaves the window: it goes anyway
+        (when (and (assoc w (window-list)) (pair? (cdr (window-list))))
+          (delete-window-id! w))
+        (when (and had-focus back) (select-window! back))
+        (window-state-changed!)
+        #t))))
+
+;; the window the user left for the sidebar, while it lives
+(define (sidebar--return-window)
+  (let ((back (frame-local 'sidebar-return)))
+    (and back (assoc back (window-list)) (not (equal? back (sidebar-window))) back)))
+
+;; the buffer the sidebar opens on: the one it showed last, else the
+;; latest sidebar buffer
+(define (sidebar--latest)
+  (let ((last (frame-local 'sidebar-last)))
+    (if (and last (sidebar-buffer? last))
+        last
+        (find sidebar-buffer? (buffer-list-mru)))))
+
+;;; --- the display ---------------------------------------------------------------
+
+;; A display of a sidebar buffer that is not a look goes to the sidebar,
+;; from any group: the sidebar belongs to the frame.
+(define (sidebar-display-control? name alist)
+  (and (not *display-preview*)
+       (not (equal? (plist-get alist 'category) 'preview))
+       (sidebar-buffer? name)))
+
+(define-display-action! 'sidebar
+  (lambda (name alist) (sidebar-show! name)))
+
+;; one rule, also after a reload
+(set! *display-buffer-alist*
+  (remove (lambda (r) (equal? (cadr r) 'sidebar)) *display-buffer-alist*))
+(add-display-rule! sidebar-display-control? 'sidebar)
+(set! *display-buffer-outside-layout*
+  (cons 'sidebar (remove (lambda (a) (equal? a 'sidebar)) *display-buffer-outside-layout*)))
+
+;; the layout does not tile a sidebar buffer, nor a popup
+(let ((prior window-work-buffer?))
+  (set! window-work-buffer?
+    (lambda (buf) (and (prior buf) (not (sidebar-buffer? buf))))))
+
+;;; --- commands ----------------------------------------------------------------------
+
+(define-command "sidebar-toggle" "Close the sidebar, or open it again on the buffer it showed last"
+  (lambda ()
+    (cond ((sidebar-window) (sidebar-close!))
+          ((sidebar--latest) (sidebar-show! (sidebar--latest)))
+          (else (message "No sidebar buffer: sidebar-toggle-type puts this buffer there")))))
+
+(define-command "sidebar-select" "Go into the sidebar, or back to the window you came from"
+  (lambda ()
+    (let ((w (sidebar-window)))
+      (cond ((not w) (message "No sidebar"))
+            ((equal? (active-window) w)
+             (let ((back (sidebar--return-window)))
+               (if back (select-window! back) (run-command "other-window"))))
+            (else (set-frame-local! 'sidebar-return (active-window))
+                  (select-window! w))))))
+
+;; Put this buffer in the sidebar, or take the sidebar's buffer out: it
+;; shows in the window you came from and the sidebar closes.
+(define-command "sidebar-toggle-type" "Put this buffer in the sidebar, or make the sidebar's buffer an ordinary one"
+  (lambda ()
+    (let ((buf (current-buffer)))
+      (if (sidebar-buffer? buf)
+          (begin
+            (buffer-set-local! buf 'sidebar-status 'raised)
+            (when (equal? (sidebar-buffer) buf)
+              (sidebar-close!)
+              (switch-to-buffer-here! buf))
+            (message (string-append buf " is an ordinary buffer now")))
+          (begin
+            (buffer-set-local! buf 'sidebar-status 'sidebar)
+            (when (equal? (window-buffer (active-window)) buf)
+              (run-command "previous-buffer"))
+            (sidebar-show! buf)
+            (message (string-append buf " is in the sidebar now")))))))
+
+(global-set-key "M-s-b" "sidebar-toggle")
+(global-set-key "M-s-0" "sidebar-select")
+
+(for-each (lambda (c) (catalog-meta! 'command c 'domain 'windows 'effects '(write display)))
+          '("sidebar-toggle" "sidebar-select" "sidebar-toggle-type"))
+
+(public! 'sidebar-buffer?
+  "(sidebar-buffer? NAME) — #t when NAME shows in the sidebar: its own status, else sidebar-buffers")
+(public! 'sidebar-window
+  "(sidebar-window) — the sidebar window of this frame, or #f")
+(public! 'sidebar-buffer
+  "(sidebar-buffer) — the buffer the sidebar shows, or #f")
+
+(public! 'sidebar-display-control?
+  "(sidebar-display-control? NAME ALIST) — #t when a display of NAME goes to the sidebar: a sidebar buffer, not a preview, no category")
+(effects! '(write display))
+(public! 'sidebar-show!
+  "(sidebar-show! NAME) — show NAME in the sidebar, opening it; the focus stays")
+(public! 'sidebar-close!
+  "(sidebar-close! ) — close the sidebar")

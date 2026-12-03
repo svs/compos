@@ -182,8 +182,14 @@
 
 (define (panes--buffer-mode b)
   "The mode of buffer B, fundamental-mode when it names none; #f when B
-   is not the name of a known buffer."
-  (and (string? b) (buffer-known? b) (or (buffer-local-value 'mode-name b) "fundamental-mode")))
+   is not the name of a known buffer. A file read but not yet shown has
+   no mode until its visit sets one: it takes the mode auto-mode will give
+   it, so a .chat file opens in the chat window, not a new fundamental one."
+  (and (string? b) (buffer-known? b)
+       (or (buffer-local-value 'mode-name b)
+           (let ((path (buffer-file-name b)))
+             (and (string? path) (auto-mode-for-buffer b path)))
+           "fundamental-mode")))
 
 (define (panes--live-handle? h)
   "#t when H is a frame window on screen, else #f. A window off the
@@ -470,13 +476,19 @@
       (lambda ()
         (when (and (pair? items) (null? (filter (lambda (i) (not i)) items)))
             (let* ((float (and (boundp 'float-window) (float-window)))
-                   (leaving (filter (lambda (w) (not (or (member w handles) (equal? w float))))
+                   (side (and (boundp 'sidebar-window) (sidebar-window)))
+                   (side (and side (not (member side handles)) (not (equal? side float)) side))
+                   (leaving (filter (lambda (w) (not (or (member w handles) (equal? w float) (equal? w side))))
                                     (map car (window-list))))
                    (layout (panes--park-points! layout leaving))
                    (made (filter (lambda (h) (not (window-exists? h))) handles)))
               ;; the floating preview is no pane: it stays on screen, first in the
               ;; line, where its split takes no room and it floats over the frame
-              (let ((shares (panes-layout-shares layout #t)) (cols (panes--column-items layout items)))
+              ;; the sidebar (sidebar.scm) is no pane either: it keeps its edge and
+              ;; its width, and the columns share the rest
+              (let* ((shares (panes-layout-shares layout #t)) (cols (panes--column-items layout items))
+                     (line (if side (sidebar-line side shares cols) (list shares cols)))
+                     (shares (car line)) (cols (cadr line)))
                 (if (and float (not (member float handles)))
                     (window-arrange! (list 'h (cons 0.001 shares) (cons float cols)))
                     (window-arrange! (list 'h shares cols))))

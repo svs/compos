@@ -203,6 +203,13 @@
           ((float--class? (cadr (car ws))) (car (car ws)))
           (else (loop (cdr ws))))))
 
+;; a window outside the panes: the float, or the sidebar (sidebar.scm)
+(define (window-outside-panes? win)
+  (and win
+       (or (equal? win (float-window))
+           (and (boundp 'sidebar-window) (equal? win (sidebar-window))))
+       #t))
+
 (define (float-buffer)
   (let ((w (float-window))) (and w (window-buffer w))))
 
@@ -862,6 +869,7 @@
 
 (define (layout-visible-window? row)
   (and (not (float--class? (cadr row)))
+       (not (window-outside-panes? (car row)))
        (window-work-buffer? (cadr row))
        (not (window-dock? (car row) (cadr row)))))
 
@@ -928,6 +936,7 @@
 (define (display--work-windows)
   (let ((float (float-window)))
     (filter (lambda (w) (and (not (equal? w float))
+                             (not (window-outside-panes? w))
                              (window-work-buffer? (window-buffer w))
                              (not (window-dock? w (window-buffer w)))))
             (map car (window-list)))))
@@ -1851,6 +1860,7 @@ the focus; #f for a window or a buffer."
 (effects! '(read))
 (public! 'layout-hidden-windows "(layout-hidden-windows) — the windows that wait off the screen")
 (public! 'window-work-buffer? "(window-work-buffer? BUF) — #t when BUF makes its window a work window")
+(public! 'window-outside-panes? "(window-outside-panes? WIN) — #t when WIN is the float or the sidebar, a window no pane holds")
 (effects! '(write display))
 (public! 'show-in-other-work-window! "(show-in-other-work-window! NAME) — show NAME beside the listing, never on top of it")
 (public! 'window-show-buffer! "(window-show-buffer! WIN NAME) — show NAME in window WIN")

@@ -1699,6 +1699,7 @@ is forgotten and that group falls back to creation order in the switcher."
     (filter (lambda (g) (not (eq? g 'outside)))
             (map (lambda (window)
                    (if (or (equal? (car window) float)
+                           (window-outside-panes? (car window))
                            (float--class? (car (cdr window))))
                        'outside
                        (group-context-group (car (cdr window)))))
@@ -1725,6 +1726,7 @@ is forgotten and that group falls back to creation order in the switcher."
          (let loop ((rows (window-list)))
            (cond ((null? rows) #t)
                  ((or (equal? (car (car rows)) float)
+                      (window-outside-panes? (car (car rows)))
                       (float--class? (cadr (car rows))))
                   (loop (cdr rows)))
                  ((member (cadr (car rows)) members) (loop (cdr rows)))
@@ -4273,10 +4275,13 @@ is forgotten and that group falls back to creation order in the switcher."
                                (number->string n) "*")))
       (if (buffer-known? name) (loop (+ n 1)) name))))
 
-(define (group-chat-new! g)
+(define (group-chat-new! g . opts)
   ;; an explicit second conversation in the group. It does not replace the
   ;; group's own chat, the one every ask goes to, unless the group has none.
-  (let ((id (group-resolve-id g)))
+  ;; With 'here as an option the chat takes the selected window, whatever
+  ;; mode that window is for, instead of joining the chat pane.
+  (let ((id (group-resolve-id g))
+        (here (memq 'here opts)))
     (if (not id)
         #f
         (let ((buf (group-chat-new-name id))
@@ -4291,10 +4296,17 @@ is forgotten and that group falls back to creation order in the switcher."
             (group-record-update! id 'primary-chat-id (chat-stable-id! buf)))
           (when (boundp (quote workspace-chat-inherit!))
             (workspace-chat-inherit! buf (group-name id)))
-          ;; a group's chats share one window: the chat pane. A new chat
-          ;; replaces the chat already there rather than take a pane of its own.
-          (let ((pane (window-showing-mode "chat-mode")))
-            (when pane (select-window! pane)))
+          (if here
+              ;; the panes model sends a buffer to its own mode's window; the
+              ;; selected window becomes a chat window so the chat stays here
+              (let* ((l (and (boundp 'panes-layout) (panes-layout)))
+                     (k (and l (panes-key-of-handle l (active-window)))))
+                (when k
+                  (panes-layout-set! (panes-set-mode l k (panes--buffer-mode buf)))))
+              ;; a group's chats share one window: the chat pane. A new chat
+              ;; replaces the chat already there rather than take a pane of its own.
+              (let ((pane (window-showing-mode "chat-mode")))
+                (when pane (select-window! pane))))
           (switch-to-buffer-here! buf)
           (set-window-restore! (active-window) #f)
           (end-of-buffer!)
@@ -4771,7 +4783,7 @@ is forgotten and that group falls back to creation order in the switcher."
           (let* ((row (car rows))
                  (win (car row))
                  (buf (cadr row)))
-            (cond ((or (equal? win float) (float--class? buf))
+            (cond ((or (equal? win float) (window-outside-panes? win) (float--class? buf))
                    (loop (cdr rows) moving))
                   ((member buf eligible) (loop (cdr rows) #t))
                   ((buffer-in-group? buf id) (loop (cdr rows) moving))

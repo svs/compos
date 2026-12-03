@@ -96,6 +96,7 @@
 (require 'messages)
 ;; popups after popper.el; its keys take the backtick family from groups.scm
 (require 'popper)
+(require 'sidebar)
 (require 'scratch)
 (require 'prompts)
 (require 'holds)

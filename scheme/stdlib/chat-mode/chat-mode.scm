@@ -3119,7 +3119,14 @@ input start, and a region worked out again would cut the wrong bytes."
                (run-command "agent-send"))))))
   'modes '(chat-mode))
 
-(global-set-key "C-c n" "chat-new")
+(define-command "chat-new-here" "Start a new chat in the selected window, whatever mode that window is for"
+  (lambda ()
+    (let ((g (or (frame-group) (group-ensure! (current-buffer)))))
+      (if (not g)
+          (message "No group for a chat")
+          (group-chat-new! g 'here)))))
+
+(global-set-key "C-c n" "chat-new-here")
 (global-set-key "C-c r" "chat-send-region")
 (global-set-key "C-c q" "llm-ask")
 (global-set-key "C-c w" "chat-companion")

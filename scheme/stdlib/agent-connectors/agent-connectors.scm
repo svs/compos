@@ -105,6 +105,9 @@ nonstandard install out of the built-in connector catalog."
 ;; opened as a terminal at any time.
 (define-connector! "rex"
   '(backend "rex-claude"
+    ;; chosen by name only: a claude- model must not land on a Rex block
+    ;; that nobody started (llm--connector-owning skips it)
+    explicit #t
     description "Claude Code, live in a Rex block"
     model-config #t
     accepts "^(claude-|opus|sonnet|haiku|default)"

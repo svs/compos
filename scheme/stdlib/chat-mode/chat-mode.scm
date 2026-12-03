@@ -306,7 +306,8 @@
 ;; metered lane answers last: it serves nearly every model, and a
 ;; subscription connector that has the model is the cheaper lane.
 (define (llm--connector-owning m)
-  (let* ((names (if (boundp (quote connector-names)) (connector-names) '()))
+  (let* ((names (filter (lambda (c) (not (plist-get (connector-config c) 'explicit)))
+                        (if (boundp (quote connector-names)) (connector-names) '())))
          (ordered
            (append (filter (lambda (c) (not (connector-can? c 'metered))) names)
                    (filter (lambda (c) (connector-can? c 'metered)) names))))

@@ -30,6 +30,13 @@
     return v.endsWith('ms') ? n : n * 1000;
   }
 
+  // a pane that only shows another buffer: --chrome-motion-buffer 0 puts
+  // the new one there at once (window-motion-buffer-switch)
+  function bufferMotion() {
+    const v = getComputedStyle(document.documentElement).getPropertyValue('--chrome-motion-buffer').trim();
+    return v === '' || parseFloat(v) > 0;
+  }
+
   // the tiled panes; a preview card or a popup floats and does not move
   const panes = (root) =>
     [...root.querySelectorAll('c-window.window')].filter(
@@ -418,6 +425,8 @@
       // sweeps there on top, and the stack trails behind it
       if (moved && !o.ghost && p.w.classList.contains('active')) tail(s, p, o.rect);
       if (!o.ghost) return;
+      // the pane stayed and only its buffer changed: no slide when that is off
+      if (!moved && !bufferMotion()) return;
       // a new buffer: it comes from the pane that showed it, or the old
       // one goes to the pane that shows it now
       // a walk of this window's stack: the two sheets pass each other,

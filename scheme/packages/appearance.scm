@@ -162,8 +162,15 @@
   'set (lambda (ms)
          (set-face-attribute! 'chrome 'motion (motion-css ms))))
 
+(defcustom 'window-motion-buffer-switch #t
+  "Slide the new buffer in when a window switches buffers. #f shows it at once; splits, swaps and moves still move."
+  'group 'appearance 'type 'boolean
+  'set (lambda (on)
+         (set-face-attribute! 'chrome 'motion-buffer (if on "1" "0"))))
+
 (define (appearance--motion-apply!)
-  (set-face-attribute! 'chrome 'motion (motion-css window-motion-duration)))
+  (set-face-attribute! 'chrome 'motion (motion-css window-motion-duration))
+  (set-face-attribute! 'chrome 'motion-buffer (if window-motion-buffer-switch "1" "0")))
 (add-hook! 'theme-change-hook 'appearance--motion-apply!)
 (appearance--motion-apply!)
 

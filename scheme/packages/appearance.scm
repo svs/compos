@@ -344,7 +344,9 @@
 
 ;; What packages keep after the hints, such as the build that runs
 ;; (build-identity.scm): (KEY HINT) pairs, in the order they came.
-(define *echo-extra-hints* '())
+;; defvar: a hot patch reloads this file, and the hints other packages
+;; set (the build line, vscode's keys) must survive it
+(defvar '*echo-extra-hints* '())
 
 (define (echo-hints-of hints)
   ;; each hint's key as a keycap prints it; a name that is not a key stays

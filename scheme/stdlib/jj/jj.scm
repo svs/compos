@@ -392,10 +392,17 @@
         #f
         (let* ((slug (jj-author-slug (or (current-edit-author) "")))
                (run (and slug (string-append "remote_bookmarks()..@ & " (jj-agent-revset slug))))
-               ;; every change of the run still bare, else its newest one
+               ;; every change of the run still bare, else @ when it holds
+               ;; work nobody described (a save without jj-autosave tags
+               ;; nothing), else the run's newest one. @ comes before the
+               ;; newest: that one is finished work, and describing it again
+               ;; wrote the new work's message over it.
                (bare (if run (jj-revs root (string-append run " & ~empty() & description(regex:\"^Agent: \")")) '()))
+               (open (and (equal? (jj-at root "empty") "false")
+                          (equal? (string-trim (jj-at root "description")) "")))
                (newest (if run (jj-revs root (string-append "latest(" run ")")) '()))
                (revs (cond ((pair? bare) bare)
+                           (open (list "@"))
                            ((pair? newest) newest)
                            ((not (jj-tag root)) (list "@"))
                            (else '()))))

@@ -66,7 +66,10 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
       # the reply text this turn has already put in the chat, and whether a
       # prompt typed in the terminal has been shown
       sent: "",
-      asked: false
+      asked: false,
+      # the reply is the terminal's own layout: it goes in a preformatted
+      # block, opened with its first text and closed with the turn
+      fenced: false
     }
 
     File.mkdir_p!(dir())
@@ -500,7 +503,7 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
 
   # a prompt typed in the terminal shows once, before its reply
   defp show_asked(%{turn: :theirs, asked: false} = state, asked) when asked != "",
-    do: %{state | asked: true} |> emit(type: :"user-msg", text: asked)
+    do: state |> Map.put(:asked, true) |> emit(type: :"user-msg", text: asked)
 
   defp show_asked(state, _asked), do: state
 
@@ -525,18 +528,24 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   end
 
   defp gain(state, now) do
-    if byte_size(now) > byte_size(state.sent) and String.starts_with?(now, state.sent) do
-      more = binary_part(now, byte_size(state.sent), byte_size(now) - byte_size(state.sent))
-      state = %{state | sent: now}
-      if state.sent == more, do: emit(state, type: :chunk, text: String.trim_leading(more, "\n")), else: emit(state, type: :chunk, text: more)
+    sent = Map.get(state, :sent, "")
+
+    if byte_size(now) > byte_size(sent) and String.starts_with?(now, sent) do
+      more = binary_part(now, byte_size(sent), byte_size(now) - byte_size(sent))
+      state = Map.put(state, :sent, now)
+      if Map.get(state, :fenced),
+        do: emit(state, type: :chunk, text: more),
+        else: state |> Map.put(:fenced, true) |> emit(type: :chunk, text: "```text\n" <> String.trim_leading(more, "\n"))
     else
       state
     end
   end
 
   defp end_turn(%{turn: nil} = state, _), do: state
-  defp end_turn(state, reason),
-    do: %{state | turn: nil, sent: "", asked: false} |> emit(type: :"turn-end", "stop-reason": reason)
+  defp end_turn(state, reason) do
+    state = if Map.get(state, :fenced), do: emit(state, type: :chunk, text: "\n```\n"), else: state
+    state |> Map.merge(%{turn: nil, sent: "", asked: false, fenced: false}) |> emit(type: :"turn-end", "stop-reason": reason)
+  end
 
   # the text above Claude Code's input box: the box is a rule, the ❯ line,
   # a rule, and the status lines under it

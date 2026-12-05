@@ -1457,11 +1457,24 @@
                (else #f)))))
 
 (define (focus-move! dir)
-  "The focus goes to the pane DIR; at the edge a message."
-  (let* ((l (panes--ensure-layout!)) (to (panes--pane-toward l dir)))
-    (if to
-        (begin (panes-apply! (panes-set-focus l to)) (chat-snap-to-input!))
-        (message (string-append "No window " (symbol->string dir))))))
+  "The focus goes to the pane DIR; at the edge it goes to the sidebar on
+   that edge (sidebar.scm), else a message. From the sidebar, the way
+   back goes to the pane next to it."
+  (let* ((side (and (boundp 'sidebar-window) (sidebar-window)))
+         (edge (and side (if (equal? sidebar-side "right") 'right 'left))))
+    (if (and side (equal? (active-window) side))
+        (if (and (member dir '(left right)) (not (equal? dir edge)))
+            (let* ((l (panes--ensure-layout!)) (ids (panes-pane-ids l)))
+              (when (pair? ids)
+                (panes-apply! (panes-set-focus l (if (equal? edge 'left) (car ids) (car (reverse ids)))))
+                (chat-snap-to-input!)))
+            (message (string-append "No window " (symbol->string dir))))
+        (let* ((l (panes--ensure-layout!)) (to (panes--pane-toward l dir)))
+          (cond (to (panes-apply! (panes-set-focus l to)) (chat-snap-to-input!))
+                ((and side (equal? dir edge))
+                 (set-frame-local! 'sidebar-return (active-window))
+                 (select-window! side))
+                (else (message (string-append "No window " (symbol->string dir)))))))))
 
 (define (focus-move-safe! dir) (focus-move! dir))
 

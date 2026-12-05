@@ -3104,6 +3104,18 @@
 (public! 'runtime-owed? "(runtime-owed? BUF) — #t when BUF has a mode but its mode setup has not run in this daemon run")
 (catalog-meta! 'function "runtime-owed?" 'domain 'buffers 'effects '(read))
 
+;; A buffer on screen is whole. A wake off a lane queues the mode setup on
+;; the buffer's own lane, and a busy lane (a chat reviving its agent) kept
+;; the buffer in its window with its text and no mode until a key lookup on
+;; focus ran the restore. Every change of the windows runs it now for each
+;; shown buffer that still owes it.
+(define (runtime--repair-shown!)
+  (for-each (lambda (w)
+              (let ((buf (cadr w)))
+                (when (runtime-owed? buf) (restore-buffer-runtime! buf))))
+            (window-list-all)))
+(add-hook! 'window-configuration-change-hook 'runtime--repair-shown!)
+
 (add-hook! 'buffer-renamed-hook
   (lambda (old new)
     (when (member old *runtime-restored*)

@@ -40,9 +40,28 @@
   (max 0.1 (min 0.5 (if (number? sidebar-width) sidebar-width 0.2))))
 
 ;; the sidebar window of this frame, while it is on screen, else #f
+;; the group the frame shows, else #f
+(define (sidebar--group) (and (boundp 'frame-group) (frame-group)))
+
+;; Each group keeps its own sidebar: 'sidebars holds (GROUP BUFFER OPEN)
+;; for every group that had one in this frame, the buffer it showed last
+;; and whether it is open.
+(define (sidebar--entry)
+  (assoc (sidebar--group) (or (frame-local 'sidebars) '())))
+
+(define (sidebar--remember! buf open)
+  (let ((g (sidebar--group)))
+    (set-frame-local! 'sidebars
+      (cons (list g buf open)
+            (filter (lambda (e) (not (equal? (car e) g))) (or (frame-local 'sidebars) '()))))))
+
+;; the sidebar window of this frame, while it is on screen for the group
+;; the frame shows, else #f
 (define (sidebar-window)
   (let ((w (frame-local 'sidebar-window)))
-    (and w (assoc w (window-list)) w)))
+    (and w (assoc w (window-list))
+         (equal? (frame-local 'sidebar-group) (sidebar--group))
+         w)))
 
 ;; the buffer the sidebar shows, else #f
 (define (sidebar-buffer)
@@ -80,15 +99,46 @@
                ((equal? status 'raised) #f)
                (else (sidebar--listed? buf))))))
 
-;; the frame drawn again as its layout, which places the sidebar
+;; the frame drawn again as its layout, which places the sidebar; the
+;; focus stays where it was, also in the sidebar
 (define (sidebar--redraw!)
-  (when (boundp 'panes-apply!) (panes-apply! (panes-layout))))
+  (let ((me (active-window)))
+    (when (boundp 'panes-apply!) (panes-apply! (panes-layout)))
+    (when (and me (window-exists? me) (not (equal? me (active-window))))
+      (select-window! me))))
+
+;; In the sidebar, { and } change its width. Only a read-only buffer takes
+;; the keys: in a buffer you type in they stay braces.
+(register-minor-mode! "sidebar-window-mode" (lambda (buf) #t) (lambda (buf) #t))
+(minor-mode-keys! "sidebar-window-mode" '(("{" "sidebar-narrower") ("}" "sidebar-wider")))
+
+(define (sidebar--keys! buf on?)
+  (when (and (string? buf) (buffer-known? buf))
+    (if (and on? (buffer-read-only? buf))
+        (enable-minor-mode! buf "sidebar-window-mode")
+        (when (minor-mode-on? buf "sidebar-window-mode")
+          (disable-minor-mode! buf "sidebar-window-mode")))))
+
+;; The sidebar wider by DELTA of the frame, narrower when DELTA is
+;; negative, kept from 0.1 to 0.5; sidebar-width keeps it. Answers the width.
+(define (sidebar-resize! delta)
+  (let ((w (max 0.1 (min 0.5 (+ (sidebar--share) delta)))))
+    (customize-save! 'sidebar-width w)
+    (when (sidebar-window) (sidebar--redraw!))
+    (message (string-append "Sidebar " (number->string (inexact->exact (round (* 100 w)))) "% wide"))
+    w))
 
 ;; Show BUF in the sidebar, making the sidebar when there is none. The
 ;; focus stays where it was. Answers the sidebar window.
 (define (sidebar-show! buf)
   (let ((me (active-window))
-        (w (sidebar-window)))
+        (w (sidebar-window))
+        (stale (frame-local 'sidebar-window)))
+    (when w (sidebar--keys! (window-buffer w) #f))
+    (sidebar--keys! buf #t)
+    ;; another group's sidebar the draw did not take away goes first
+    (when (and (not w) stale (assoc stale (window-list)) (pair? (cdr (window-list))))
+      (delete-window-id! stale))
     (if w
         (unless (equal? (window-buffer w) buf) (window-set-buffer! w buf))
         ;; the raw split, not split-window!, which adds a pane to the
@@ -99,8 +149,9 @@
           (when w
             (window-set-buffer! w buf)
             (set-frame-local! 'sidebar-window w)
+            (set-frame-local! 'sidebar-group (sidebar--group))
             (sidebar--redraw!))))
-    (set-frame-local! 'sidebar-last buf)
+    (sidebar--remember! buf #t)
     (when (and me (window-exists? me) (not (equal? me w))) (select-window! me))
     (window-state-changed!)
     w))
@@ -112,7 +163,8 @@
     (when w
       (let ((had-focus (equal? (active-window) w))
             (back (sidebar--return-window)))
-        (set-frame-local! 'sidebar-last (window-buffer w))
+        (sidebar--remember! (window-buffer w) #f)
+        (sidebar--keys! (window-buffer w) #f)
         (set-frame-local! 'sidebar-window #f)
         (sidebar--redraw!)
         ;; a draw that could not arrange leaves the window: it goes anyway
@@ -130,10 +182,18 @@
 ;; the buffer the sidebar opens on: the one it showed last, else the
 ;; latest sidebar buffer
 (define (sidebar--latest)
-  (let ((last (frame-local 'sidebar-last)))
+  (let* ((e (sidebar--entry)) (last (and e (cadr e))))
     (if (and last (sidebar-buffer? last))
         last
         (find sidebar-buffer? (buffer-list-mru)))))
+
+;; The frame entered another group (group-layout-enter!): the draw left
+;; the sidebar of the group it left behind, and the group it entered gets
+;; its own back when it had one open.
+(define (sidebar-group-entered!)
+  (let ((e (sidebar--entry)))
+    (when (and e (caddr e) (string? (cadr e)) (buffer-known? (cadr e)) (not (sidebar-window)))
+      (sidebar-show! (cadr e)))))
 
 ;;; --- the display ---------------------------------------------------------------
 
@@ -196,11 +256,19 @@
             (sidebar-show! buf)
             (message (string-append buf " is in the sidebar now")))))))
 
+;; M-x offers them everywhere, also when command-public-only is on
+(define-command "sidebar-wider" "Make the sidebar wider"
+  (lambda () (sidebar-resize! 0.02)))
+(define-command "sidebar-narrower" "Make the sidebar narrower"
+  (lambda () (sidebar-resize! -0.02)))
+
+(command-public! '("sidebar-toggle" "sidebar-select" "sidebar-toggle-type" "sidebar-wider" "sidebar-narrower"))
+
 (global-set-key "M-s-b" "sidebar-toggle")
 (global-set-key "M-s-0" "sidebar-select")
 
 (for-each (lambda (c) (catalog-meta! 'command c 'domain 'windows 'effects '(write display)))
-          '("sidebar-toggle" "sidebar-select" "sidebar-toggle-type"))
+          '("sidebar-toggle" "sidebar-select" "sidebar-toggle-type" "sidebar-wider" "sidebar-narrower"))
 
 (public! 'sidebar-buffer?
   "(sidebar-buffer? NAME) — #t when NAME shows in the sidebar: its own status, else sidebar-buffers")
@@ -214,5 +282,7 @@
 (effects! '(write display))
 (public! 'sidebar-show!
   "(sidebar-show! NAME) — show NAME in the sidebar, opening it; the focus stays")
+(public! 'sidebar-resize!
+  "(sidebar-resize! DELTA) — the sidebar wider by DELTA of the frame, narrower when negative; keeps it in sidebar-width")
 (public! 'sidebar-close!
   "(sidebar-close! ) — close the sidebar")

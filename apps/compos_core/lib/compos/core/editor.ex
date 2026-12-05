@@ -429,24 +429,19 @@ defmodule Compos.Core.Editor do
   # the one door (Compos.Core.ensure_buffer): never inside the Editor,
   # whose handlers only ask whether a buffer is live (live/1). A wake
   # reads the store and starts a process; a store call from a handler
-  # stalls the Editor and takes the UI down. The runtime rebuild
-  # of a woken buffer is queued on the buffer's own lane, as it was when
-  # the Editor woke it, so nothing waits for it.
+  # stalls the Editor and takes the UI down.
+  #
+  # The wake makes the buffer whole before the window shows it when the
+  # caller is Scheme (a lane): its mode setup runs here, inline. It used to
+  # be queued on the buffer's own lane, and a chat whose lane was busy (an
+  # agent revival, a nudge) sat in its window with its text and no
+  # chat-mode until a key lookup on focus restored it. Off a lane (the
+  # desktop, a LiveView) the rebuild stays queued; the
+  # window-configuration-change-hook repairs an owed buffer on screen.
   defp wake(buffer) do
-    if Buffer.exists?(buffer) do
-      {:ok, buffer}
-    else
-      dormant? = Compos.Core.BufferStore.known?(buffer)
-
-      case Compos.Core.ensure_buffer(buffer, restore: false) do
-        {:ok, _} = ok ->
-          if dormant?, do: Compos.Core.restore_runtime_later(buffer)
-          ok
-
-        other ->
-          other
-      end
-    end
+    if Buffer.exists?(buffer),
+      do: {:ok, buffer},
+      else: Compos.Core.ensure_buffer(buffer)
   end
 
   defp spec_buffers(%{type: :leaf, buffer: buffer}) when is_binary(buffer), do: [buffer]

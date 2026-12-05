@@ -735,13 +735,20 @@
 
 (define (windows-list-ids buf)
   ;; the windows on screen first, left to right; then the waiting ones
-  (map number->string (append (layout-pane-windows) (layout-hidden-windows))))
+  ;; the sidebar, a window no pane holds, comes first
+  (let ((side (and (boundp 'sidebar-window) (sidebar-window))))
+    (map number->string (append (if side (list side) '()) (layout-pane-windows) (layout-hidden-windows)))))
 
 (define (windows-list-window id)
   (let ((win (string->number id)))
     (and win (or (window-exists? win) (assoc win (panes-waiting-windows))) win)))
 
 (define (windows-list-pane win)
+  (if (and win (boundp 'sidebar-window) (equal? win (sidebar-window)))
+      "sidebar"
+      (windows-list--pane win)))
+
+(define (windows-list--pane win)
   (let* ((l (panes-layout))
          (k (and l win (panes-key-of-handle l win))))
     (or (and k (panes-pane-of l k)) "")))
@@ -753,7 +760,7 @@
 (define (windows-list-cells buf id)
   ;; ● the window you are in, ■ on screen, □ waiting behind its pane
   (let* ((win (windows-list-window id))
-         (on (and win (member win (layout-pane-windows)) #t))
+         (on (and win (or (member win (layout-pane-windows)) (window-outside-panes? win)) #t))
          (here (and win (equal? win (active-window))))
          (top (if win (or (window-buffer-any win) "") ""))
          (l (panes-layout))
@@ -777,6 +784,32 @@
 (define (windows-list-take! win)
   ;; the chosen window comes to the front of its pane and takes the focus
   (panes-raise-window! win))
+
+;; { and } on a row: the sidebar changes its width, a window its pane's
+;; share; the focus stays in the list
+(define (windows-list-resize! factor delta)
+  (windows-list-on-current
+    (lambda (win)
+      (if (and (boundp 'sidebar-window) (equal? win (sidebar-window)))
+          (sidebar-resize! delta)
+          (let* ((l (panes-layout))
+                 (k (and l (panes-key-of-handle l win)))
+                 (pid (and k (panes-pane-of l k)))
+                 (p (and pid (panes-pane l pid))))
+            (if (not p)
+                (message "This window is in no pane")
+                (let ((me (active-window))
+                      (s (plist-get p 'share)))
+                  (panes-apply! (panes-set-share l pid (* (if (and (number? s) (> s 0)) s 1) factor)))
+                  (when (and (window-exists? me) (not (equal? me (active-window))))
+                    (select-window! me)))))))))
+
+(define-command "windows-list-wider" "Make the window on this line wider: its pane, or the sidebar"
+  (lambda () (windows-list-resize! 1.25 0.02))
+  'modes '(windows-mode))
+(define-command "windows-list-narrower" "Make the window on this line narrower: its pane, or the sidebar"
+  (lambda () (windows-list-resize! 0.8 -0.02))
+  'modes '(windows-mode))
 
 (define-command "windows-list-visit" "Show the window on this line in the list's pane"
   (lambda () (windows-list-on-current windows-list-take!))
@@ -821,7 +854,7 @@
     'doc (string-append
            "The windows of this frame, pane by pane, or in ring order without panes. ● is the window you are in, "
            "■ one on screen, □ one waiting behind its pane; the last column counts its buffers. `RET` shows the "
-           "window in the list's pane, `k` closes it, `c` gives every major mode one window from the window on the line, `r` names the window.")
+           "window in the list's pane, `k` closes it, `c` gives every major mode one window from the window on the line, `r` names the window, `{`/`}` resize it, the sidebar too.")
     'buffer *windows-list-buffer*
     'rows windows-list-ids
     ;; a narrow window keeps the mark, the name and the count; the pane and
@@ -844,9 +877,9 @@
     'no-marks #t
     'local-filter #t
     'footer (lambda (buf)
-              '(("RET" "go") ("k" "close") ("c" "consolidate") ("r" "rename") ("/" "filter")
+              '(("RET" "go") ("k" "close") ("{/}" "resize") ("c" "consolidate") ("r" "rename") ("/" "filter")
                 ("g" "refresh") ("q" "quit")))
-    'keys '(("RET" "windows-list-visit") ("k" "windows-list-close") ("c" "windows-list-consolidate") ("r" "windows-list-rename")
+    'keys '(("RET" "windows-list-visit") ("k" "windows-list-close") ("}" "windows-list-wider") ("{" "windows-list-narrower") ("c" "windows-list-consolidate") ("r" "windows-list-rename")
             ("g" "windows-list-refresh") ("q" "quit-window"))))
 
 (define-command "windows-list-ring"

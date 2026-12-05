@@ -954,7 +954,9 @@
   (let ((restoring (not (buffer-exists? name))))
     (let ((float (float-window)))
       (window-show-buffer! win name)
-      (when restoring (restore-buffer-runtime! name))
+      ;; the window's own wake ran the setup inline (Editor.wake on a
+      ;; lane); run it here only when it is still owed
+      (when (and restoring (runtime-owed? name)) (restore-buffer-runtime! name))
       (when (and (float--class? name) (not (equal? win float)))
         (window-float-class! name #f))))
   (window-state-changed!)

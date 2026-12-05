@@ -1627,6 +1627,8 @@ is forgotten and that group falls back to creation order in the switcher."
         (else
           (let ((bufs (group-default-panes id)))
             (panes-apply! (if (pair? bufs) (panes--default-layout bufs) (panes-blank-layout))))))
+  ;; a sidebar is the group's own (sidebar.scm): this group's comes back
+  (when (boundp 'sidebar-group-entered!) (sidebar-group-entered!))
   (group--note-landed!)
   (layout-modeline!))
 

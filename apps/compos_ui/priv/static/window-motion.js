@@ -476,6 +476,11 @@
     const prev = parse(was);
     const after = parse(next);
     if (!ms || !prev || !after) { finish(); return; }
+    // a resize alone (the same windows, each with its buffer, only the
+    // sizes changed) lands at once: scaling a pane from its old box
+    // stretches its text, and there is nothing to follow
+    if (!walk && !move && prev.size === after.size &&
+        [...prev].every(([id, b]) => after.has(id) && after.get(id) === b)) { finish(); return; }
     // measure before the old motion stops: a pane in motion starts from
     // where the eye sees it
     const k = zoomOf(from);

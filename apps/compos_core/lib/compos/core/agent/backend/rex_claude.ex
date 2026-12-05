@@ -28,6 +28,26 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   @flavor "com.superlogical.terminal.shell"
   @chunk 262_144
 
+  # The programs a rex chat can drive. Each one: its executable, the mark
+  # that opens its input line, and the mark that opens each part of its
+  # reply (agy has none: its reply is the paragraphs under the prompt).
+  # What Rex says of their state (working, blocked, done) is the same for
+  # all of them.
+  @programs %{
+    "claude" => %{exe: "claude", prompt: "❯", reply: "⏺"},
+    "codex" => %{exe: "codex", prompt: "›", reply: "•"},
+    "gemini" => %{exe: "gemini", prompt: ">", reply: "✦"},
+    "agy" => %{exe: "agy", prompt: ">", reply: nil}
+  }
+
+  @doc "The program CFG names ('rex-program), as {NAME, PROFILE}; claude when none."
+  def profile(cfg) do
+    name = present(Map.get(cfg, "rex-program")) || "claude"
+    {name, Map.get(@programs, name, @programs["claude"])}
+  end
+
+  defp prof(state), do: state.config |> profile() |> elem(1)
+
   # --- behaviour --------------------------------------------------------------
 
   @impl Backend
@@ -119,6 +139,9 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   end
 
   @impl GenServer
+  def handle_call({:prompt, text, _context}, _from, %{waiting: [_ | _]} = state),
+    do: {:reply, :ok, %{state | waiting: state.waiting ++ [text], turn: :ours}}
+
   def handle_call({:prompt, text, _context}, _from, %{up: false} = state),
     do: {:reply, :ok, %{state | waiting: state.waiting ++ [text], turn: :ours}}
 
@@ -169,6 +192,11 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   def handle_info({:screen, why, {:error, msg}}, state) do
     Logger.debug("rex-claude screen #{inspect(why)}: #{msg}")
     {:noreply, if(why == :done, do: end_turn(state, "end_turn"), else: state)}
+  end
+
+  # a prompt that waits for the input box goes in when a screen shows it
+  def handle_info({:rex_screen, block, text}, %{block: block, up: true, waiting: [_ | _]} = state) do
+    {:noreply, if(ready?(text, prof(state)), do: flush(state), else: state)}
   end
 
   def handle_info({:rex_screen, block, text}, %{block: block, turn: turn} = state) when not is_nil(turn),
@@ -244,22 +272,35 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   @doc false
   def command(cfg, sid, resume) do
     env = for [k, v] <- Map.get(cfg, "env") || [], do: "#{k}=#{v}"
-    claude = present(Map.get(cfg, "claude")) || "claude"
+    {name, p} = profile(cfg)
+    # the block's shell has no login PATH: name the program by its path
+    exe = present(Map.get(cfg, "rex-exe")) || System.find_executable(p.exe) || p.exe
+    model = present(Map.get(cfg, "model"))
 
     args =
-      if(resume, do: ["--resume", sid], else: ["--session-id", sid]) ++
-        mcp_args(cfg, sid) ++
-        opt("--model", present(Map.get(cfg, "model"))) ++
-        opt("--append-system-prompt", present(Map.get(cfg, "system"))) ++
-        (Map.get(cfg, "claude-args") || [])
+      case name do
+        "claude" ->
+          if(resume, do: ["--resume", sid], else: ["--session-id", sid]) ++
+            mcp_args(cfg, sid, "--mcp-config") ++
+            opt("--model", model) ++
+            opt("--append-system-prompt", present(Map.get(cfg, "system")))
 
-    if env == [], do: [claude | args], else: ["env" | env] ++ [claude | args]
+        # agy takes no MCP servers for one session (--settings refuses
+        # mcpServers): it reads its own config, where `agy mcp add` puts them
+        "agy" ->
+          []
+
+        _ ->
+          opt("-m", model)
+      end ++ (Map.get(cfg, "rex-args") || [])
+
+    if env == [], do: [exe | args], else: ["env" | env] ++ [exe | args]
   end
 
   defp opt(_flag, nil), do: []
   defp opt(flag, v), do: [flag, v]
 
-  defp mcp_args(cfg, sid) do
+  defp mcp_args(cfg, sid, flag) do
     servers = Map.get(cfg, "mcp-servers") || Map.get(cfg, "mcp_servers") || []
     slug = Map.get(cfg, "slug")
 
@@ -274,7 +315,7 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     else
       path = Path.join(dir(), sid <> ".mcp.json")
       File.write!(path, Jason.encode!(%{"mcpServers" => entries}))
-      ["--mcp-config", path]
+      [flag, path]
     end
   end
 
@@ -324,6 +365,11 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   defp type_prompt(state, text) do
     # the Rex list may not have known the block when it came up
     watch(state)
+    screen(state, {:type, text})
+    state |> Map.put(:typed, text) |> Map.put(:prompt_text, text) |> Map.put(:worked, false)
+  end
+
+  defp type_prompt_again(state, text) do
     screen(state, {:type, text})
     state
   end
@@ -385,28 +431,60 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
 
       # a turn nobody here typed: it was typed in the terminal
       now == "working" and is_nil(state.turn) ->
-        %{state | turn: :theirs}
+        state |> Map.put(:turn, :theirs) |> Map.put(:worked, true)
+
+      now == "working" ->
+        Map.put(state, :worked, true)
 
       now == "blocked" ->
         screen(state, :blocked)
         state
 
-      now in ["done", "idle"] and not is_nil(state.turn) ->
+      # the program worked on the turn and stopped: it is over
+      now in ["done", "idle"] and not is_nil(state.turn) and Map.get(state, :worked, false) ->
         screen(state, :done)
         state
+
+      # it stopped without working on our prompt: the keys came before it
+      # read them (a program still starting, a notice that took them). Once,
+      # type the prompt again
+      now in ["done", "idle"] and state.turn == :ours and is_binary(Map.get(state, :typed)) ->
+        text = state.typed
+        state |> Map.put(:typed, nil) |> type_prompt_again(text)
 
       true ->
         state
     end
   end
 
+  # Rex has heard from the program. The prompts that wait go in once its
+  # input box is on the screen: a program still starting (or updating
+  # itself) drops what is typed before then
   defp up(state) do
-    waiting = state.waiting
-    state = %{state | up: true, waiting: []}
-    screen(state, :mark)
+    state = %{state | up: true}
     watch(state)
-    Enum.each(waiting, &screen(state, {:type, &1}))
+    screen(state, :mark)
+    screen(state, :ready)
     state
+  end
+
+  defp flush(%{waiting: []} = state), do: state
+
+  defp flush(state) do
+    waiting = state.waiting
+    Enum.reduce(waiting, %{state | waiting: []}, &type_prompt(&2, &1))
+  end
+
+  # the input box is drawn: a line opening with the prompt mark at the foot
+  # of the screen, under which only the box's rule and status lines come
+  @doc false
+  def ready?(text, p) do
+    lines = text |> String.trim_trailing() |> String.split("\n")
+
+    case Enum.find_index(Enum.reverse(lines), &String.starts_with?(&1, p.prompt)) do
+      nil -> false
+      from_end -> from_end <= 6
+    end
   end
 
   defp gone(state, code) do
@@ -460,10 +538,14 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
     end
   end
 
-  defp screen_read(state, :mark, text), do: %{state | mark: byte_size(body(text))}
+  defp screen_read(state, :mark, text), do: %{state | mark: byte_size(body(text, prof(state).prompt))}
+
+  defp screen_read(state, :ready, text) do
+    if ready?(text, prof(state)), do: flush(state), else: state
+  end
 
   defp screen_read(state, {:type, prompt}, text) do
-    state = %{state | mark: byte_size(body(text))}
+    state = %{state | mark: byte_size(body(text, prof(state).prompt))}
     paste(state, prompt)
     state
   end
@@ -471,8 +553,8 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   defp screen_read(state, :done, text) do
     {b, {asked, said}} = turn_text(state, text)
     state =
-      if String.starts_with?(said, "⏺"),
-        do: state |> show_asked(asked) |> gain(String.trim_trailing(said)),
+      if said != "",
+        do: state |> show_asked(asked) |> gain_final(String.trim_trailing(said)),
         else: state
 
     end_turn(%{state | mark: byte_size(b)}, "end_turn")
@@ -496,9 +578,10 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
 
   # the turn so far, as the screen shows it: what was asked, what is said
   defp turn_text(state, text) do
-    b = body(text)
+    p = prof(state)
+    b = body(text, p.prompt)
     new = if byte_size(b) > state.mark, do: binary_part(b, state.mark, byte_size(b) - state.mark), else: ""
-    {b, split_prompt(new)}
+    {b, split_prompt(new, p, Map.get(state, :prompt_text))}
   end
 
   # a prompt typed in the terminal shows once, before its reply
@@ -514,14 +597,19 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   defp stream(state, text) do
     {_b, {asked, said}} = turn_text(state, text)
 
-    # until the reply's first ⏺ is on the screen, all of it is the prompt
-    if String.starts_with?(said, "⏺"), do: stream_said(show_asked(state, asked), said), else: state
+    # until the reply has begun, all of it is the prompt
+    if said != "", do: stream_said(show_asked(state, asked), said), else: state
   end
 
   # only the reply's finished parts: every ⏺ item but the last, which may
   # still change (a tool waiting for its output, text still coming)
   defp stream_said(state, said) do
-    case :binary.matches(said, "\n⏺") do
+    mark = case prof(state).reply do
+      nil -> "\n\n"
+      g -> "\n" <> g
+    end
+
+    case :binary.matches(said, mark) do
       [] -> state
       ms -> gain(state, binary_part(said, 0, elem(List.last(ms), 0) + 1))
     end
@@ -532,29 +620,58 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
 
     if byte_size(now) > byte_size(sent) and String.starts_with?(now, sent) do
       more = binary_part(now, byte_size(sent), byte_size(now) - byte_size(sent))
-      state = Map.put(state, :sent, now)
-      if Map.get(state, :fenced),
-        do: emit(state, type: :chunk, text: more),
-        else: state |> Map.put(:fenced, true) |> emit(type: :chunk, text: "```text\n" <> String.trim_leading(more, "\n"))
+      state |> Map.put(:sent, now) |> emit_more(more)
     else
       state
     end
   end
 
+  # the turn's last word: when the screen redrew part of what was sent (a
+  # status line that gained its numbers), the reply goes on from the first
+  # line that differs, so nothing of it is lost
+  defp gain_final(state, now) do
+    sent = Map.get(state, :sent, "")
+
+    cond do
+      String.starts_with?(now, sent) ->
+        gain(state, now)
+
+      true ->
+        at = common_lines(sent, now)
+        rest = binary_part(now, at, byte_size(now) - at)
+        if String.trim(rest) == "", do: state, else: state |> Map.put(:sent, now) |> emit_more("\n" <> rest)
+    end
+  end
+
+  # the bytes of the lines A and B open with alike
+  defp common_lines(a, b) do
+    String.split(a, "\n")
+    |> Enum.zip(String.split(b, "\n"))
+    |> Enum.take_while(fn {x, y} -> x == y end)
+    |> Enum.reduce(0, fn {x, _}, n -> n + byte_size(x) + 1 end)
+    |> min(byte_size(b))
+  end
+
+  defp emit_more(state, more) do
+    if Map.get(state, :fenced),
+      do: emit(state, type: :chunk, text: more),
+      else: state |> Map.put(:fenced, true) |> emit(type: :chunk, text: "```text\n" <> String.trim_leading(more, "\n"))
+  end
+
   defp end_turn(%{turn: nil} = state, _), do: state
   defp end_turn(state, reason) do
     state = if Map.get(state, :fenced), do: emit(state, type: :chunk, text: "\n```\n"), else: state
-    state |> Map.merge(%{turn: nil, sent: "", asked: false, fenced: false}) |> emit(type: :"turn-end", "stop-reason": reason)
+    state |> Map.merge(%{turn: nil, sent: "", asked: false, fenced: false, worked: false, typed: nil, prompt_text: nil}) |> emit(type: :"turn-end", "stop-reason": reason)
   end
 
   # the text above Claude Code's input box: the box is a rule, the ❯ line,
   # a rule, and the status lines under it
   @doc false
-  def body(text) do
+  def body(text, glyph \\ "❯") do
     lines = String.split(text, "\n")
     rule? = &String.starts_with?(String.trim_leading(&1), "────")
 
-    case Enum.find_index(Enum.reverse(lines), &String.starts_with?(&1, "❯")) do
+    case Enum.find_index(Enum.reverse(lines), &String.starts_with?(&1, glyph)) do
       nil ->
         text
 
@@ -568,26 +685,53 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   # a turn's text is the prompt as the screen echoes it, then the reply,
   # whose every part Claude Code opens with ⏺; a spinner may still trail it
   @doc false
-  def split_prompt(text) do
+  # The reply is "" until it has begun on the screen.
+  def split_prompt(text, p \\ %{prompt: "❯", reply: "⏺"}, typed \\ nil) do
     lines = text |> String.split("\n") |> drop_spinner()
 
-    case Enum.split_while(lines, &(not String.starts_with?(&1, "⏺"))) do
-      {_, []} ->
-        {"", Enum.join(lines, "\n")}
+    {asked, said} =
+      case p.reply do
+        # no mark, and the prompt is known: the echo is the lines that hold
+        # its words, however the program wrapped them
+        nil when is_binary(typed) ->
+          lines = Enum.drop_while(lines, &(String.trim(&1) == ""))
+          n = echo_lines(lines, length(String.split(typed)), p.prompt)
+          {Enum.take(lines, n), lines |> Enum.drop(n) |> Enum.drop_while(&(String.trim(&1) == ""))}
 
-      {asked, said} ->
-        asked =
-          asked
-          |> Enum.map(&(&1 |> String.replace_prefix("❯", "") |> String.trim()))
-          |> Enum.join("\n")
-          |> String.trim()
+        # no mark: the echoed prompt is the first paragraph, the reply the rest
+        nil ->
+          lines = Enum.drop_while(lines, &(String.trim(&1) == ""))
+          echo = Enum.take_while(lines, &(String.trim(&1) != ""))
+          {echo, lines |> Enum.drop(length(echo)) |> Enum.drop_while(&(String.trim(&1) == ""))}
 
-        {asked, Enum.join(said, "\n")}
-    end
+        g ->
+          Enum.split_while(lines, &(not String.starts_with?(&1, g)))
+      end
+
+    asked =
+      asked
+      |> Enum.map(&(&1 |> String.replace_prefix(p.prompt, "") |> String.trim()))
+      |> Enum.join("\n")
+      |> String.trim()
+
+    {asked, Enum.join(said, "\n")}
   end
 
   # the spinner and what hangs under it (a tip, a hint) are the live foot of
   # a turn, never its text
+  # how many screen lines the echo of a prompt of WORDS words takes; all of
+  # them when the echo is not complete yet
+  defp echo_lines(lines, words, glyph) do
+    Enum.reduce_while(Enum.with_index(lines, 1), 0, fn {line, i}, seen ->
+      seen = seen + length(String.split(String.replace_prefix(line, glyph, "")))
+      if seen >= words, do: {:halt, {:at, i}}, else: {:cont, seen}
+    end)
+    |> case do
+      {:at, i} -> i
+      _ -> length(lines)
+    end
+  end
+
   defp drop_spinner(lines) do
     lines =
       case Enum.find_index(Enum.reverse(lines), &spinner?/1) do
@@ -602,7 +746,8 @@ defmodule Compos.Core.Agent.Backend.RexClaude do
   end
 
   # ✢ Working… (running Stop hook · 1s)
-  defp spinner?(line), do: Regex.match?(~r/^[✢✳✶✻✽·*] \S.*…/u, line)
+  # live (Working… 2s) or the turn's closing line (Worked for 5s · done)
+  defp spinner?(line), do: Regex.match?(~r/^[✢✳✶✻✽·*] \S.*(…| for \d)/u, line)
 
   # --- where things are ---------------------------------------------------------
 

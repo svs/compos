@@ -114,6 +114,22 @@ nonstandard install out of the built-in connector catalog."
     install (("claude" "curl -fsSL https://claude.ai/install.sh | bash"))
     signin "claude"))
 
+;; The same, for the other programs a Rex block can run; each reads its own
+;; screen (rex_claude.ex @programs). agy takes no model from compos.
+(define-connector! "rex-codex"
+  '(backend "rex-claude" rex-program "codex"
+    description "Codex, live in a Rex block"
+    model-config #t
+    accepts "^(gpt-|o[0-9])"))
+(define-connector! "rex-gemini"
+  '(backend "rex-claude" rex-program "gemini"
+    description "Gemini CLI, live in a Rex block"
+    model-config #t
+    accepts "^gemini"))
+(define-connector! "rex-agy"
+  '(backend "rex-claude" rex-program "agy"
+    description "Antigravity (agy), live in a Rex block"))
+
 (define *codex-app-server-connector*
   '(backend "codex-app-server" cmd "codex app-server"
     description "Codex App Server — ChatGPT subscription"

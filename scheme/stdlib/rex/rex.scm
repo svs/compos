@@ -732,15 +732,30 @@
   (lambda () (let ((r (rex--at))) (if (and r (not (rex--sep? r))) (rex-show-block! r) (message "No block here")))))
 
 ;;;###autoload
-(define-command "rex-chat" "Start a chat whose agent is Claude Code, live in a Rex block of this group"
+(defcustom 'rex-chat-programs '("claude" "codex" "agy" "gemini")
+  "The programs M-x rex-chat offers, the first one first. Each is a connector: claude is rex, the others rex-NAME."
+  'group 'rex 'type 'list)
+
+(define (rex-chat-connector program)
+  "(rex-chat-connector PROGRAM) -- the connector a rex chat on PROGRAM runs: rex for claude, else rex-PROGRAM"
+  (if (equal? program "claude") "rex" (string-append "rex-" program)))
+
+(define (rex-chat! program)
+  "(rex-chat! PROGRAM) -- a new chat in this group whose agent is PROGRAM, live in a Rex block; answers the chat"
+  (let* ((g (frame-group))
+         (chat (group-chat-new-name g)))
+    (buffer-create chat)
+    (group-chat-init! chat g)
+    (chat-set-group! chat g)
+    (chat-attach-agent! chat (rex-chat-connector program))
+    chat))
+
+(define-command "rex-chat" "Start a chat whose agent is a program you choose (Claude Code, Codex, agy...), live in a Rex block of this group"
   (lambda ()
-    (let* ((g (frame-group))
-           (chat (group-chat-new-name g)))
-      (buffer-create chat)
-      (group-chat-init! chat g)
-      (chat-set-group! chat g)
-      (chat-attach-agent! chat "rex")
-      (switch-to-buffer! chat))))
+    (completing-read "Program: " rex-chat-programs
+      (lambda (program)
+        (when (member program rex-chat-programs)
+          (switch-to-buffer! (rex-chat! program)))))))
 
 (define-command "rex-open-chat" "Show the chat that drives the Rex block at point beside the list"
   (lambda ()

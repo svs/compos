@@ -435,6 +435,21 @@
       (buffer-set-local! buf 'mode-name "comint-shell-mode")
       (end-of-buffer!))))
 
+(define-command "shell-command"
+  "Run a shell command in this buffer's directory and show its output"
+  (lambda ()
+    (let ((dir (default-directory)))
+      (minibuffer-read "Shell command: " '()
+        (lambda (cmd)
+          (let ((out "*Shell Command Output*"))
+            (message (string-append "Running: " cmd))
+            (shell-command->string cmd dir
+              (lambda (text)
+                (if (and (string? text) (not (equal? (string-trim text) "")))
+                    (begin (buffer-set-text! out text #t)
+                           (display-buffer out))
+                    (message (string-append "Done: " cmd)))))))))))
+
 (define-command "newline-or-send" "Send input to the process, or insert a newline"
   (lambda ()
     (if (process-running? (current-buffer))

@@ -3097,6 +3097,10 @@
   (unless (member buf *runtime-restored*)
     (set! *runtime-restored* (cons buf *runtime-restored*))))
 
+;; a woken buffer whose rebuild is queued owes its setup again
+(define (runtime--unmark! buf)
+  (set! *runtime-restored* (filter (lambda (b) (not (equal? b buf))) *runtime-restored*)))
+
 (define (runtime-owed? buf)
   (and (string? buf)
        (buffer-local-value 'mode-name buf)

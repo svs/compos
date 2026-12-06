@@ -293,6 +293,24 @@ defmodule Compos.Core do
   def restore_runtime_later(name) do
     fid = Compos.Core.Frame.current()
 
+    # The buffer owes its setup from now until the rebuild below runs, and
+    # that can wait behind its group's whole lane. Say so first, on a lane
+    # of its own that nothing else uses, so it is never queued: a mark from
+    # an earlier life of the buffer in this run would hide the debt from the
+    # window-configuration-change-hook repair. A run, not a cast, so the
+    # rebuild can never land before it and be undone.
+    # A wake never fails for it: at worst the repair misses this buffer.
+    try do
+      Compos.Core.Lane.run(
+        {:buffer, " *runtime-marks*"},
+        fn _from -> Compos.Core.Session.exec_call_named("runtime--unmark!", [name], fid) end,
+        5_000,
+        "call runtime--unmark!"
+      )
+    catch
+      :exit, _ -> :ok
+    end
+
     Compos.Core.Lane.cast(
       Compos.Core.Lane.for_buffer(name),
       fn _from ->

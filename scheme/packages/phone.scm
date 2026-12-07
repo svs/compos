@@ -78,19 +78,29 @@
             (map (lambda (id) (list id (group-display-name id) "" (equal? id here)))
                  (group-ids-mru)))))
 
+(define (phone--group-apps)
+  "((APP BUFFERS) ...): the apps with a buffer in this group, and those
+   buffers, the most recent first"
+  (let* ((here (frame-group))
+         (rows (if here
+                   (filter (lambda (r) (equal? (nth 2 r) here))
+                           (cadr (buffer-rows '(sort recent limit 1000 fields (name group mode)))))
+                   '())))
+    (filter (lambda (x) (pair? (cadr x)))
+            (map (lambda (a)
+                   (list a (map car (filter (lambda (r) (member (nth 3 r) (plist-get a 'modes))) rows))))
+                 (if (null? rows) '() (app-registry-apps))))))
+
 (define (phone-apps q)
-  "((SECTION ((ENTRY NAME DOC CURRENT?) ...)) ...): the apps, yours first,
-   then the installed ones, then the editor's own. Q narrows by words."
+  "((GROUP ((ENTRY NAME DOC CURRENT?) ...))): the apps open in this group.
+   Q narrows by words."
   (let* ((terms (phone--terms q))
-         (apps (app-registry-apps))
-         (rows (lambda (section)
-                 (filter (lambda (row) (phone--match? terms (cadr row) (caddr row)))
-                         (map (lambda (a) (list (plist-get a 'entry) (plist-get a 'name) (or (plist-get a 'doc) "") #f))
-                              (filter (lambda (a) (equal? (format "~a" (plist-get a 'section)) section)) apps))))))
-    (filter (lambda (s) (pair? (cadr s)))
-            (list (list "yours" (rows "user"))
-                  (list "installed" (rows "package"))
-                  (list "built in" (rows "core"))))))
+         (rows (filter (lambda (row) (phone--match? terms (cadr row) (caddr row)))
+                       (map (lambda (x)
+                              (let ((a (car x)))
+                                (list (plist-get a 'entry) (plist-get a 'name) (or (plist-get a 'doc) "") #f)))
+                            (phone--group-apps)))))
+    (if (null? rows) '() (list (list (phone--group-label (frame-group)) rows)))))
 
 (effects! '(write display))
 
@@ -126,10 +136,15 @@
                 (phone-show! (group-chat id))))))
 
 (define (phone-app! entry)
-  "Open the app whose entry command is ENTRY. Answers ENTRY, or #f."
-  (cond ((not (member entry (map (lambda (a) (plist-get a 'entry)) (app-registry-apps))))
-         (message "No such app") #f)
-        (else (run-command entry) entry)))
+  "Open the app whose entry command is ENTRY: the listing this group holds,
+   the most recent one, else the app's own entry. Answers ENTRY, or #f."
+  (let ((app (filter (lambda (x) (equal? (plist-get (car x) 'entry) entry)) (phone--group-apps))))
+    (if (null? app)
+        (begin (message "This group has no such app") #f)
+        (let ((lists (filter (lambda (b) (member (format "~a" (app-role b)) '("home" "list" "listing")))
+                             (cadr (car app)))))
+          (if (pair? lists) (phone-show! (car lists)) (run-command entry))
+          entry))))
 
 (define (phone-new-chat!)
   "Start a new chat in the phone's group and show it. Answers the chat."
@@ -166,13 +181,13 @@
 (public! 'phone-chats "(phone-chats Q CUR) -> ((NAME TITLE SUB CURRENT?) ...): the chats, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
 (public! 'phone-groups "(phone-groups Q) -> ((ID LABEL SUB CURRENT?) ...): the groups, most recent first")
-(public! 'phone-apps "(phone-apps Q) -> ((SECTION ((ENTRY NAME DOC CURRENT?) ...)) ...): the apps, yours first, narrowed by the words of Q")
+(public! 'phone-apps "(phone-apps Q) -> ((GROUP ((ENTRY NAME DOC CURRENT?) ...))): the apps open in this group, narrowed by the words of Q")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(read)))
           '("phone-view" "phone-chats" "phone-buffers" "phone-groups" "phone-apps"))
 (public! 'phone-attach! "(phone-attach!) -> the phone's frame keeps one window and is in a group")
 (public! 'phone-show! "(phone-show! NAME) -> show buffer NAME on the phone, in its own group")
 (public! 'phone-group! "(phone-group! G) -> go to group G and show its chat")
-(public! 'phone-app! "(phone-app! ENTRY) -> open the app whose entry command is ENTRY")
+(public! 'phone-app! "(phone-app! ENTRY) -> show this group's listing of the app whose entry command is ENTRY")
 (public! 'phone-new-chat! "(phone-new-chat!) -> start a new chat in the phone's group and show it")
 (public! 'phone-send! "(phone-send! CHAT TEXT) -> send TEXT to CHAT")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(write display)))

@@ -348,6 +348,8 @@
                (agent-block-push! buf start (agent-mark slug) "permission"
                  (list title)))
              (agent-arm-permission-deadline! slug)
+             (report-errors "ask the parent chat"
+               (lambda () (permission-ask-parent! slug e)))
              (message (string-append "agent " slug " needs permission: " title))))))
 
       ;; nobody was watching and nobody answered — the transcript says so

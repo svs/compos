@@ -2579,11 +2579,24 @@ a command's stamp is the stamp of the procedure it binds"
               (string-append name ": " (mcp-proxy--clip (first-line (or code raw)) 200)))))))
 
 (define (mcp-proxy--ask slug name args-json author raw)
-  (let ((token (eval-defer!)))
+  (let* ((token (eval-defer!))
+         (buf (agent-buf slug))
+         (call (list raw name args-json))
+         (ms (permission-ask-ms slug name args-json)))
+    ;; the card holds no arguments; the parent that may answer it needs them
+    (desktop-skip! buf 'permission-proxy-calls)
+    (buffer-set-local! buf 'permission-proxy-calls
+      (cons call (or (buffer-local-value 'permission-proxy-calls buf) '())))
     (task-run!
       (lambda () (agent-ask-permission! slug (mcp-proxy--ask-title slug name args-json raw)
-                                         raw permission-ask-timeout-ms))
+                                         raw ms))
       (lambda (ok answer)
+        (when (buffer-exists? buf)
+          (buffer-set-local! buf 'permission-proxy-calls
+            (let drop ((cs (or (buffer-local-value 'permission-proxy-calls buf) '())))
+              (cond ((null? cs) '())
+                    ((equal? (car cs) call) (cdr cs))
+                    (else (cons (car cs) (drop (cdr cs))))))))
         (cond
           ((not ok)
            (eval-resolve! token
@@ -2656,6 +2669,35 @@ a command's stamp is the stamp of the procedure it binds"
                 (and rule (equal? (cadr rule) 'refuse)
                      (decide-refusal kind)))))))
 
+(define (mcp-proxy--verdict slug name args-json raw)
+  "allow, allow-always, ask or a refusal for one proxied call of the chat SLUG"
+  (cond
+    ;; permit? sees no chat on this lane, so the mark of
+    ;; a turn an outsider started is read here
+    ((and slug (boundp (quote permission-outside-text?))
+          (permission-outside-text? (agent-buf slug))
+          (permission-may-send? name "tool"
+            (or (and (equal? name "eval-scheme") (mcp-proxy--code args-json))
+                raw)))
+     'ask)
+    ;; the rule engine: every rule, at every scope
+    ((mcp-proxy--engine-verdict slug name args-json raw))
+    (else (mcp-proxy--shell-ask name args-json
+            (permit? #f name "tool"
+                     (or (and (equal? name "eval-scheme")
+                              (mcp-proxy--code args-json))
+                         raw))))))
+
+(define (mcp-proxy-would-run? slug name args-json)
+  "#t when the chat SLUG could make this call unasked. A notify rule answers #f: it tells the user, and this only looks"
+  (let* ((raw (mcp-proxy--call-text name args-json))
+         (hit (permission-decide-all (mcp-proxy--actions slug name args-json raw)
+                                     (permission-context (agent-buf slug)))))
+    (and (not (and hit (equal? (car hit) 'notify)))
+         (not (mcp-proxy--shell-refusal name args-json slug))
+         (member (mcp-proxy--verdict slug name args-json raw) '(allow allow-always))
+         #t)))
+
 (define (mcp-proxy-call name args-b64 &optional author)
   (let* ((args-json (base64-decode args-b64))
          (raw (mcp-proxy--call-text name args-json))
@@ -2669,22 +2711,9 @@ a command's stamp is the stamp of the procedure it binds"
                       (boundp (quote decide-shell-read-answer))
                       (decide-shell-read-answer (mcp-proxy--code args-json))))
          (refusal (and (not answer) (mcp-proxy--shell-refusal name args-json slug)))
-         (verdict (cond ((or answer refusal) 'deny)
-                        ;; permit? sees no chat on this lane, so the mark of
-                        ;; a turn an outsider started is read here
-                        ((and slug (boundp (quote permission-outside-text?))
-                              (permission-outside-text? (agent-buf slug))
-                              (permission-may-send? name "tool"
-                                (or (and (equal? name "eval-scheme") (mcp-proxy--code args-json))
-                                    raw)))
-                         'ask)
-                        ;; the rule engine: every rule, at every scope
-                        ((mcp-proxy--engine-verdict slug name args-json raw))
-                        (else (mcp-proxy--shell-ask name args-json
-                                (permit? #f name "tool"
-                                         (or (and (equal? name "eval-scheme")
-                                                  (mcp-proxy--code args-json))
-                                             raw)))))))
+         (verdict (if (or answer refusal)
+                      'deny
+                      (mcp-proxy--verdict slug name args-json raw))))
     (cond
       (answer (base64-encode answer))
       (refusal (base64-encode refusal))

@@ -70,3 +70,84 @@
       (check-true! (eq? (buffer-local-value 'untrusted? t--pm-buf) #t) "a source the user adds marks the turn")
       (set! agent-outside-sources saved))
     (buffer-kill! t--pm-buf)))
+
+;;; --- a parent answers for its child --------------------------------------------
+
+;; run THUNK with a child chat whose request waits, and the parent's policy
+;; answering VERDICT; THUNK gets a procedure that answers (WAKES REPLIES)
+(define (t--pm-family verdict options thunk)
+  (let ((child "*zz-pm-child*") (parent "*zz-pm-parent*") (wakes '()) (replies '())
+        (saved (map (lambda (n) (list n (symbol-value n)))
+                    '(agent-buf agent-info subagent-parent subagent-live-buffer subagent-slug permit?
+                      agent-wake! agent-permission-respond! agent-render! agent-block-push! agent-mark))))
+    (test-buffer! child "")
+    (test-buffer! parent "")
+    (for-each (lambda (b) (set-symbol-value! (car b) (cadr b)))
+      (list (list 'agent-buf (lambda (s) (cond ((equal? s "zz-kid") child) ((equal? s "zz-mum") parent) (else #f))))
+            (list 'agent-info (lambda (s) (list 'permission (list 'rpc-id 7 'title "zz-call" 'options options))))
+            (list 'subagent-parent (lambda (s) (and (equal? s "zz-kid") "zz-mum")))
+            (list 'subagent-live-buffer (lambda (s) (if (equal? s "zz-mum") parent child)))
+            (list 'subagent-slug (lambda (s) s))
+            (list 'permit? (lambda (buf title kind raw) (if (equal? buf parent) verdict 'ask)))
+            (list 'agent-wake! (lambda (buf source text) (set! wakes (cons (list buf text) wakes))))
+            (list 'agent-permission-respond! (lambda (s rpc opt) (set! replies (cons (list s rpc opt) replies))))
+            (list 'agent-render! (lambda (s text face) 0))
+            (list 'agent-block-push! (lambda (buf start end kind data) #t))
+            (list 'agent-mark (lambda (s) 0))))
+    (let ((out (ignore-errors (lambda () (thunk child parent (lambda () (list wakes replies))) 'ran))))
+      (for-each (lambda (b) (set-symbol-value! (car b) (cadr b))) saved)
+      (buffer-kill! child)
+      (buffer-kill! parent)
+      (check-equal! out 'ran "the family ran to its end"))))
+
+(define t--pm-options '(("a" "Always" "allow_always") ("o" "Once" "allow_once") ("n" "No" "reject_once")))
+(define t--pm-event '(type permission rpc-id 7 title "zz-call" kind "zz-kind" raw "{}"))
+
+(define (t--pm-answer who answer)
+  (ignore-errors
+    (lambda () (with-edit-author (string-append "agent:" who)
+                 (lambda () (child-permission-answer! "zz-kid" 7 answer))))))
+
+(deftest 'a-parent-allows-once-what-it-could-run-itself
+  "the parent is woken with the call, and its answer takes the once option"
+  (lambda ()
+    (t--pm-family 'allow-always t--pm-options
+      (lambda (child parent seen)
+        (permission-ask-parent! "zz-kid" t--pm-event)
+        (check-equal! (map car (car (seen))) (list parent) "the parent hears the request")
+        (check-false! (t--pm-answer "zz-other" 'allow) "another chat is refused")
+        (check-false! (t--pm-answer "zz-kid" 'allow) "and so is the child itself")
+        (check-equal! (cadr (seen)) '() "neither answered")
+        (check-equal! (t--pm-answer "zz-mum" 'allow) 'allow "the parent answers")
+        (check-equal! (cadr (seen)) '(("zz-kid" 7 "o")) "once, never always")))))
+
+(deftest 'a-parent-cannot-allow-what-it-must-ask-for
+  "the user's rules hold through a child; the parent may still refuse"
+  (lambda ()
+    (t--pm-family 'ask t--pm-options
+      (lambda (child parent seen)
+        (permission-ask-parent! "zz-kid" t--pm-event)
+        (check-equal! (car (seen)) '() "the parent is not woken")
+        (check-false! (t--pm-answer "zz-mum" 'allow) "and cannot allow")
+        (check-equal! (cadr (seen)) '() "nothing was answered")
+        (check-equal! (t--pm-answer "zz-mum" 'deny) 'deny "it can deny")
+        (check-equal! (cadr (seen)) '(("zz-kid" 7 "n")) "with the once option")))))
+
+(deftest 'an-outsiders-words-in-the-family-leave-the-answer-to-the-user
+  "a marked child or a marked parent allows nothing, and neither does a request with no once option"
+  (lambda ()
+    (t--pm-family 'allow-always t--pm-options
+      (lambda (child parent seen)
+        (buffer-set-local! child 'untrusted? #t)
+        (permission-ask-parent! "zz-kid" t--pm-event)
+        (check-equal! (car (seen)) '() "a marked child wakes nobody")
+        (check-false! (t--pm-answer "zz-mum" 'allow) "the parent cannot allow it")
+        (buffer-set-local! child 'untrusted? #f)
+        (buffer-set-local! parent 'untrusted? #t)
+        (check-false! (t--pm-answer "zz-mum" 'allow) "nor can a marked parent")
+        (check-equal! (cadr (seen)) '() "nothing was answered")))
+    (t--pm-family 'allow-always '(("a" "Always" "allow_always"))
+      (lambda (child parent seen)
+        (permission-ask-parent! "zz-kid" t--pm-event)
+        (check-false! (t--pm-answer "zz-mum" 'allow) "always is the user's answer")
+        (check-equal! (cadr (seen)) '() "nothing was granted")))))

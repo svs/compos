@@ -202,6 +202,24 @@ defmodule Compos.Ui.MobileLiveTest do
     assert has_element?(view, star <> "[aria-pressed='false']")
   end
 
+  test "a list's page has an x, and a tap goes back to the list", %{conn: conn} do
+    {:ok, _} =
+      Compos.Core.Session.eval(~S"""
+      (begin
+        (define *ph-detail* #t)
+        (define (phone-view buf) (list "ph-test-group" #f #f #f *ph-detail*))
+        (define (phone-close-detail! buf) (message "back to the list")))
+      """)
+
+    {:ok, view, _html} = live(conn, "/m")
+    x = "c-frame#hh > c-modeline c-action[phx-click='detail_close']"
+    assert has_element?(view, x)
+    refute has_element?(view, "c-action[phx-click='star']")
+
+    view |> element(x) |> render_click()
+    assert has_element?(view, "c-echo", "back to the list")
+  end
+
   test "a prompt is a sheet of rows, and a tap on one accepts it", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/m")
 

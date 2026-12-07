@@ -93,3 +93,51 @@
   "a tap on a buffer that was killed shows nothing"
   (lambda ()
     (check-false! (phone-show! "*zz-phone-never*") "no such buffer")))
+
+(define-list-mode! "zz-phone-list-mode"
+  (list 'buffer "*zz-phone-list*"
+        'rows (lambda (buf) '("one" "two"))
+        'key (lambda (buf row) row)
+        'columns (lambda (buf) (list (list "name" #f)))
+        'cells (lambda (buf row) (list row))
+        'immediate #t
+        'preview (lambda (buf row) (zz-phone-open-row! buf row))
+        'keys '(("RET" "zz-phone-list-open"))))
+
+(define (zz-phone-open-row! buf row)
+  (let ((page (string-append "*zz-phone-page:" row "*")))
+    (buffer-create page)
+    (display-buffer-detail! page buf)))
+
+(define-command "zz-phone-list-open" "Open the row at point"
+  (lambda () (zz-phone-open-row! (current-buffer) (list-current (current-buffer)))))
+
+(deftest 'phone-detail-closes-to-its-list-and-stays-open
+  "a tap on a row shows its page alone; the x shows the list again and kills nothing"
+  (lambda ()
+    (with-fresh-group "zz-phone-detail-group"
+      (lambda (group)
+        (with-frame
+          (lambda (frame)
+            (let ((buf "*zz-phone-list*") (page "*zz-phone-page:two*")
+                  (shown (lambda () (window-buffer (active-window)))))
+              (switch-to-group! group)
+              (phone-attach!)
+              (list-mode-show! "zz-phone-list-mode")
+              (check-equal! (shown) buf "the list is on show")
+              (check-false! (nth 4 (phone-view buf)) "a list has no x")
+              (list-goto-first-entry buf)
+              (list-move-in! buf 1)
+              (check-equal! (shown) buf "a moved highlight does not cover the list")
+              (check-false! (buffer-known? page) "and opens no page")
+              (with-current-buffer buf (lambda () (list-mouse-open buf)))
+              (check-equal! (shown) page "a tap shows the row's page")
+              (check-equal! (length (window-list)) 1 "alone")
+              (check-true! (nth 4 (phone-view page)) "the page has an x")
+              (check-equal! (phone-close-detail! page) buf "the x answers the list")
+              (check-equal! (shown) buf "and shows it")
+              (check-true! (buffer-exists? page) "the page is still open")
+              (with-current-buffer buf (lambda () (list-mouse-open buf)))
+              (check-equal! (shown) page "the next tap shows it again")
+              (check-false! (phone-close-detail! buf) "a list closes to nothing")
+              (for-each buffer-kill! (list page buf)))))))))

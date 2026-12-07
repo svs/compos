@@ -31,13 +31,22 @@
   (map (lambda (r) (list (car r) (nth 2 r)))
        (car (cdr (buffer-rows (list 'sort 'recent 'limit phone-list-max 'fields '(name group)))))))
 
+(define (phone--list-of buf)
+  "the list the page BUF was opened from, or #f. A chat is no list's page here"
+  (and (string? buf) (buffer-exists? buf) (not (chat-buffer? buf))
+       (let ((list-buf (buffer-parent buf 'detail)) (owner (buffer-parent buf)))
+         (cond ((and list-buf (not (equal? list-buf buf))) list-buf)
+               ((and owner (not (equal? owner buf)) (list-mode-of owner)) owner)
+               (else #f)))))
+
 (define (phone-view buf)
-  "(GROUP-LABEL CHAT? STARRED? LLM): what the phone's header shows for BUF;
-   LLM is a chat's model, led by its preset, or #f"
+  "(GROUP-LABEL CHAT? STARRED? LLM DETAIL?): what the phone's header shows for BUF;
+   LLM is a chat's model, led by its preset, or #f; DETAIL? is #t for a list's page"
   (let* ((chat (and buf (buffer-exists? buf) (chat-buffer? buf) #t))
          (preset (and chat (dash--preset buf))))
     (list (phone--group-label (frame-group)) chat (and chat (chat-starred? buf))
-          (and chat (string-append (if preset (string-append preset " · ") "") (dash--model buf))))))
+          (and chat (string-append (if preset (string-append preset " · ") "") (dash--model buf)))
+          (and (phone--list-of buf) #t))))
 
 (define (phone-chats q cur)
   "((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's
@@ -117,6 +126,7 @@
 (define (phone-attach!)
   "The phone's frame keeps one window, whatever its group's layout is,
    and it is in a group: the most recent one when it has none."
+  (set-frame-local! 'phone #t)
   (unless (frame-group)
     (let ((ids (group-ids-mru)))
       (when (pair? ids) (switch-to-group! (car ids)))))
@@ -138,6 +148,11 @@
          (when (chat-buffer? name)
            (with-current-buffer name (lambda () (end-of-buffer!))))
          name)))
+
+(define (phone-close-detail! buf)
+  "Show the list the page BUF was opened from. BUF stays open. Answers the list, or #f."
+  (let ((list-buf (phone--list-of buf)))
+    (and list-buf (phone-show! list-buf))))
 
 (define (phone-group! g)
   "Go to group G and show its chat. Answers the chat, or #f."
@@ -202,7 +217,7 @@
                (run-command "agent-send")))
            chat))))
 
-(public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED? LLM): what the phone's header shows for BUF")
+(public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED? LLM DETAIL?): what the phone's header shows for BUF")
 (public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's first, then the others, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
 (public! 'phone-groups "(phone-groups Q) -> ((ID LABEL SUB CURRENT?) ...): the groups, most recent first")
@@ -211,6 +226,7 @@
           '("phone-view" "phone-chats" "phone-buffers" "phone-groups" "phone-apps"))
 (public! 'phone-attach! "(phone-attach!) -> the phone's frame keeps one window and is in a group")
 (public! 'phone-show! "(phone-show! NAME) -> show buffer NAME on the phone, in its own group")
+(public! 'phone-close-detail! "(phone-close-detail! BUF) -> show the list the page BUF was opened from; BUF stays open")
 (public! 'phone-group! "(phone-group! G) -> go to group G and show its chat")
 (public! 'phone-new-group! "(phone-new-group!) -> ask for a name, make the group and show its chat")
 (public! 'phone-app! "(phone-app! ENTRY) -> show this group's listing of the app whose entry command is ENTRY")

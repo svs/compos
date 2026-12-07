@@ -43,6 +43,7 @@ defmodule Compos.Ui.MobileLive do
         chat: false,
         starred: false,
         llm: "",
+        detail: false,
         view_key: nil,
         sheet: nil,
         sheet_rows: [],
@@ -78,6 +79,12 @@ defmodule Compos.Ui.MobileLive do
   def handle_event("star", _p, %{assigns: %{chat: true}} = socket) do
     call(socket, "phone-star!", [shown(socket) || false, !socket.assigns.starred])
     {:noreply, socket |> assign(view_key: nil) |> drain() |> refresh()}
+  end
+
+  # the x of a list's page: the list shows again, the page stays open
+  def handle_event("detail_close", _p, socket) do
+    call(socket, "phone-close-detail!", [shown(socket) || false])
+    {:noreply, socket |> drain() |> refresh()}
   end
 
   # the bar opens a list, and the open list's own place closes it again;
@@ -263,16 +270,17 @@ defmodule Compos.Ui.MobileLive do
             group: str(group),
             chat: chat == true,
             starred: starred == true,
-            llm: str(List.first(rest)),
+            llm: str(Enum.at(rest, 0)),
+            detail: Enum.at(rest, 1) == true,
             view_key: key
           )
 
         _ ->
-          assign(socket, group: "", chat: false, starred: false, llm: "", view_key: key)
+          assign(socket, group: "", chat: false, starred: false, llm: "", detail: false, view_key: key)
       end
     end
   rescue
-    _ -> assign(socket, group: "", chat: false, starred: false, llm: "")
+    _ -> assign(socket, group: "", chat: false, starred: false, llm: "", detail: false)
   end
 
   # a list's rows, from Scheme, as ((TITLE ROWS) ...); a row is
@@ -339,6 +347,9 @@ defmodule Compos.Ui.MobileLive do
         <c-buffer-name class="hh-head-name">{name(@leaf)}</c-buffer-name>
         <c-action :if={@chat} class={["hh-star", @starred && "on"]} role="button" aria-label="Star this chat" aria-pressed={to_string(@starred)} phx-click="star">
           <svg class="hh-star-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" /></svg>
+        </c-action>
+        <c-action :if={assigns[:detail]} class="hh-close" role="button" aria-label="Back to the list" phx-click="detail_close">
+          <svg class="hh-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </c-action>
       </c-modeline>
 

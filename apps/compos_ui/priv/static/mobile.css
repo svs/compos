@@ -80,8 +80,10 @@ body {
 }
 
 /* the chat's star, at the end of the header: an outline, or filled */
-.hh-head:has(.hh-star) { padding-right: 56px; }
-.hh-star {
+.hh-head:has(.hh-star), .hh-head:has(.hh-close) { padding-right: 56px; }
+/* a list's page has an x in the same place: back to the list */
+.hh-close-icon { display: block; width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.hh-star, .hh-close {
   position: absolute; right: 4px; bottom: 2px; width: 48px; height: 44px;
   display: flex; align-items: center; justify-content: center; color: var(--faint); cursor: pointer;
 }

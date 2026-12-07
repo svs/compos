@@ -1844,7 +1844,9 @@
 (define (list-detail-off? buf) (and (buffer-local-value 'list-detail-off buf) #t))
 
 (define (list-preview! buf)
- (unless (list-detail-off? buf)
+ ;; the phone shows one window: a page the highlight opened would cover the
+ ;; list, so there only a tap opens one (phone.scm)
+ (unless (or (list-detail-off? buf) (frame-local 'phone))
   ;; Every list's preview waits for the highlight to rest, then shows
   ;; whatever row is current then: a held arrow draws one page, not one per
   ;; row. A mode that must show at once says 'immediate. The row it is for

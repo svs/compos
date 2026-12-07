@@ -147,6 +147,18 @@ defmodule Compos.Ui.MobileLiveTest do
     assert has_element?(view, "c-echo", "sent hello")
   end
 
+  test "a prompt's tabs are drawn, and a tap goes to one", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/m")
+    hook(view, "nav", %{"to" => "mx"})
+    assert has_element?(view, "c-minibuffer c-tab[selected='true']", "Apps")
+
+    view |> element("c-minibuffer c-tab", "Commands") |> render_click()
+    assert has_element?(view, "c-minibuffer c-tab[selected='true']", "Commands")
+
+    hook(view, "key", %{"k" => "C-g"})
+    refute has_element?(view, "c-minibuffer")
+  end
+
   test "a prompt is a sheet of rows, and a tap on one accepts it", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/m")
 

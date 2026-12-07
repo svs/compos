@@ -95,6 +95,26 @@
                         (filter (lambda (r) (app-registry--app? r lists))
                                 (app-registry--fold (map app-registry--row (app-command-scopes)))))))))
 
+(define *app-registry-entries-cache* #f)
+
+(define (app-registry-entries)
+  "(app-registry-entries) -- every app's entry command as (ENTRY DOC): yours first, then installed, then core"
+  ;; M-x opens on these, so the list is kept until a command or an app changes
+  (let ((key (list *command-generation*
+                   (if (boundp 'catalog-generation) (catalog-generation) 0)
+                   (if (boundp '*app-entries*) (length *app-entries*) 0)
+                   (if (boundp '*list-modes*) (length *list-modes*) 0))))
+    (unless (and *app-registry-entries-cache* (equal? (car *app-registry-entries-cache*) key))
+      (let ((apps (filter (lambda (a) (plist-get a 'entry)) (app-registry-apps))))
+        (set! *app-registry-entries-cache*
+          (cons key
+                (apply append
+                  (map (lambda (s)
+                         (map (lambda (a) (list (plist-get a 'entry) (app-registry--first-line (plist-get a 'doc))))
+                              (filter (lambda (a) (equal? (plist-get a 'section) s)) apps)))
+                       *app-registry-sections*))))))
+    (cdr *app-registry-entries-cache*)))
+
 (define (app-registry--open-buffers row)
   (let ((modes (plist-get row 'modes)))
     (filter (lambda (b) (member (buffer-local-value 'mode-name b) modes)) (buffer-list))))
@@ -298,6 +318,7 @@
 
 (effects! '(read))
 (public! 'app-registry-apps "(app-registry-apps) -- every app as a plist: name entry modes commands package section file source doc")
+(public! 'app-registry-entries "(app-registry-entries) -- every app's entry command as (ENTRY DOC): yours first, then installed, then core")
 (public! 'app-registry-section "(app-registry-section ORIGIN NAMESPACE PACKAGE) -- the registry section of a package: user, package or core")
 (effects! '(write display))
 (public! 'app-registry-show-detail! "(app-registry-show-detail! ROW) -- show the page of app ROW beside the registry")

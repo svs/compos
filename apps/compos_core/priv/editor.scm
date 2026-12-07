@@ -6404,26 +6404,64 @@
 (domain! 'processes)
 (effects! '(write execute))
 
+(define (command--app-rows rows)
+  ;; the apps M-x launches, as ROWS draws their entry commands. A web page
+  ;; draws a prompt without its tabs, so M-x there has the commands only
+  (if (or (not (boundp 'app-registry-entries))
+          (and (boundp '*chrome-from-page*) *chrome-from-page*))
+      '()
+      (map (lambda (e) (or (assoc (car e) rows) e)) (app-registry-entries))))
+
 (define-command "execute-extended-command"
-  "Run a command by name, with its keybinding and doc alongside"
+  "Launch an app, or run a command by name: a tab for each"
   (lambda ()
     ;; M-x itself finishes before its minibuffer callback runs. Preserve the
     ;; raw prefix across that boundary, then consume it after the selected
     ;; command has had the same view it would get from a direct keybinding.
-    (let ((prefix (current-prefix-arg)))
+    (let* ((prefix (current-prefix-arg))
+           (all (command-rows))
+           (rows (command-rows-by-history 'M-x all))
+           (apps (command-rows-by-history 'M-x (command--app-rows all)))
+           (tabbed? (pair? apps))
+           (tab (if tabbed? 'apps 'commands))
+           (step! #f)
+           ;; #t while the typed text, not the user, chose the Commands tab
+           (auto #f)
+           (done! (lambda ()
+                    (set! *mb-history-key* #f)
+                    (when tabbed? (set! *mb-tab-fn* #f) (set! *mb-leader-fn* #f)))))
       (set! *mb-history-key* 'M-x)
       (set! *mb-history-pos* -1)
-      (minibuffer-read* "M-x "
-        (command-rows-by-history 'M-x (command-rows))
+      (minibuffer-read* "M-x " (if tabbed? apps rows)
         (list (list 'confirm
                 (lambda (cmd)
-                  (set! *mb-history-key* #f)
+                  (done!)
                   (history-push! 'M-x cmd)
                   (when prefix (set-prefix-arg! prefix))
                   (run-command cmd)
                   (when prefix (set-prefix-arg! #f))))
-              (list 'cancel (lambda () (set! *mb-history-key* #f)))
-              (list 'style #f))))))
+              (list 'cancel done!)
+              ;; a command's name typed at once still runs it: text that is no
+              ;; app goes on in Commands, and an empty prompt is back on Apps
+              (list 'change
+                (lambda (input)
+                  (cond ((not step!) #f)
+                        ((equal? input "") (when auto (step! 1)))
+                        ((and (eq? tab 'apps)
+                              (or (null? (minibuffer--filtered))
+                                  (and (assoc input rows) (not (assoc input apps)))))
+                         (step! 1)
+                         (set! auto #t)))))
+              (list 'style #f)))
+      (when tabbed?
+        (minibuffer-tabbed! '((apps "Apps") (commands "Commands")) tab
+          (lambda (to)
+            (set! tab to)
+            (set! auto #f)
+            (minibuffer-set-candidates! (if (eq? to 'apps) apps rows))))
+        (set! step! *mb-tab-fn*)
+        ;; TAB completes the name here, as it always has
+        (set! *mb-fold-fn* #f)))))
 
 (domain! 'unknown)
 (effects! '(unknown))

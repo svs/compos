@@ -148,6 +148,19 @@ defmodule Compos.Ui.MobileLive do
     {:noreply, socket |> drain() |> refresh()}
   end
 
+  # a tap on a prompt's tab: the side arrows walk there
+  def handle_event("mb_tab", %{"i" => i}, socket) do
+    with %{tabs: [_ | _] = tabs} <- socket.assigns.state.minibuffer,
+         {i, ""} <- Integer.parse(to_string(i)),
+         true <- i in 0..(length(tabs) - 1) do
+      cur = Enum.find_index(tabs, & &1.current) || 0
+      key = if i > cur, do: "<right>", else: "<left>"
+      for _ <- 1..abs(i - cur)//1, do: Input.dispatch(socket.assigns.frame, key)
+    end
+
+    {:noreply, socket |> drain() |> refresh()}
+  end
+
   # the rows the one window has room for
   def handle_event("viewport", %{"rows" => rows}, socket) when is_integer(rows) do
     Editor.set_total_rows(rows, socket.assigns.frame)
@@ -433,6 +446,11 @@ defmodule Compos.Ui.MobileLive do
           <c-headline class="hh-sheet-title">{String.trim_trailing(@mb.prompt, ": ")}</c-headline>
           <c-action class="hh-sheet-quit" phx-click="key" phx-value-k="C-g">Cancel</c-action>
         </c-header>
+        <c-group :if={Map.get(@mb, :tabs, []) != []} class="hh-tabs" role="tablist">
+          <%= for {t, i} <- Enum.with_index(@mb.tabs) do %>
+            <c-tab :if={t.label != ""} class={"hh-tab #{if t.current, do: "on"}"} selected={to_string(t.current)} phx-click="mb_tab" phx-value-i={i}>{t.label}</c-tab>
+          <% end %>
+        </c-group>
         <c-field class="hh-filter" name="answer">
           <input id="mb-input" class="hh-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" value={Map.get(@mb, :input, "")} />
           <c-action class="hh-send armed" phx-click="key" phx-value-k="RET">OK</c-action>

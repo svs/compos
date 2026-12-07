@@ -20,8 +20,8 @@ defmodule Compos.MinibufferHistoryTest do
     type("transpose-chars")
     press(["RET"])
 
-    # reopen: it leads the unfiltered list
-    press(["M-x"])
+    # reopen: it leads the unfiltered list of the Commands tab
+    press(["M-x", "<right>"])
     mb = Editor.render_state().minibuffer
     assert [%{label: "transpose-chars"} | _] = mb.candidates
     press(["C-g"])
@@ -31,9 +31,36 @@ defmodule Compos.MinibufferHistoryTest do
     type("delete-other-windows")
     press(["RET"])
 
-    press(["M-x"])
+    press(["M-x", "<right>"])
     mb = Editor.render_state().minibuffer
     assert [%{label: "delete-other-windows"}, %{label: "transpose-chars"} | _] = mb.candidates
+    press(["C-g"])
+  end
+
+  test "M-x opens on the apps; text that names no app goes on in the commands" do
+    tab = fn -> Enum.find(Editor.render_state().minibuffer.tabs, & &1.current).label end
+    labels = fn -> Enum.map(Editor.render_state().minibuffer.candidates, & &1.label) end
+
+    press(["M-x"])
+    assert tab.() == "Apps"
+    assert Enum.map(Editor.render_state().minibuffer.tabs, & &1.label) == ["Apps", "Commands"]
+    refute "transpose-chars" in labels.()
+
+    type("todo")
+    assert tab.() == "Apps"
+    assert "todo" in labels.()
+    press(List.duplicate("DEL", 4))
+
+    type("transpose-chars")
+    assert tab.() == "Commands"
+    assert hd(labels.()) == "transpose-chars"
+
+    # an empty prompt is the launcher again
+    press(List.duplicate("DEL", String.length("transpose-chars")))
+    assert tab.() == "Apps"
+
+    press(["<right>"])
+    assert tab.() == "Commands"
     press(["C-g"])
   end
 
@@ -48,7 +75,7 @@ defmodule Compos.MinibufferHistoryTest do
 
     # and the prompt shows that order: with no history, the first candidate
     # is a real "a" command, not the one mode whose name is capitalised
-    press(["M-x"])
+    press(["M-x", "<right>"])
     mb = Editor.render_state().minibuffer
     refute hd(mb.candidates).label == "Dired"
     press(["C-g"])

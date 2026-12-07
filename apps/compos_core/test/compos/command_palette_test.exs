@@ -74,7 +74,7 @@ defmodule Compos.CommandPaletteTest do
     press("RET")
     assert Buffer.exists?("*palette-ran*")
 
-    press("M-x")
+    press(["M-x", "<right>"])
     assert hd(Editor.render_state().minibuffer.candidates).label == "zz-palette-run"
   end
 

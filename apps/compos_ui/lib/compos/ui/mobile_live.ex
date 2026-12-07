@@ -293,8 +293,8 @@ defmodule Compos.Ui.MobileLive do
         <.content leaf={@leaf} />
       </c-window>
 
-      <c-prompt :if={@chat} class="hh-composer">
-        <input id="composer" class="hh-input" type="text" autocomplete="off" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" placeholder="Message" />
+      <c-prompt :if={@chat} id="hh-composer" class="hh-composer" phx-update="ignore">
+        <textarea id="composer" class="hh-input" rows="1" autocomplete="off" autocapitalize="sentences" spellcheck="true" enterkeyhint="send" placeholder="Message"></textarea>
         <c-action id="composer-send" class="hh-send">Send</c-action>
       </c-prompt>
 

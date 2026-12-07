@@ -97,13 +97,23 @@ const Hooks = {
     },
     bind() { this.bindComposer(); this.bindPrompt(); },
 
-    // the composer: RET or Send sends the line to the chat on show
+    // the composer: RET or Send sends the message to the chat on show,
+    // S-RET starts a new line; the box grows with its text. The server
+    // never patches it, so a draft and its height stay
     bindComposer() {
       const input = document.getElementById("composer");
       const send = document.getElementById("composer-send");
       if (!input || input.dataset.bound) return;
       input.dataset.bound = "1";
-      const arm = () => { if (send) send.classList.toggle("armed", !!input.value.trim()); };
+      const arm = () => {
+        if (send) send.classList.toggle("armed", !!input.value.trim());
+        // a taller box makes the transcript shorter: a reader at its end stays there
+        const s = this.el.querySelector(".ag-scroll");
+        const end = s && s.scrollHeight - s.scrollTop - s.clientHeight < 40;
+        input.style.height = "auto";
+        input.style.height = input.scrollHeight + "px";
+        if (end) s.scrollTop = s.scrollHeight;
+      };
       const submit = () => {
         const text = input.value;
         if (!text.trim()) return;
@@ -112,7 +122,7 @@ const Hooks = {
         this.pushEvent("compose", { text });
       };
       input.addEventListener("input", arm);
-      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); submit(); } });
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
       if (send) send.addEventListener("click", submit);
     },
 

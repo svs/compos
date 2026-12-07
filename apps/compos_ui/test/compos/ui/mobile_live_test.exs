@@ -62,7 +62,7 @@ defmodule Compos.Ui.MobileLiveTest do
     end
 
     # no chat on show: no composer
-    refute has_element?(view, "input#composer")
+    refute has_element?(view, "textarea#composer")
     refute has_element?(view, "c-list")
   end
 
@@ -120,7 +120,7 @@ defmodule Compos.Ui.MobileLiveTest do
     {:ok, _} = Compos.Core.Session.eval(~S{(define (phone-view buf) (list "ph-test-group" #t))})
     {:ok, view, _html} = live(conn, "/m")
 
-    assert has_element?(view, "c-frame#hh > c-prompt input#composer")
+    assert has_element?(view, "c-frame#hh > c-prompt textarea#composer")
     assert has_element?(view, "c-tabs > c-tab[data-nav='chats'][selected='true']")
     hook(view, "compose", %{"text" => "hello"})
     assert has_element?(view, "c-echo", "sent hello")

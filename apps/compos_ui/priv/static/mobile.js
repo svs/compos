@@ -103,8 +103,8 @@ const Hooks = {
     bindComposer() {
       const input = document.getElementById("composer");
       const send = document.getElementById("composer-send");
-      if (!input || input.dataset.bound) return;
-      input.dataset.bound = "1";
+      if (!input || input.hhBound) return;
+      input.hhBound = true;
       const arm = () => {
         if (send) send.classList.toggle("armed", !!input.value.trim());
         // a taller box makes the transcript shorter: a reader at its end stays there
@@ -127,25 +127,32 @@ const Hooks = {
     },
 
     // a prompt's field: each change goes to the prompt as keys, so its
-    // rows narrow as you type; RET takes, Escape cancels
+    // rows narrow as you type; RET takes, Escape cancels. The marks are
+    // properties: a patch strips an attribute the server did not send, and
+    // a field bound again at each patch sends each letter once more
     bindPrompt() {
       const input = document.getElementById("mb-input");
-      if (!input || input.dataset.bound) return;
-      input.dataset.bound = "1";
-      let last = input.value || "";
+      if (!input) return;
+      // the next prompt can take over the same field, and a patch leaves
+      // the text of a focused field alone: start from the prompt's own input
+      if (input.hhBound && input.hhPrompt !== input.dataset.prompt) input.value = input.dataset.input || "";
+      if (input.hhPrompt !== input.dataset.prompt || document.activeElement !== input) input.hhLast = input.value || "";
+      input.hhPrompt = input.dataset.prompt;
+      if (input.hhBound) return;
+      input.hhBound = true;
       input.addEventListener("keydown", (e) => {
         if (e.key === "Enter") { e.preventDefault(); this.pushEvent("key", { k: "RET" }); }
         else if (e.key === "Escape") { e.preventDefault(); this.pushEvent("key", { k: "C-g" }); }
         else if (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Tab") { e.preventDefault(); this.pushEvent("key", { k: keyOf(e.key) }); }
       });
       input.addEventListener("input", () => {
-        const now = input.value;
+        const now = input.value, last = input.hhLast;
         let common = 0;
         while (common < now.length && common < last.length && now[common] === last[common]) common++;
         const ks = [];
         for (let i = common; i < last.length; i++) ks.push("DEL");
         for (const ch of Array.from(now.slice(common))) ks.push(keyOf(ch));
-        last = now;
+        input.hhLast = now;
         if (ks.length) this.pushEvent("keys", { ks });
       });
       setTimeout(() => input.focus(), 50);

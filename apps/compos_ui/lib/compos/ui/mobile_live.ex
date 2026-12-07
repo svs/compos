@@ -474,7 +474,7 @@ defmodule Compos.Ui.MobileLive do
           <% end %>
         </c-group>
         <c-field class="hh-filter" name="answer">
-          <input id="mb-input" class="hh-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" value={Map.get(@mb, :input, "")} />
+          <input id="mb-input" data-prompt={@mb.prompt} data-input={Map.get(@mb, :input, "")} class="hh-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="done" value={Map.get(@mb, :input, "")} />
           <c-action class="hh-send armed" phx-click="key" phx-value-k="RET">OK</c-action>
         </c-field>
         <c-completions class="hh-rows">

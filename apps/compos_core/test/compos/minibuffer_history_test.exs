@@ -64,6 +64,25 @@ defmodule Compos.MinibufferHistoryTest do
     press(["C-g"])
   end
 
+  test "text that names an app finds the commands too, below the apps" do
+    labels = fn -> Enum.map(Editor.render_state().minibuffer.candidates, & &1.label) end
+
+    press(["M-x"])
+    launcher = labels.()
+    refute "llm-configure" in launcher
+
+    type("llm")
+    found = labels.()
+    assert Enum.find(Editor.render_state().minibuffer.tabs, & &1.current).label == "Apps"
+    assert hd(found) == "llm-connectors"
+    assert "llm-configure" in found
+
+    # the empty prompt is the launcher again
+    press(List.duplicate("DEL", 3))
+    assert labels.() == launcher
+    press(["C-g"])
+  end
+
   # A mode command takes the mode's name verbatim, and a plain sort is
   # ASCII — so "Dired" sat above every lowercase command at the top of the
   # list, ahead of anything the reader had actually used.

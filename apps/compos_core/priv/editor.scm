@@ -6424,6 +6424,16 @@
            (apps (command-rows-by-history 'M-x (command--app-rows all)))
            (tabbed? (pair? apps))
            (tab (if tabbed? 'apps 'commands))
+           ;; typed text finds the commands too, below the apps it names
+           (both (if tabbed? (append apps (remove (lambda (row) (assoc (car row) apps)) rows)) rows))
+           (typed "")
+           (wide #f)
+           (launcher! (lambda ()
+                        (set! wide (not (equal? typed "")))
+                        (minibuffer-set-candidates! (if wide both apps))))
+           (app-left? (lambda ()
+                        (any (lambda (row) (assoc (if (pair? row) (car row) row) apps))
+                             (minibuffer--filtered))))
            (step! #f)
            ;; #t while the typed text, not the user, chose the Commands tab
            (auto #f)
@@ -6445,20 +6455,24 @@
               ;; app goes on in Commands, and an empty prompt is back on Apps
               (list 'change
                 (lambda (input)
+                  (set! typed input)
                   (cond ((not step!) #f)
-                        ((equal? input "") (when auto (step! 1)))
-                        ((and (eq? tab 'apps)
-                              (or (null? (minibuffer--filtered))
-                                  (and (assoc input rows) (not (assoc input apps)))))
+                        ((equal? input "")
+                         (cond (auto (step! 1))
+                               ((and wide (eq? tab 'apps)) (launcher!))))
+                        ((not (eq? tab 'apps)) #f)
+                        ((or (not (app-left?))
+                             (and (assoc input rows) (not (assoc input apps))))
                          (step! 1)
-                         (set! auto #t)))))
+                         (set! auto #t))
+                        ((not wide) (launcher!)))))
               (list 'style #f)))
       (when tabbed?
         (minibuffer-tabbed! '((apps "Apps") (commands "Commands")) tab
           (lambda (to)
             (set! tab to)
             (set! auto #f)
-            (minibuffer-set-candidates! (if (eq? to 'apps) apps rows))))
+            (if (eq? to 'apps) (launcher!) (minibuffer-set-candidates! rows))))
         (set! step! *mb-tab-fn*)
         ;; TAB completes the name here, as it always has
         (set! *mb-fold-fn* #f)))))

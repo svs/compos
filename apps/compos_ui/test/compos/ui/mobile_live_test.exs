@@ -18,7 +18,7 @@ defmodule Compos.Ui.MobileLiveTest do
   @policy ~S"""
   (begin
     (define (phone-attach!) #t)
-    (define (phone-view buf) (list "ph-test-group" (and buf (string-prefix? "ph-chat" buf) #t)))
+    (define (phone-view buf) (list "ph-test-group" (and buf (string-prefix? "ph-chat" buf) #t) #f))
     (define (phone-chats q cur)
       (filter (lambda (r) (string-contains? (cadr r) q))
               '(("ph-chat-1" "First chat" "g · idle" #f) ("ph-chat-2" "Second chat" "g · working" #f))))
@@ -66,8 +66,9 @@ defmodule Compos.Ui.MobileLiveTest do
       assert has_element?(view, "c-frame#hh > c-tabs > c-tab[data-nav='#{tab}']")
     end
 
-    # no chat on show: no composer
+    # no chat on show: no composer and no star
     refute has_element?(view, "textarea#composer")
+    refute has_element?(view, "c-modeline c-action")
     refute has_element?(view, "c-list")
   end
 
@@ -138,7 +139,7 @@ defmodule Compos.Ui.MobileLiveTest do
 
   test "a chat on show has the composer, and it sends to the chat", %{conn: conn} do
     # the page's own frame may show any buffer: here every buffer is a chat
-    {:ok, _} = Compos.Core.Session.eval(~S{(define (phone-view buf) (list "ph-test-group" #t))})
+    {:ok, _} = Compos.Core.Session.eval(~S{(define (phone-view buf) (list "ph-test-group" #t #f))})
     {:ok, view, _html} = live(conn, "/m")
 
     assert has_element?(view, "c-frame#hh > c-prompt textarea#composer")
@@ -157,6 +158,26 @@ defmodule Compos.Ui.MobileLiveTest do
 
     hook(view, "key", %{"k" => "C-g"})
     refute has_element?(view, "c-minibuffer")
+  end
+
+  test "the header of a chat has its star, and a tap toggles it", %{conn: conn} do
+    {:ok, _} =
+      Compos.Core.Session.eval(~S"""
+      (begin
+        (define *ph-star* #f)
+        (define (phone-view buf) (list "ph-test-group" #t *ph-star*))
+        (define (phone-star! chat on?) (set! *ph-star* on?) on?))
+      """)
+
+    {:ok, view, _html} = live(conn, "/m")
+    star = "c-frame#hh > c-modeline c-action[phx-click='star']"
+    assert has_element?(view, star <> "[aria-pressed='false']")
+
+    view |> element(star) |> render_click()
+    assert has_element?(view, star <> "[aria-pressed='true']")
+
+    view |> element(star) |> render_click()
+    assert has_element?(view, star <> "[aria-pressed='false']")
   end
 
   test "a prompt is a sheet of rows, and a tap on one accepts it", %{conn: conn} do

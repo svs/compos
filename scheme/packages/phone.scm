@@ -32,9 +32,9 @@
        (car (cdr (buffer-rows (list 'sort 'recent 'limit phone-list-max 'fields '(name group)))))))
 
 (define (phone-view buf)
-  "(GROUP-LABEL CHAT?): what the phone's header shows for BUF"
-  (list (phone--group-label (frame-group))
-        (and buf (buffer-exists? buf) (chat-buffer? buf) #t)))
+  "(GROUP-LABEL CHAT? STARRED?): what the phone's header shows for BUF"
+  (let ((chat (and buf (buffer-exists? buf) (chat-buffer? buf) #t)))
+    (list (phone--group-label (frame-group)) chat (and chat (chat-starred? buf)))))
 
 (define (phone-chats q cur)
   "((NAME TITLE SUB CURRENT?) ...): the chats, the most recent first.
@@ -164,6 +164,13 @@
           (when (boundp 'workspace-chat-inherit!) (workspace-chat-inherit! buf (group-name id)))
           (phone-show! buf)))))
 
+(define (phone-star! chat on?)
+  "Star CHAT, or take its star away when ON? is #f. Answers whether it is starred."
+  (and (string? chat) (buffer-known? chat) (chat-buffer? chat)
+       (let ((starred (chat-star-set! chat on?)))
+         (agents-relist!)
+         starred)))
+
 (define (phone-send! chat text)
   "Send TEXT to CHAT, the chat the phone shows. Answers CHAT, or #f."
   (let ((text (string-trim (or text ""))))
@@ -178,7 +185,7 @@
                (run-command "agent-send")))
            chat))))
 
-(public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT?): what the phone's header shows for BUF")
+(public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED?): what the phone's header shows for BUF")
 (public! 'phone-chats "(phone-chats Q CUR) -> ((NAME TITLE SUB CURRENT?) ...): the chats, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
 (public! 'phone-groups "(phone-groups Q) -> ((ID LABEL SUB CURRENT?) ...): the groups, most recent first")
@@ -190,9 +197,11 @@
 (public! 'phone-group! "(phone-group! G) -> go to group G and show its chat")
 (public! 'phone-app! "(phone-app! ENTRY) -> show this group's listing of the app whose entry command is ENTRY")
 (public! 'phone-new-chat! "(phone-new-chat!) -> start a new chat in the phone's group and show it")
+(public! 'phone-star! "(phone-star! CHAT ON?) -> star CHAT or take its star away; answers whether it is starred")
 (public! 'phone-send! "(phone-send! CHAT TEXT) -> send TEXT to CHAT")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(write display)))
           '("phone-attach!" "phone-show!" "phone-group!" "phone-app!" "phone-new-chat!"))
+(catalog-meta! 'function "phone-star!" 'domain 'interaction 'effects '(write))
 (catalog-meta! 'function "phone-send!" 'domain 'interaction 'effects '(write spend))
 
 (provide 'phone)

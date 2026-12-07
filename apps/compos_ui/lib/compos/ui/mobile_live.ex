@@ -41,6 +41,7 @@ defmodule Compos.Ui.MobileLive do
         boot_id: :persistent_term.get(:compos_boot_id, "dev"),
         group: "",
         chat: false,
+        starred: false,
         view_key: nil,
         sheet: nil,
         sheet_rows: [],
@@ -70,6 +71,12 @@ defmodule Compos.Ui.MobileLive do
   def handle_event("compose", %{"text" => text}, socket) when is_binary(text) do
     call(socket, "phone-send!", [shown(socket) || false, text])
     {:noreply, socket |> drain() |> refresh()}
+  end
+
+  # the header's star: a tap asks for the other state than the one it shows
+  def handle_event("star", _p, %{assigns: %{chat: true}} = socket) do
+    call(socket, "phone-star!", [shown(socket) || false, !socket.assigns.starred])
+    {:noreply, socket |> assign(view_key: nil) |> drain() |> refresh()}
   end
 
   # the bar opens a list, and the open list's own place closes it again;
@@ -234,7 +241,7 @@ defmodule Compos.Ui.MobileLive do
     end
   end
 
-  # the header's group and whether the buffer is a chat: one call when the
+  # the header's group, whether the buffer is a chat and its star: one call when the
   # buffer or the group changes, none per keystroke
   defp header(socket, state, leaf) do
     key = {leaf && leaf.buffer, state.frame_group}
@@ -243,12 +250,15 @@ defmodule Compos.Ui.MobileLive do
       socket
     else
       case call(socket, "phone-view", [(leaf && leaf.buffer) || false]) do
-        {:ok, [group, chat]} -> assign(socket, group: str(group), chat: chat == true, view_key: key)
-        _ -> assign(socket, group: "", chat: false, view_key: key)
+        {:ok, [group, chat, starred]} ->
+          assign(socket, group: str(group), chat: chat == true, starred: starred == true, view_key: key)
+
+        _ ->
+          assign(socket, group: "", chat: false, starred: false, view_key: key)
       end
     end
   rescue
-    _ -> assign(socket, group: "", chat: false)
+    _ -> assign(socket, group: "", chat: false, starred: false)
   end
 
   # a list's rows, from Scheme, as ((TITLE ROWS) ...); a row is
@@ -310,6 +320,9 @@ defmodule Compos.Ui.MobileLive do
       <c-modeline class="hh-head">
         <c-field :if={@group != ""} class="hh-head-group" name="group">{@group}</c-field>
         <c-buffer-name class="hh-head-name">{name(@leaf)}</c-buffer-name>
+        <c-action :if={@chat} class={["hh-star", @starred && "on"]} role="button" aria-label="Star this chat" aria-pressed={to_string(@starred)} phx-click="star">
+          <svg class="hh-star-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" /></svg>
+        </c-action>
       </c-modeline>
 
       <c-window class="hh-body" win={@leaf && @leaf.id}>

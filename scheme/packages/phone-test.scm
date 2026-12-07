@@ -20,6 +20,23 @@
           (buffer-kill! buf)
           (group-dissolve! group))))))
 
+(deftest 'phone-star-sets-the-chats-own-star
+  "the header's star is the star the chat list shows"
+  (lambda ()
+    (let ((buf "*zz-phone-star*"))
+      (buffer-create buf)
+      (check-false! (phone-star! buf #t) "a buffer that is no chat takes no star")
+      (with-current-buffer buf (lambda () (set-mode! "chat-mode")))
+      (with-stub 'chat-log-save! (lambda (b) #t)
+        (lambda ()
+          (check-false! (caddr (phone-view buf)) "a new chat has no star")
+          (check-true! (phone-star! buf #t) "the tap stars it")
+          (check-true! (chat-starred? buf) "the chat list sees the star")
+          (check-true! (caddr (phone-view buf)) "and so does the header")
+          (check-false! (phone-star! buf #f) "the next tap takes it away")
+          (check-false! (chat-starred? buf) "everywhere")))
+      (buffer-kill! buf))))
+
 (deftest 'phone-show-refuses-a-killed-buffer
   "a tap on a buffer that was killed shows nothing"
   (lambda ()

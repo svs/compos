@@ -72,7 +72,8 @@ defmodule Compos.Ui.MobileLive do
   @impl true
   def handle_event("compose", %{"text" => text}, socket) when is_binary(text) do
     call(socket, "phone-send!", [shown(socket) || false, text])
-    {:noreply, socket |> drain() |> refresh()}
+    # the page keeps the text until this answer
+    {:reply, %{ok: true}, socket |> drain() |> refresh()}
   end
 
   # the header's star: a tap asks for the other state than the one it shows

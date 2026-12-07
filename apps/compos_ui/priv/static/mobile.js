@@ -13,6 +13,29 @@ const NAMED = {
 };
 const keyOf = (ch) => NAMED[ch] || ch;
 
+// the unsent message. localStorage, so it is there after a reload and after
+// iOS closed the app; sessionStorage is where an older page kept it
+const DRAFT = "compos-draft-m";
+const draftGet = () => { try { return localStorage.getItem(DRAFT) || sessionStorage.getItem(DRAFT) || ""; } catch (e) { return ""; } };
+const draftPut = (text) => {
+  try {
+    sessionStorage.removeItem(DRAFT);
+    if (text) localStorage.setItem(DRAFT, text); else localStorage.removeItem(DRAFT);
+  } catch (e) {}
+};
+// what the box holds, after what was sent and not yet answered for
+const draftSave = () => {
+  const input = document.getElementById("composer");
+  if (input && input.hhBound) draftPut([...input.hhSending, input.value].filter(Boolean).join("\n"));
+};
+window.addEventListener("pagehide", draftSave);
+document.addEventListener("visibilitychange", draftSave);
+// a reload now would take the keyboard, or the words, from the reader
+const typing = () => {
+  const at = document.activeElement, input = document.getElementById("composer");
+  return !!(at && /^(INPUT|TEXTAREA)$/.test(at.tagName)) || !!(input && (input.value || (input.hhSending || []).length));
+};
+
 const Hooks = {
   // a followed block list (a chat transcript): stay at the bottom
   // while the reader is there, and hand links to the server
@@ -72,14 +95,24 @@ const Hooks = {
     },
     updated() { this.remember(); this.bootCheck(); this.bind(); },
     destroyed() { window.removeEventListener("resize", this.resizeH); },
+    // a message the server did not answer for goes back in the box
+    disconnected() {
+      const input = document.getElementById("composer");
+      if (!input || !input.hhBound || !input.hhSending.length) return;
+      input.value = [...input.hhSending, input.value].filter(Boolean).join("\n");
+      input.hhSending = [];
+      input.hhArm();
+    },
 
     // the frame this tab holds, so a reload comes back to it
     remember() {
       const f = this.el.dataset.frame;
       if (f) { try { sessionStorage.setItem("compos-frame-m", f); } catch (e) {} }
     },
-    // a daemon restart changes the boot id: this page reloads
+    // a daemon restart changes the boot id: this page reloads, but not
+    // under someone who types; the next look after that does it
     bootCheck() {
+      if (typing()) return;
       const meta = document.querySelector('meta[name="boot-id"]');
       const boot = meta && meta.getAttribute("content");
       if (boot && this.el.dataset.boot && boot !== this.el.dataset.boot) { window.location.reload(); return; }
@@ -99,18 +132,17 @@ const Hooks = {
 
     // the composer: RET or Send sends the message to the chat on show,
     // S-RET starts a new line; the box grows with its text. The server
-    // never patches it, so a draft and its height stay. The tab keeps the
-    // draft too: a reload (a restart, a saved page file) puts it back
+    // never patches it, so a draft and its height stay. The draft is kept
+    // outside the page too, until the server has the message: a reload puts
+    // it back, and a page that is not connected keeps it in the box
     bindComposer() {
       const input = document.getElementById("composer");
       const send = document.getElementById("composer-send");
       if (!input || input.hhBound) return;
       input.hhBound = true;
-      const arm = () => {
-        try {
-          if (input.value) sessionStorage.setItem("compos-draft-m", input.value);
-          else sessionStorage.removeItem("compos-draft-m");
-        } catch (e) {}
+      input.hhSending = [];
+      const arm = input.hhArm = () => {
+        draftSave();
         if (send) send.classList.toggle("armed", !!input.value.trim());
         // a taller box makes the transcript shorter: a reader at its end stays there
         const s = this.el.querySelector(".ag-scroll");
@@ -121,15 +153,23 @@ const Hooks = {
       };
       const submit = () => {
         const text = input.value;
-        if (!text.trim()) return;
+        if (!text.trim() || !alive()) return;
+        input.hhSending.push(text);
         input.value = "";
         arm();
-        this.pushEvent("compose", { text });
+        this.pushEvent("compose", { text }, () => {
+          const i = input.hhSending.indexOf(text);
+          if (i >= 0) input.hhSending.splice(i, 1);
+          draftSave();
+        });
       };
       input.addEventListener("input", arm);
       input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
       if (send) send.addEventListener("click", submit);
-      try { if (!input.value) input.value = sessionStorage.getItem("compos-draft-m") || ""; } catch (e) {}
+      // dictation can write without an input event
+      for (const ev of ["keyup", "compositionend", "change"]) input.addEventListener(ev, draftSave);
+      input.addEventListener("blur", () => { draftSave(); setTimeout(() => this.bootCheck(), 300); });
+      if (!input.value) input.value = draftGet();
       if (input.value) arm();
     },
 

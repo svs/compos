@@ -99,13 +99,18 @@ const Hooks = {
 
     // the composer: RET or Send sends the message to the chat on show,
     // S-RET starts a new line; the box grows with its text. The server
-    // never patches it, so a draft and its height stay
+    // never patches it, so a draft and its height stay. The tab keeps the
+    // draft too: a reload (a restart, a saved page file) puts it back
     bindComposer() {
       const input = document.getElementById("composer");
       const send = document.getElementById("composer-send");
       if (!input || input.hhBound) return;
       input.hhBound = true;
       const arm = () => {
+        try {
+          if (input.value) sessionStorage.setItem("compos-draft-m", input.value);
+          else sessionStorage.removeItem("compos-draft-m");
+        } catch (e) {}
         if (send) send.classList.toggle("armed", !!input.value.trim());
         // a taller box makes the transcript shorter: a reader at its end stays there
         const s = this.el.querySelector(".ag-scroll");
@@ -124,6 +129,8 @@ const Hooks = {
       input.addEventListener("input", arm);
       input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
       if (send) send.addEventListener("click", submit);
+      try { if (!input.value) input.value = sessionStorage.getItem("compos-draft-m") || ""; } catch (e) {}
+      if (input.value) arm();
     },
 
     // a prompt's field: each change goes to the prompt as keys, so its

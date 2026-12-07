@@ -452,8 +452,9 @@ defmodule Compos.DesktopRestoreTest do
     assert :ok = Desktop.restore_now()
     assert eval!("*minibuffer-history*") =~ "delete-other-windows"
 
-    # and the prompt leads with it again
+    # and the prompt's Commands tab leads with it again
     KeyDispatch.handle_key("M-x")
+    KeyDispatch.handle_key("<right>")
     assert [%{label: "delete-other-windows"} | _] = Editor.render_state().minibuffer.candidates
     KeyDispatch.handle_key("C-g")
   end

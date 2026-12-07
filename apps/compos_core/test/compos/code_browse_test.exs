@@ -249,12 +249,16 @@ defmodule Compos.CodeBrowseTest do
     name = "*fake-diff-#{System.unique_integer([:positive])}*"
     Editor.set_window_buffer(name)
     :ok = Buffer.append(name, "@@ -1,2 +1,2 @@\n-a\n+b\n", source: :editor)
+    # its setup counts as run: a key or a window change would run diff-mode's
+    # own, which makes the buffer read-only as browsing does
+    eval!(~s{(runtime--mark! "#{name}")})
     Buffer.set_local(name, "mode-name", "diff-mode")
     eval!(~s{(local-set-key* "#{name}" "n" "diff-next-hunk")})
 
     eval!(~s{(run-command "code-browse")})
 
-    assert Buffer.get_local(name, "minor-modes") in [nil, false, []]
+    # a diff on screen may have dismiss-mode (q closes it); browsing stays off
+    refute "code-browse-mode" in (Buffer.get_local(name, "minor-modes") || [])
     assert {"n", "diff-next-hunk"} in Enum.map(Editor.local_keys(name), fn {k, c} -> {k, c} end)
     refute Buffer.read_only?(name)
   end

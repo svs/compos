@@ -11,6 +11,8 @@ defmodule Compos.Ui.PreviewFenceTest do
     assert html =~ "<h1>"
     assert html =~ "Intro line."
     assert [_, body] = String.split(html, "<body>")
+    # with a Scheme grammar loaded the code is drawn as coloured spans
+    body = String.replace(body, ~r/<[^>]*>/, "")
     assert String.contains?(body, "Intro line.")
     intro = :binary.match(body, "Intro line.") |> elem(0)
     code = :binary.match(body, "(+ 1 2)") |> elem(0)

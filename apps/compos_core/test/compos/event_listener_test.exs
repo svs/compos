@@ -373,6 +373,9 @@ defmodule Compos.EventListenerTest do
   end
 
   test "event-listener-watch! monitors a SchemeTask spawned inside a thunk" do
+    # a job: topic is private to the chat it is published from: no chat that
+    # an earlier test left on show may be the current buffer here
+    Compos.Core.Editor.set_window_buffer(uid("el-plain"))
     id = cleanup_listener(uid("scheme-watch"))
     topic = "job:test:#{id}"
 

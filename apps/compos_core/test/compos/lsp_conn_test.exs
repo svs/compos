@@ -56,9 +56,9 @@ defmodule Compos.LSPConnTest do
     assert [%{name: "fake-hs", status: :ready, root: @root}] =
              Enum.filter(LSP.connections(), &(&1.name == "fake-hs"))
 
-    texts = log_texts(pid)
-    assert Enum.any?(texts, &(&1 =~ "initialize"))
-    assert Enum.any?(texts, &(&1 =~ "workspace/configuration"))
+    assert Enum.any?(log_texts(pid), &(&1 =~ "initialize"))
+    # the server asks after it is ready, so the request can still be on its way
+    wait_until(fn -> Enum.any?(log_texts(pid), &(&1 =~ "workspace/configuration")) end)
     # the fake acknowledges our configuration answer
     wait_until(fn -> Enum.any?(log_texts(pid), &(&1 =~ "fake/configAnswered")) end)
   end

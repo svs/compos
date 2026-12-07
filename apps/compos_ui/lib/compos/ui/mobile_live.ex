@@ -278,7 +278,7 @@ defmodule Compos.Ui.MobileLive do
   end
 
   defp fetch_sheet(socket, "chats", q),
-    do: [%{title: "", rows: rows(call(socket, "phone-chats", [q, shown(socket) || false]))}]
+    do: sections(call(socket, "phone-chats", [q, shown(socket) || false]))
 
   defp fetch_sheet(socket, "groups", q),
     do: [%{title: "", rows: rows(call(socket, "phone-groups", [q]))}]

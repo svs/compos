@@ -33,10 +33,10 @@
           (check-true! (phone-star! buf #t) "the tap stars it")
           (check-true! (chat-starred? buf) "the chat list sees the star")
           (check-true! (caddr (phone-view buf)) "and so does the header")
-          (check-equal! (cadr (assoc buf (phone-chats "" #f))) (string-append "★ " buf) "and the phone's list")
+          (check-equal! (cadr (assoc buf (apply append (map cadr (phone-chats "" #f))))) (string-append "★ " buf) "and the phone's list")
           (check-false! (phone-star! buf #f) "the next tap takes it away")
           (check-false! (chat-starred? buf) "everywhere")
-          (check-equal! (cadr (assoc buf (phone-chats "" #f))) buf "the list too")))
+          (check-equal! (cadr (assoc buf (apply append (map cadr (phone-chats "" #f))))) buf "the list too")))
       (buffer-kill! buf))))
 
 (deftest 'phone-new-group-asks-for-a-name-and-shows-its-chat
@@ -55,6 +55,25 @@
           (let ((chat (current-buffer)))
             (group-dissolve! id)
             (buffer-kill! chat)))))))
+
+(deftest 'phone-chats-has-this-groups-first
+  "the chats of the phone's group lead, and every other chat follows"
+  (lambda ()
+    (with-frame
+      (lambda (frame)
+        (let* ((one (group-record-create! "zz phone one"))
+               (two (group-record-create! "zz phone two"))
+               (a (phone-group! one))
+               (b (phone-group! two)))
+          (phone-group! one)
+          (let ((parts (phone-chats "" a)))
+            (check-equal! (map car parts) '("zz phone one" "other groups") "two parts, the group's first")
+            (check-equal! (map car (cadr (car parts))) (list a) "the group's own chats only")
+            (check-true! (nth 3 (car (cadr (car parts)))) "the chat on show is marked")
+            (check-true! (assoc b (cadr (cadr parts))) "the other group's chat is below")
+            (check-false! (assoc a (cadr (cadr parts))) "and no chat shows twice"))
+          (for-each group-dissolve! (list one two))
+          (for-each buffer-kill! (list a b)))))))
 
 (deftest 'phone-show-refuses-a-killed-buffer
   "a tap on a buffer that was killed shows nothing"

@@ -37,26 +37,32 @@
     (list (phone--group-label (frame-group)) chat (and chat (chat-starred? buf)))))
 
 (define (phone-chats q cur)
-  "((NAME TITLE SUB CURRENT?) ...): the chats, the most recent first.
-   A starred chat's TITLE opens with a star. SUB is the chat's group and
-   its state. Q narrows by words."
+  "((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's
+   first, then the others, each part the most recent first. A starred chat's
+   TITLE opens with a star. SUB is the chat's group and its state. Q narrows
+   by words."
   (let* ((terms (phone--terms q))
+         (here (frame-group))
          (chats (chat-list))
          (recent (filter (lambda (r) (member (car r) chats)) (phone--recent-buffers)))
          (seen (map car recent))
          (rest (map (lambda (c) (list c (buffer-group c)))
-                    (filter (lambda (c) (not (member c seen))) chats))))
-    (filter (lambda (row) (phone--match? terms (cadr row) (caddr row)))
-            (map (lambda (r)
-                   (let* ((name (car r))
-                          (state (or (ignore-errors (lambda () (chats-row-label name))) ""))
-                          (g (phone--group-label (cadr r))))
-                     (list name (if (chat-starred? name) (string-append "★ " name) name)
-                           (cond ((equal? state "") g)
-                                 ((equal? g "") state)
-                                 (else (string-append g " · " state)))
-                           (equal? name cur))))
-                 (append recent rest)))))
+                    (filter (lambda (c) (not (member c seen))) chats)))
+         (all (append recent rest))
+         (here? (lambda (r) (and here (equal? (cadr r) here))))
+         (row (lambda (r)
+                (let* ((name (car r))
+                       (state (or (ignore-errors (lambda () (chats-row-label name))) ""))
+                       (g (phone--group-label (cadr r))))
+                  (list name (if (chat-starred? name) (string-append "★ " name) name)
+                        (cond ((equal? state "") g)
+                              ((equal? g "") state)
+                              (else (string-append g " · " state)))
+                        (equal? name cur)))))
+         (keep (lambda (rs) (filter (lambda (x) (phone--match? terms (cadr x) (caddr x))) (map row rs)))))
+    (filter (lambda (s) (pair? (cadr s)))
+            (list (list (if here (phone--group-label here) "chats") (keep (filter here? all)))
+                  (list (if here "other groups" "chats") (keep (filter (lambda (r) (not (here? r))) all)))))))
 
 (define (phone-buffers q cur)
   "((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): the buffers that are
@@ -194,7 +200,7 @@
            chat))))
 
 (public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED?): what the phone's header shows for BUF")
-(public! 'phone-chats "(phone-chats Q CUR) -> ((NAME TITLE SUB CURRENT?) ...): the chats, most recent first, narrowed by the words of Q")
+(public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's first, then the others, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
 (public! 'phone-groups "(phone-groups Q) -> ((ID LABEL SUB CURRENT?) ...): the groups, most recent first")
 (public! 'phone-apps "(phone-apps Q) -> ((GROUP ((ENTRY NAME DOC CURRENT?) ...))): the apps open in this group, narrowed by the words of Q")

@@ -51,8 +51,8 @@
 
 (define (phone-chats q cur)
   "((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's
-   first, then the others, each part the most recent first. A starred chat's
-   TITLE opens with a star. SUB is the chat's group and its state. Q narrows
+   first, then the others, each part the starred chats first and then the most
+   recent. A starred chat's TITLE opens with a star. SUB is the chat's group and its state. Q narrows
    by words."
   (let* ((terms (phone--terms q))
          (here (frame-group))
@@ -61,7 +61,9 @@
          (seen (map car recent))
          (rest (map (lambda (c) (list c (buffer-group c)))
                     (filter (lambda (c) (not (member c seen))) chats)))
-         (all (append recent rest))
+         (all (let ((every (append recent rest)))
+                (append (filter (lambda (r) (chat-starred? (car r))) every)
+                        (remove (lambda (r) (chat-starred? (car r))) every))))
          (here? (lambda (r) (and here (equal? (cadr r) here))))
          (row (lambda (r)
                 (let* ((name (car r))

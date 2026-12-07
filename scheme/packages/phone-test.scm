@@ -207,3 +207,24 @@
           (let ((left (shown)))
             (group-dissolve! g)
             (buffer-kill! left)))))))
+
+(deftest 'phone-chats-has-the-starred-ones-first
+  "a starred chat leads its part of the list, whatever was used last"
+  (lambda ()
+    (with-frame
+      (lambda (frame)
+        (phone-attach!)
+        (let* ((g (group-record-create! "zz phone stars"))
+               (a (phone-group! g))
+               (b (phone-new-chat!))
+               (names (lambda () (map car (cadr (car (phone-chats "" b)))))))
+          (with-stub 'chat-log-save! (lambda (b) #t)
+            (lambda ()
+              (phone-show! b)
+              (phone-star! a #t)
+              (check-equal! (names) (list a b) "the star leads, though the other was used last")
+              (phone-star! a #f)
+              (phone-star! b #t)
+              (check-equal! (names) (list b a) "and it moves with the star")))
+          (group-dissolve! g)
+          (for-each buffer-kill! (list a b)))))))

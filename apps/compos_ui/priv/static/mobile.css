@@ -47,6 +47,13 @@ body {
 .hh.splash { align-items: center; justify-content: center; }
 .hh-splash { display: block; opacity: .5; }
 
+/* the page lost its server (mobile.js watch) */
+.hh-offline body::after {
+  content: "Reconnecting\2026"; position: fixed; z-index: 60; left: 50%; transform: translateX(-50%);
+  top: calc(56px + env(safe-area-inset-top, 0px)); padding: 6px 14px; pointer-events: none;
+  background: var(--default-fg, #17160f); color: var(--default-bg, #efece2); font-size: 12px;
+}
+
 /* no text selection on the chrome. Not on the root: an input under
    a -webkit-user-select:none ancestor never raises the keyboard on iOS. */
 .hh-head, .hh-nav, .hh-sheet-head, .hh-row { user-select: none; -webkit-user-select: none; }

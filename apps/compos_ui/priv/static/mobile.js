@@ -168,6 +168,12 @@ const liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
   // did. A refused try on this machine costs nothing: try four times
   // a second for the first minute, then every 2 s.
   reconnectAfterMs: (tries) => (tries <= 240 ? 250 : 2000),
+  // a connection that died in silence shows in 10 s, not 30
+  heartbeatIntervalMs: 10000,
+  // LiveView answers some closes with one blind reload 5 to 10 s later. A
+  // restart takes longer, so that reload finds no server and the page stays
+  // dead. The watch below reloads when the server answers; this one waits.
+  reloadJitterMin: 60000, reloadJitterMax: 60000, failsafeJitter: 60000,
   params: () => ({
     _csrf_token: csrf,
     // the phone tab is its own frame, remembered per tab
@@ -180,5 +186,31 @@ liveSocket.connect();
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && !liveSocket.isConnected()) liveSocket.connect();
 });
+// The page is alive when its view is joined. A page in sight that is not
+// alive says so, and after 5 s asks the server each second: the first answer
+// reloads it, whatever state the socket was left in.
+const alive = () => {
+  const main = document.querySelector("[data-phx-main]");
+  return liveSocket.isConnected() && !!main && main.classList.contains("phx-connected");
+};
+let downSince = 0, asking = false;
+const watch = async () => {
+  const ok = document.hidden || alive();
+  if (ok) downSince = 0;
+  else if (!downSince) downSince = Date.now();
+  const down = ok ? 0 : Date.now() - downSince;
+  document.documentElement.classList.toggle("hh-offline", down >= 2000);
+  if (down < 5000 || asking) return;
+  asking = true;
+  const gone = new AbortController();
+  const timer = setTimeout(() => gone.abort(), 4000);
+  try {
+    const r = await fetch(window.location.href, { cache: "no-store", signal: gone.signal });
+    if (r.ok && !alive()) window.location.reload();
+  } catch (e) { /* no server yet: the next second asks again */ }
+  clearTimeout(timer);
+  asking = false;
+};
+setInterval(watch, 1000);
 if (liveSocket.disableDebug) liveSocket.disableDebug();
 

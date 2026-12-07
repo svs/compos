@@ -139,6 +139,7 @@
         (check-true! id "a name does found a record")
         (check-equal! (- (t--gs-count) before) 1 "exactly one")
         (check-true! (member "zzgs-a chosen name" (group-names)) "and it is listed by name")
+        (check-true! (member (list id "zzgs-a chosen name") (group-list)) "and by id and name")
         (t--gs-drop! id))
       (t--gs-kill! work))))
 

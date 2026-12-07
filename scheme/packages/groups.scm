@@ -4007,7 +4007,8 @@ is forgotten and that group falls back to creation order in the switcher."
 
 ;; Most recently used first, as the frame tabs are; a group the MRU has
 ;; never seen keeps its record order at the end.
-(define (group-names)
+(define (group-list)
+  "(ID NAME) for every real group, the most recent first"
   (group-migrate-live!)
   (let* ((ranked (filter (lambda (r) r)
                          (map (lambda (id)
@@ -4015,7 +4016,10 @@ is forgotten and that group falls back to creation order in the switcher."
                                       *group-records*))
                               (group-ids-mru-all))))
          (rest (filter (lambda (r) (not (memq r ranked))) *group-records*)))
-    (map group-record-name (append ranked rest))))
+    (map (lambda (r) (list (group-record-id r) (group-record-name r)))
+         (append ranked rest))))
+
+(define (group-names) (map cadr (group-list)))
 
 ;; the groups a reader chooses between: the founded ones, then the
 ;; pseudo groups. A destination prompt keeps to group-names, because a
@@ -5261,6 +5265,7 @@ is forgotten and that group falls back to creation order in the switcher."
 (public! 'undefine-pseudo-group! "(undefine-pseudo-group! G) — take a pseudo group away again")
 (public! 'pseudo-group-buffers "(pseudo-group-buffers G) -> the members a pseudo group has now")
 (public! 'pseudo-group-ids "(pseudo-group-ids) -> the id of every pseudo group")
+(public! 'group-list "(group-list) -> (ID NAME) for every real group, the most recent first")
 (public! 'group-names "(group-names) -> every real group name, the most recent first")
 (public! 'group-names-all "(group-names-all) -> every group name, the pseudo groups last")
 (public! 'last-chats "(last-chats) -> the chats you used most recently, most recent first")
@@ -5312,6 +5317,7 @@ is forgotten and that group falls back to creation order in the switcher."
 (catalog-meta! 'function "undefine-pseudo-group!" 'domain 'buffers 'effects '(write))
 (catalog-meta! 'function "pseudo-group-buffers" 'domain 'buffers 'effects '(read))
 (catalog-meta! 'function "pseudo-group-ids" 'domain 'buffers 'effects '(read))
+(catalog-meta! 'function "group-list" 'domain 'buffers 'effects '(read))
 (catalog-meta! 'function "group-names-all" 'domain 'buffers 'effects '(read))
 (catalog-meta! 'function "group-names" 'domain 'buffers 'effects '(read))
 (catalog-meta! 'function "last-chats" 'domain 'chat 'effects '(read))

@@ -117,7 +117,8 @@
 (define (phone-show! name)
   "Show buffer NAME on the phone. A buffer of another group takes the
    phone to that group first. Answers NAME, or #f."
-  (cond ((not (and (string? name) (buffer-exists? name)))
+  ;; the lists hold sleeping buffers too: most of them, after a restart
+  (cond ((not (and (string? name) (buffer-known? name)))
          (message "That buffer is gone") #f)
         (else
          (let ((g (buffer-group name)))

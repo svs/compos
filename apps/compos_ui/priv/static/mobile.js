@@ -165,7 +165,15 @@ const Hooks = {
       };
       input.addEventListener("input", arm);
       input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } });
-      if (send) send.addEventListener("click", submit);
+      // a tap on Send sends at once; a second one right after it, with the
+      // box empty, steers the running turn with that message
+      let tapped = 0;
+      if (send) send.addEventListener("click", () => {
+        const again = Date.now() - tapped < 700 && !input.value.trim();
+        tapped = again ? 0 : Date.now();
+        if (!again) submit();
+        else if (alive()) this.pushEvent("steer", {});
+      });
       // dictation can write without an input event
       for (const ev of ["keyup", "compositionend", "change"]) input.addEventListener(ev, draftSave);
       input.addEventListener("blur", () => { draftSave(); setTimeout(() => this.bootCheck(), 300); });

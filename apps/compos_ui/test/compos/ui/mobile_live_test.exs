@@ -168,6 +168,11 @@ defmodule Compos.Ui.MobileLiveTest do
     assert has_element?(view, "c-tabs > c-tab[data-nav='chats'][selected='true']")
     hook(view, "compose", %{"text" => "hello"})
     assert has_element?(view, "c-echo", "sent hello")
+
+    # the second tap on Send
+    {:ok, _} = Compos.Core.Session.eval(~S{(define (phone-steer! chat) (message "steered"))})
+    hook(view, "steer", %{})
+    assert has_element?(view, "c-echo", "steered")
   end
 
   test "a prompt's tabs are drawn, and a tap goes to one", %{conn: conn} do

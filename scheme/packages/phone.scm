@@ -217,6 +217,31 @@
                (run-command "agent-send")))
            chat))))
 
+(define (phone-steer! chat)
+  "Put the newest queued message of CHAT into the turn that runs now, ahead of
+   what waited before it. Answers #t when it went, else #f."
+  (let* ((live (and (string? chat) (buffer-exists? chat) (chat-buffer? chat)))
+         (slug (and live (agent-slug-of chat)))
+         (info (and slug (agent-info slug)))
+         (q (or (and live (buffer-local-value 'chat-queued chat)) '())))
+    (cond ((or (not info) (null? q)) #f)
+          ;; a turn that already ended takes no steer: the message runs next
+          ((not (and (plist-get info 'steering)
+                     (not (plist-get info 'ending))
+                     (member (plist-get info 'status) '(running needs_attention))))
+           (message "This turn takes no steering: the message runs next") #f)
+          (else
+           (let* ((n (- (length q) 1)) (text (list-ref q n)))
+             ;; the runtime steers the front of its queue
+             (cond ((and (> n 0) (not (agent-promote! slug text)))
+                    (message "The message already left the queue") #f)
+                   (else
+                    (when (> n 0)
+                      (buffer-set-local! chat 'chat-queued (cons text (list-head q n))))
+                    (if (agent-steer! slug)
+                        (begin (message "Steering with your message") #t)
+                        (begin (message "The message could not steer this turn: it runs next") #f)))))))))
+
 (public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED? LLM DETAIL?): what the phone's header shows for BUF")
 (public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's first, then the others, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
@@ -233,9 +258,11 @@
 (public! 'phone-new-chat! "(phone-new-chat!) -> start a new chat in the phone's group and show it")
 (public! 'phone-star! "(phone-star! CHAT ON?) -> star CHAT or take its star away; answers whether it is starred")
 (public! 'phone-send! "(phone-send! CHAT TEXT) -> send TEXT to CHAT")
+(public! 'phone-steer! "(phone-steer! CHAT) -> put CHAT's newest queued message into the running turn; #t when it went")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(write display)))
           '("phone-attach!" "phone-show!" "phone-group!" "phone-new-group!" "phone-app!" "phone-new-chat!"))
 (catalog-meta! 'function "phone-star!" 'domain 'interaction 'effects '(write))
 (catalog-meta! 'function "phone-send!" 'domain 'interaction 'effects '(write spend))
+(catalog-meta! 'function "phone-steer!" 'domain 'interaction 'effects '(write external spend))
 
 (provide 'phone)

@@ -76,6 +76,12 @@ defmodule Compos.Ui.MobileLive do
     {:reply, %{ok: true}, socket |> drain() |> refresh()}
   end
 
+  # the second tap on Send: the message just sent joins the running turn
+  def handle_event("steer", _p, socket) do
+    call(socket, "phone-steer!", [shown(socket) || false])
+    {:noreply, socket |> drain() |> refresh()}
+  end
+
   # the header's star: a tap asks for the other state than the one it shows
   def handle_event("star", _p, %{assigns: %{chat: true}} = socket) do
     call(socket, "phone-star!", [shown(socket) || false, !socket.assigns.starred])

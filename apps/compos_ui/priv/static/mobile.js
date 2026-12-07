@@ -85,7 +85,10 @@ const Hooks = {
   },
   Handheld: {
     mounted() {
+      this.popH = (e) => this.popped(e);
+      window.addEventListener("popstate", this.popH);
       this.remember();
+      this.visited();
       this.bootCheck();
       this.viewport();
       this.resizeH = () => this.viewport();
@@ -93,10 +96,69 @@ const Hooks = {
       this.handleEvent("navigate", ({ url }) => { window.location.href = url; });
       this.bind();
     },
-    updated() { this.remember(); this.bootCheck(); this.bind(); },
-    destroyed() { window.removeEventListener("resize", this.resizeH); },
+    updated() { this.remember(); this.visited(); this.bootCheck(); this.bind(); },
+    destroyed() { window.removeEventListener("resize", this.resizeH); window.removeEventListener("popstate", this.popH); },
+
+    // Back works everywhere. Each place the phone goes is an entry of the
+    // browser's history under the same address: {i, at, layer}, AT the buffer
+    // and LAYER what lies over it. The server says where the phone is; this
+    // only keeps the entries in step with it
+    place() {
+      const d = this.el.dataset;
+      return d.at ? { at: d.at, list: d.list || "", layer: d.layer ? "over" : "" } : null;
+    },
+    same(a, b) { return !!a && !!b && a.at === b.at && (a.layer || "") === (b.layer || ""); },
+    entry() { return (history.state && history.state.hh) || null; },
+    mark(p, push) {
+      const e = this.entry(), i = e ? e.i : 0;
+      const hh = { i: push ? i + 1 : i, at: p.at, layer: p.layer };
+      if (push) history.pushState({ hh }, "");
+      else history.replaceState({ ...(history.state || {}), hh }, "");
+      this.i = hh.i;
+    },
+    visited() {
+      const now = this.place(), was = this.here;
+      if (!now) return;
+      this.here = now;
+      if (this.popping) return;
+      if (!was) return this.mark(now, false);
+      if (this.same(was, now)) return;
+      // what lay over the buffer is gone, a page closed to its list, or the
+      // list's next page took its place: no new place to come back to
+      const over = !!was.layer;
+      const closed = !!was.list && now.at === was.list && !now.layer;
+      const sibling = !!now.list && now.list === was.list && !now.layer;
+      this.mark(now, !(over || closed || sibling));
+    },
+    reconnected() { setTimeout(() => this.catchUp(), 100); },
+    // a Back that came while another was on its way, or with no server
+    catchUp() {
+      if (!this.late || this.popping || !alive()) return;
+      this.late = false;
+      this.popped({ state: history.state });
+    },
+    popped(e) {
+      const to = e.state && e.state.hh;
+      if (!to || !this.here) return;
+      if (this.popping || !alive()) { this.late = true; return; }
+      const was = this.here, forward = to.i > this.i;
+      this.i = to.i;
+      this.popping = true;
+      this.pushEvent("back", { buf: to.at, forward }, () => {
+        this.popping = false;
+        const now = this.here = this.place() || this.here;
+        // the history already moved on: go where it stands
+        if (this.late) return this.catchUp();
+        // nothing moved (the buffer is gone, or it is the same place twice):
+        // go one further, but never out of the page
+        if (this.same(was, now)) { if (!forward && to.i > 0) history.back(); else this.mark(now, false); }
+        else if (!this.same(now, to)) this.mark(now, !forward);
+      });
+    },
     // a message the server did not answer for goes back in the box
     disconnected() {
+      // a Back the server did not answer is asked again once it is there
+      if (this.popping) { this.popping = false; this.late = true; }
       const input = document.getElementById("composer");
       if (!input || !input.hhBound || !input.hhSending.length) return;
       input.value = [...input.hhSending, input.value].filter(Boolean).join("\n");

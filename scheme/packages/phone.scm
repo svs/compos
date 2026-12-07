@@ -40,13 +40,14 @@
                (else #f)))))
 
 (define (phone-view buf)
-  "(GROUP-LABEL CHAT? STARRED? LLM DETAIL?): what the phone's header shows for BUF;
-   LLM is a chat's model, led by its preset, or #f; DETAIL? is #t for a list's page"
+  "(GROUP-LABEL CHAT? STARRED? LLM LIST): what the phone's header shows for BUF;
+   LLM is a chat's model, led by its preset, or #f; LIST is the list a page was
+   opened from, or #f"
   (let* ((chat (and buf (buffer-exists? buf) (chat-buffer? buf) #t))
          (preset (and chat (dash--preset buf))))
     (list (phone--group-label (frame-group)) chat (and chat (chat-starred? buf))
           (and chat (string-append (if preset (string-append preset " · ") "") (dash--model buf)))
-          (and (phone--list-of buf) #t))))
+          (phone--list-of buf))))
 
 (define (phone-chats q cur)
   "((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's
@@ -154,6 +155,14 @@
   (let ((list-buf (phone--list-of buf)))
     (and list-buf (phone-show! list-buf))))
 
+(define (phone-back! buf target)
+  "Back from BUF: a list's page goes to its list, whatever was on show before
+   it; any other buffer goes to TARGET, the one before it. Nothing is killed.
+   Answers the buffer it shows, or #f."
+  (or (phone-close-detail! buf)
+      (and (string? target) (buffer-known? target) (not (equal? target buf))
+           (phone-show! target))))
+
 (define (phone-group! g)
   "Go to group G and show its chat. Answers the chat, or #f."
   (let ((id (group-resolve-id g)))
@@ -242,7 +251,7 @@
                         (begin (message "Steering with your message") #t)
                         (begin (message "The message could not steer this turn: it runs next") #f)))))))))
 
-(public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED? LLM DETAIL?): what the phone's header shows for BUF")
+(public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED? LLM LIST): what the phone's header shows for BUF")
 (public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's first, then the others, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
 (public! 'phone-groups "(phone-groups Q) -> ((ID LABEL SUB CURRENT?) ...): the groups, most recent first")
@@ -252,6 +261,7 @@
 (public! 'phone-attach! "(phone-attach!) -> the phone's frame keeps one window and is in a group")
 (public! 'phone-show! "(phone-show! NAME) -> show buffer NAME on the phone, in its own group")
 (public! 'phone-close-detail! "(phone-close-detail! BUF) -> show the list the page BUF was opened from; BUF stays open")
+(public! 'phone-back! "(phone-back! BUF TARGET) -> Back from BUF: to its list when it is a list's page, else to TARGET")
 (public! 'phone-group! "(phone-group! G) -> go to group G and show its chat")
 (public! 'phone-new-group! "(phone-new-group!) -> ask for a name, make the group and show its chat")
 (public! 'phone-app! "(phone-app! ENTRY) -> show this group's listing of the app whose entry command is ENTRY")

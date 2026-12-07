@@ -43,7 +43,7 @@ defmodule Compos.Ui.MobileLive do
         chat: false,
         starred: false,
         llm: "",
-        detail: false,
+        detail: "",
         view_key: nil,
         sheet: nil,
         sheet_rows: [],
@@ -92,6 +92,29 @@ defmodule Compos.Ui.MobileLive do
   def handle_event("detail_close", _p, socket) do
     call(socket, "phone-close-detail!", [shown(socket) || false])
     {:noreply, socket |> drain() |> refresh()}
+  end
+
+  # Back and Forward (mobile.js keeps the browser's history): Back closes what
+  # lies over the buffer, else Scheme says where it goes
+  def handle_event("back", %{"buf" => target} = p, socket) when is_binary(target) do
+    socket =
+      case layer(socket.assigns.sheet, socket.assigns.state) do
+        "sheet" ->
+          close_sheet(socket)
+
+        "" ->
+          if p["forward"] == true,
+            do: call(socket, "phone-show!", [target]),
+            else: call(socket, "phone-back!", [shown(socket) || false, target])
+
+          socket
+
+        _prompt ->
+          Input.dispatch(socket.assigns.frame, "C-g")
+          socket
+      end
+
+    {:reply, %{ok: true}, socket |> drain() |> refresh()}
   end
 
   # the bar opens a list, and the open list's own place closes it again;
@@ -278,16 +301,16 @@ defmodule Compos.Ui.MobileLive do
             chat: chat == true,
             starred: starred == true,
             llm: str(Enum.at(rest, 0)),
-            detail: Enum.at(rest, 1) == true,
+            detail: str(Enum.at(rest, 1)),
             view_key: key
           )
 
         _ ->
-          assign(socket, group: "", chat: false, starred: false, llm: "", detail: false, view_key: key)
+          assign(socket, group: "", chat: false, starred: false, llm: "", detail: "", view_key: key)
       end
     end
   rescue
-    _ -> assign(socket, group: "", chat: false, starred: false, llm: "", detail: false)
+    _ -> assign(socket, group: "", chat: false, starred: false, llm: "", detail: "")
   end
 
   # a list's rows, from Scheme, as ((TITLE ROWS) ...); a row is
@@ -342,7 +365,7 @@ defmodule Compos.Ui.MobileLive do
 
   def composml(assigns) do
     ~M"""
-    <c-frame id="hh" class="hh" phx-hook="Handheld" data-boot={@boot_id} data-assets={assets(@boot_id)} data-frame={@frame}>
+    <c-frame id="hh" class="hh" phx-hook="Handheld" data-boot={@boot_id} data-assets={assets(@boot_id)} data-frame={@frame} data-at={@leaf && @leaf.buffer} data-list={to_string(assigns[:detail])} data-layer={layer(@sheet, @state)}>
       <style :if={@state.faces != %{}}><%= Phoenix.HTML.raw(Compos.Ui.FaceCSS.css(@state.faces)) %></style>
       <style :if={@state.styles != %{}}><%= Phoenix.HTML.raw(Enum.join(Map.values(@state.styles), "\n")) %></style>
 
@@ -355,7 +378,7 @@ defmodule Compos.Ui.MobileLive do
         <c-action :if={@chat} class={["hh-star", @starred && "on"]} role="button" aria-label="Star this chat" aria-pressed={to_string(@starred)} phx-click="star">
           <svg class="hh-star-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" /></svg>
         </c-action>
-        <c-action :if={assigns[:detail]} class="hh-close" role="button" aria-label="Back to the list" phx-click="detail_close">
+        <c-action :if={assigns[:detail] not in [nil, false, ""]} class="hh-close" role="button" aria-label="Back to the list" phx-click="detail_close">
           <svg class="hh-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
         </c-action>
       </c-modeline>
@@ -550,6 +573,12 @@ defmodule Compos.Ui.MobileLive do
     Compos.Ui.MobileLayouts.file_version(boot, "mobile.css") <> "/" <>
       Compos.Ui.MobileLayouts.file_version(boot, "mobile.js")
   end
+
+  # what lies over the buffer: a list, a prompt or a menu. Back closes it first
+  defp layer(sheet, _state) when is_binary(sheet), do: "sheet"
+  defp layer(_sheet, %{minibuffer: mb}) when is_map(mb), do: "prompt"
+  defp layer(_sheet, %{transient: %{groups: g}}) when g not in [nil, false], do: "menu"
+  defp layer(_sheet, _state), do: ""
 
   defp name(nil), do: ""
   defp name(%{modeline_name: n}) when is_binary(n) and n != "", do: n

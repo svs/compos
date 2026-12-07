@@ -133,13 +133,17 @@
               (with-current-buffer buf (lambda () (list-mouse-open buf)))
               (check-equal! (shown) page "a tap shows the row's page")
               (check-equal! (length (window-list)) 1 "alone")
-              (check-true! (nth 4 (phone-view page)) "the page has an x")
+              (check-equal! (nth 4 (phone-view page)) buf "the page has an x, and names its list")
               (check-equal! (phone-close-detail! page) buf "the x answers the list")
               (check-equal! (shown) buf "and shows it")
               (check-true! (buffer-exists? page) "the page is still open")
               (with-current-buffer buf (lambda () (list-mouse-open buf)))
               (check-equal! (shown) page "the next tap shows it again")
               (check-false! (phone-close-detail! buf) "a list closes to nothing")
+              (check-equal! (phone-back! page "*scratch*") buf "Back from a page goes to its list, not to what came before")
+              (check-equal! (shown) buf "and shows it")
+              (check-equal! (phone-back! buf page) page "Back from a list goes to what came before")
+              (check-false! (phone-back! buf "*zz-phone-never*") "a killed buffer is no place to go")
               (for-each buffer-kill! (list page buf)))))))))
 
 (deftest 'phone-steer-takes-the-message-just-sent

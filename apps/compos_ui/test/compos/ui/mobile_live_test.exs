@@ -225,6 +225,34 @@ defmodule Compos.Ui.MobileLiveTest do
     assert has_element?(view, "c-echo", "back to the list")
   end
 
+  test "Back closes what lies over the buffer, then Scheme says where it goes", %{conn: conn} do
+    {:ok, _} =
+      Compos.Core.Session.eval(~S"""
+      (begin
+        (define (phone-view buf) (list "ph-test-group" #f #f #f "ph-list"))
+        (define (phone-back! buf target) (message (string-append "back to " target))))
+      """)
+
+    {:ok, view, _html} = live(conn, "/m")
+    assert has_element?(view, "#hh[data-list='ph-list'][data-layer='']")
+
+    hook(view, "nav", %{"to" => "chats"})
+    assert has_element?(view, "#hh[data-layer='sheet']")
+    hook(view, "back", %{"buf" => "ph-before", "forward" => false})
+    assert has_element?(view, "#hh[data-layer='']")
+    refute has_element?(view, "c-echo", "back to ph-before")
+
+    hook(view, "nav", %{"to" => "mx"})
+    assert has_element?(view, "#hh[data-layer='prompt']")
+    hook(view, "back", %{"buf" => "ph-before", "forward" => false})
+    refute has_element?(view, "c-minibuffer")
+
+    hook(view, "back", %{"buf" => "ph-before", "forward" => false})
+    assert has_element?(view, "c-echo", "back to ph-before")
+    hook(view, "back", %{"buf" => "ph-after", "forward" => true})
+    assert has_element?(view, "c-echo", "show ph-after")
+  end
+
   test "a prompt is a sheet of rows, and a tap on one accepts it", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/m")
 

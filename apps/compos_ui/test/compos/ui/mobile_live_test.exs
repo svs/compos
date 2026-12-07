@@ -34,6 +34,8 @@ defmodule Compos.Ui.MobileLiveTest do
     (define (phone-app! entry) (message (string-append "app " entry)))
     (define (phone-show! name) (message (string-append "show " name)))
     (define (phone-group! id) (message (string-append "group " id)))
+    (define (phone-new-group!)
+      (minibuffer-read "New group: " '() (lambda (s) (message (string-append "made " s)))))
     (define (phone-new-chat!) (message "new chat"))
     (define (phone-send! chat text) (message (string-append "sent " text)))
     #t)
@@ -119,6 +121,20 @@ defmodule Compos.Ui.MobileLiveTest do
     hook(view, "sheet_filter", %{"key" => "Enter", "value" => "Sec"})
     refute has_element?(view, "c-list")
     assert has_element?(view, "c-echo", "group ph-g2")
+  end
+
+  test "New group heads the groups and asks for a name", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/m")
+
+    hook(view, "nav", %{"to" => "groups"})
+    view |> element("c-list[data-sheet='groups'] c-item[data-nav='new-group']", "New group") |> render_click()
+    refute has_element?(view, "c-list")
+    assert has_element?(view, "c-minibuffer c-headline", "New group")
+
+    hook(view, "keys", %{"ks" => ["a", "b"]})
+    hook(view, "key", %{"k" => "RET"})
+    refute has_element?(view, "c-minibuffer")
+    assert has_element?(view, "c-echo", "made ab")
   end
 
   test "the apps place lists the apps by section, narrows them, and a tap opens one", %{conn: conn} do

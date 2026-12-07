@@ -136,6 +136,13 @@
           (else (unless (equal? id (frame-group)) (switch-to-group! id))
                 (phone-show! (group-chat id))))))
 
+(define (phone-new-group!)
+  "Ask for a name, make the group, go there and show its chat."
+  (group-read-new-name "New group: "
+    (lambda (name)
+      (let ((id (group-record-create! name)))
+        (and id (phone-group! id))))))
+
 (define (phone-app! entry)
   "Open the app whose entry command is ENTRY: the listing this group holds,
    the most recent one, else the app's own entry. Answers ENTRY, or #f."
@@ -195,12 +202,13 @@
 (public! 'phone-attach! "(phone-attach!) -> the phone's frame keeps one window and is in a group")
 (public! 'phone-show! "(phone-show! NAME) -> show buffer NAME on the phone, in its own group")
 (public! 'phone-group! "(phone-group! G) -> go to group G and show its chat")
+(public! 'phone-new-group! "(phone-new-group!) -> ask for a name, make the group and show its chat")
 (public! 'phone-app! "(phone-app! ENTRY) -> show this group's listing of the app whose entry command is ENTRY")
 (public! 'phone-new-chat! "(phone-new-chat!) -> start a new chat in the phone's group and show it")
 (public! 'phone-star! "(phone-star! CHAT ON?) -> star CHAT or take its star away; answers whether it is starred")
 (public! 'phone-send! "(phone-send! CHAT TEXT) -> send TEXT to CHAT")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(write display)))
-          '("phone-attach!" "phone-show!" "phone-group!" "phone-app!" "phone-new-chat!"))
+          '("phone-attach!" "phone-show!" "phone-group!" "phone-new-group!" "phone-app!" "phone-new-chat!"))
 (catalog-meta! 'function "phone-star!" 'domain 'interaction 'effects '(write))
 (catalog-meta! 'function "phone-send!" 'domain 'interaction 'effects '(write spend))
 

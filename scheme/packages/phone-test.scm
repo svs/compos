@@ -37,6 +37,23 @@
           (check-false! (chat-starred? buf) "everywhere")))
       (buffer-kill! buf))))
 
+(deftest 'phone-new-group-asks-for-a-name-and-shows-its-chat
+  "New group makes the group you name, goes there and shows its chat"
+  (lambda ()
+    (with-frame
+      (lambda (frame)
+        (phone-attach!)
+        (with-stub 'minibuffer-read (lambda (prompt cands receive . rest) (receive " zz phone made "))
+          (lambda () (phone-new-group!)))
+        (let ((id (group-resolve-id "zz phone made")))
+          (check-true! (string? id) "the group exists under the trimmed name")
+          (check-equal! (frame-group) id "the phone is in it")
+          (check-true! (chat-buffer? (current-buffer)) "a chat is on show")
+          (check-equal! (buffer-group (current-buffer)) id "the group's own")
+          (let ((chat (current-buffer)))
+            (group-dissolve! id)
+            (buffer-kill! chat)))))))
+
 (deftest 'phone-show-refuses-a-killed-buffer
   "a tap on a buffer that was killed shows nothing"
   (lambda ()

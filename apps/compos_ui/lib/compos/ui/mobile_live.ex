@@ -86,6 +86,12 @@ defmodule Compos.Ui.MobileLive do
     {:noreply, socket |> close_sheet() |> drain() |> refresh()}
   end
 
+  # New group at the top of the groups: the editor's prompt asks for its name
+  def handle_event("nav", %{"to" => "new-group"}, socket) do
+    call(socket, "phone-new-group!", [])
+    {:noreply, socket |> close_sheet() |> drain() |> refresh()}
+  end
+
   # M-x: the editor's own prompt, its commands most recently run first;
   # the phone draws it as a sheet of rows to tap
   def handle_event("nav", %{"to" => "mx"}, socket) do
@@ -434,6 +440,9 @@ defmodule Compos.Ui.MobileLive do
         <c-group class="hh-rows">
           <c-item :if={@sheet == "chats" and @filter == ""} class="hh-row hh-row-new" data-nav="new" phx-click="nav" phx-value-to="new">
             <c-label class="hh-row-label">+ New chat</c-label>
+          </c-item>
+          <c-item :if={@sheet == "groups" and @filter == ""} class="hh-row hh-row-new" data-nav="new-group" phx-click="nav" phx-value-to="new-group">
+            <c-label class="hh-row-label">+ New group</c-label>
           </c-item>
           <%= for s <- @sections do %>
             <c-headline :if={s.title != "" and s.rows != []} class="hh-section">{s.title}</c-headline>

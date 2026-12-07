@@ -3,8 +3,8 @@ defmodule Compos.Ui.MobileLive do
   The phone client: one buffer at a time, no keys.
 
   It attaches a frame of its own, reads `Compos.Core.Editor.render_state/1`,
-  and draws the frame's one window. The bar at the bottom has four places:
-  the chats, the buffers, the groups and M-x. The composer under a
+  and draws the frame's one window. The bar at the bottom has five places:
+  the chats, the apps, the buffers, the groups and M-x. The composer under a
   chat sends to it. A prompt the editor opens is a sheet of rows to tap.
   `phone.scm` answers every list and does every tap; this module only
   draws.
@@ -19,10 +19,15 @@ defmodule Compos.Ui.MobileLive do
   @window_events LiveShared.window_events()
 
   # the places of the bar that open a list
-  @sheets ["chats", "buffers", "groups"]
+  @sheets ["chats", "apps", "buffers", "groups"]
 
-  @titles %{"chats" => "Chats", "buffers" => "Buffers", "groups" => "Groups"}
-  @hints %{"chats" => "Find a chat", "buffers" => "Find a buffer", "groups" => "Find a group"}
+  @titles %{"chats" => "Chats", "apps" => "Apps", "buffers" => "Buffers", "groups" => "Groups"}
+  @hints %{
+    "chats" => "Find a chat",
+    "apps" => "Find an app",
+    "buffers" => "Find a buffer",
+    "groups" => "Find a group"
+  }
 
   @impl true
   def mount(params, _session, socket) do
@@ -110,6 +115,7 @@ defmodule Compos.Ui.MobileLive do
   def handle_event("pick", %{"id" => id}, socket) when is_binary(id) do
     case socket.assigns.sheet do
       "groups" -> call(socket, "phone-group!", [id])
+      "apps" -> call(socket, "phone-app!", [id])
       s when s in ["chats", "buffers"] -> call(socket, "phone-show!", [id])
       _ -> :ok
     end
@@ -248,10 +254,14 @@ defmodule Compos.Ui.MobileLive do
   defp fetch_sheet(socket, "groups", q),
     do: [%{title: "", rows: rows(call(socket, "phone-groups", [q]))}]
 
-  defp fetch_sheet(socket, "buffers", q) do
-    for [title, rs] <- ok_list(call(socket, "phone-buffers", [q, shown(socket) || false])) do
-      %{title: str(title), rows: rows({:ok, rs})}
-    end
+  defp fetch_sheet(socket, "apps", q),
+    do: sections(call(socket, "phone-apps", [q]))
+
+  defp fetch_sheet(socket, "buffers", q),
+    do: sections(call(socket, "phone-buffers", [q, shown(socket) || false]))
+
+  defp sections(answer) do
+    for [title, rs] <- ok_list(answer), do: %{title: str(title), rows: rows({:ok, rs})}
   end
 
   defp rows(answer) do
@@ -316,9 +326,10 @@ defmodule Compos.Ui.MobileLive do
 
   defp nav_items,
     do: [
-      # each icon one stroked path on a 24 grid: a speech bubble, a page
-      # with lines, four squares, a prompt
+      # each icon one stroked path on a 24 grid: a speech bubble, a
+      # stack of sheets, a page with lines, four squares, a prompt
       {"chats", "M4 5h16v11H9l-5 4z", "Chats"},
+      {"apps", "M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5", "Apps"},
       {"buffers", "M6 3h9l3 3v15H6zM9 10h6M9 14h6M9 18h4", "Buffers"},
       {"groups", "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", "Groups"},
       # a prompt: a chevron and a line

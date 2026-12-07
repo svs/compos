@@ -1,8 +1,8 @@
 ;;; phone.scm --- the phone client's policy
 ;;;
 ;;; The phone client (/m, Compos.Ui.MobileLive) shows one buffer at a
-;;; time and has no keys. Its tab bar has four places: the chats, a new
-;;; chat, the buffers and the groups. Each list here answers the rows the
+;;; time and has no keys. Its tab bar has five places: the chats, the
+;;; apps, the buffers, the groups and M-x. Each list here answers the rows the
 ;;; phone draws, and each action here is what a tap does. The phone's
 ;;; frame keeps the single layout, so what the phone shows never changes
 ;;; the windows of the same group on the desktop.
@@ -78,6 +78,20 @@
             (map (lambda (id) (list id (group-display-name id) "" (equal? id here)))
                  (group-ids-mru)))))
 
+(define (phone-apps q)
+  "((SECTION ((ENTRY NAME DOC CURRENT?) ...)) ...): the apps, yours first,
+   then the installed ones, then the editor's own. Q narrows by words."
+  (let* ((terms (phone--terms q))
+         (apps (app-registry-apps))
+         (rows (lambda (section)
+                 (filter (lambda (row) (phone--match? terms (cadr row) (caddr row)))
+                         (map (lambda (a) (list (plist-get a 'entry) (plist-get a 'name) (or (plist-get a 'doc) "") #f))
+                              (filter (lambda (a) (equal? (format "~a" (plist-get a 'section)) section)) apps))))))
+    (filter (lambda (s) (pair? (cadr s)))
+            (list (list "yours" (rows "user"))
+                  (list "installed" (rows "package"))
+                  (list "built in" (rows "core"))))))
+
 (effects! '(write display))
 
 (define (phone-attach!)
@@ -110,6 +124,12 @@
     (cond ((not id) (message "No such group") #f)
           (else (unless (equal? id (frame-group)) (switch-to-group! id))
                 (phone-show! (group-chat id))))))
+
+(define (phone-app! entry)
+  "Open the app whose entry command is ENTRY. Answers ENTRY, or #f."
+  (cond ((not (member entry (map (lambda (a) (plist-get a 'entry)) (app-registry-apps))))
+         (message "No such app") #f)
+        (else (run-command entry) entry)))
 
 (define (phone-new-chat!)
   "Start a new chat in the phone's group and show it. Answers the chat."
@@ -146,15 +166,17 @@
 (public! 'phone-chats "(phone-chats Q CUR) -> ((NAME TITLE SUB CURRENT?) ...): the chats, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
 (public! 'phone-groups "(phone-groups Q) -> ((ID LABEL SUB CURRENT?) ...): the groups, most recent first")
+(public! 'phone-apps "(phone-apps Q) -> ((SECTION ((ENTRY NAME DOC CURRENT?) ...)) ...): the apps, yours first, narrowed by the words of Q")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(read)))
-          '("phone-view" "phone-chats" "phone-buffers" "phone-groups"))
+          '("phone-view" "phone-chats" "phone-buffers" "phone-groups" "phone-apps"))
 (public! 'phone-attach! "(phone-attach!) -> the phone's frame keeps one window and is in a group")
 (public! 'phone-show! "(phone-show! NAME) -> show buffer NAME on the phone, in its own group")
 (public! 'phone-group! "(phone-group! G) -> go to group G and show its chat")
+(public! 'phone-app! "(phone-app! ENTRY) -> open the app whose entry command is ENTRY")
 (public! 'phone-new-chat! "(phone-new-chat!) -> start a new chat in the phone's group and show it")
 (public! 'phone-send! "(phone-send! CHAT TEXT) -> send TEXT to CHAT")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(write display)))
-          '("phone-attach!" "phone-show!" "phone-group!" "phone-new-chat!"))
+          '("phone-attach!" "phone-show!" "phone-group!" "phone-app!" "phone-new-chat!"))
 (catalog-meta! 'function "phone-send!" 'domain 'interaction 'effects '(write spend))
 
 (provide 'phone)

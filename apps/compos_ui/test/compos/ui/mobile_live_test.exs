@@ -27,6 +27,11 @@ defmodule Compos.Ui.MobileLiveTest do
     (define (phone-groups q)
       (filter (lambda (r) (string-contains? (cadr r) q))
               '(("ph-g1" "First" "" #t) ("ph-g2" "Second" "" #f))))
+    (define (phone-apps q)
+      (filter (lambda (s) (pair? (cadr s)))
+              (list (list "yours" (filter (lambda (r) (string-contains? (cadr r) q))
+                                          '(("ph-mail" "mail" "Open the mail" #f) ("ph-trips" "trips" "Open the trips" #f)))))))
+    (define (phone-app! entry) (message (string-append "app " entry)))
     (define (phone-show! name) (message (string-append "show " name)))
     (define (phone-group! id) (message (string-append "group " id)))
     (define (phone-new-chat!) (message "new chat"))
@@ -49,7 +54,7 @@ defmodule Compos.Ui.MobileLiveTest do
     {:ok, conn: build_conn()}
   end
 
-  test "the page names its header, its one window and the four places of the bar", %{conn: conn} do
+  test "the page names its header, its one window and the five places of the bar", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/m")
     buf = Compos.Core.Editor.current_buffer()
 
@@ -57,7 +62,7 @@ defmodule Compos.Ui.MobileLiveTest do
     assert has_element?(view, "c-frame#hh > c-modeline c-buffer-name", buf)
     assert has_element?(view, ~s(c-frame#hh > c-window > c-buffer[buffer="#{buf}"]))
 
-    for tab <- ~w(chats buffers groups) do
+    for tab <- ~w(chats apps buffers groups mx) do
       assert has_element?(view, "c-frame#hh > c-tabs > c-tab[data-nav='#{tab}']")
     end
 
@@ -113,6 +118,22 @@ defmodule Compos.Ui.MobileLiveTest do
     hook(view, "sheet_filter", %{"key" => "Enter", "value" => "Sec"})
     refute has_element?(view, "c-list")
     assert has_element?(view, "c-echo", "group ph-g2")
+  end
+
+  test "the apps place lists the apps by section, narrows them, and a tap opens one", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/m")
+
+    hook(view, "nav", %{"to" => "apps"})
+    assert has_element?(view, "c-tabs > c-tab[data-nav='apps'][selected='true']")
+    assert has_element?(view, "c-list[data-sheet='apps'] c-headline", "yours")
+    assert has_element?(view, "c-list[data-sheet='apps'] c-item c-hint", "Open the mail")
+
+    hook(view, "sheet_filter", %{"value" => "trips"})
+    refute has_element?(view, "c-list[data-sheet='apps'] c-item c-label", "mail")
+
+    hook(view, "pick", %{"id" => "ph-trips"})
+    refute has_element?(view, "c-list")
+    assert has_element?(view, "c-echo", "app ph-trips")
   end
 
   test "a chat on show has the composer, and it sends to the chat", %{conn: conn} do

@@ -764,6 +764,17 @@
               (list "dseg-strong" (string-join (cdr parts) ":")))
         (list (list "dseg-strong" model)))))
 
+;; A chat's header names what answers in it: the model, led by the preset
+;; when the chat's setup is a saved one. Any other buffer draws nothing.
+(define (dash--chat-llm-seg buf preset)
+  (and (chat-buffer? buf)
+       (if preset
+           (dash--seg "preset"
+             (list (list "dseg-strong" preset)
+                   (list "f-dim" (string-append " · " (dash--model buf))))
+             'left "dseg-inline")
+           (dash--seg "llm" (dash--model-segs buf) 'left "dseg-inline"))))
+
 ;; the open jj change of the buffer's repo: jj.scm keeps a cache by root,
 ;; so a chat that lives in the repo shows the line as well as a file does
 (define (dash--vcs buf)
@@ -972,13 +983,15 @@
          ;; every segment carries its name, so a narrow window keeps the
          ;; ones its mode declared and drops the rest
          ;; The header line is identity: the group pin, the title, the open
-         ;; change. The mode, the model and the lane are state, and state
-         ;; lives on the mode line (dash--modeline-facts). PRESET is read
-         ;; here so one read serves both bars.
+         ;; change, and for a chat the preset and model that answer in it.
+         ;; The mode and the lane are state, and state lives on the mode
+         ;; line (dash--modeline-facts). PRESET is read here so one read
+         ;; serves both bars.
          (cells
            (append
              (list
-               (list 'group (dash--group-badge buf)))
+               (list 'group (dash--group-badge buf))
+               (list 'llm (dash--chat-llm-seg buf preset)))
              ;; the wide segments wrap to two lines with the key inline. The
              ;; title leads; the open jj change of the repo follows it, kept
              ;; fresh by jj.scm, and steps back when a chat writes a summary.

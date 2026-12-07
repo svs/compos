@@ -725,7 +725,7 @@
 ;;; and one switcher. The mode line is state: mode, llm, lane, ranked.
 
 (deftest 'the-header-line-carries-identity-and-the-mode-line-carries-state
-  "mode, llm and lane are mode-line facts; the header line keeps the title, the tag and one switcher"
+  "mode and lane are mode-line facts; the header line keeps the title, the tag and one switcher"
   (lambda ()
     (let ((buf "*chat:zz-modeline-identity*"))
       (test-buffer! buf "")
@@ -734,7 +734,6 @@
              (last (car (reverse blocks)))
              (tag (cadr (reverse blocks))))
         (check-false! (t--dseg-value blocks "mode") "the header line names no mode")
-        (check-false! (t--dseg-value blocks "llm") "and no model")
         (check-equal! (plist-get last 'click) "modeline-expand"
                       "one switcher closes the header line")
         (check-equal! (plist-get tag 'text) "focus"
@@ -747,6 +746,27 @@
                     '("mode" "preset")
                     "a preset names the whole setup and stands alone")
       (buffer-kill! buf))))
+
+(deftest 'a-chat-header-names-its-model-and-preset
+  "the header line names the model, led by the preset when there is one; other buffers name neither"
+  (lambda ()
+    (let ((buf "*chat:zz-header-llm*")
+          (plain "*zz-header-no-llm*")
+          (segs (lambda (block) (plist-get (car (reverse (plist-get block 'children))) 'segs))))
+      (test-buffer! buf "")
+      (test-buffer! plain "")
+      (buffer-set-local! buf 'mode-name "chat-mode")
+      (buffer-set-local! buf 'agent-model "zz-opus")
+      (check-true! (t--dseg-value (dashboard-line-blocks buf (list #f)) "llm")
+                   "the header line holds the model")
+      (check-equal! (segs (dash--chat-llm-seg buf #f)) '(("dseg-strong" "zz-opus"))
+                    "without a preset the model stands alone")
+      (check-equal! (segs (dash--chat-llm-seg buf "review"))
+                    '(("dseg-strong" "review") ("f-dim" " · zz-opus"))
+                    "a preset leads and the model follows")
+      (check-false! (dash--chat-llm-seg plain #f) "a buffer that is no chat names no model")
+      (buffer-kill! buf)
+      (buffer-kill! plain))))
 
 (deftest 'tool-presets-show-on-the-mode-line-as-icons
   "each preset is one glyph; compos is drawn as the logo by its class"

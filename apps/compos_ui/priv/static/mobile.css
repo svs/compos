@@ -218,9 +218,20 @@ textarea.hh-input { display: block; resize: none; line-height: 1.35; max-height:
   font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .16em; text-transform: uppercase;
   color: var(--faint); flex-shrink: 0; padding-top: 3px;
 }
-.ag-user { display: flex; gap: 10px; margin: 12px 0; padding-left: 8px; border-left: 2px solid var(--rule); }
+/* what you wrote: on the right, paper on ink, with no label. The row is bare,
+   whatever a theme's skin gives it; the bubble is the text */
+.hh .ag-user {
+  display: flex; justify-content: flex-end; margin: 14px 0; padding: 0;
+  background: none; border: 0; border-radius: 0; box-shadow: none;
+}
+.hh .ag-user > .ag-label { display: none; }
+.hh .ag-user > .ag-user-text {
+  max-width: 85%; padding: 9px 13px; border-radius: 14px 14px 3px 14px;
+  background: var(--ink); color: var(--paper);
+}
+.hh .ag-user > .ag-image-img { max-width: 85%; }
 .ag-user-text { min-width: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ag-queued { opacity: .6; }
+.ag-queued { opacity: .7; }
 .ag-prose { font-family: var(--chat-family, var(--font-serif)); font-size: 16px; line-height: 1.5; margin: 12px 0; text-wrap: pretty; }
 .ag-prose p { margin: 6px 0; }
 .ag-prose ul, .ag-prose ol { margin: 6px 0 6px 1.3em; }
@@ -275,7 +286,7 @@ textarea.hh-input { display: block; resize: none; line-height: 1.35; max-height:
 }
 .ag-btn.primary, .ag-btn.answer { background: var(--ink); color: var(--paper); }
 .ag-meta, .ag-status { color: var(--faint); font-size: 10.5px; margin: 6px 0; }
-.ag-queued-row { margin: 4px 14px; }
+.hh .ag-queued-row { margin: 4px 14px; }
 .ag-activity { display: flex; align-items: center; gap: 8px; padding: 6px 14px 8px; font-size: 10.5px; color: var(--faint); }
 .ag-activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hh-blink { display: inline-block; width: 7px; height: 14px; background: var(--indigo); animation: hh-blink var(--chrome-anim, 0s) step-end infinite; }

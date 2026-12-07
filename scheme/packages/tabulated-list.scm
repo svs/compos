@@ -3247,7 +3247,7 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
     ;; the buffer holding the rows a narrowing kept with no query to
     ;; explain them, and redrawing them from the source is the fetch a
     ;; preview must not pay.
-    (unless *buffer-waking*
+    (unless (buffer-waking?)
       (set! widened (list-clear-query! buf))
       ;; an open shows the first page; the pages you drew were for the
       ;; question you asked last time

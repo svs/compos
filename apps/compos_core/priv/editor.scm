@@ -3610,15 +3610,17 @@
 ;; #t while a wake rebuilds a buffer's runtime. A wake is not an open:
 ;; the switcher previews a dormant buffer by re-running its mode setup,
 ;; and a list whose rows come from the network must not pay that fetch
-;; inside a preview. list-mode-init! reads this.
-(define *buffer-waking* #f)
+;; inside a preview. list-mode-init! reads this. It belongs to the job that
+;; wakes the buffer: lanes wake buffers at the same time, and one shared flag
+;; that each saved and put back could stay on for good.
+(define (buffer-waking?) (and (job-local 'buffer-waking) #t))
 
 (define (with-buffer-waking thunk)
-  ;; unwind-protect: a setup that raises must not leave every later wake
-  ;; reading *buffer-waking* as #t
-  (let ((was *buffer-waking*))
-    (set! *buffer-waking* #t)
-    (unwind-protect thunk (lambda () (set! *buffer-waking* was)))))
+  ;; unwind-protect: a setup that raises must not leave the rest of the job
+  ;; believing it wakes a buffer
+  (let ((was (job-local 'buffer-waking)))
+    (job-local-set! 'buffer-waking #t)
+    (unwind-protect thunk (lambda () (job-local-set! 'buffer-waking was)))))
 
 ;; A dormant buffer wakes with literal persisted locals but none of the
 ;; runtime machinery those locals describe. Re-run both setup layers with a
@@ -3645,9 +3647,8 @@
   (when (boundp (quote dashboard--sync!))
     (dashboard--sync! buf))
   ;; The buffer is whole again, so an owner can act on it. Outside
-  ;; with-buffer-waking on purpose: that flag is restored by hand, and a
-  ;; hook that throws inside it would leave every later wake believing it
-  ;; was still waking.
+  ;; with-buffer-waking on purpose: the wake is over, and a list an owner
+  ;; opens here is an open.
   (buffer-woken! buf))
 
 ;;; --- renaming a buffer ---------------------------------------------------------

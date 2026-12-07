@@ -43,6 +43,19 @@
       (restore-buffer-runtime! buf)
       (remove-hook! 'buffer-woken-hook 'zz--note-woken!)
       (check-true! (if (member buf *zz-woken*) #t #f) "the wake hook ran for the buffer")
-      (check-false! *buffer-waking* "the waking flag is off again")
+      (check-false! (buffer-waking?) "the waking flag is off again")
       (buffer-set-local! buf 'mode-name #f)
       (buffer-kill! buf))))
+
+(deftest 'a-wake-in-one-job-is-not-a-wake-in-another
+  "two lanes wake buffers at the same time: the flag of one never reaches the other"
+  (lambda ()
+    (check-false! (buffer-waking?) "no wake yet")
+    (with-buffer-waking
+      (lambda ()
+        (check-true! (buffer-waking?) "this job wakes a buffer")
+        (with-buffer-waking (lambda () #t))
+        (check-true! (buffer-waking?) "a wake inside it ends alone")
+        (check-equal! (task-await (task-spawn (lambda () (if (buffer-waking?) 'waking 'not))) 5000) 'not
+                      "another job wakes none")))
+    (check-false! (buffer-waking?) "and it ends")))

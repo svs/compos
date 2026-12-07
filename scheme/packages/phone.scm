@@ -38,7 +38,8 @@
 
 (define (phone-chats q cur)
   "((NAME TITLE SUB CURRENT?) ...): the chats, the most recent first.
-   SUB is the chat's group and its state. Q narrows by words."
+   A starred chat's TITLE opens with a star. SUB is the chat's group and
+   its state. Q narrows by words."
   (let* ((terms (phone--terms q))
          (chats (chat-list))
          (recent (filter (lambda (r) (member (car r) chats)) (phone--recent-buffers)))
@@ -50,7 +51,7 @@
                    (let* ((name (car r))
                           (state (or (ignore-errors (lambda () (chats-row-label name))) ""))
                           (g (phone--group-label (cadr r))))
-                     (list name name
+                     (list name (if (chat-starred? name) (string-append "★ " name) name)
                            (cond ((equal? state "") g)
                                  ((equal? g "") state)
                                  (else (string-append g " · " state)))

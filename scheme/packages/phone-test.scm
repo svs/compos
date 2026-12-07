@@ -33,8 +33,10 @@
           (check-true! (phone-star! buf #t) "the tap stars it")
           (check-true! (chat-starred? buf) "the chat list sees the star")
           (check-true! (caddr (phone-view buf)) "and so does the header")
+          (check-equal! (cadr (assoc buf (phone-chats "" #f))) (string-append "★ " buf) "and the phone's list")
           (check-false! (phone-star! buf #f) "the next tap takes it away")
-          (check-false! (chat-starred? buf) "everywhere")))
+          (check-false! (chat-starred? buf) "everywhere")
+          (check-equal! (cadr (assoc buf (phone-chats "" #f))) buf "the list too")))
       (buffer-kill! buf))))
 
 (deftest 'phone-new-group-asks-for-a-name-and-shows-its-chat

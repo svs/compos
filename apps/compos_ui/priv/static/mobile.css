@@ -220,6 +220,14 @@ body {
 .ag-body { padding: 8px 10px; border-top: 1px solid var(--rule-soft); white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: 11px; max-height: 40vh; overflow: auto; }
 .ag-thought summary { color: var(--faint); }
 .ag-thought-text { padding: 6px 10px; white-space: pre-wrap; color: var(--faint); font-size: 11px; }
+/* the phone always reads at info, whatever level the desktop picked: only
+   the latest call of a burst shows, as one plain row, and thoughts hide;
+   an agent's message (ag-event) is a turn, so it stays */
+.ag-thought:not(.ag-event) { display: none; }
+.ag-scroll > c-toolcall:has(+ c-toolcall, + .ag-thought:not(.ag-event) + c-toolcall) { display: none; }
+.ag-scroll > c-toolcall > .ag-tool { margin: 2px 0; border-color: transparent; background: transparent; opacity: .76; }
+.ag-scroll > c-toolcall > .ag-tool summary { padding: 4px 0; }
+.ag-scroll > c-toolcall > .ag-tool .ag-preview, .ag-scroll > c-toolcall > .ag-tool .ag-tokens { display: none; }
 .ag-plan { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--rule); font-size: 12px; }
 .ag-perm, .ag-question { margin: 10px 0; padding: 10px; background: var(--sand); color: var(--amber); font-size: 12px; }
 .ag-perm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

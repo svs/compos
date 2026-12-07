@@ -39,6 +39,20 @@
           (check-equal! (cadr (assoc buf (apply append (map cadr (phone-chats "" #f))))) buf "the list too")))
       (buffer-kill! buf))))
 
+(deftest 'phone-header-names-the-chats-model
+  "the header names the model, led by the preset; a buffer that is no chat names none"
+  (lambda ()
+    (let ((buf "*zz-phone-llm*"))
+      (buffer-create buf)
+      (check-false! (nth 3 (phone-view buf)) "no chat, no model")
+      (with-current-buffer buf (lambda () (set-mode! "chat-mode")))
+      (buffer-set-local! buf 'agent-model "zz-opus")
+      (with-stub 'dash--preset (lambda (b) #f)
+        (lambda () (check-equal! (nth 3 (phone-view buf)) "zz-opus" "the model alone")))
+      (with-stub 'dash--preset (lambda (b) "review")
+        (lambda () (check-equal! (nth 3 (phone-view buf)) "review · zz-opus" "the preset leads")))
+      (buffer-kill! buf))))
+
 (deftest 'phone-new-group-asks-for-a-name-and-shows-its-chat
   "New group makes the group you name, goes there and shows its chat"
   (lambda ()

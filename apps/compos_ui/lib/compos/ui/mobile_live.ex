@@ -42,6 +42,7 @@ defmodule Compos.Ui.MobileLive do
         group: "",
         chat: false,
         starred: false,
+        llm: "",
         view_key: nil,
         sheet: nil,
         sheet_rows: [],
@@ -247,24 +248,31 @@ defmodule Compos.Ui.MobileLive do
     end
   end
 
-  # the header's group, whether the buffer is a chat and its star: one call when the
-  # buffer or the group changes, none per keystroke
+  # the header's group, whether the buffer is a chat, its star and its model: one
+  # call when the buffer, the group or the dashboard line (which names the model
+  # and the preset) changes, none per keystroke
   defp header(socket, state, leaf) do
-    key = {leaf && leaf.buffer, state.frame_group}
+    key = {leaf && leaf.buffer, state.frame_group, leaf && Map.get(leaf, :dashboard_line)}
 
     if key == socket.assigns.view_key do
       socket
     else
       case call(socket, "phone-view", [(leaf && leaf.buffer) || false]) do
-        {:ok, [group, chat, starred]} ->
-          assign(socket, group: str(group), chat: chat == true, starred: starred == true, view_key: key)
+        {:ok, [group, chat, starred | rest]} ->
+          assign(socket,
+            group: str(group),
+            chat: chat == true,
+            starred: starred == true,
+            llm: str(List.first(rest)),
+            view_key: key
+          )
 
         _ ->
-          assign(socket, group: "", chat: false, starred: false, view_key: key)
+          assign(socket, group: "", chat: false, starred: false, llm: "", view_key: key)
       end
     end
   rescue
-    _ -> assign(socket, group: "", chat: false, starred: false)
+    _ -> assign(socket, group: "", chat: false, starred: false, llm: "")
   end
 
   # a list's rows, from Scheme, as ((TITLE ROWS) ...); a row is
@@ -324,7 +332,10 @@ defmodule Compos.Ui.MobileLive do
       <style :if={@state.styles != %{}}><%= Phoenix.HTML.raw(Enum.join(Map.values(@state.styles), "\n")) %></style>
 
       <c-modeline class="hh-head">
-        <c-field :if={@group != ""} class="hh-head-group" name="group">{@group}</c-field>
+        <c-group :if={@group != "" or assigns[:llm] not in [nil, ""]} class="hh-head-top">
+          <c-field :if={@group != ""} class="hh-head-group" name="group">{@group}</c-field>
+          <c-field :if={assigns[:llm] not in [nil, ""]} class="hh-head-llm" name="llm">{assigns[:llm]}</c-field>
+        </c-group>
         <c-buffer-name class="hh-head-name">{name(@leaf)}</c-buffer-name>
         <c-action :if={@chat} class={["hh-star", @starred && "on"]} role="button" aria-label="Star this chat" aria-pressed={to_string(@starred)} phx-click="star">
           <svg class="hh-star-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9-4.3-4.1 5.9-.8z" /></svg>

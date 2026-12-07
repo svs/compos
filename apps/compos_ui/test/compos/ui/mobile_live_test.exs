@@ -69,7 +69,8 @@ defmodule Compos.Ui.MobileLiveTest do
       assert has_element?(view, "c-frame#hh > c-tabs > c-tab[data-nav='#{tab}']")
     end
 
-    # no chat on show: no composer and no star
+    # no chat on show: no composer, no star and no model
+    refute has_element?(view, "c-field[name='llm']")
     refute has_element?(view, "textarea#composer")
     refute has_element?(view, "c-modeline c-action")
     refute has_element?(view, "c-list")
@@ -158,8 +159,10 @@ defmodule Compos.Ui.MobileLiveTest do
 
   test "a chat on show has the composer, and it sends to the chat", %{conn: conn} do
     # the page's own frame may show any buffer: here every buffer is a chat
-    {:ok, _} = Compos.Core.Session.eval(~S{(define (phone-view buf) (list "ph-test-group" #t #f))})
+    {:ok, _} = Compos.Core.Session.eval(~S{(define (phone-view buf) (list "ph-test-group" #t #f "review · zz-opus"))})
     {:ok, view, _html} = live(conn, "/m")
+
+    assert has_element?(view, "c-frame#hh > c-modeline c-field[name='llm']", "review · zz-opus")
 
     assert has_element?(view, "c-frame#hh > c-prompt textarea#composer")
     assert has_element?(view, "c-tabs > c-tab[data-nav='chats'][selected='true']")

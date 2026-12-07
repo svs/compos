@@ -32,9 +32,12 @@
        (car (cdr (buffer-rows (list 'sort 'recent 'limit phone-list-max 'fields '(name group)))))))
 
 (define (phone-view buf)
-  "(GROUP-LABEL CHAT? STARRED?): what the phone's header shows for BUF"
-  (let ((chat (and buf (buffer-exists? buf) (chat-buffer? buf) #t)))
-    (list (phone--group-label (frame-group)) chat (and chat (chat-starred? buf)))))
+  "(GROUP-LABEL CHAT? STARRED? LLM): what the phone's header shows for BUF;
+   LLM is a chat's model, led by its preset, or #f"
+  (let* ((chat (and buf (buffer-exists? buf) (chat-buffer? buf) #t))
+         (preset (and chat (dash--preset buf))))
+    (list (phone--group-label (frame-group)) chat (and chat (chat-starred? buf))
+          (and chat (string-append (if preset (string-append preset " · ") "") (dash--model buf))))))
 
 (define (phone-chats q cur)
   "((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's
@@ -199,7 +202,7 @@
                (run-command "agent-send")))
            chat))))
 
-(public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED?): what the phone's header shows for BUF")
+(public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED? LLM): what the phone's header shows for BUF")
 (public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's first, then the others, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
 (public! 'phone-groups "(phone-groups Q) -> ((ID LABEL SUB CURRENT?) ...): the groups, most recent first")

@@ -64,7 +64,13 @@ body {
   padding: calc(8px + var(--safe-top)) 14px 8px;
   background: var(--panel); border-bottom: 1px solid var(--rule);
 }
+.hh-head-top { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.hh-head-llm {
+  display: block; flex: 0 1 auto; min-width: 0; font-size: 11px; color: var(--faint);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .hh-head-group {
+  flex: 0 1 auto; min-width: 0;
   display: block; font-size: 9.5px; letter-spacing: .16em; text-transform: uppercase;
   color: var(--indigo); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }

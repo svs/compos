@@ -117,6 +117,12 @@ defmodule Compos.Ui.MobileLive do
     {:reply, %{ok: true}, socket |> drain() |> refresh()}
   end
 
+  # the x of a chat's row: the list stays open, for the next one
+  def handle_event("chat_close", %{"id" => id}, socket) when is_binary(id) do
+    call(socket, "phone-close-chat!", [id])
+    {:noreply, socket |> drain() |> refresh() |> load_sheet()}
+  end
+
   # the bar opens a list, and the open list's own place closes it again;
   # New chat at the top of the chats starts one at once
   def handle_event("nav", %{"to" => "new"}, socket) do
@@ -177,7 +183,7 @@ defmodule Compos.Ui.MobileLive do
   # a key from a prompt's sheet: its RET, its cancel, a menu's own key
   def handle_event("key", %{"k" => spec}, socket) when is_binary(spec) do
     Input.dispatch(socket.assigns.frame, spec)
-    {:noreply, socket |> drain() |> refresh()}
+    {:noreply, socket |> drain() |> refresh() |> load_sheet()}
   end
 
   # the prompt's field: what was typed, as keys in order
@@ -196,7 +202,8 @@ defmodule Compos.Ui.MobileLive do
       Input.dispatch(socket.assigns.frame, "RET")
     end
 
-    {:noreply, socket |> drain() |> refresh()}
+    # the answer may have closed a chat of the list under the prompt
+    {:noreply, socket |> drain() |> refresh() |> load_sheet()}
   end
 
   # a tap on a prompt's tab: the side arrows walk there
@@ -501,6 +508,9 @@ defmodule Compos.Ui.MobileLive do
             <c-item :for={r <- s.rows} class={"hh-row #{if r.current, do: "on"}"} current={to_string(r.current)} phx-click="pick" phx-value-id={r.id}>
               <c-label class="hh-row-label">{r.label}</c-label>
               <c-hint :if={r.sub != ""} class="hh-row-sub">{r.sub}</c-hint>
+              <c-action :if={@sheet == "chats"} class="hh-row-close" role="button" aria-label={"Close " <> r.label} phx-click="chat_close" phx-value-id={r.id}>
+                <svg class="hh-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+              </c-action>
             </c-item>
           <% end %>
           <c-empty :if={Enum.all?(@sections, &(&1.rows == []))} class="hh-empty">{if @filter == "", do: "Nothing here", else: "Nothing matches"}</c-empty>
@@ -575,8 +585,8 @@ defmodule Compos.Ui.MobileLive do
   end
 
   # what lies over the buffer: a list, a prompt or a menu. Back closes it first
-  defp layer(sheet, _state) when is_binary(sheet), do: "sheet"
   defp layer(_sheet, %{minibuffer: mb}) when is_map(mb), do: "prompt"
+  defp layer(sheet, _state) when is_binary(sheet), do: "sheet"
   defp layer(_sheet, %{transient: %{groups: g}}) when g not in [nil, false], do: "menu"
   defp layer(_sheet, _state), do: ""
 

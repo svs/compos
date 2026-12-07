@@ -212,6 +212,39 @@
          (agents-relist!)
          starred)))
 
+(define (phone--chat-busy? chat)
+  "#t when closing CHAT cuts something off: a turn, a question or a queued message"
+  (and (buffer-exists? chat)
+       (let ((slug (agent-slug-of chat)))
+         (or (pair? (buffer-local-value 'chat-queued chat))
+             (and slug (member (agent-status slug) '(running starting needs_attention)) #t)))))
+
+(define (phone--close-chat-now! chat)
+  ;; the chat on show gives way to its group's most recent other one first
+  (when (equal? (window-buffer (active-window)) chat)
+    (let* ((g (buffer-group chat)) (chats (chat-list))
+           (next (find (lambda (r) (and (equal? (cadr r) g) (member (car r) chats) (not (equal? (car r) chat))))
+                       (phone--recent-buffers))))
+      (if next (phone-show! (car next)) (phone-new-chat!))))
+  (agents-delete! chat)
+  (agents-relist!)
+  (message (string-append "Closed " chat))
+  chat)
+
+(define (phone-close-chat! chat)
+  "Close CHAT as Delete does on the desktop: its agent stops, the buffer goes and
+   the .chat file stays. A chat at work asks first. Answers CHAT when it closed at
+   once, else #f."
+  (cond ((not (and (string? chat) (buffer-known? chat) (member chat (chat-list))))
+         (message "That chat is gone") #f)
+        ((phone--chat-busy? chat)
+         (minibuffer-read (string-append chat " is at work. Close it? ") '("Keep it" "Close it")
+           (lambda (answer)
+             (when (and (equal? answer "Close it") (buffer-known? chat))
+               (phone--close-chat-now! chat))))
+         #f)
+        (else (phone--close-chat-now! chat))))
+
 (define (phone-send! chat text)
   "Send TEXT to CHAT, the chat the phone shows. Answers CHAT, or #f."
   (let ((text (string-trim (or text ""))))
@@ -267,6 +300,8 @@
 (public! 'phone-app! "(phone-app! ENTRY) -> show this group's listing of the app whose entry command is ENTRY")
 (public! 'phone-new-chat! "(phone-new-chat!) -> start a new chat in the phone's group and show it")
 (public! 'phone-star! "(phone-star! CHAT ON?) -> star CHAT or take its star away; answers whether it is starred")
+(public! 'phone-close-chat! "(phone-close-chat! CHAT) -> close CHAT, its .chat file stays; a chat at work asks first")
+(catalog-meta! 'function "phone-close-chat!" 'domain 'interaction 'effects '(destroy display))
 (public! 'phone-send! "(phone-send! CHAT TEXT) -> send TEXT to CHAT")
 (public! 'phone-steer! "(phone-steer! CHAT) -> put CHAT's newest queued message into the running turn; #t when it went")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(write display)))

@@ -253,6 +253,26 @@ defmodule Compos.Ui.MobileLiveTest do
     assert has_element?(view, "c-echo", "show ph-after")
   end
 
+  test "a chat's row has an x that closes the chat and leaves the list open", %{conn: conn} do
+    {:ok, _} =
+      Compos.Core.Session.eval(~S"""
+      (begin
+        (define *ph-chats* '("ph-chat-1" "ph-chat-2"))
+        (define (phone-chats q cur) (list (list "g" (map (lambda (c) (list c c "" #f)) *ph-chats*))))
+        (define (phone-close-chat! c) (set! *ph-chats* (remove (lambda (x) (equal? x c)) *ph-chats*)) c))
+      """)
+
+    {:ok, view, _html} = live(conn, "/m")
+    hook(view, "nav", %{"to" => "buffers"})
+    refute has_element?(view, "c-action[phx-click='chat_close']")
+
+    hook(view, "nav", %{"to" => "chats"})
+    x = "c-action[phx-click='chat_close'][phx-value-id='ph-chat-1']"
+    view |> element(x) |> render_click()
+    refute has_element?(view, x)
+    assert has_element?(view, "c-list[data-sheet='chats'] c-item[phx-value-id='ph-chat-2']")
+  end
+
   test "a prompt is a sheet of rows, and a tap on one accepts it", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/m")
 

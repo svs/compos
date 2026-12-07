@@ -193,6 +193,13 @@ textarea.hh-input { display: block; resize: none; line-height: 1.35; max-height:
   display: flex; flex-direction: column; justify-content: center; gap: 3px;
   min-height: 56px; padding: 10px 14px; border-bottom: 1px solid var(--rule-soft); cursor: pointer;
 }
+/* a chat's row ends in an x that closes the chat */
+.hh-row:has(.hh-row-close) { position: relative; padding-right: 60px; }
+.hh-row-close {
+  position: absolute; right: 0; top: 0; bottom: 0; width: 56px;
+  display: flex; align-items: center; justify-content: center; color: var(--faint); cursor: pointer;
+}
+.hh-row-close .hh-close-icon { width: 18px; height: 18px; }
 .hh-row:active { background: var(--sand); }
 .hh-row.on { background: var(--panel); box-shadow: inset 3px 0 0 var(--indigo); }
 .hh-row-new .hh-row-label { color: var(--indigo); }

@@ -21,3 +21,16 @@
           (check-equal! (html-element-check! buf) 0 "no problem is left")
           (check-equal! (buffer-local-value 'diagnostics buf) '() "and none is shown")))
       (buffer-kill! buf))))
+
+(deftest 'html-m-dot-works-without-the-html-edit-package
+  "the key names a command of this package, and it runs the right one"
+  (lambda ()
+    (check-equal! (cadr (assoc "M-." *html-element-keys*)) "html-element-goto" "the key")
+    (let* ((go (command-fn "html-element-goto"))
+           (ran #f)
+           (with-edit (lambda (there?)
+                        (with-stubs (list (list 'command-fn (lambda (n) there?)) (list 'run-command (lambda (n) (set! ran n))))
+                          go)
+                        ran)))
+      (check-equal! (with-edit #f) "goto-thing-at-point" "without html-edit")
+      (check-equal! (with-edit #t) "html-edit-sync" "with it"))))

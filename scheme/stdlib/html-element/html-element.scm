@@ -668,8 +668,13 @@
     ("C-M-SPC" "html-element-mark-sexp")
     ("M-<up>" "html-element-up")
     ("M-<down>" "html-element-down")
-    ;; html-edit's page and the source meet at the element at point
-    ("M-." "html-edit-sync")))
+    ("M-." "html-element-goto")))
+
+;; html-edit is a package of its own: with it, its page and the source meet
+;; at the element at point; without it, M-. is what it is everywhere else
+(define-command "html-element-goto" "Show the element at point on its html-edit page, else go to the thing at point"
+  (lambda ()
+    (run-command (if (command-fn "html-edit-sync") "html-edit-sync" "goto-thing-at-point"))))
 
 (for-each (lambda (k) (define-key (mode-keymap "html-mode") (car k) (cadr k))) *html-element-keys*)
 

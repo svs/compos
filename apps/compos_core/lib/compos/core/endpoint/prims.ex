@@ -75,7 +75,7 @@ defmodule Compos.Core.Endpoint.Prims do
     :void
   end
 
-  # A GC-rooted result callback, same shape as lsp_cb/2: it fires from the
+  # A GC-rooted result callback: it fires from the
   # conn process, so the Scheme apply always moves to a task.
   defp endpoint_cb(callback) do
     refkey = {:endpoint_call, make_ref()}

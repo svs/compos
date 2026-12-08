@@ -440,7 +440,7 @@
    "image-generate" "insta" "replace-string" "jev" "jev-apropos" "chat-changes"
    "jj-push" "jj-recheck" "laya-server" "laya-server-stop" "chat-tools"
    "group-llm" "llm-prompt-sections"
-   "lsp-diagnostics-list" "lsp-hover" "lsp-status" "chat-tool-list"
+   "diagnostics-list" "chat-tool-list"
    "mcp-status" "llm-set-preset" "llm-set-preset-once" "llm-unset-preset"
    "list-migrations" "mode-list" "buffer-switcher" "local-models"
    "buffer-movie" "needle-index" "needle-server" "needle-server-stop"

@@ -1361,7 +1361,6 @@
 (define (on-block-click! name fn) (add-hook! (list 'block-click name) fn))
 (define (on-preview-link! verb fn) (add-hook! (list 'preview-link verb) fn))
 (define (on-endpoint-event! name fn) (add-hook! (list 'endpoint-event name) fn))
-(define (on-lsp-event! name fn) (add-hook! (list 'lsp-event name) fn))
 (define (on-agent-turn-end! name fn) (add-hook! (list 'agent-turn-end name) fn))
 (define (on-input-intent! type fn) (add-hook! (list 'input-intent type) fn))
 (define (on-fs-change! fn) (add-hook! 'fs-change-hook fn))
@@ -1739,7 +1738,7 @@
 
 ;;; --- connections --------------------------------------------------------------
 ;;; conn-list, conn-detail and conn-log answer for every connection kind
-;;; (mcp, lsp, endpoint, web-server, db) with plists. The package of a kind
+;;; (mcp, endpoint, web-server, db) with plists. The package of a kind
 ;;; picks the fields that its rows show.
 
 (domain! 'system)
@@ -1750,7 +1749,7 @@
        (conn-list kind)))
 
 (public! 'conn-list
-  "(conn-list KIND) — one plist per connection of KIND: 'mcp, 'lsp, 'endpoint, 'web-server or 'db")
+  "(conn-list KIND) — one plist per connection of KIND: 'mcp, 'endpoint, 'web-server or 'db")
 (public! 'conn-detail
   "(conn-detail KIND NAME) — the status plist of one connection, or #f when it never started")
 (public! 'conn-log
@@ -8291,8 +8290,7 @@
 (domain! 'files)
 (effects! '(read external))
 (editor--public-primitives!
-  '(raw-find-file remote-read remote-list-dir mcp-await-ready
-    lsp-buffer-request))
+  '(raw-find-file remote-read remote-list-dir mcp-await-ready))
 (domain! 'llm)
 (effects! '(read external spend))
 (editor--public-primitives!
@@ -8388,7 +8386,7 @@
 (effects! '(write external))
 (editor--public-primitives!
   '(clipboard-put! raw-http-request remote-write mcp-tool-call
-    mcp-disconnect! lsp-close! lsp-notify! lsp-open! lsp-stop!
+    mcp-disconnect!
     llm-catalog-install! llm-session-cancel! llm-session-close!))
 (domain! 'llm)
 (effects! '(write external spend))
@@ -8412,7 +8410,7 @@
     key-run-command dispatch-keys %shell-command->string-builtin
     start-process! local-start-process! start-terminal!
     local-start-terminal! process-restart! git-stage-file git-stage-patch
-    daemon-restart! daemon-provision-workspace! lsp-start! event-listener-watch!))
+    daemon-restart! daemon-provision-workspace! event-listener-watch!))
 (domain! 'system)
 (effects! '(write external execute))
 (editor--public-primitives!

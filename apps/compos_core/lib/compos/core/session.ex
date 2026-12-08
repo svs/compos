@@ -60,7 +60,6 @@ defmodule Compos.Core.Session do
     __MODULE__,
     Compos.Core.Browser.Prims,
     Compos.Core.MCP.Prims,
-    Compos.Core.LSP.Prims,
     Compos.Core.DB.Prims,
     Compos.Core.Endpoint.Prims,
     Compos.Core.WebServer.Prims,
@@ -1915,10 +1914,9 @@ defmodule Compos.Core.Session do
       # keystroke on :ui.
       #
       # It therefore CANNOT wait for work that needs the lane it is holding.
-      # lsp.scm delivers its events on :ui, so a wait-until on :ui for an
-      # LSP connection to reach "ready" blocks the very transition it waits
-      # for and always times out — while the same server polled from
-      # outside an eval is ready in two seconds. Waiting for a debounce, a
+      # An event handler runs on :ui, so a wait-until on :ui for what that
+      # handler does blocks the very change it waits for and always times
+      # out. Waiting for a debounce, a
       # buffer another process writes, or an MCP reply is fine: those
       # complete elsewhere. @wait_cap (or :wait_cap_ms, which a test lowers)
       # keeps a bad predicate well inside the
@@ -2312,7 +2310,6 @@ defmodule Compos.Core.Session do
     }
     |> Map.merge(Compos.Core.Browser.Prims.entries())
     |> Map.merge(Compos.Core.MCP.Prims.entries())
-    |> Map.merge(Compos.Core.LSP.Prims.entries())
     |> Map.merge(Compos.Core.DB.Prims.entries())
     |> Map.merge(Compos.Core.Endpoint.Prims.entries())
     |> Map.merge(Compos.Core.WebServer.Prims.entries())

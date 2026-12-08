@@ -89,7 +89,7 @@
     (events-list)
     (ai)
     (jj)
-    (lsp)
+    (diagnostics)
     (mcp-hub)
     (mcp)
     (models)

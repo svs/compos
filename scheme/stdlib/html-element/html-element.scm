@@ -492,9 +492,8 @@
 ;;; --- checking, as flymake does ----------------------------------------------
 ;;; The grammar's own view of the file, as diagnostics: syntax errors, end
 ;;; tags that close nothing, elements left open, ids used twice. They go
-;;; where the language servers' go, so the underline, the modeline count,
-;;; lsp-next-diagnostic and lsp-diagnostics-list all show them. A save
-;;; checks the file again.
+;;; to diagnostics-set!, so the underline, next-diagnostic and
+;;; diagnostics-list all show them. A save checks the file again.
 
 (define *html-element-void*
   '("area" "base" "br" "col" "embed" "hr" "img" "input" "link" "meta" "param" "source" "track" "wbr"))
@@ -544,17 +543,17 @@
     (append errors stray unclosed ids)))
 
 (define (html-element-check! buf)
-  (when (and (buffer-exists? buf) (buffer-derived-mode? buf "html-mode") (boundp 'lsp--diagnostics!))
+  (when (and (buffer-exists? buf) (buffer-derived-mode? buf "html-mode"))
     (let ((ds (with-current-buffer buf (lambda () (html-element-diagnostics)))))
-      (lsp--diagnostics! #f (list 'buffer buf 'diagnostics ds))
+      (diagnostics-set! buf ds)
       (length ds))))
 
 (define-command "html-check" "Check this HTML file and show what is wrong in it"
   (lambda ()
     (let ((n (html-element-check! (current-buffer))))
-      (message (cond ((not n) "html-check needs the lsp package")
+      (message (cond ((not n) "This buffer is not HTML")
                      ((= n 0) "No problems")
-                     (else (string-append (number->string n) " problem" (if (= n 1) "" "s") ": lsp-next-diagnostic walks them")))))))
+                     (else (string-append (number->string n) " problem" (if (= n 1) "" "s") ": next-diagnostic walks them")))))))
 
 (define (html-element--check-after-save!)
   (when (buffer-derived-mode? (current-buffer) "html-mode") (html-element-check! (current-buffer))))
@@ -658,9 +657,9 @@
     ("C-c C-i" "html-indent-buffer")
     ("C-c C-m" "html-element-select")
     ("C-c C-n" "html-tag-match")
-    ("C-c ! n" "lsp-next-diagnostic")
-    ("C-c ! p" "lsp-prev-diagnostic")
-    ("C-c ! l" "lsp-diagnostics-list")
+    ("C-c ! n" "next-diagnostic")
+    ("C-c ! p" "previous-diagnostic")
+    ("C-c ! l" "diagnostics-list")
     ("TAB" "html-indent-line")
     ("C-M-\\" "html-indent-region")
     ("C-M-f" "html-element-forward")

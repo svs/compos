@@ -11,7 +11,7 @@ decides policy. This document is about the other half of that sentence: what
 ## An editor is a fleet, not a program
 
 Count what runs at once in one daemon. Every open buffer. Every agent thread
-and its subprocess. Every LSP connection, MCP connection, PTY, endpoint,
+and its subprocess. Every MCP connection, PTY, endpoint,
 database connection and inbound HTTP listener. Every browser client. The file
 watcher, the checkpointer, the provenance weave, the scheme lanes.
 
@@ -22,7 +22,7 @@ and one slow thing stops the world. Here we do not have to.
 Four properties do the work.
 
 **A process per real thing.** A buffer is a process. So is an agent, a
-terminal, an LSP connection. `Compos.Core.Application` gives each kind its own
+terminal, an MCP connection. `Compos.Core.Application` gives each kind its own
 `Registry` and its own `DynamicSupervisor`. The registry is the name service,
 so `Buffer.exists?/1` is an ETS read and not a message. The supervisor is the
 failure boundary.

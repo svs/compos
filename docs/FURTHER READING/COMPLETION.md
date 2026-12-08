@@ -91,5 +91,5 @@ The mode's sources must answer in the call. An asynchronous source
 returns `#f` and shows the popup later from its own callback, so the
 collect falls through to dabbrev, dabbrev paints, and the server's
 answer replaces it a moment later. `M-/` hides that; typing would show
-it on every key. lsp-mode therefore stays manual until a source can
+it on every key. Such a mode stays manual until a source can
 answer `'pending`.

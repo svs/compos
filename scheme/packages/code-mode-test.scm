@@ -249,11 +249,7 @@
   (lambda ()
     (let* ((root (t--cm-git! (string-append (compos-home) "/zz-cm-proj")))
            (path (string-append root "/one.ex"))
-           (workspace (string-append root "-worktrees/a1"))
-           (saved-lsp lsp-auto-start))
-      ;; a .ex file in a git project would auto-attach elixir-ls, which
-      ;; then tries to install itself. This test is about the worktree.
-      (customize-set! 'lsp-auto-start #f)
+           (workspace (string-append root "-worktrees/a1")))
       (find-file path)
       (switch-to-buffer! path)
       (run-command "code-mode")
@@ -342,5 +338,4 @@
                     (when rec (group-record-delete! (plist-get rec 'id)))))
                 '("zz-cm-proj" "a1" "a2"))
       (shell-command->string (string-append "rm -rf " root " " root "-worktrees"))
-      (customize-set! 'lsp-auto-start saved-lsp)
       (t--cm-off!))))

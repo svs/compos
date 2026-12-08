@@ -686,7 +686,7 @@
   (let ((hit (scheme-ide--find-def name kind)))
     (cond
       (hit
-       (lsp--push-marker!)
+       (definition-push-marker!)
        ;; the page is a popup over the frame: keep it open and it covers
        ;; the code the reader asked for
        (when (equal? (current-buffer) *help-buffer*) (run-command "quit-window"))

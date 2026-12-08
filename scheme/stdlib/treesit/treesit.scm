@@ -57,16 +57,15 @@
 (define-derived-mode "scheme-mode" "prog-mode" (ts-mode "scheme"))
 
 ;; ruby and javascript ride the same dynamic-grammar path; without the
-;; grammar the mode still works (and an LSP server still attaches)
+;; grammar the mode still works
 (define-derived-mode "ruby-mode" "prog-mode" (ts-mode "ruby"))
 (define-derived-mode "js-mode" "prog-mode" (ts-mode "javascript"))
 
 ;; The editor's own surfaces are Elixir, HEEx, HTML and CSS, so those
-;; four read structurally too. Two of the names already existed without
-;; a mode behind them: lsp.scm registers elixir-ls for "elixir-mode",
-;; and browse sets "html-mode" on a page it renders.
+;; four read structurally too. browse already set "html-mode" on a page it
+;; renders.
 ;;
-;; html-mode stays outside prog-mode for that last reason: a browse page
+;; html-mode stays outside prog-mode for that reason: a browse page
 ;; is a document the reader never edits, and prog-mode-hook must not run
 ;; on it. A .html file still parses and highlights the same way.
 (define-derived-mode "css-mode" "prog-mode" (ts-mode "css"))

@@ -7,7 +7,7 @@
 ;;;
 ;;;   M-.      scheme-goto-definition — open buffers, then the bundled
 ;;;            source, then ~/.compos; a primitive echoes its doc
-;;;   M-,      the lsp marker stack takes the jump back
+;;;   M-,      definition-back — return to where the last jump started
 ;;;   C-c C-d  scheme-doc — one line in the echo area
 ;;;   C-M-i    completion over primitives and the catalog
 ;;;   squiggles: tree-sitter ERROR nodes, when the scheme grammar is
@@ -21,6 +21,33 @@
 (define *scheme-ide-chars* (string-append *symbol-chars* "*<>=+/"))
 
 (define (scheme-ide--symbol-at) (symbol-at-point-in *scheme-ide-chars*))
+
+;;; --- the way back ------------------------------------------------------------
+
+(define *definition-markers* '())   ; ((buffer point) ...), newest first
+
+(effects! '(write))
+
+(define (definition-push-marker!)
+  (set! *definition-markers*
+    (take (cons (list (current-buffer) (point)) *definition-markers*) 32)))
+
+(define-command "definition-back" "Return to where the last jump started"
+  (lambda ()
+    (if (null? *definition-markers*)
+        (message "No jump to go back from")
+        (let ((m (car *definition-markers*)))
+          (set! *definition-markers* (cdr *definition-markers*))
+          (if (buffer-known? (car m))
+              (begin (switch-to-buffer! (car m)) (goto-char! (cadr m)))
+              (message "That buffer is gone"))))))
+
+(global-set-key "M-," "definition-back")
+
+(public! 'definition-push-marker!
+  "(definition-push-marker!) — remember point, so that M-, returns here after a jump")
+
+(effects! '(read))
 
 ;;; --- definition --------------------------------------------------------------
 
@@ -119,7 +146,7 @@
           (let ((hit (scheme-ide--find-def sym)))
             (cond
               (hit
-               (lsp--push-marker!)
+               (definition-push-marker!)
                (if (equal? (car hit) 'buffer)
                    (switch-to-buffer! (cadr hit))
                    (visit (cadr hit)))
@@ -332,7 +359,7 @@
 (define (definition--go!)
   (let ((name (car definition--last)) (win (definition--window)))
     (set! definition--last #f)
-    (lsp--push-marker!)
+    (definition-push-marker!)
     (select-window! win)
     (message (string-append "Definition of " name))))
 

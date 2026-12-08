@@ -14,7 +14,7 @@ defmodule Compos.Core.Endpoint do
 
   Unsolicited frames flow to Scheme through one rooted handler
   (`on-event!` with kind endpoint, rooted in Compos.Core.Roots like the MCP
-  and LSP handlers): the handler receives (NAME KIND TEXT), where KIND is
+  handler): the handler receives (NAME KIND TEXT), where KIND is
   "frame" for a frame nobody asked for and "status" for a lifecycle
   change. Callbacks run on the connection's own `{:endpoint, name}` lane,
   so a chatty endpoint never queues behind a keystroke.

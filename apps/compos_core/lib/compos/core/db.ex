@@ -19,7 +19,7 @@ defmodule Compos.Core.DB do
   work: every query through its handle reaches the checked-out session.
 
   `query/4` never blocks the caller's lane. It answers through a callback,
-  the way LSP requests and endpoint asks do. `query/3` is blocking and
+  the way endpoint asks do. `query/3` is blocking and
   belongs on a worker lane, such as a Morg Scheme task.
   """
 

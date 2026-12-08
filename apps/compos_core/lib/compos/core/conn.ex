@@ -2,7 +2,7 @@ defmodule Compos.Core.Conn do
   @moduledoc """
   What every connection process shares: the status calls, the spawn of
   its subprocess, the bounded frame log, and how a connection fails and
-  leaves its last words. `LSP.Conn`, `MCP.Conn` and `Endpoint.Conn` use
+  leaves its last words. `MCP.Conn` and `Endpoint.Conn` use
   it; each keeps its own protocol and its own state.
 
   A state map that uses these helpers holds `name`, `status` and `log`.

@@ -65,12 +65,11 @@ defmodule Compos.Ui.RenderBench do
 
     # a file buffer of 3,000 lines of Elixir, typing near the top
     # a copy outside any repository: a file inside a worktree provisions a
-    # workspace daemon, and the language server stays off
+    # workspace daemon
     dir = Path.join(System.tmp_dir!(), "compos-render-bench")
     File.mkdir_p!(dir)
     path = Path.join(dir, "editor.ex")
     File.cp!(Path.expand("../../../compos_core/lib/compos/core/editor.ex", __DIR__), path)
-    {:ok, _} = Compos.Core.Session.eval("(customize-set! 'lsp-auto-start #f)")
     {:ok, _} = Compos.Core.Session.eval(~s{(visit "#{path}")})
     buf = Editor.current_buffer()
     Buffer.goto(buf, 200)

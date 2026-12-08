@@ -2,7 +2,7 @@ defmodule Compos.Core.JsonRpc do
   @moduledoc """
   JSON-RPC over a byte stream: lines for ACP, the Codex app server, an
   MCP server over stdio, the compos socket and a peer daemon, and
-  Content-Length frames for LSP. This module holds the framing and the
+  Content-Length frames for an endpoint. This module holds the framing and the
   envelopes. Each speaker keeps its own vocabulary and
   the ids it has in flight.
   """
@@ -31,26 +31,13 @@ defmodule Compos.Core.JsonRpc do
   @doc "One frame as wire bytes: the JSON and a newline."
   def encode(frame), do: [Jason.encode!(frame), "\n"]
 
-  @doc "One frame as LSP wire bytes: a Content-Length header, a blank line, the JSON."
-  def encode_content_length(frame), do: frame_content_length(Jason.encode!(frame))
-
   @doc "TEXT as one Content-Length frame: the header, a blank line, the bytes."
   def frame_content_length(text),
     do: ["Content-Length: ", Integer.to_string(byte_size(text)), "\r\n\r\n", text]
 
   @doc """
-  Every complete Content-Length frame in BUF, decoded, and the tail. The
-  LSP base protocol; a bare `\\n\\n` after the header is tolerated, and a
-  frame that is not JSON is dropped.
-  """
-  def split_content_length(buf) do
-    {bodies, rest} = split_content_length_raw(buf)
-    {decode_all(bodies), rest}
-  end
-
-  @doc """
   Every complete Content-Length body in BUF, as bytes, and the tail. A
-  header with no length is dropped and the split goes on after it.
+  bare `\\n\\n` after the header is tolerated. A header with no length is dropped and the split goes on after it.
   """
   def split_content_length_raw(buf, acc \\ []) do
     case header_split(buf) do

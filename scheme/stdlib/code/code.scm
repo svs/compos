@@ -403,9 +403,8 @@
                (filter (lambda (l) (= (code--line-indent l) base)) inside))))))
 
 ;;; --- go to definition ----------------------------------------------------------
-;;; The seam for LSP. With a language server attached, lsp-definition
-;;; answers. Without one, the same file answers: the first line that
-;;; defines the symbol under point.
+;;; The same file answers: the first line that defines the symbol under
+;;; point.
 
 ;; the code alphabet: no `*` or `/`, so `M-.` reads `foo` out of `foo/2`
 (define (code--symbol-at) (symbol-at-point))
@@ -430,10 +429,6 @@
   (let ((sym (code--symbol-at)))
     (cond
       ((not sym) (message "No symbol at point"))
-      ;; only a buffer with an attached server asks LSP; the fallback
-      ;; below keeps answering everywhere else
-      ((buffer-local-value 'lsp-server (current-buffer))
-       (lsp-definition sym))
       (else
         (let* ((buf (current-buffer))
                (hit (let loop ((ls (code--lines buf)))

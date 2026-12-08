@@ -1,6 +1,6 @@
 defmodule Compos.Core.Conn.Prims do
   @moduledoc """
-  One door for the connection families: MCP servers, LSP servers,
+  One door for the connection families: MCP servers,
   endpoints, web servers and databases. Each primitive names its KIND.
 
   Elixir finds the connections and converts their state maps to plists.
@@ -8,19 +8,19 @@ defmodule Compos.Core.Conn.Prims do
   """
 
   import Compos.Core.Prims
-  alias Compos.Core.{DB, Endpoint, LSP, MCP, Roots, WebServer}
+  alias Compos.Core.{DB, Endpoint, MCP, Roots, WebServer}
 
   # keys that are internal state, not a fact a view shows
   @hidden [:log, :caps]
 
   # the kinds whose mechanism sends events to one Scheme handler
-  @event_kinds ["mcp", "lsp", "endpoint", "terminal", "terminal-title", "terminal-var", "terminal-exit"]
+  @event_kinds ["mcp", "endpoint", "terminal", "terminal-title", "terminal-var", "terminal-exit"]
 
   @doc "Every primitive under its {name, doc} key."
   def entries do
     %{
       {"conn-list",
-       "(conn-list KIND) — return one plist per connection of KIND: mcp, lsp, endpoint, web-server or db."} =>
+       "(conn-list KIND) — return one plist per connection of KIND: mcp, endpoint, web-server or db."} =>
         fn [kind] -> Enum.map(list(s(kind)), &plist/1) end,
       {"conn-detail",
        "(conn-detail KIND NAME) — return the status plist of one connection, or #f when it never started."} =>
@@ -35,7 +35,7 @@ defmodule Compos.Core.Conn.Prims do
           for e <- log(s(kind), s(name)), do: [clock(e.at), to_string(e.dir), e.text]
         end,
       {"on-event!",
-       "(on-event! KIND HANDLER) — set the ONE handler for events of KIND: mcp (NAME STATUS), lsp (ID METHOD PARAMS), endpoint (NAME KIND TEXT), terminal (BUF STATUS WAS), each the plist terminal-status answers or #f, terminal-title (BUF TITLE), the OSC 0/2 title the program set, terminal-var (BUF NAME VALUE), a variable the program set with OSC 1337 SetUserVar, terminal-exit (BUF STATUS), the exit code when the buffer's process ends."} =>
+       "(on-event! KIND HANDLER) — set the ONE handler for events of KIND: mcp (NAME STATUS), endpoint (NAME KIND TEXT), terminal (BUF STATUS WAS), each the plist terminal-status answers or #f, terminal-title (BUF TITLE), the OSC 0/2 title the program set, terminal-var (BUF NAME VALUE), a variable the program set with OSC 1337 SetUserVar, terminal-exit (BUF STATUS), the exit code when the buffer's process ends."} =>
         fn [kind, handler] ->
           kind = s(kind)
           unless kind in @event_kinds, do: raise_scheme("on-event!: unknown kind #{kind}")
@@ -46,7 +46,8 @@ defmodule Compos.Core.Conn.Prims do
   end
 
   defp list("mcp"), do: MCP.connections()
-  defp list("lsp"), do: LSP.connections()
+  # no language servers any more; a published package (sockets) still asks
+  defp list("lsp"), do: []
   defp list("endpoint"), do: Endpoint.connections()
   defp list("web-server"), do: WebServer.servers()
   defp list("db"), do: DB.connections()
@@ -57,22 +58,11 @@ defmodule Compos.Core.Conn.Prims do
   defp detail("web-server", name), do: WebServer.detail(name)
   defp detail("db", name), do: Enum.find(DB.connections(), &(&1.name == name))
 
-  defp detail("lsp", id) do
-    with {name, root} <- LSP.parse_id(id), do: LSP.detail(name, root)
-  end
-
   defp detail(kind, _), do: unknown(kind)
 
   defp log("mcp", name), do: MCP.log(name)
   defp log("endpoint", name), do: Endpoint.log(name)
   defp log(kind, _) when kind in ["web-server", "db"], do: []
-
-  defp log("lsp", id) do
-    case LSP.parse_id(id) do
-      {name, root} -> LSP.log(name, root)
-      nil -> []
-    end
-  end
 
   defp log(kind, _), do: unknown(kind)
 

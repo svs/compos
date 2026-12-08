@@ -16,7 +16,7 @@ defmodule Compos.Core.Roots do
 
   Two kinds of entry:
 
-    * a slot: a single handler under a fixed key such as `{:on_event, "lsp"}`,
+    * a slot: a single handler under a fixed key such as `{:on_event, "mcp"}`,
       set by a Scheme primitive and read on every event. `put/2` stores
       the value, because the table is also where the reader finds it;
     * a hold: a callback under a fresh key such as `{:llm, ref}`, put

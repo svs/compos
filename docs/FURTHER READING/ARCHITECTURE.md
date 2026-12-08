@@ -120,7 +120,7 @@ dispatch it to another worker.
   holds no protocol: correlation is a serial ask queue with a sentinel, and
   what a frame means is Scheme policy. A connector for a database, a REPL,
   or a line-oriented service is a Scheme package over one endpoint, with no
-  new Elixir. LSP and MCP predate it and still hand-roll the same shape.
+  new Elixir. MCP predates it and still hand-rolls the same shape.
 - **WebServer** — named programmable inbound HTTP listeners. Each agent can
   start and stop its own Bandit server on a configured address and port.
   Elixir owns HTTP transport and parsing. One Scheme handler owns all routes
@@ -218,6 +218,6 @@ drive *us* (`Compos.Rpc.McpServer` on `~/.compos/sock-mcp`, reached through the 
 
 ## Ordering principle
 
-Anything an app could plausibly be — mail, agents, LSP UI, dired — is Scheme.
+Anything an app could plausibly be — mail, agents, dired — is Scheme.
 Elixir grows only when Scheme physically can't do it: a NIF, a socket, a PTY, a
 parser, a scheduler.

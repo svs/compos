@@ -1669,7 +1669,6 @@ body.unfocused .window.active .cursor {
    their own. They take no focus: the page under them stays live. A
    click on one goes where it points. M-x notifications keeps the history. */
 .notices {
-  pos.notices {
   position: fixed; top: 36px; right: 12px; z-index: var(--z-notice);
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px;
   width: min(26em, 44vw);
@@ -1734,7 +1733,7 @@ body.unfocused .window.active .cursor {
 .notice.folded { padding: 3px 4px 3px 10px; width: auto; max-width: 100%; }
 .notice.folded .notice-title { font-weight: var(--fw-reg); }
 .notice.folded .notice-body, .notice.folded .notice-actions { display: none; }
-e-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes notice-in { from { opacity: 0; transform: translateY(-4px); } }
 
 .echo-area {
   order: var(--ui-echo-order, -1);

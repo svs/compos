@@ -10,12 +10,12 @@
 (domain! 'ui)
 (effects! '(write))
 
-(defcustom 'compos-menu-buffer-limit 12
+(defcustom 'compos-menu-buffer-limit 5
   "Maximum number of recent buffers shown in the Buffers submenu."
   'group 'ui
   'type 'integer)
 
-(defcustom 'compos-menu-chat-limit 12
+(defcustom 'compos-menu-chat-limit 5
   "Maximum number of recent chats shown in the Chats submenu."
   'group 'ui
   'type 'integer)
@@ -95,15 +95,15 @@
                                   (if vis? "open" ""))))
                         shown)))
          (more-label (if (> (length bufs) (length shown))
-                         (string-append "Switch buffer... (" (number->string (length bufs)) ")")
-                         "Switch buffer...")))
+                         (string-append "More... (" (number->string (length bufs)) ")")
+                         "More...")))
     (list "submenu"
           "buffers"
           "Buffers"
           (if (null? bufs) "" (number->string (length bufs)))
           (append rows
-                  (list (list "sep")
-                        (compos-menu--cmd-item "vscode-buffers" more-label)
+                  (list (compos-menu--cmd-item "ibuffer" more-label)
+                        (list "sep")
                         (compos-menu--cmd-item "find-file" "Find file...")
                         (compos-menu--cmd-item "kill-buffer" "Close buffer"))))))
 
@@ -121,15 +121,18 @@
                                   ""
                                   cur?
                                   (if vis? "open" ""))))
-                        shown))))
+                        shown)))
+         (more-label (if (> (length chats) (length shown))
+                         (string-append "More... (" (number->string (length chats)) ")")
+                         "More...")))
     (list "submenu"
           "chats"
           "Chats"
           (if (null? chats) "" (number->string (length chats)))
           (append rows
-                  (list (list "sep")
-                        (compos-menu--cmd-item "chat-new" "New chat")
-                        (compos-menu--cmd-item "chat-list" "All chats..."))))))
+                  (list (compos-menu--cmd-item "chat-list" more-label)
+                        (list "sep")
+                        (compos-menu--cmd-item "chat-new" "New chat"))))))
 
 (define (compos-menu--layout-doc sym)
   (or (and (boundp 'panes-layout-spec)

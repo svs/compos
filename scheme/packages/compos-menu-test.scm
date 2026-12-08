@@ -25,6 +25,25 @@
       (check-true! (pair? (compos-menu-test--find-item items "cmd:command-palette"))
                    "bottom section includes command palette"))))
 
+(deftest 'compos-menu-shows-a-few-recent-items-and-more-opens-ibuffer-or-chat-list
+  "Buffers and Chats cap recent entries at 5 by default and link More... to ibuffer and chat-list"
+  (lambda ()
+    (let* ((items (compos-menu-items))
+           (buf-children (nth 4 (compos-menu-test--find-submenu items "buffers")))
+           (chat-children (nth 4 (compos-menu-test--find-submenu items "chats")))
+           (buf-rows (filter (lambda (x) (and (pair? x) (equal? (car x) "item") (string-prefix? "buf:" (cadr x)))) buf-children))
+           (chat-rows (filter (lambda (x) (and (pair? x) (equal? (car x) "item") (string-prefix? "chat:" (cadr x)))) chat-children))
+           (more-bufs (compos-menu-test--find-item buf-children "cmd:ibuffer"))
+           (more-chats (compos-menu-test--find-item chat-children "cmd:chat-list")))
+      (check-equal! compos-menu-buffer-limit 5 "default buffer limit is 5")
+      (check-equal! compos-menu-chat-limit 5 "default chat limit is 5")
+      (check-true! (<= (length buf-rows) 5) "Buffers shows at most 5 recent buffers")
+      (check-true! (<= (length chat-rows) 5) "Chats shows at most 5 recent chats")
+      (check-true! (pair? more-bufs) "Buffers More... runs ibuffer")
+      (check-true! (string-prefix? "More..." (nth 2 more-bufs)) "Buffers More... label")
+      (check-true! (pair? more-chats) "Chats More... runs chat-list")
+      (check-true! (string-prefix? "More..." (nth 2 more-chats)) "Chats More... label"))))
+
 (deftest 'compos-menu-scopes-buffers-and-chats-to-current-group
   "Buffers and Chats list only the current group's members and split chats from other buffers"
   (lambda ()

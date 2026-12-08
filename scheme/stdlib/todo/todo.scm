@@ -3273,7 +3273,9 @@ task that matches, and every ancestor of one so it keeps its place, as
               (let ((logs (or (plist-get t 'log) '())))
                 (unless (and (pair? logs) (string-suffix? line (car (reverse logs))))
                   (todo-update (plist-get t 'id) (list 'log line 'by "summary")))))
-            (todo-list (list 'assignee (chat-stable-id! buf)))))))))
+            ;; a question for the user is not work: its log is the question and the answer
+            (filter (lambda (t) (not (member "question" (or (plist-get t 'tags) '()))))
+                    (todo-list (list 'assignee (chat-stable-id! buf))))))))))
 
 ;; a chat that starts a turn on its task is working it: a task still in the
 ;; inbox or todo moves to doing. review, waiting, done and cancelled stay as
@@ -3703,7 +3705,7 @@ The user and every agent share one todo list. Each group keeps its tasks in its 
 - Waiting on someone: after `todo-wait`, call `(agent-listen! '(topic \"whatsapp:PHONE\" kind received task ID) NOTE)`. The event comes to you as a message; decide whether it answers, then carry on or listen again. `mail:ACCOUNT` topics need `match` with the sender.
 - WHO, and 'by in PROPS, is `agent:` and your agent id from `(chat-context)`.
 - A task that needs the user's OK, such as a draft before it goes out, goes to review. Do not continue it until the user approves.
-- A question for the user that you cannot go on without goes in with `(todo-block ID QUESTION WHO)`, not review (that approves finished work) and not wait (that is someone outside). The question becomes the status; stop there. The user answers and moves it back to todo.")
+- Anything you need the user to decide goes in with `(questions-ask! QUESTION PROPS)`, one call for each decision, before your turn ends; do not leave it only in your reply. It is not review (that approves finished work) and not wait (that is someone outside). The user answers it in `M-x questions` without opening your chat, so it must be complete there. PROPS: 'suggest what you would do and why; 'options ((LABEL EFFECT) ...), EFFECT saying what happens if they pick it; 'facts what they must know, one string each; 'todos the ids of the tasks it is about; 'files and 'whatsapp (\"JID NAME\") when they need to read them; 'due \"YYYY-MM-DD HH:MM\"; 'by WHO. The answer wakes your chat. Carry on with work that does not depend on it. Read `(questions-answered)` before you ask something the user may have settled. `(todo-block ID QUESTION WHO)` is for a whole task that cannot move and has no options to give.")
 
 (define (todo--chat-mode-hook!)
   (prompt-part-set! (current-buffer) "todo" todo-prompt))

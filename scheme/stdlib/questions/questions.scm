@@ -1,0 +1,664 @@
+;;; questions.scm --- M-x questions: every question an agent has for you, and what you answered.
+;;;
+;;; A row is a question. Its page holds what you need to answer it: the
+;;; suggestion, the options and what each one does, the facts, the WhatsApp
+;;; thread, the files and the tasks it is about. 1-9 take an option, a writes
+;;; an answer, and the chat that asked gets it.
+;;;
+;;; Three things are questions:
+;;; - a todo tagged "question", filed with questions-ask!. It stays after you
+;;;   answer, with the answer, and v shows those.
+;;; - a todo stopped with todo-block, until you answer.
+;;; - a chat whose turn ended waiting on you and that filed nothing. Its page
+;;;   shows its last message. Your answer files it, so it is kept too.
+;;;
+;;; A question takes the place of the chat's "Needs you" notice: the corner
+;;; shows the question, and a click opens its page.
+
+(require 'anchor)
+(require 'app-watch)
+(require 'apps)
+(require 'detail)
+(require 'notifications)
+(require 'tabulated-list)
+(require 'todo)
+
+(domain! 'interaction)
+(effects! '(write))
+
+(defcustom 'questions-files-directory "~/"
+  "The folder a question's File lines are relative to.")
+
+(effects! '(pure))
+
+(define *questions-id* "questions")
+(define *questions-mode* "questions-mode")
+(define *questions-detail-mode* "question-mode")
+(define *questions-blocked* "Blocked on your answer: ")
+(define *questions-live* "live:")
+
+;; (KEY COMMAND LABEL [TONE]): both keymaps, both key cards and the action bar
+(define questions-verbs
+  '(("a" "questions-answer" "Write an answer" "good")
+    ("o" "questions-open-task" "Open the task")
+    ("c" "questions-chat" "Open the chat")
+    ("x" "questions-drop" "No longer needed" "bad")
+    ("v" "questions-toggle-answered" "Open or answered")
+    ("g" "questions-refresh" "Refresh")))
+
+(define questions--digits '(1 2 3 4 5 6 7 8 9))
+(define (questions--pick-command n) (string-append "questions-pick-" (number->string n)))
+(define (questions--keys-card extra)
+  (append '(("1-9" "take an option"))
+          (map (lambda (v) (list (car v) (string-downcase (caddr v)))) questions-verbs) extra))
+(define (questions--key-table)
+  (append (map (lambda (v) (list (car v) (cadr v))) questions-verbs)
+          (map (lambda (n) (list (number->string n) (questions--pick-command n))) questions--digits)))
+
+;;; ------------------------------------------------------------- the record
+;; The notes of a filed question hold one line a fact, "Key: text".
+
+(define (questions--values notes key)
+  "every KEY: line of NOTES, in order"
+  (let ((pre (string-append key ": ")))
+    (map (lambda (l) (string-trim (substring l (string-length pre) (string-length l))))
+         (filter (lambda (l) (string-prefix? pre l)) (string-split (or notes "") "\n")))))
+(define (questions--value notes key)
+  (let ((v (questions--values notes key))) (if (pair? v) (car v) #f)))
+
+(define (questions--one-line s) (string-trim (string-replace (format "~a" s) "\n" " ")))
+(define (questions--short s n) (if (> (string-length s) n) (string-append (substring s 0 (- n 1)) "…") s))
+(define (questions--blank? s) (or (not (string? s)) (equal? (string-trim s) "")))
+
+(define (questions--option s)
+  "'Label | what happens' as (LABEL EFFECT)"
+  (let ((p (string-split s " | ")))
+    (list (string-trim (car p)) (if (pair? (cdr p)) (string-trim (string-join (cdr p) " | ")) ""))))
+
+(define (questions--filed? t) (and (member "question" (or (plist-get t 'tags) '())) #t))
+(define (questions--blocked? t)
+  (and (equal? (plist-get t 'state) "blocked")
+       (string-prefix? *questions-blocked* (or (plist-get t 'status) ""))))
+
+(define (questions--notes props)
+  "PROPS of questions-ask! as the lines of the todo's notes"
+  (let ((one (lambda (k v) (if (questions--blank? v) '() (list (string-append k ": " (questions--one-line v))))))
+        (many (lambda (k vs) (map (lambda (v) (string-append k ": " (questions--one-line v))) (or vs '())))))
+    (string-join
+      (append (one "Suggest" (plist-get props 'suggest))
+              (map (lambda (o)
+                     (let ((o (if (pair? o) o (list o))))
+                       (string-append "Option: " (questions--one-line (car o))
+                                      (if (pair? (cdr o)) (string-append " | " (questions--one-line (cadr o))) ""))))
+                   (or (plist-get props 'options) '()))
+              (many "Fact" (plist-get props 'facts))
+              (many "WhatsApp" (plist-get props 'whatsapp))
+              (many "Todo" (plist-get props 'todos))
+              (many "File" (plist-get props 'files))
+              (one "Due" (plist-get props 'due))
+              (one "Client" (plist-get props 'client))
+              (one "Chat" (plist-get props 'chat)))
+      "\n")))
+
+(effects! '(read))
+
+(define (questions--group-label g)
+  (or (and g (ignore-errors (lambda () (group-name g)))) ""))
+
+(define (questions--record t)
+  "todo T as a question"
+  (let* ((n (plist-get t 'notes)) (f (questions--filed? t))
+         (status (or (plist-get t 'status) ""))
+         (open? (not (member (plist-get t 'state) '("done" "cancelled"))))
+         (a (plist-get t 'assignee)))
+    (list 'id (plist-get t 'id) 'kind (if f 'filed 'blocked) 'todo t 'open open?
+          'question (if f (plist-get t 'title)
+                        (substring status (string-length *questions-blocked*) (string-length status)))
+          'about (if f #f (plist-get t 'title))
+          'suggest (and f (questions--value n "Suggest"))
+          'options (if f (map questions--option (questions--values n "Option")) '())
+          'facts (if f (questions--values n "Fact") '())
+          'files (if f (questions--values n "File") '())
+          'whatsapp (if f (questions--values n "WhatsApp") '())
+          'todos (if f (questions--values n "Todo") '())
+          'due (and f (questions--value n "Due"))
+          'chat (or (and f (questions--value n "Chat"))
+                    (and (string? a) (string-prefix? "chat:" a) a))
+          'answer (and (not open?) (or (questions--value n "Answer") status))
+          'answered (and (not open?) (or (questions--value n "Answered") ""))
+          'group (plist-get t 'group)
+          'client (or (and f (questions--value n "Client")) (questions--group-label (plist-get t 'group)))
+          'created (or (plist-get t 'created) ""))))
+
+(define (questions--live-record b)
+  "the question chat B waits on, from its last turn"
+  (let ((id (chat-stable-id! b)))
+    (list 'id (string-append *questions-live* id) 'kind 'live 'todo #f 'open #t
+          'question (let ((w (buffer-local-value 'chat-goal-why b)))
+                      (if (questions--blank? w) (string-append (chats-title b) " waits on you") w))
+          'about (chats-title b) 'suggest #f 'options '() 'facts '() 'files '() 'whatsapp '() 'todos '()
+          'due #f 'chat id 'buffer b 'answer #f 'answered #f
+          'group (buffer-group b) 'client (questions--group-label (buffer-group b))
+          'created "")))
+
+(define (questions--waiting-chats)
+  "the chats whose last turn ended on a question for the user"
+  (filter (lambda (b) (and (chat-buffer? b)
+                           (eq? (buffer-local-value 'chat-goal-status b) 'needs-you)
+                           (not (buffer-local-value 'chat-turn-active b))
+                           (string? (buffer-local-value 'chat-id b))))
+          (buffer-list)))
+
+(define (questions--todo-questions)
+  (let* ((ts (todo-list))
+         (filed (map questions--record (filter questions--filed? ts)))
+         (covered (apply append (map (lambda (q) (plist-get q 'todos)) filed))))
+    (append filed
+            (map questions--record
+                 (filter (lambda (t) (and (not (questions--filed? t)) (questions--blocked? t)
+                                          (not (member (plist-get t 'id) covered))))
+                         ts)))))
+
+(define (questions-of-chat chat-id)
+  "(questions-of-chat CHAT-ID) -- the open questions that chat filed"
+  (filter (lambda (q) (equal? (plist-get q 'chat) chat-id)) (questions--todo-questions)))
+
+(define (questions-open)
+  "(questions-open) -- every open question for the user as plists, the one due first on top"
+  (let* ((kept (questions--todo-questions))
+         (asked (map (lambda (q) (plist-get q 'chat)) kept))
+         (live (filter (lambda (q) (not (member (plist-get q 'chat) asked)))
+                       (map questions--live-record (questions--waiting-chats)))))
+    (map caddr (sort (map (lambda (q) (list (or (plist-get q 'due) "9999") (plist-get q 'id) q))
+                          (append kept live))))))
+
+(define (questions-answered)
+  "(questions-answered) -- every question that was answered or dropped, the newest first"
+  (reverse
+    (map caddr (sort (map (lambda (t) (let ((q (questions--record t)))
+                                        (list (if (questions--blank? (plist-get q 'answered)) (plist-get q 'created) (plist-get q 'answered))
+                                              (plist-get q 'id) q)))
+                          (filter questions--filed? (todo-list '(state ("done" "cancelled")))))))))
+
+(define (questions-get id)
+  "(questions-get ID) -- the question ID, open or answered, or #f"
+  (or (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open))
+      (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-answered))))
+
+(define (questions--due q)
+  "the deadline, or the day of the answer, as (WORD TONE)"
+  (let* ((d (plist-get q 'due)) (now (format-time (current-time) "%Y-%m-%d %H:%M")) (today (substring now 0 10)))
+    (cond ((not (plist-get q 'open))
+           (let ((a (plist-get q 'answered))) (list (if (>= (string-length (or a "")) 10) (substring a 5 10) "answered") "good")))
+          ((not d) (list "when you can" "dim"))
+          ((string<? d (if (> (string-length d) 10) now today)) (list "overdue" "bad"))
+          ((string-prefix? today d) (list (if (> (string-length d) 10) (string-append "today " (substring d 11 16)) "today") "bad"))
+          (else (list (string-append "by " (substring d 5 10)) "warn")))))
+
+;;; ------------------------------------------------------------- whatsapp
+;; The thread is read behind the page and kept per chat: (JID AT TEXT).
+(define *questions-wa* (if (boundp '*questions-wa*) *questions-wa* '()))
+
+(effects! '(read external))
+(define (questions--wa-read jid)
+  (mcp-call! 'whatsapp "list_messages"
+             (string-append "{\"chat_jid\":\"" jid "\",\"limit\":12,\"include_context\":false}")))
+
+(effects! '(pure))
+(define (questions--wa-jid s) (car (string-split s " ")))
+(define (questions--wa-name s) (let ((p (cdr (string-split s " ")))) (if (pair? p) (string-join p " ") s)))
+(define (questions--wa-lines text)
+  "the messages of TEXT oldest first, each as (TIME WHO BODY)"
+  (let loop ((ls (string-split (or text "") "\n")) (cur #f) (out '()))
+    (if (null? ls) (if cur (cons cur out) out)
+        (let ((l (car ls)))
+          (if (and (string-prefix? "[20" l) (string-contains? l " From: "))
+              (let* ((r (string-join (cdr (string-split l " From: ")) " From: ")) (p (string-split r ": ")))
+                (loop (cdr ls)
+                      (list (substring l 6 17) (if (equal? (car p) "Me") "Us" (car p)) (string-join (cdr p) ": "))
+                      (if cur (cons cur out) out)))
+              (loop (cdr ls) (if cur (list (car cur) (cadr cur) (string-append (caddr cur) "\n" l)) cur) out))))))
+
+;;; ------------------------------------------------------------- listing
+(effects! '(read))
+(define (questions--answered-view? buf) (and (buffer-local-value 'questions-answered-view buf) #t))
+(define (questions--rows buf) (if (questions--answered-view? buf) (questions-answered) (questions-open)))
+(define (questions--cells buf q)
+  (list (car (questions--due q)) (plist-get q 'question)
+        (if (plist-get q 'open) (plist-get q 'client) (questions--one-line (or (plist-get q 'answer) "")))))
+(define (questions--columns buf)
+  (let ((done? (questions--answered-view? buf)))
+    (list (list (if done? "ANSWERED" "ANSWER BY") 13 'style (lambda (buf q) (list 'badge (cadr (questions--due q)))))
+          (list "QUESTION" #f 'style 'title)
+          (list (if done? "YOUR ANSWER" "ABOUT") (if done? 34 16) 'style 'dim))))
+(define (questions--listing) (list-mode-group-buffer *questions-mode*))
+(define (questions--list-imenu buf)
+  (map (lambda (q off)
+         (list (with-current-buffer buf (lambda () (line-number-at-pos off))) "question" (plist-get q 'question)
+               (string-append (car (questions--due q)) " · " (plist-get q 'client))))
+       (questions--rows buf) (list-offsets buf)))
+
+(effects! '(write display))
+(define-list-mode! *questions-mode*
+  (list
+    'doc (string-append
+           "Every question an agent has for you, the one due first on top. Moving the point shows the question's page beside the list: "
+           "the suggestion, the options, the facts, the WhatsApp thread, the files and the task. "
+           "1 to 9 take that option (RET sends it, or add words first), a writes your own answer, o opens the task, c the chat that asked, "
+           "x drops a question you no longer need, v shows the answered ones or the open ones, g reads again. "
+           "/ narrows, w watches, q quits. The same keys work on the page.")
+    'buffer "*questions*"
+    'transient #f
+    'selection-face "select"
+    'selection-trim 1
+    'rows questions--rows
+    'key (lambda (buf q) (plist-get q 'id))
+    'markable? (lambda (buf q) #f)
+    'columns questions--columns
+    'cells questions--cells
+    'layouts (list (list 'name 'narrow 'max-cols (lambda (buf) 70)
+                         'columns (lambda (buf) (let ((c (questions--columns buf))) (list (car c) (cadr c))))
+                         'cells (lambda (buf q) (let ((c (questions--cells buf q))) (list (car c) (cadr c)))))
+                   (list 'name 'wide 'default #t))
+    'preview (lambda (buf q) (questions-show! q))
+    'title (lambda (buf) (if (questions--answered-view? buf) "Questions you answered" "Questions for you"))
+    'noun "question"
+    'footer (lambda (buf) (questions--keys-card '(("/" "filter") ("w" "watch") ("q" "quit"))))
+    'keys (append (questions--key-table) '(("q" "quit-window")))))
+
+;;; ------------------------------------------------------------- page
+(define-mode *questions-detail-mode* (lambda () (buffer-set-read-only! (current-buffer) #t)))
+(mode-keys! *questions-detail-mode* (questions--key-table))
+(mode-doc! *questions-detail-mode* "One question and all you need to answer it. 1 to 9 take an option, a writes your own answer, o opens the task, c the chat that asked, x drops the question, v shows the answered ones or the open ones in the list, g reads again; C-` walks the pages you opened, M-RET keeps this one.")
+(detail-name! *questions-detail-mode* (lambda (buf) (string-append "*" (or (buffer-local-value 'questions-name buf) buf) "*")))
+(app-detail-keys! *questions-mode* *questions-detail-mode*)
+(app-watch-define! *questions-mode*)
+(app-watch-define! *questions-detail-mode*)
+
+(effects! '(pure))
+(define (questions--page id) (string-append "*questions:" id "*"))
+
+(define (questions--plain s) (string-replace (string-replace s "**" "") "`" ""))
+;; a line of reading text the point can stand on
+(define (questions--line class text)
+  (list 'tag "c-row" 'class class 'text text 'anchor-name (questions--short (questions--one-line text) 110)
+        'attrs '(("style" "white-space:pre-wrap"))))
+(define (questions--md-line l)
+  (let ((x (string-trim l)))
+    (cond ((string-prefix? "#" x) (component 'ui/section (list 'title (string-trim (string-replace x "#" "")) 'level 3)))
+          ((string-prefix? "- " x) (questions--line "c-bullet" (questions--plain (substring x 2 (string-length x)))))
+          (else (questions--line "c-prose" (questions--plain x))))))
+(define (questions--md text)
+  (let ((ls (filter (lambda (l) (let ((x (string-trim l))) (and (> (string-length x) 0) (not (equal? x "---")))))
+                    (string-split (or text "") "\n"))))
+    (if (null? ls) (list (component 'ui/empty (list 'text "Nothing here."))) (map questions--md-line ls))))
+(define (questions--group title body) (component 'ui/group (list 'title title 'body body)))
+(define (questions--last n l) (if (> (length l) n) (list-tail l (- (length l) n)) l))
+
+(effects! '(read))
+(define (questions--file-block f)
+  (let ((p (expand-file-name (if (or (string-prefix? "/" f) (string-prefix? "~" f)) f
+                                 (string-append questions-files-directory f)))))
+    (questions--group f (if (file-exists? p) (questions--md (read-file p))
+                            (list (component 'ui/empty (list 'text "This file does not exist.")))))))
+
+(define (questions--wa-block w)
+  (let ((hit (assoc (questions--wa-jid w) *questions-wa*)))
+    (questions--group (string-append "WhatsApp: " (questions--wa-name w))
+      (if (not hit) (list (component 'ui/empty (list 'text "Reading the thread…")))
+          (let ((ms (questions--wa-lines (caddr hit))))
+            (if (null? ms) (list (component 'ui/empty (list 'text "No messages could be read.")))
+                (map (lambda (m)
+                       (list 'tag "c-row" 'class "c-prose" 'attrs '(("style" "white-space:pre-wrap"))
+                             'anchor-name (questions--short (string-append (cadr m) ": " (questions--one-line (caddr m))) 110)
+                             'segs (list (list "c-dim" (string-append (car m) "  ")) (list "c-strong" (string-append (cadr m) "  "))
+                                         (list "" (string-trim (caddr m))))))
+                     ms)))))))
+
+(define (questions--task-block id)
+  (let ((t (ignore-errors (lambda () (todo-get id)))))
+    (if (not t) (questions--group (string-append "Task " id) (list (component 'ui/empty (list 'text "This task does not exist."))))
+        (questions--group (string-append "Task: " (plist-get t 'title) "  ·  " (plist-get t 'state))
+          (append (questions--md (plist-get t 'status))
+                  (list (component 'ui/section (list 'title "Last steps" 'level 3)))
+                  (map (lambda (l) (component 'ui/row (list 'text (questions--short l 400))))
+                       (questions--last 5 (filter (lambda (l) (not (string-contains? l " summary turn: "))) (or (plist-get t 'log) '())))))))))
+
+(define (questions--page-blocks q)
+  (let ((d (questions--due q)) (opts (if (plist-get q 'open) (plist-get q 'options) '())) (t (plist-get q 'todo)))
+    (append
+      (list (component 'ui/title (list 'text (plist-get q 'question) 'badge (car d) 'tone (cadr d)))
+            (component 'ui/meta
+              (list 'segs (append (list (list "" (if (equal? (plist-get q 'client) "") "general" (plist-get q 'client))))
+                                  (if (questions--blank? (plist-get q 'created)) '()
+                                      (list '("c-sep" "  ·  ") (list "c-dim" (string-append "asked " (plist-get q 'created)))))
+                                  (if (plist-get q 'about) (list '("c-sep" "  ·  ") (list "c-dim" (plist-get q 'about))) '()))))
+            (component 'ui/actions
+              (list 'actions
+                    (append (map (lambda (o n) (list (questions--pick-command n) (car o) (number->string n) "good"))
+                                 (take-n opts 9) (take-n questions--digits (min 9 (length opts))))
+                            (map (lambda (v) (if (pair? (cdddr v)) (list (cadr v) (caddr v) (car v) (cadddr v)) (list (cadr v) (caddr v) (car v))))
+                                 questions-verbs)))))
+      (if (plist-get q 'open) '()
+          (list (questions--group "Your answer" (questions--md (plist-get q 'answer)))))
+      (if (plist-get q 'suggest) (list (questions--group "Suggestion" (list (questions--line "c-prose" (plist-get q 'suggest))))) '())
+      (if (pair? (plist-get q 'options))
+          (list (questions--group "What each answer does"
+                  (map (lambda (o n) (component 'ui/row (list 'segs (list (list "c-strong" (string-append (number->string n) "  " (car o)))
+                                                                          (list "" (string-append "   " (cadr o)))))))
+                       (take-n (plist-get q 'options) 9) (take-n questions--digits (min 9 (length (plist-get q 'options)))))))
+          '())
+      (if (pair? (plist-get q 'facts))
+          (list (questions--group "What you need to know" (map (lambda (f) (questions--line "c-bullet" f)) (plist-get q 'facts)))) '())
+      (if (eq? (plist-get q 'kind) 'live)
+          (list (questions--group "What the chat said" (questions--md (ignore-errors (lambda () (subagent-last-assistant (plist-get q 'buffer)))))))
+          '())
+      (map questions--wa-block (plist-get q 'whatsapp))
+      (if (eq? (plist-get q 'kind) 'blocked)
+          (append (list (questions--task-block (plist-get q 'id)))
+                  (if (questions--blank? (plist-get t 'notes)) '() (list (questions--group "The task's brief" (questions--md (plist-get t 'notes))))))
+          '())
+      (map questions--task-block (plist-get q 'todos))
+      (map questions--file-block (plist-get q 'files))
+      (list (list 'tag "c-group" 'class "c-dim" 'text "end")))))
+
+(define (questions--page-imenu buf)
+  (map (lambda (r) (list (car r) "part" (caddr r) ""))
+       (filter (lambda (r)
+                 (let ((n (caddr r)))
+                   (or (member n '("Your answer" "Suggestion" "What each answer does" "What you need to know" "What the chat said" "The task's brief"))
+                       (string-prefix? "WhatsApp: " n) (string-prefix? "Task: " n) (string-suffix? ".md" n))))
+               (anchor-imenu-rows buf))))
+
+(effects! '(write))
+(define (questions--render! buf q)
+  (buffer-set-read-only! buf #f)
+  (anchor-page! buf (questions--page-blocks q))
+  (buffer-set-local! buf 'footer-line-blocks
+    (list (component 'ui/keys-bar (list 'main (questions--keys-card '(("C-`" "next page") ("M-RET" "keep") ("w" "watch")))))))
+  (buffer-set-read-only! buf #t))
+
+(define (questions--claim! buf role)
+  (let ((g (group-here)))
+    (when (and g (not (equal? (buffer-group buf) g))) (buffer-move-to-group! buf g))
+    (app-claim! buf *questions-id* role)))
+
+(define (questions--page! q)
+  "Q's page, drawn; shows nothing"
+  (let ((buf (questions--page (plist-get q 'id))))
+    (unless (buffer-known? buf)
+      (buffer-create buf)
+      (with-current-buffer buf (lambda () (set-mode! *questions-detail-mode*)))
+      (desktop-skip! buf 'render-blocks)
+      (desktop-skip! buf 'footer-line-blocks))
+    (buffer-set-local! buf 'questions-id (plist-get q 'id))
+    (buffer-set-local! buf 'questions-name (questions--short (plist-get q 'question) 60))
+    (buffer-set-local! buf 'imenu-index-function 'questions--page-imenu)
+    (questions--render! buf q)
+    buf))
+
+(effects! '(write external))
+(define (questions--wa-fetch! q force)
+  "read Q's threads behind the page; one under a minute old stands"
+  (for-each
+    (lambda (w)
+      (let* ((jid (questions--wa-jid w)) (hit (assoc jid *questions-wa*)))
+        (when (or force (not hit) (> (- (current-time) (cadr hit)) 60))
+          (task-run! (lambda () (questions--wa-read jid))
+            (lambda (ok? text)
+              (set! *questions-wa* (cons (list jid (current-time) (if (and ok? (string? text)) text ""))
+                                         (filter (lambda (x) (not (equal? (car x) jid))) *questions-wa*)))
+              (let ((buf (questions--page (plist-get q 'id))) (now (questions-get (plist-get q 'id))))
+                (when (and now (buffer-known? buf)) (questions--render! buf now))))
+            30000))))
+    (plist-get q 'whatsapp)))
+
+(effects! '(write display external))
+(define (questions-show! q)
+  "(questions-show! QUESTION) -- draw QUESTION's page and show it beside the listing"
+  (when q
+    (let ((buf (questions--page! q)))
+      (questions--claim! buf 'detail)
+      (questions--wa-fetch! q #f)
+      (display-buffer-detail! buf (questions--listing)))))
+
+;;; ------------------------------------------------------------- ask
+(effects! '(write))
+(define (questions--redraw!)
+  (for-each (lambda (b) (when (and (equal? (buffer-local-value 'mode-name b) *questions-mode*) (app-watching? b)) (list-refresh! b)))
+            (buffer-list)))
+
+(define (questions--notify! q)
+  "the corner shows Q until you open it or answer it"
+  (let ((page (questions--page (plist-get q 'id))))
+    (notifications-resolve! page)
+    (notify! "question" (plist-get q 'question)
+             (or (and (plist-get q 'suggest) (string-append "Suggestion: " (plist-get q 'suggest))) (plist-get q 'about) (plist-get q 'client))
+             (list 'buffer page 'question (plist-get q 'id) 'sticky #t))))
+
+(define (questions--unique-id! id title)
+  "two todos filed in one second can share an id: give this one its own, or an answer lands on the other"
+  (let ((same (filter (lambda (t) (equal? (plist-get t 'id) id)) (todo-list '(all #t)))))
+    (if (< (length same) 2) id
+        (let ((new (string-append id "-" (number->string (length same))))
+              (mine (find (lambda (t) (equal? (plist-get t 'title) title)) same)))
+          (todo--write-span! mine (todo--render (plist-put mine 'id new)))
+          new))))
+
+(define (questions-ask! question props)
+  "(questions-ask! QUESTION PROPS) -- file QUESTION for the user and show it in the corner; answers its id. PROPS: by (who asks), suggest (what you would do and why), options ((LABEL EFFECT) ...), facts (what the user must know, one string each), todos (ids of the tasks it is about), files, whatsapp (\"JID NAME\" ...), due (YYYY-MM-DD [HH:MM]), client, group and chat (the calling chat and its group by default). The same QUESTION again replaces its context"
+  (let* ((here (current-buffer))
+         (chat (or (plist-get props 'chat) (and (chat-buffer? here) (chat-stable-id! here))))
+         (group (or (plist-get props 'group) (buffer-group here)))
+         (by (or (plist-get props 'by) chat "agent"))
+         (title (questions--one-line question))
+         (notes (questions--notes (plist-put props 'chat chat)))
+         (same (find (lambda (q) (and (eq? (plist-get q 'kind) 'filed) (equal? (plist-get q 'question) title)
+                                      (equal? (plist-get q 'chat) chat)))
+                     (questions--todo-questions)))
+         (id (if same
+                 (begin (todo-update (plist-get same 'id) (list 'notes notes 'by by)) (plist-get same 'id))
+                 (questions--unique-id!
+                   (todo-create title (list 'group group 'state "blocked" 'tags '("question") 'notes notes 'by by))
+                   title))))
+    (unless same (questions--notify! (questions--record (todo-get id))))
+    (questions--redraw!)
+    id))
+
+;;; ------------------------------------------------------------- answer
+(effects! '(write external spend))
+(define (questions--chat-buffer q)
+  "the chat that asked, live or read back from its file, or #f"
+  (or (plist-get q 'buffer)
+      (let ((c (plist-get q 'chat)))
+        (and c (ignore-errors (lambda () (todo--open-chat c (or (plist-get q 'group) (frame-group)))))))))
+
+(define (questions--tell! q text)
+  "give the chat that asked the user's answer; answers what happened, in words"
+  (let ((b (questions--chat-buffer q)))
+    (if (and b (ignore-errors
+                 (lambda ()
+                   (agent-wake! b 'todo
+                     (string-append "The user answered your question.\nQuestion: " (plist-get q 'question) "\nAnswer: " text
+                                    (if (pair? (plist-get q 'todos)) (string-append "\nTasks: " (string-join (plist-get q 'todos) ", ")) "")
+                                    "\nAct on it now."))
+                   #t)))
+        "its chat has it"
+        "saved, but no chat could be woken")))
+
+(define (questions--close! id text)
+  "keep TEXT as the answer of filed question ID"
+  (let ((n (or (plist-get (todo-get id) 'notes) "")))
+    (todo-update id (list 'notes (string-append n "\nAnswer: " (questions--one-line text)
+                                                "\nAnswered: " (format-time (current-time) "%Y-%m-%d %H:%M"))
+                          'by todo-user))
+    (todo-done id text todo-user)))
+
+(define (questions-answer! id text)
+  "(questions-answer! ID TEXT) -- the user's answer to question ID: kept with it and on its tasks, then given to the chat that asked; only the user answers"
+  (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open))))
+    (if (not q) "that question is already closed"
+        (let ((note (string-append "The user's answer, " (format-time (current-time) "%Y-%m-%d %H:%M") ": " text
+                                   "\n(to: " (plist-get q 'question) ")"))
+              (kind (plist-get q 'kind)))
+          (cond ((eq? kind 'filed)
+                 (for-each (lambda (x) (ignore-errors (lambda () (todo-update x (list 'note note 'by todo-user))))) (plist-get q 'todos))
+                 (questions--close! id text))
+                ((eq? kind 'blocked)
+                 (todo-update id (list 'state "todo" 'note note 'log (string-append "answered: " text) 'by todo-user)))
+                ;; a chat that filed nothing: file it now, so the question and the answer are kept
+                ((plist-get q 'group)
+                 (let* ((said (or (ignore-errors (lambda () (subagent-last-assistant (plist-get q 'buffer)))) ""))
+                        (title (questions--one-line (plist-get q 'question)))
+                        (new (questions--unique-id!
+                               (todo-create title
+                                 (list 'group (plist-get q 'group) 'state "blocked" 'tags '("question") 'by (plist-get q 'chat)
+                                       'notes (questions--notes
+                                                (list 'chat (plist-get q 'chat)
+                                                      'facts (map questions--plain
+                                                                  (filter (lambda (l) (not (questions--blank? l))) (string-split said "\n")))))))
+                               title)))
+                   (questions--close! new text))))
+          (notifications-resolve! (questions--page id))
+          (let ((r (questions--tell! q text))) (questions--redraw!) r)))))
+
+;;; ------------------------------------------------------------- notices
+;; What agents-goal-notify! asks: a chat came to wait on the user, or no
+;; longer does.
+(effects! '(write display))
+(define (questions-chat-waits! buf)
+  "(questions-chat-waits! BUF) -- chat BUF waits on the user: show its question in the corner, unless it filed one, which shows already"
+  (when (null? (questions-of-chat (chat-stable-id! buf)))
+    (questions--notify! (questions--live-record buf)))
+  (questions--redraw!))
+
+(define (questions-chat-resumed! buf)
+  "(questions-chat-resumed! BUF) -- chat BUF no longer waits: take its unfiled question away"
+  (notifications-resolve! (questions--page (string-append *questions-live* (chat-stable-id! buf))))
+  (questions--redraw!))
+
+(define (questions--todo-moved! old new who text)
+  "a task stopped on a question shows it; one that moved on takes it away"
+  (cond ((and (questions--blocked? new) (not (questions--filed? new))) (questions--notify! (questions--record new)))
+        ((equal? (plist-get old 'state) "blocked") (notifications-resolve! (questions--page (plist-get new 'id)))))
+  (questions--redraw!))
+(add-hook! 'todo-state-functions 'questions--todo-moved!)
+
+;;; ------------------------------------------------------------- commands
+(effects! '(read))
+(define (questions--at)
+  (let ((id (buffer-local-value 'questions-id (current-buffer))))
+    (if id (questions-get id)
+        (let ((l (questions--listing))) (and (buffer-known? l) (list-current l))))))
+
+(effects! '(write display external spend))
+(define (questions--after!)
+  "after an answer the next question's page takes the pane"
+  (let ((l (questions--listing)))
+    (when (buffer-known? l) (list-refresh! l) (let ((n (list-current l))) (when n (questions-show! n))))))
+
+(define (questions--with fn)
+  "run FN on the open question at hand"
+  (let ((q (questions--at)))
+    (cond ((not q) (message "No question here"))
+          ((not (plist-get q 'open)) (message "This question is answered"))
+          (else (fn q)))))
+
+(define (questions--send! q initial)
+  (read-string (string-append "Answer: " (questions--short (plist-get q 'question) 70) " ")
+    (lambda (text)
+      (if (questions--blank? text) (message "Nothing sent")
+          (let ((r (questions-answer! (plist-get q 'id) (string-trim text))))
+            (questions--after!)
+            (message (string-append "Answered: " r)))))
+    'initial (or initial "")))
+
+(for-each
+  (lambda (n)
+    (define-command (questions--pick-command n) (string-append "Answer with option " (number->string n))
+      (lambda ()
+        (questions--with
+          (lambda (q)
+            (if (> n (length (plist-get q 'options))) (message "No such option; a writes your own answer")
+                (questions--send! q (car (list-ref (plist-get q 'options) (- n 1))))))))))
+  questions--digits)
+
+(define-command "questions-answer" "Write your own answer to this question"
+  (lambda () (questions--with (lambda (q) (questions--send! q #f)))))
+(define-command "questions-open-task" "Open the task this question is about"
+  (lambda ()
+    (let ((q (questions--at)))
+      (cond ((not q) (message "No question here"))
+            ((pair? (plist-get q 'todos)) (todo-show-detail! (car (plist-get q 'todos))))
+            ((plist-get q 'todo) (todo-show-detail! (plist-get q 'id)))
+            (else (message "No task for this question; c opens its chat"))))))
+(define-command "questions-chat" "Go to the chat that asked"
+  (lambda ()
+    (let* ((q (questions--at)) (b (and q (questions--chat-buffer q))))
+      (if b (todo--show-chat! b) (message "No chat for this question")))))
+(define-command "questions-drop" "Drop this question: it no longer needs an answer"
+  (lambda ()
+    (questions--with
+      (lambda (q)
+        (cond ((eq? (plist-get q 'kind) 'blocked) (message "This one is the task itself: answer it, or o opens the task"))
+              (else
+               (y-or-n "Drop this question? "
+                 (lambda ()
+                   (if (eq? (plist-get q 'kind) 'live)
+                       (buffer-set-local! (plist-get q 'buffer) 'chat-goal-status 'idle)
+                       (questions--close! (plist-get q 'id) "No longer needed"))
+                   (notifications-resolve! (questions--page (plist-get q 'id)))
+                   (questions--after!)
+                   (message "Dropped")))))))))
+(define-command "questions-toggle-answered" "Show the questions you answered, or the open ones"
+  (lambda ()
+    (let ((l (questions--listing)))
+      (when (buffer-known? l)
+        (buffer-set-local! l 'questions-answered-view (not (questions--answered-view? l)))
+        (buffer-set-local! l 'list-layout-cache #f)
+        (questions--after!)))))
+(define-command "questions-refresh" "Read the questions and this page again"
+  (lambda ()
+    (let ((l (questions--listing)) (q (questions--at)))
+      (when (buffer-known? l) (list-refresh! l))
+      (when q
+        (let ((b (questions--page (plist-get q 'id)))) (when (buffer-known? b) (questions--render! b q)))
+        (questions--wa-fetch! q #t)))))
+
+;;; ------------------------------------------------------------- the way in
+(define (questions-list!)
+  "the listing of this group, made and drawn; shows nothing"
+  (let ((buf (questions--listing)))
+    (buffer-create buf)
+    (questions--claim! buf 'list)
+    (with-current-buffer buf (lambda () (set-mode! *questions-mode*)))
+    (buffer-set-local! buf 'imenu-index-function 'questions--list-imenu)
+    buf))
+
+(define-command "questions" "Every question an agent has for you, each with the context to answer it"
+  (lambda ()
+    (let ((buf (questions-list!)))
+      (app-open! buf)
+      (questions-show! (list-current buf))
+      buf)))
+(app-entry! "questions")
+
+(define (questions-visit! id)
+  "(questions-visit! ID) -- open M-x questions with question ID's page; what a click on its notice does"
+  (let ((q (questions-get id)))
+    (run-command "questions")
+    (if q (questions-show! q) (message "That question is closed"))))
+
+(effects! '(read))
+(public! 'questions-open "(questions-open) -- every open question for the user as plists, the one due first on top")
+(public! 'questions-answered "(questions-answered) -- every question that was answered or dropped, the newest first; read it before you ask something again")
+(public! 'questions-get "(questions-get ID) -- the question ID, open or answered, or #f")
+(public! 'questions-of-chat "(questions-of-chat CHAT-ID) -- the open questions that chat filed")
+(effects! '(write))
+(public! 'questions-ask! "(questions-ask! QUESTION PROPS) -- file a question for the user in M-x questions; PROPS: by suggest options ((LABEL EFFECT) ...) facts todos files whatsapp (\"JID NAME\") due client group chat; the same QUESTION again replaces its context; answers its id, and your chat is woken with the answer")
+(effects! '(write external spend))
+(public! 'questions-answer! "(questions-answer! ID TEXT) -- record the user's own answer to question ID and wake the chat that asked; only the user answers")
+(effects! '(write display external))
+(public! 'questions-visit! "(questions-visit! ID) -- open M-x questions with question ID's page")
+
+(provide 'questions)

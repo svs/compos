@@ -1062,11 +1062,15 @@
     ;; no question waits any more: its notice has nothing left to ask
     (unless waits?
       (buffer-set-local! buf 'chat-goal-noted #f)
-      (notifications-resolve! buf))
+      (notifications-resolve! buf)
+      (when (boundp 'questions-chat-resumed!) (questions-chat-resumed! buf)))
     (when (and waits? (not (buffer-local-value 'chat-goal-noted buf)) (not (window-showing buf)))
       (buffer-set-local! buf 'chat-goal-noted status)
-      (notify! "chat" (string-append "Needs you: " (chats-title buf)) why
-               (list 'buffer buf 'sticky #t)))))
+      ;; the corner shows the question itself, and a click opens its page
+      (if (boundp 'questions-chat-waits!)
+          (questions-chat-waits! buf)
+          (notify! "chat" (string-append "Needs you: " (chats-title buf)) why
+                   (list 'buffer buf 'sticky #t))))))
 (add-hook! 'chat-status-hook 'agents-goal-notify!)
 
 (define (agents-goal-restate! buf status why)

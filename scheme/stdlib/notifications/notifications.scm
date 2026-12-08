@@ -155,8 +155,10 @@ first, so a notice that waits for you is not pushed off by status updates"
 or its command; #t when it went somewhere"
   (let ((buf (notifications--data e 'buffer))
         (jid (notifications--data e 'jid))
-        (cmd (notifications--data e 'command)))
-    (cond ((and (string? buf) (buffer-known? buf))
+        (cmd (notifications--data e 'command))
+        (question (notifications--data e 'question)))
+    (cond ((and (string? question) (boundp 'questions-visit!)) (questions-visit! question) #t)
+          ((and (string? buf) (buffer-known? buf))
            (switch-to-buffer-in-group! buf) #t)
           ((and (string? jid) (boundp 'whatsapp--open-chat!))
            (whatsapp--open-chat! (list 'jid jid 'name (or (notifications--data e 'title) jid)) #t) #t)

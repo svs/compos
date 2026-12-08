@@ -117,6 +117,8 @@
     (llm-gate)
     (agent-sandbox)
     (todo)
+    ;; every question an agent has for you, in place of the Needs you notices
+    (questions)
     (agent-listen)
     (llm-costs)
     (telemetry)

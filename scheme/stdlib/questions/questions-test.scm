@@ -1,0 +1,96 @@
+;;; questions-test.scm --- a question is kept with its answer, and the chat that asked gets it.
+
+(domain! 'testing)
+(effects! '(read write))
+
+(define t--questions-notices '())
+(define t--questions-woken '())
+
+(define (t--questions-in-group fn)
+  ;; FN gets a fresh group; no notice shows and no chat wakes
+  (set! t--questions-notices '())
+  (set! t--questions-woken '())
+  (with-fresh-group "zz-questions"
+    (lambda (g)
+      (with-stubs (list (list 'notify! (lambda (source title &optional body props)
+                                         (set! t--questions-notices (cons (list source title props) t--questions-notices)) 1))
+                        (list 'questions--chat-buffer (lambda (q) (plist-get q 'chat)))
+                        (list 'agent-wake! (lambda (b source text) (set! t--questions-woken (cons (list b text) t--questions-woken)) #t)))
+        ;; the tasks go with the group: a deleted group's folder is still read
+        (lambda ()
+          (unwind-protect
+            (lambda () (fn g))
+            (lambda ()
+              (for-each (lambda (t) (when (equal? (plist-get t 'group) g) (todo--write-span! (todo-get (plist-get t 'id)) #f)))
+                        (todo-list '(all #t))))))))))
+
+(define (t--questions-ask g &rest more)
+  (questions-ask! "zz send it?"
+    (append more (list 'group g 'chat "chat:zz:1" 'by "agent:zz" 'suggest "Send it."
+                       'options '(("Send" "It goes out.") ("Leave" "Nothing is sent."))
+                       'facts '("You promised it.")))))
+
+(deftest 'questions-ask-keeps-the-context-and-shows-one-notice
+  "a filed question reads back whole, and asking it again replaces its context"
+  (lambda ()
+    (t--questions-in-group
+      (lambda (g)
+        (let* ((id (t--questions-ask g)) (q (questions-get id)))
+          (check-equal! (plist-get q 'options) '(("Send" "It goes out.") ("Leave" "Nothing is sent.")) "the options and what each does")
+          (check-equal! (plist-get q 'suggest) "Send it." "the suggestion")
+          (check-equal! (plist-get q 'facts) '("You promised it.") "the facts")
+          (check-equal! (plist-get q 'chat) "chat:zz:1" "who asked")
+          (check-false! (plist-get (plist-get q 'todo) 'assignee) "no assignee: closing it never archives the chat that asked")
+          (check-equal! (length t--questions-notices) 1 "one notice")
+          (check-equal! (plist-get (caddr (car t--questions-notices)) 'question) id "which opens the question")
+          (check-equal! (t--questions-ask g 'due "2030-01-01") id "the same question is the same todo")
+          (check-equal! (plist-get (questions-get id) 'due) "2030-01-01" "with its new context")
+          (check-equal! (length t--questions-notices) 1 "and no second notice"))))))
+
+(deftest 'questions-answer-is-kept-and-reaches-the-chat-and-the-task
+  "the answer stays with the question, goes on its tasks, and wakes the chat that asked"
+  (lambda ()
+    (t--questions-in-group
+      (lambda (g)
+        (let* ((task (todo-create "zz task" (list 'group g))) (id (t--questions-ask g 'todos (list task))))
+          (check-equal! (questions-answer! id "Send") "its chat has it" "the chat was woken")
+          (check-equal! (car (car t--questions-woken)) "chat:zz:1" "the one that asked")
+          (check-contains! (cadr (car t--questions-woken)) "Answer: Send" "with the answer")
+          (check-false! (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open)) "no longer open")
+          (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-answered))))
+            (check-equal! (plist-get q 'answer) "Send" "kept with the answer")
+            (check-equal! (length (plist-get q 'options)) 2 "and its options"))
+          (check-contains! (plist-get (todo-get task) 'notes) "Send" "the task holds the answer")
+          (check-equal! (questions-answer! id "Leave") "that question is already closed" "answered once"))))))
+
+(deftest 'questions-shows-a-blocked-task-until-it-is-answered
+  "todo-block is a question too; the answer takes the task back to todo"
+  (lambda ()
+    (t--questions-in-group
+      (lambda (g)
+        (let ((id (todo-create "zz blocked" (list 'group g 'state "doing"))))
+          (todo-block id "zz which checkout?" "agent:zz")
+          (check-equal! (plist-get (questions-get id) 'question) "zz which checkout?" "the question, without its heading")
+          (check-equal! (length t--questions-notices) 1 "it shows in the corner")
+          (questions-answer! id "the main one")
+          (check-equal! (plist-get (todo-get id) 'state) "todo" "the task can move again")
+          (check-contains! (plist-get (todo-get id) 'notes) "the main one" "and holds the answer"))))))
+
+(deftest 'questions-log-takes-no-turn-lines
+  "a chat's status lines stay out of the log of a question, even one that names the chat as assignee"
+  (lambda ()
+    (t--questions-in-group
+      (lambda (g)
+        (let ((id (t--questions-ask g)))
+          (todo-update id (list 'assignee "chat:zz:1" 'by "agent:zz"))
+          (with-stubs (list (list 'chat-stable-id! (lambda (b) "chat:zz:1")))
+            (lambda () (todo--on-chat-status! "zz" 'working "zz unrelated work")))
+          (check-false! (any (lambda (l) (string-contains? l "zz unrelated work")) (plist-get (todo-get id) 'log)) "not logged"))))))
+
+(deftest 'questions-verbs-are-on-both-maps
+  "every verb and every digit is bound on the list and on the page"
+  (lambda ()
+    (for-each (lambda (m)
+                (for-each (lambda (k) (check-equal! (keymap-lookup (mode-keymap m) (car k)) (cadr k) (string-append m " " (car k))))
+                          (questions--key-table)))
+              (list *questions-mode* *questions-detail-mode*))))

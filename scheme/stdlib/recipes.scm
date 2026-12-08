@@ -85,6 +85,7 @@
 (subagents :requires (agent-fleet ibuffer) :api 1)
 (telemetry :requires (tabulated-list) :api 1)
 (test :requires () :api 1)
+(questions :requires (anchor app-watch apps detail notifications tabulated-list todo) :api 1)
 (todo :requires (prompts app-watch tab-bars apps events transient tabulated-list) :api 1)
 (tool-results :requires () :api 1)
 (tools :requires () :api 1)

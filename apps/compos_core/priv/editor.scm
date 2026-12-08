@@ -8371,18 +8371,17 @@
 (effects! '(write))
 
 ;; primitives with no catalog entry yet, some of them used by packages that
-;; live outside this checkout (endpoint, google, web-server). They are
+;; live outside this checkout (endpoint, web-server). They are
 ;; published and stamped here: the stamp belongs to the primitive, and a
 ;; read is taken or refused by it whether or not the package loaded
-(let ((stamps '(((read) count-words file-glob google-accounts google-oauth-status)
+(let ((stamps '(((read) count-words file-glob)
                 ((read) call-gate-armed?)
                 ((read) random-bytes seal unseal)
                 ((write) append-file! write-private-file! redo! vm-collect! buffer-store-export! buffer-store-adopt!)
                 ((write execute) with-call-gate)
                 ((write execute) release-install-binary!)
-                ((write external) google-http! google-oauth-start! web-server-start! web-server-stop!)
-                ((write external execute) endpoint-ask endpoint-send! endpoint-start! endpoint-stop!)
-                ((destroy external) google-revoke!))))
+                ((write external) web-server-start! web-server-stop!)
+                ((write external execute) endpoint-ask endpoint-send! endpoint-start! endpoint-stop!))))
   (for-each (lambda (pair)
               (editor--public-primitives! (cdr pair))
               (for-each (lambda (n) (catalog-meta! 'function (symbol->string n) 'effects (car pair)))

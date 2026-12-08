@@ -36,7 +36,6 @@ defmodule Compos.Core.SchemeAPI do
     |> Map.merge(profiler_primitives())
     |> Map.merge(discovery_primitives())
     |> Map.merge(irc_primitives())
-    |> Map.merge(google_primitives())
     |> Map.merge(http_primitives())
     |> Map.merge(Compos.Core.Cron.primitives())
     |> Compos.Core.SchemeRawNames.add()
@@ -72,51 +71,6 @@ defmodule Compos.Core.SchemeAPI do
     after
       File.rm(tmp)
     end
-  end
-
-  defp google_primitives do
-    convert = &Compos.Core.LLM.json_to_scheme/1
-
-    %{
-      {"google-oauth-start!",
-       "(google-oauth-start! CLIENT SCOPES) — start native desktop OAuth using a client JSON file or installed-client record."} =>
-        fn [path, scopes] ->
-          convert.(Compos.Core.Google.connect(Compos.Core.Session.scheme_to_json(path), scopes))
-        end,
-      {"google-oauth-status",
-       "(google-oauth-status) — current OAuth progress without credentials."} => fn [] ->
-        convert.(Compos.Core.Google.status())
-      end,
-      {"google-accounts",
-       "(google-accounts) — connected account subjects, emails, and scopes; never tokens."} =>
-        fn [] -> convert.(Compos.Core.Google.accounts()) end,
-      {"google-http!",
-       "(google-http! ACCOUNT METHOD URL PARAMS BODY [CALLBACK]) — authenticated Google HTTP request with an explicit account."} =>
-        fn
-          [account, url, request_json, callback] ->
-            async_dispatch(callback, fn ->
-              convert.(Compos.Core.Google.request_json(account, url, request_json))
-            end)
-
-          [account, method, url, params, body | rest] ->
-            params = Compos.Core.Session.scheme_to_json(params)
-            body = Compos.Core.Session.scheme_to_json(body)
-
-            work = fn ->
-              convert.(Compos.Core.Google.request(account, method, url, params, body))
-            end
-
-            case rest do
-              [] -> work.()
-              [callback] -> async_dispatch(callback, work)
-            end
-        end,
-      {"google-revoke!",
-       "(google-revoke! ACCOUNT CALLBACK) — revoke and remove one Google account connection."} =>
-        fn [account, callback] ->
-          async_dispatch(callback, fn -> convert.(Compos.Core.Google.disconnect(account)) end)
-        end
-    }
   end
 
   # Every HTTP request in the editor is its own curl command line.
@@ -255,8 +209,7 @@ defmodule Compos.Core.SchemeAPI do
     end
   end
 
-  # The seam lets a test answer a request with no network, the way
-  # :google_http does for Google.
+  # The seam lets a test answer a request with no network.
   defp http_perform(req) do
     case Application.get_env(:compos_core, :http_request) do
       nil -> Req.request(req)

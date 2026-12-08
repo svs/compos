@@ -97,7 +97,6 @@ defmodule Compos.Core.Application do
       # stdlib loads, and a cast to a process that isn't up yet is silently
       # dropped — the browser would then be told this daemon serves nothing
       Compos.Core.Browser,
-      Compos.Core.Google,
       # the workflows: supervised consumers of the event log whose handlers
       # are Scheme. Before Session: a package defines its workflow at load,
       # inside Session's boot, and a workflow started then waits for

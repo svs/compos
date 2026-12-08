@@ -5,7 +5,7 @@ defmodule Compos.Core.WebServer do
   Each named server has its own Bandit listener and one handler. Bandit
   owns sockets, HTTP parsing, and response writes. The handler decides all
   routing and response policy from request data. A handler is a Scheme
-  procedure, or an Elixir fun for a core module (the Google OAuth redirect).
+  procedure.
   """
 
   use GenServer, restart: :temporary
@@ -173,9 +173,6 @@ defmodule Compos.Core.WebServer do
 
   # an Elixir fun is a handler that a core module owns, such as the
   # Google OAuth redirect; every other handler is a Scheme procedure
-  defp call_handler(fun, request, _lane, _name) when is_function(fun, 1),
-    do: {:ok, fun.(request)}
-
   defp call_handler(handler, request, lane, name),
     do: Session.call_fn(handler, [request], nil, lane, "web server #{name}")
 

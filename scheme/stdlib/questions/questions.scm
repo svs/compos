@@ -428,13 +428,18 @@
   (for-each (lambda (b) (when (and (equal? (buffer-local-value 'mode-name b) *questions-mode*) (app-watching? b)) (list-refresh! b)))
             (buffer-list)))
 
+(define (questions--notice-options q)
+  "the options a notice has buttons for; the page has them all"
+  (let ((o (plist-get q 'options))) (if (> (length o) 4) (take-n o 4) o)))
+
 (define (questions--notify! q)
   "the corner shows Q until you open it or answer it"
   (let ((page (questions--page (plist-get q 'id))))
     (notifications-resolve! page)
     (notify! "question" (plist-get q 'question)
              (or (and (plist-get q 'suggest) (string-append "Suggestion: " (plist-get q 'suggest))) (plist-get q 'about) (plist-get q 'client))
-             (list 'buffer page 'question (plist-get q 'id) 'sticky #t))))
+             (list 'buffer page 'question (plist-get q 'id) 'sticky #t
+                   'actions (append (map (lambda (o) (questions--short (car o) 32)) (questions--notice-options q)) '("Answer…"))))))
 
 (define (questions--unique-id! id title)
   "two todos filed in one second can share an id: give this one its own, or an answer lands on the other"
@@ -564,14 +569,23 @@
           ((not (plist-get q 'open)) (message "This question is answered"))
           (else (fn q)))))
 
-(define (questions--send! q initial)
+(define (questions--send! q initial &optional stay)
+  "ask for the answer to Q, INITIAL typed already, and send it; STAY leaves the windows alone"
   (read-string (string-append "Answer: " (questions--short (plist-get q 'question) 70) " ")
     (lambda (text)
       (if (questions--blank? text) (message "Nothing sent")
           (let ((r (questions-answer! (plist-get q 'id) (string-trim text))))
-            (questions--after!)
+            (unless stay (questions--after!))
             (message (string-append "Answered: " r)))))
     'initial (or initial "")))
+
+(define (questions-notice-act! id n)
+  "(questions-notice-act! ID N) -- button N (from 0) on question ID's notice: the answer prompt with that option typed, or empty for the last button. RET sends it; no window changes"
+  (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open))))
+    (if (not q)
+        (begin (notifications-resolve! (questions--page id)) (message "That question is closed"))
+        (let ((opts (questions--notice-options q)))
+          (questions--send! q (and (< n (length opts)) (car (list-ref opts n))) #t)))))
 
 (for-each
   (lambda (n)

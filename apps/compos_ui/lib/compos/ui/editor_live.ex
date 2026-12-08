@@ -300,6 +300,15 @@ defmodule Compos.Ui.EditorLive do
     {:noreply, socket |> drain() |> refresh()}
   end
 
+  # a button on a corner notice: notifications.scm knows what it does
+  def handle_event("notice_act", %{"seq" => seq, "n" => n}, socket) when is_binary(seq) and is_binary(n) do
+    Input.run(socket.assigns.frame, fn ->
+      Compos.Core.Session.call_named("notifications-act!", [seq, n])
+    end)
+
+    {:noreply, socket |> drain() |> refresh()}
+  end
+
   # a plain single click, sent after the event that put point: what it
   # means is the buffer's (mouse-click-hook; a list opens the row)
   def handle_event("mouse_click", %{"win" => win}, socket) do
@@ -1513,9 +1522,21 @@ defmodule Compos.Ui.EditorLive do
         <c-text class="notice-source">{source}</c-text>
         <c-text class="notice-title">{title}</c-text>
         <c-text :if={body != ""} class="notice-body">{body}</c-text>
+        <c-group :if={notice_actions(@state, seq) != []} class="notice-actions">
+          <button :for={{label, n} <- Enum.with_index(notice_actions(@state, seq))} type="button" class="notice-action"
+            phx-click="notice_act" phx-value-seq={seq} phx-value-n={n}>{label}</button>
+        </c-group>
       </c-group>
     </c-group>
     """
+  end
+
+  # the buttons of the notice SEQ: its row of the (SEQ LABEL ...) rows
+  defp notice_actions(state, seq) do
+    Enum.find_value(chrome(state, "notice-actions"), [], fn
+      [^seq | labels] -> Enum.filter(labels, &is_binary/1)
+      _ -> nil
+    end)
   end
 
   defp notices(state) do

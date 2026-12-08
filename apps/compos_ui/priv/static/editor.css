@@ -1607,6 +1607,14 @@ body.unfocused .window.active .cursor {
   grid-column: 2; color: var(--dim-fg);
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
+/* A notice with buttons asks something: its title reads whole. */
+.notice:has(.notice-actions) .notice-title { white-space: normal; }
+.notice-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; padding-top: 6px; }
+.notice-action {
+  font: inherit; color: var(--default-fg); cursor: pointer; padding: 2px 8px;
+  background: transparent; border: 1px solid color-mix(in srgb, var(--accent-fg) 45%, transparent);
+}
+.notice-action:hover { background: color-mix(in srgb, var(--accent-fg) 16%, transparent); }
 @keyframes notice-in { from { opacity: 0; transform: translateY(-4px); } }
 
 .echo-area {

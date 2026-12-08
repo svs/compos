@@ -51,6 +51,13 @@
   (map (lambda (n) (list (number->string (car n)) (nth 1 n) (nth 2 n) (nth 3 n)))
        *notifications-shown*))
 
+(define (notifications--actions)
+  "the buttons of the notices on screen, as (SEQ LABEL ...)"
+  (filter (lambda (r) (pair? (cdr r)))
+          (map (lambda (n) (cons (number->string (car n))
+                                 (or (and (> (length n) 5) (notifications--data (nth 5 n) 'actions)) '())))
+               *notifications-shown*)))
+
 (define (notifications--sticky? n)
   (and (> (length n) 5) (notifications--data (nth 5 n) 'sticky) #t))
 
@@ -67,6 +74,7 @@ first, so a notice that waits for you is not pushed off by status updates"
 (effects! '(write display))
 
 (define (notifications--publish!)
+  (frame-chrome-set! "notice-actions" (notifications--actions))
   (frame-chrome-set! "notifications" (notifications--chrome)))
 
 (define (notifications--publish-unread!)
@@ -174,6 +182,14 @@ or its command; #t when it went somewhere"
     (notifications-done! s)
     (when (and n (> (length n) 5)) (notifications-visit! (nth 5 n)))))
 
+(define (notifications-act! seq n)
+  "a click on button N (from 0) of the notice SEQ: the notice stays until what it asks is done"
+  (let* ((s (if (string? seq) (string->number seq) seq))
+         (i (if (string? n) (string->number n) n))
+         (hit (find (lambda (x) (equal? (car x) s)) *notifications-shown*))
+         (question (and hit (> (length hit) 5) (notifications--data (nth 5 hit) 'question))))
+    (when (and question i (boundp 'questions-notice-act!)) (questions-notice-act! question i))))
+
 ;;; M-x notifications: the history
 
 (effects! '(read))
@@ -258,4 +274,5 @@ or its command; #t when it went somewhere"
 (public! 'notifications-done! "(notifications-done! SEQ) -- the notice SEQ is dealt with: off the screen, out of the bell and the list")
 (public! 'notifications-resolve! "(notifications-resolve! BUF) -- the notices about BUF are done or seen: off the screen and out of the bell's count")
 (public! 'notifications-visit! "(notifications-visit! NOTICE) -- go where NOTICE points: its buffer, WhatsApp chat, mailbox or command")
+(public! 'notifications-act! "(notifications-act! SEQ N) -- what a click on button N of the notice SEQ does; the buttons are the notice's 'actions")
 (public! 'notifications-click! "(notifications-click! SEQ) -- what a click on the notice SEQ in the corner does: take it away and go where it points")

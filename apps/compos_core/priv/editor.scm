@@ -4019,11 +4019,17 @@
         ctx
         (let ((line (and pos (with-current-buffer buf (lambda () (line-number-at-pos pos)))))
               (sel (editor-context-selection buf)))
-          (string-append "- " buf " (" (or (buffer-local-value 'mode-name buf) "fundamental-mode") ")"
+          (string-append "- " (editor-context-name buf) " (" (or (buffer-local-value 'mode-name buf) "fundamental-mode") ")"
                          (if line (string-append ", line " (number->string line)) "")
                          (or (and line (editor-context-section buf line)) "")
                          (if ctx (string-append ": " ctx) "")
                          (or sel ""))))))
+
+;; what an agent calls BUF: a chat goes by its id, and its name, which a
+;; title changes, is only a label; any other buffer goes by its name
+(define (editor-context-name buf)
+  (let ((id (and (buffer-known? buf) (buffer-local-value 'chat-id buf))))
+    (if id (string-append id " " (format "~s" buf)) buf)))
 
 ;; one line for every visible buffer except EXCLUDE (the chat itself) and
 ;; SKIP, deduped, the last focused first; "" when none has a line
@@ -4110,7 +4116,7 @@
 
 ;; the chat the user types in: the context lists leave it out, so name it
 (define (editor-context-this-chat chat)
-  (string-append "- " chat " (this chat, where the user types)"))
+  (string-append "- " (editor-context-name chat) " (this chat, where the user types)"))
 
 (define (ts-mode lang)
   (lambda () (buffer-set-local! (current-buffer) 'ts-lang lang)))

@@ -1080,11 +1080,25 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; the buffer that holds a group's durable state ('group-meta,
 ;; 'group-layout): its chat. A chat made by group-chat but never shown
 (define (chat-stable-id! buf)
-  (or (buffer-local-value 'chat-id buf)
-      (let ((id (string-append "chat:" (number->string (current-time)) ":"
-                               (number->string (group-id-take!)))))
-        (buffer-set-local! buf 'chat-id id)
-        id)))
+  (if (and (string? buf) (string-prefix? "chat:" buf))
+      buf
+      (or (buffer-local-value 'chat-id buf)
+          (let ((id (string-append "chat:" (number->string (current-time)) ":"
+                                   (number->string (group-id-take!)))))
+            (buffer-set-local! buf 'chat-id id)
+            id))))
+
+;; A title renames a chat's buffer, so a held name goes stale and an id
+;; does not. Whoever keeps a chat keeps its id and asks here when it needs
+;; the buffer. Awake chats answer first: meta.db can trail a rename.
+(define (chat-buffer who)
+  (cond ((not (string? who)) #f)
+        ((string-prefix? "chat:" who)
+         (or (find (lambda (b) (equal? (buffer-local-value 'chat-id b) who)) (buffer-list))
+             (let ((hit (chat-list (list 'chat-ids (list who)))))
+               (and (pair? hit) (car hit)))))
+        ((buffer-known? who) who)
+        (else #f)))
 
 (define (group-primary-chat g)
   (let* ((id (group-resolve-id g))
@@ -5270,6 +5284,8 @@ is forgotten and that group falls back to creation order in the switcher."
 (public! 'group-names-all "(group-names-all) -> every group name, the pseudo groups last")
 (public! 'last-chats "(last-chats) -> the chats you used most recently, most recent first")
 (public! 'chat-stable-id! "(chat-stable-id! BUF) -> the durable chat id of BUF; gives BUF one the first time")
+(public! 'chat-buffer "(chat-buffer ID) -> the buffer a chat id names now, awake or asleep, or #f; a title renames the buffer and keeps the id")
+(catalog-meta! 'function "chat-buffer" 'domain 'chat 'effects '(read))
 (public! 'mode-group-buffers "(mode-group-buffers MODE) -> the buffers in MODE, most recent first")
 (public! 'mode-groups-refresh! "(mode-groups-refresh!) -- bring the mode groups up to the buffer list")
 (public! 'buffer-goto-group! "(buffer-goto-group! B G) -- stand in G, then focus B there")

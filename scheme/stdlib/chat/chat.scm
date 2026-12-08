@@ -734,8 +734,12 @@
 ;; ordering, duplication and cache stability inspectable without parsing the
 ;; final prose.  mcp.scm loads after this package and supplies the tool-side
 ;; fragments when it is present.
+;; a chat goes by its id, every other buffer by its name
+(define (chat-context--ref buf)
+  (if (chat-buffer? buf) (chat-stable-id! buf) buf))
+
 (define (chat-context &optional buf)
-  (let ((chat (or buf (current-buffer))))
+  (let ((chat (if buf (or (chat-buffer buf) buf) (current-buffer))))
     (append (chat-context--standing chat)
             (list 'visible-context
                   (let ((ctx (editor-context chat)))
@@ -745,24 +749,25 @@
 ;; chat-context less what the windows show: a send reads this one, because
 ;; its message carries the Editor context block already
 (define (chat-context--standing &optional buf)
-  (let* ((chat (or buf (current-buffer)))
+  (let* ((chat (if buf (or (chat-buffer buf) buf) (current-buffer)))
          (group (buffer-group chat))
          ;; This is the agent's full ambient context, including quiet buffers.
          ;; User-facing lists apply buffer-context-only? at their own boundary.
          (members (if group (group-buffers group) '()))
          (companions (if group (group-docs group) '())))
     (list
-      'chat chat
+      'chat (chat-stable-id! chat)
+      'title chat
       'agent (or (buffer-local-value 'agent-slug chat) #f)
       'connector (or (buffer-local-value 'agent-connector chat) *default-connector*)
       'model (or (buffer-local-value 'agent-model chat) (llm-model))
       'group (or group #f)
       'group-name (if group (group-display-name group) #f)
-      'group-members members
-      'companions companions
+      'group-members (map chat-context--ref members)
+      'companions (map chat-context--ref companions)
       'roles (if group
                  (map (lambda (name)
-                        (list name (or (buffer-group-role name group) #f)))
+                        (list (chat-context--ref name) (or (buffer-group-role name group) #f)))
                       companions)
                  '())
       'directory (or (buffer-local-value 'default-directory chat) (default-directory))
@@ -849,7 +854,10 @@
 
 (define (chat-context-brief &optional buf standing)
   (let* ((c (or standing (chat-context--standing buf)))
-         (q (lambda (s) (format "~s" s)))
+         ;; a chat id says nothing to a reader: its title follows it
+         (q (lambda (s)
+              (let ((title (and (string? s) (string-prefix? "chat:" s) (chat-buffer s))))
+                (if title (format "~s (~a)" s title) (format "~s" s)))))
          (members (plist-get c 'group-members))
          (n (length members))
          (shown (if (> n *chat-context-brief-members*)
@@ -886,7 +894,7 @@
 (catalog-meta! 'function "chat-context-brief" 'domain 'chat 'effects '(read))
 
 (public! 'chat-context
-  "(chat-context [BUF]) — chat identity, group, companions, workspace, visible context, and prompt state")
+  "(chat-context [CHAT]) — the chat's id and title, group, companions, workspace, visible context, and prompt state; every chat in it is an id, and (chat-buffer ID) gives its buffer")
 (public! 'chat-context-tokens
   "(chat-context-tokens BUF) — (used U size S): what this chat occupies of its context window, as the backend counted it")
 (public! 'chat-live-system-prompt-parts
@@ -987,8 +995,9 @@
 (effects! '(write))
 
 ;; Set a chat's title by renaming its buffer in place.
-(define (chat-title buf title)
-  (let ((base (string-trim title)))
+(define (chat-title chat title)
+  (let ((buf (or (chat-buffer chat) chat))
+        (base (string-trim title)))
     (if (or (equal? base "")
             ;; a chat born with its name keeps it
             (buffer-local-value 'inhibit-retitle buf))
@@ -1010,7 +1019,7 @@
             (else #f))))))
 
 (public! 'chat-title
-  "(chat-title BUF TITLE) — set a chat's title by renaming its buffer; the name it took (TITLE, or TITLE<N> when another buffer wears it), or #f when BUF has inhibit-retitle")
+  "(chat-title CHAT TITLE) — set the title of CHAT, a chat id, by renaming its buffer; the name it took (TITLE, or TITLE<N> when another buffer wears it), or #f when the chat has inhibit-retitle")
 
 (define (chat-title--first-summary buf)
   ;; the label the chat wore first: chat-summary-log is newest-first, so

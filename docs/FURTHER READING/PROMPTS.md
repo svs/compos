@@ -70,7 +70,8 @@ context block, `(chat-context-brief)`, before the Editor context block. It names
 the chat, agent id, group, directory, connector, model, companions and group
 members, so the agent spends no tool round on `(chat-context)`. The block rides
 again only when the group, directory or companions change, or a fresh session
-replays the conversation. The inline `M-o` lane prepends the same block through
+replays the conversation. Both blocks name a chat by its id, with the title as a
+label, because a title renames the buffer. `(chat-buffer ID)` finds the buffer. The inline `M-o` lane prepends the same block through
 `llm-mode--chat-context-once`. The agent calls `(chat-context)` when the block is
 missing or the user's working context changes.
 

@@ -64,9 +64,9 @@
           (buffer-set-local! chat 'agent-slug "prompt-agent")
           (buffer-set-local! chat 'default-directory "/tmp/prompt-context")
           (let ((ctx (with-current-buffer chat (lambda () (chat-context)))))
-            (check-equal! (plist-get ctx 'chat) chat "the chat name")
+            (check-equal! (plist-get ctx 'chat) (chat-stable-id! chat) "the chat goes by its id")
             (check-equal! (plist-get ctx 'agent) "prompt-agent" "the agent name")
-            (check-true! (member chat (plist-get ctx 'group-members))
+            (check-true! (member (chat-stable-id! chat) (plist-get ctx 'group-members))
                          "the chat belongs to the group")
             (check-true! (member hidden (plist-get ctx 'group-members))
                          "context-only buffers remain agent context")
@@ -93,7 +93,7 @@
           (chat-set-group! chat id)
           (let ((first (agent-chat-context-once chat)))
             (check-true! (string-prefix? "[Chat context" first) "the first message opens with the block")
-            (check-contains! first (format "~s" chat) "the block names the chat")
+            (check-contains! first (format "~s" (chat-stable-id! chat)) "the block names the chat by its id")
             (check-contains! first (format "~s" id) "the block names the group")
             (check-equal! (agent-chat-context-once chat) "" "the next message does not repeat it")
             (test-buffer! member-buf "x\n")
@@ -104,6 +104,22 @@
             (check-true! (string-prefix? "[Chat context" (agent-chat-context-once chat #t))
                          "a fresh session sends it again"))
           (t--prompt-cleanup chat member-buf))))))
+
+(deftest 'a-chat-id-outlives-a-rename
+  "an agent holds the id; a title renames the buffer under it"
+  (lambda ()
+    (let* ((chat (t--prompt-chat "*prompt-rename*" "api"))
+           (id (chat-stable-id! chat)))
+      (check-equal! (chat-buffer id) chat "the id finds the chat")
+      (let ((name (chat-title id "Prompt renamed chat")))
+        (check-false! (equal? name chat) "the title renamed the buffer")
+        (check-false! (chat-buffer chat) "the old name is gone")
+        (check-equal! (chat-buffer id) name "the same id finds the new name")
+        (check-equal! (chat-stable-id! id) id "an id is its own id")
+        (check-equal! (plist-get (chat-context id) 'chat) id "chat-context takes the id")
+        (check-contains! (editor-context-this-chat name) id "the Editor context names the id")
+        (buffer-kill! name))
+      (check-false! (chat-buffer "chat:0:0") "an unknown id finds nothing"))))
 
 (deftest 'group-members-come-from-chat-context-not-the-system-prompt
   "changing group membership leaves the cached prompt byte-identical"

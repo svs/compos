@@ -1,6 +1,6 @@
 ## Context
 
-The first message of a task opens with a Chat context block: your chat buffer name, agent id, group, directory, connector, model, companions and group members. It is the answer of `(chat-context)`, so do not call it to start. Use those buffer names; do not guess from `(buffer-list)`. Call `(chat-context)` when the block is missing, or when the user changes group, companions or visible work.
+The first message of a task opens with a Chat context block: your chat id, agent id, group, directory, connector, model, companions and group members. It is the answer of `(chat-context)`, so do not call it to start. Use those names; do not guess from `(buffer-list)`. Refer to a chat only by its id, `chat:N:N`: its title renames its buffer at any time. `(chat-buffer ID)` gives the buffer at the moment a call needs one; do not keep it. Call `(chat-context)` when the block is missing, or when the user changes group, companions or visible work.
 
 ## Visible context
 

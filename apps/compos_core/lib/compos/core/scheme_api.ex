@@ -35,7 +35,6 @@ defmodule Compos.Core.SchemeAPI do
     |> Map.merge(frozen_primitives())
     |> Map.merge(profiler_primitives())
     |> Map.merge(discovery_primitives())
-    |> Map.merge(irc_primitives())
     |> Map.merge(http_primitives())
     |> Map.merge(Compos.Core.Cron.primitives())
     |> Compos.Core.SchemeRawNames.add()
@@ -1600,35 +1599,6 @@ defmodule Compos.Core.SchemeAPI do
           text = Buffer.text(buf)
           {bol, eol} = Compos.Core.Text.line_bounds(text, Buffer.point(buf))
           binary_part(text, bol, eol - bol)
-        end
-    }
-  end
-
-  defp irc_primitives do
-    %{
-      {"irc-parse",
-       "(irc-parse LINE) — split one IRC line into (prefix P command C params (...) trailing T)."} =>
-        fn [line] ->
-          m = Compos.Core.IRC.parse(line)
-
-          [
-            {:sym, "prefix"},
-            m.prefix || false,
-            {:sym, "command"},
-            m.command,
-            {:sym, "params"},
-            m.params,
-            {:sym, "trailing"},
-            m.trailing || false,
-            {:sym, "raw"},
-            m.raw
-          ]
-        end,
-      {"irc-format",
-       "(irc-format COMMAND PARAMS [TRAILING]) — one IRC line from a command, its params, and an optional trailing text."} =>
-        fn
-          [command, params] -> Compos.Core.IRC.format(command, params)
-          [command, params, trailing] -> Compos.Core.IRC.format(command, params, trailing)
         end
     }
   end

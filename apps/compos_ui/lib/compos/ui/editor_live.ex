@@ -1623,8 +1623,18 @@ defmodule Compos.Ui.EditorLive do
          window loses every scroll in it. --%>
     <c-group id="notices" class="notices" role="status" aria-live="polite"
       style={if notices(@state) == [], do: "display: none"}>
-      <c-group :for={{seq, source, title, body} <- notices(@state)} id={"notice-" <> seq} class="notice" phx-click="notice_click" phx-value-seq={seq}>
+      <c-group :for={{seq, source, title, body} <- notices(@state)} id={"notice-" <> seq}
+        class={if notice_folded?(@state, seq), do: "notice folded", else: "notice"}
+        phx-click={if notice_folded?(@state, seq), do: "notice_act", else: "notice_click"} phx-value-seq={seq} phx-value-n="fold">
         <c-text class="notice-source">{source}</c-text>
+        <c-group class="notice-controls">
+          <button type="button" class="notice-control notice-fold" phx-click="notice_act" phx-value-seq={seq} phx-value-n="fold"
+            title={if notice_folded?(@state, seq), do: "Unfold", else: "Fold to one line"}
+            aria-label={if notice_folded?(@state, seq), do: "Unfold", else: "Fold to one line"}
+            aria-expanded={to_string(not notice_folded?(@state, seq))}>{if notice_folded?(@state, seq), do: "+", else: "−"}</button>
+          <button type="button" class="notice-control notice-hide" phx-click="notice_act" phx-value-seq={seq} phx-value-n="hide"
+            title="Hide; the bell keeps it" aria-label="Hide; the bell keeps it">×</button>
+        </c-group>
         <c-text class="notice-title">{title}</c-text>
         <c-text :if={body != ""} class="notice-body">{body}</c-text>
         <c-group :if={notice_actions(@state, seq) != []} class="notice-actions">
@@ -1635,6 +1645,9 @@ defmodule Compos.Ui.EditorLive do
     </c-group>
     """
   end
+
+  # folded to its title line; CSS hides the rest
+  defp notice_folded?(state, seq), do: seq in chrome(state, "notice-folded")
 
   # the buttons of the notice SEQ: its row of the (SEQ LABEL ...) rows
   defp notice_actions(state, seq) do

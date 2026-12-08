@@ -38,6 +38,9 @@
 (define *notifications-open*
   (if (and (boundp '*notifications-open*) (list? *notifications-open*)) *notifications-open* '()))
 
+;; the seqs of the notices folded to one line; survives a reload
+(define *notifications-folded* (if (boundp '*notifications-folded*) *notifications-folded* '()))
+
 (effects! '(pure))
 
 (define (notifications--data e k) (plist-get (plist-get e 'data) k))
@@ -74,6 +77,9 @@ first, so a notice that waits for you is not pushed off by status updates"
 (effects! '(write display))
 
 (define (notifications--publish!)
+  (set! *notifications-folded*
+        (filter (lambda (s) (assoc s *notifications-shown*)) *notifications-folded*))
+  (frame-chrome-set! "notice-folded" (map number->string *notifications-folded*))
   (frame-chrome-set! "notice-actions" (notifications--actions))
   (frame-chrome-set! "notifications" (notifications--chrome)))
 
@@ -131,6 +137,14 @@ first, so a notice that waits for you is not pushed off by status updates"
         (filter (lambda (n) (not (equal? (car n) seq))) *notifications-shown*))
   (notifications--publish!))
 
+(define (notifications-fold! seq)
+  "fold the notice SEQ to one line in the corner, or unfold it"
+  (set! *notifications-folded*
+        (if (member seq *notifications-folded*)
+            (filter (lambda (s) (not (equal? s seq))) *notifications-folded*)
+            (cons seq *notifications-folded*)))
+  (notifications--publish!))
+
 ;; a notice about a buffer has done its job once you are in that buffer:
 ;; its 'buffer prop names it
 (define (notifications--dismiss-here!)
@@ -183,12 +197,14 @@ or its command; #t when it went somewhere"
     (when (and n (> (length n) 5)) (notifications-visit! (nth 5 n)))))
 
 (define (notifications-act! seq n)
-  "a click on button N (from 0) of the notice SEQ: the notice stays until what it asks is done"
+  "a click on button N (from 0) of the notice SEQ: the notice stays until what it asks is done. N is also \"fold\", to fold or unfold it, or \"hide\", to take it off the screen and leave it in the bell"
   (let* ((s (if (string? seq) (string->number seq) seq))
          (i (if (string? n) (string->number n) n))
          (hit (find (lambda (x) (equal? (car x) s)) *notifications-shown*))
          (question (and hit (> (length hit) 5) (notifications--data (nth 5 hit) 'question))))
-    (when (and question i (boundp 'questions-notice-act!)) (questions-notice-act! question i))))
+    (cond ((equal? n "fold") (when hit (notifications-fold! s)))
+          ((equal? n "hide") (notifications-dismiss! s))
+          ((and question i (boundp 'questions-notice-act!)) (questions-notice-act! question i)))))
 
 ;;; M-x notifications: the history
 
@@ -246,6 +262,13 @@ or its command; #t when it went somewhere"
 (define-command "notifications-clear" "Take every notice off the screen"
   (lambda () (set! *notifications-shown* '()) (notifications--publish!)))
 
+(define-command "notifications-fold" "Fold every notice in the corner to one line, or unfold them all"
+  (lambda ()
+    (let ((seqs (map car *notifications-shown*)))
+      (set! *notifications-folded*
+            (if (= (length *notifications-folded*) (length seqs)) '() seqs))
+      (notifications--publish!))))
+
 (define-command "notifications-visit" "Go where the notice at point points"
   (lambda ()
     (let ((e (list-current (current-buffer))))
@@ -271,8 +294,9 @@ or its command; #t when it went somewhere"
 (effects! '(write display))
 (public! 'notify! "(notify! SOURCE TITLE [BODY] [PROPS]) -- record a notice under notify:SOURCE and show it in the corner for notifications-seconds")
 (public! 'notifications-dismiss! "(notifications-dismiss! SEQ) -- take the notice SEQ off the screen; it stays in the history")
+(public! 'notifications-fold! "(notifications-fold! SEQ) -- fold the notice SEQ to one line in the corner, or unfold it")
 (public! 'notifications-done! "(notifications-done! SEQ) -- the notice SEQ is dealt with: off the screen, out of the bell and the list")
 (public! 'notifications-resolve! "(notifications-resolve! BUF) -- the notices about BUF are done or seen: off the screen and out of the bell's count")
 (public! 'notifications-visit! "(notifications-visit! NOTICE) -- go where NOTICE points: its buffer, WhatsApp chat, mailbox or command")
-(public! 'notifications-act! "(notifications-act! SEQ N) -- what a click on button N of the notice SEQ does; the buttons are the notice's 'actions")
+(public! 'notifications-act! "(notifications-act! SEQ N) -- what a click on button N of the notice SEQ does; the buttons are the notice's 'actions, and N \"fold\" or \"hide\" folds it or takes it off the screen")
 (public! 'notifications-click! "(notifications-click! SEQ) -- what a click on the notice SEQ in the corner does: take it away and go where it points")

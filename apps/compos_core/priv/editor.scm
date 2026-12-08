@@ -8266,7 +8266,7 @@
   '(alist-delete alist-get alist-put plist-put find-plist remove-plists
     base64-decode base64-encode bytes->integer bytes->string integer->bytes
     common-prefix completion-match? content-hash diff-parse diff-word-range
-    format format-usd irc-format irc-parse re-groups re-match re-replace
+    format format-usd re-groups re-match re-replace
     re-replace-all string-byte string-bytes string-columns
     string-edit-distance string-pad-left string-pad-right string-repeat
     string-rindex string-valid-utf8? url-decode url-encode time+

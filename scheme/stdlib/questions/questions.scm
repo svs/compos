@@ -439,7 +439,7 @@
     (notify! "question" (plist-get q 'question)
              (or (and (plist-get q 'suggest) (string-append "Suggestion: " (plist-get q 'suggest))) (plist-get q 'about) (plist-get q 'client))
              (list 'buffer page 'question (plist-get q 'id) 'sticky #t
-                   'actions (append (map (lambda (o) (questions--short (car o) 32)) (questions--notice-options q)) '("Answer…"))))))
+                   'actions (append (map (lambda (o) (questions--short (car o) 60)) (questions--notice-options q)) '("Answer…"))))))
 
 (define (questions--unique-id! id title)
   "two todos filed in one second can share an id: give this one its own, or an answer lands on the other"

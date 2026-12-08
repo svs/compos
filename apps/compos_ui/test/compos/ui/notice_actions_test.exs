@@ -48,6 +48,30 @@ defmodule Compos.Ui.NoticeActionsTest do
     assert eventually(fn -> not has_element?(view, ".notice-action") end)
   end
 
+  test "a question folds to one line, unfolds, and hides while the bell keeps it", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+
+    {:ok, _} =
+      Session.eval(~s[(questions-ask! "zz fold it?"
+                        (list 'group zz-notice-group 'chat "chat:zz:2" 'by "agent:zz"
+                              'options '(("Yes" "It folds."))))])
+
+    assert eventually(fn -> has_element?(view, ".notice", "zz fold it?") end)
+    refute has_element?(view, ".notice.folded")
+
+    view |> element(".notice-fold") |> render_click()
+    assert eventually(fn -> has_element?(view, ".notice.folded", "zz fold it?") end)
+
+    view |> element(".notice.folded") |> render_click()
+    assert eventually(fn -> not has_element?(view, ".notice.folded") end)
+    assert has_element?(view, ".notice", "zz fold it?"), "a click on the folded line only unfolds it"
+
+    {:ok, open} = Session.eval("(length *notifications-open*)")
+    view |> element(".notice-hide") |> render_click()
+    assert eventually(fn -> not has_element?(view, ".notice") end)
+    assert {:ok, ^open} = Session.eval("(length *notifications-open*)")
+  end
+
   defp eventually(fun, tries \\ 60) do
     cond do
       fun.() -> true

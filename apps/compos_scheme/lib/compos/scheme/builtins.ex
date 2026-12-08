@@ -193,44 +193,15 @@ defmodule Compos.Scheme.Builtins do
         cmp(fn a, b -> a > b end),
       {"string<=?", "(string<=? S ...) — return true if no string sorts after the next."} =>
         cmp(fn a, b -> a <= b end),
-      {"string>=?", "(string>=? S ...) — return true if no string sorts before the next."} =>
-        cmp(fn a, b -> a >= b end),
       {"string-ci=?", "(string-ci=? S ...) — string=? with case ignored."} =>
         ci_cmp(fn a, b -> a == b end),
-      {"string-ci<?", "(string-ci<? S ...) — string<? with case ignored."} =>
-        ci_cmp(fn a, b -> a < b end),
-      {"string-ci>?", "(string-ci>? S ...) — string>? with case ignored."} =>
-        ci_cmp(fn a, b -> a > b end),
-      {"string-ci<=?", "(string-ci<=? S ...) — string<=? with case ignored."} =>
-        ci_cmp(fn a, b -> a <= b end),
-      {"string-ci>=?", "(string-ci>=? S ...) — string>=? with case ignored."} =>
-        ci_cmp(fn a, b -> a >= b end),
       {"char=?", "(char=? C ...) — return true if every character is the same."} =>
         cmp(fn a, b -> a == b end),
-      {"char<?", "(char<? C ...) — return true if each character comes before the next."} =>
-        cmp(fn a, b -> a < b end),
-      {"char>?", "(char>? C ...) — return true if each character comes after the next."} =>
-        cmp(fn a, b -> a > b end),
-      {"char<=?", "(char<=? C ...) — return true if no character comes after the next."} =>
-        cmp(fn a, b -> a <= b end),
-      {"char>=?", "(char>=? C ...) — return true if no character comes before the next."} =>
-        cmp(fn a, b -> a >= b end),
-      {"char-ci=?", "(char-ci=? C ...) — char=? with case ignored."} =>
-        ci_cmp(fn a, b -> a == b end),
-      {"char-ci<?", "(char-ci<? C ...) — char<? with case ignored."} =>
-        ci_cmp(fn a, b -> a < b end),
-      {"char-ci>?", "(char-ci>? C ...) — char>? with case ignored."} =>
-        ci_cmp(fn a, b -> a > b end),
-      {"char?", "(char? X) — return true if X is a character: a string of one character."} =>
-        fn [x] -> is_binary(x) and String.length(x) == 1 end,
       {"char->integer", "(char->integer C) — return the Unicode code point of C."} =>
         fn [<<c::utf8, _::binary>>] -> c end,
       {"integer->char", "(integer->char N) — return the character with the code point N."} =>
         fn [n] when is_integer(n) and n >= 0 -> <<n::utf8>> end,
-      {"char-upcase", "(char-upcase C) — return C in upper case."} => fn [c] -> String.upcase(c) end,
       {"char-downcase", "(char-downcase C) — return C in lower case."} =>
-        fn [c] -> String.downcase(c) end,
-      {"char-foldcase", "(char-foldcase C) — return C folded for a comparison without case."} =>
         fn [c] -> String.downcase(c) end,
       {"char-alphabetic?", "(char-alphabetic? C) — return true if C is a letter."} =>
         fn [c] -> char_class?(c, ~r/^[[:alpha:]]$/u) end,
@@ -238,20 +209,10 @@ defmodule Compos.Scheme.Builtins do
         fn [c] -> char_class?(c, ~r/^[[:digit:]]$/u) end,
       {"char-whitespace?", "(char-whitespace? C) — return true if C is whitespace."} =>
         fn [c] -> char_class?(c, ~r/^[[:space:]]$/u) end,
-      {"char-upper-case?", "(char-upper-case? C) — return true if C is an upper-case letter."} =>
-        fn [c] -> char_class?(c, ~r/^[[:upper:]]$/u) end,
-      {"char-lower-case?", "(char-lower-case? C) — return true if C is a lower-case letter."} =>
-        fn [c] -> char_class?(c, ~r/^[[:lower:]]$/u) end,
-      {"digit-value", "(digit-value C) — return the value 0-9 of the digit C, or false."} => fn
-        [<<d>>] when d in ?0..?9 -> d - ?0
-        [_] -> false
-      end,
       {"string->list", "(string->list S [START [END]]) — return the characters of S as a list."} =>
         fn [s | range] when is_binary(s) -> slice(String.graphemes(s), range) end,
       {"list->string", "(list->string LST) — return the characters of LST joined as one string."} =>
         fn [l] when is_list(l) -> Enum.join(l) end,
-      {"string-copy", "(string-copy S [START [END]]) — return S, or its characters START..END."} =>
-        fn [s | range] when is_binary(s) -> s |> String.graphemes() |> slice(range) |> Enum.join() end,
       {"string-ref", "(string-ref S K) — return the character at index K of S."} =>
         fn [s, k] when is_binary(s) and is_integer(k) ->
           (k >= 0 and String.at(s, k)) ||
@@ -262,12 +223,6 @@ defmodule Compos.Scheme.Builtins do
           [n] -> String.duplicate(" ", n)
           [n, c] -> String.duplicate(c, n)
         end,
-      {"string-foldcase", "(string-foldcase S) — return S folded for a comparison without case."} =>
-        fn [s] -> String.downcase(s) end,
-      {"string->vector", "(string->vector S [START [END]]) — return the characters of S as a vector (a list)."} =>
-        fn [s | range] when is_binary(s) -> slice(String.graphemes(s), range) end,
-      {"vector->string", "(vector->string V [START [END]]) — return the characters of V joined as one string."} =>
-        fn [l | range] when is_list(l) -> l |> slice(range) |> Enum.join() end,
       {"string-map", "(string-map F S) — return the string of F applied to each character of S."} =>
         fn [f, s], store when is_binary(s) ->
           {out, store} = Enum.map_reduce(String.graphemes(s), store, &Eval.apply_fn(f, [&1], &2))
@@ -289,8 +244,6 @@ defmodule Compos.Scheme.Builtins do
         fn [l] when is_list(l) -> l end,
       {"vector->list", "(vector->list V [START [END]]) — return the elements of V as a list."} =>
         fn [l | range] when is_list(l) -> slice(l, range) end,
-      {"vector-copy", "(vector-copy V [START [END]]) — return V, or its elements START..END."} =>
-        fn [l | range] when is_list(l) -> slice(l, range) end,
       {"list-copy", "(list-copy LST) — return LST; a list is never changed in place."} =>
         fn [l] -> l end,
       {"vector-ref", "(vector-ref V K) — return the element at index K of V."} =>
@@ -301,8 +254,6 @@ defmodule Compos.Scheme.Builtins do
         end,
       {"vector-length", "(vector-length V) — return the number of elements in V."} =>
         fn [l] when is_list(l) -> length(l) end,
-      {"vector-append", "(vector-append V ...) — concatenate the vectors into one vector."} =>
-        fn ls -> Enum.concat(ls) end,
       {"vector-map", "(vector-map F V ...) — return the vector of F applied to each element of V, or to the elements side by side."} =>
         fn
           [f, l], store when is_list(l) ->
@@ -317,10 +268,6 @@ defmodule Compos.Scheme.Builtins do
         end,
       {"boolean?", "(boolean? X) — return true if X is true or false."} =>
         fn [x] -> is_boolean(x) end,
-      {"boolean=?", "(boolean=? A B ...) — return true if every boolean is the same."} =>
-        fn [a | rest] when is_boolean(a) -> Enum.all?(rest, &(&1 === a)) end,
-      {"symbol=?", "(symbol=? A B ...) — return true if every symbol is the same."} =>
-        fn [{:sym, _} = a | rest] -> Enum.all?(rest, &(&1 == a)) end,
       {"exact", "(exact N) — return N as an integer; an error when N has a fraction."} => &exact/1,
       {"inexact->exact", "(inexact->exact N) — return N as an integer, as exact does."} => &exact/1,
       {"inexact", "(inexact N) — return N as a float."} => fn [n] when is_number(n) -> n / 1 end,

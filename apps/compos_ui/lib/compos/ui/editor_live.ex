@@ -270,6 +270,14 @@ defmodule Compos.Ui.EditorLive do
     {:noreply, socket |> drain() |> refresh()}
   end
 
+  # a click or tap on a transient menu row: transient.scm selects and runs it
+  def handle_event("transient_pick", %{"i" => i}, socket) do
+    case LiveShared.transient_pick(socket.assigns.frame, i) do
+      :refresh -> {:noreply, socket |> drain() |> refresh()}
+      :quiet -> {:noreply, socket}
+    end
+  end
+
   # a click on the frame tab rail: stand in that group. The chip that
   # counts the groups the rail left out opens the board instead.
   def handle_event("frame_tab", %{"id" => id}, socket) when is_binary(id) and id != "" do
@@ -1451,8 +1459,8 @@ defmodule Compos.Ui.EditorLive do
                     <.dynamic_tag
                       :for={item <- group.items}
                       tag_name={if "action-button" in String.split(item.behavior), do: "button", else: "c-group"}
-                      phx-click={if "action-button" in String.split(item.behavior), do: "key"}
-                      phx-value-k={item.key}
+                      phx-click="transient_pick"
+                      phx-value-i={item[:index]}
                       class={"transient-item #{if item.selected, do: "selected"} #{item.behavior}"}
                     >
                       <c-action-key class="transient-key">{item.key}</c-action-key>
@@ -1472,7 +1480,12 @@ defmodule Compos.Ui.EditorLive do
               </aside>
             </c-group>
             <c-group class="transient-help">
-              <c-text :for={row <- @state.transient[:legend] || []} class="transient-legend"><c-action-key class="transient-legend-key">{row.key}</c-action-key> {row.label}</c-text>
+              <c-text
+                :for={row <- @state.transient[:legend] || []}
+                class="transient-legend"
+                phx-click={if transient_legend_key(row.key), do: "key"}
+                phx-value-k={transient_legend_key(row.key)}
+              ><c-action-key class="transient-legend-key">{row.key}</c-action-key> {row.label}</c-text>
             </c-group>
           </c-minibuffer>
         <% else %>
@@ -1920,6 +1933,20 @@ defmodule Compos.Ui.EditorLive do
   # every group stands alone
   defp transient_columns(%{columns: [_ | _] = cols}), do: cols
   defp transient_columns(%{groups: groups}), do: Enum.map(groups, &[&1.title])
+
+  # first dispatchable key token in a legend entry ("ESC C-g" -> "ESC");
+  # nil for directional hints such as "↑↓"
+  defp transient_legend_key(key) when is_binary(key) do
+    case String.split(key, " ", trim: true) do
+      [first | _] ->
+        if String.contains?(first, ["↑", "↓", "←", "→"]), do: nil, else: first
+
+      _ ->
+        nil
+    end
+  end
+
+  defp transient_legend_key(_), do: nil
 
   # the palette's head row legend: the prompt's own, else the completion keys
   defp palette_legend(%{legend: [_ | _] = rows}), do: rows

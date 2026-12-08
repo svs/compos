@@ -203,6 +203,10 @@ textarea.hh-input { display: block; resize: none; line-height: 1.35; max-height:
 .hh-row:active { background: var(--sand); }
 .hh-row.on { background: var(--panel); box-shadow: inset 3px 0 0 var(--indigo); }
 .hh-row-new .hh-row-label { color: var(--indigo); }
+.hh-row-actions { display: flex; border-bottom: 1px solid var(--rule-soft); }
+.hh-row-actions > .hh-row { flex: 1 1 0; min-width: 0; border-bottom: 0; }
+.hh-row-actions > .hh-row + .hh-row { border-left: 1px solid var(--rule-soft); }
+.hh-row-config .hh-row-label { color: var(--indigo); }
 .hh-row-label {
   display: block; font-family: var(--font-serif); font-size: 16px; line-height: 1.25;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

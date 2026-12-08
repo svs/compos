@@ -130,6 +130,12 @@ defmodule Compos.Ui.MobileLive do
     {:noreply, socket |> close_sheet() |> drain() |> refresh()}
   end
 
+  # LLM config next to New chat: close the chats sheet and open llm-configure
+  def handle_event("nav", %{"to" => "llm-configure"}, socket) do
+    call(socket, "run-command", ["llm-configure"])
+    {:noreply, socket |> close_sheet() |> drain() |> refresh()}
+  end
+
   # New group at the top of the groups: the editor's prompt asks for its name
   def handle_event("nav", %{"to" => "new-group"}, socket) do
     call(socket, "phone-new-group!", [])
@@ -184,6 +190,14 @@ defmodule Compos.Ui.MobileLive do
   def handle_event("key", %{"k" => spec}, socket) when is_binary(spec) do
     Input.dispatch(socket.assigns.frame, spec)
     {:noreply, socket |> drain() |> refresh() |> load_sheet()}
+  end
+
+  # a tap on a transient menu row: transient.scm selects and runs it
+  def handle_event("transient_pick", %{"i" => i}, socket) do
+    case LiveShared.transient_pick(socket.assigns.frame, i) do
+      :refresh -> {:noreply, socket |> drain() |> refresh() |> load_sheet()}
+      :quiet -> {:noreply, socket}
+    end
   end
 
   # the prompt's field: what was typed, as keys in order
@@ -408,7 +422,7 @@ defmodule Compos.Ui.MobileLive do
         </c-tab>
       </c-tabs>
 
-      <.pick :if={@sheet} sheet={@sheet} sections={@sheet_rows} filter={@filter} />
+      <.pick :if={@sheet} sheet={@sheet} sections={@sheet_rows} filter={@filter} llm={assigns[:llm]} />
       <.prompt :if={@state.minibuffer} mb={@state.minibuffer} />
       <.menu :if={!@state.minibuffer && @state.transient && @state.transient[:groups]} t={@state.transient} />
     </c-frame>
@@ -497,9 +511,15 @@ defmodule Compos.Ui.MobileLive do
           <input id={"filter-#{@sheet}"} class="hh-input" type="search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="go" placeholder={@hint} value={@filter} phx-keyup="sheet_filter" phx-debounce="150" />
         </c-field>
         <c-group class="hh-rows">
-          <c-item :if={@sheet == "chats" and @filter == ""} class="hh-row hh-row-new" data-nav="new" phx-click="nav" phx-value-to="new">
-            <c-label class="hh-row-label">+ New chat</c-label>
-          </c-item>
+          <c-group :if={@sheet == "chats" and @filter == ""} class="hh-row-actions">
+            <c-item class="hh-row hh-row-new" data-nav="new" phx-click="nav" phx-value-to="new">
+              <c-label class="hh-row-label">+ New chat</c-label>
+            </c-item>
+            <c-item class="hh-row hh-row-config" data-nav="llm-configure" phx-click="nav" phx-value-to="llm-configure">
+              <c-label class="hh-row-label">LLM config</c-label>
+              <c-hint :if={assigns[:llm] not in [nil, ""]} class="hh-row-sub">{@llm}</c-hint>
+            </c-item>
+          </c-group>
           <c-item :if={@sheet == "groups" and @filter == ""} class="hh-row hh-row-new" data-nav="new-group" phx-click="nav" phx-value-to="new-group">
             <c-label class="hh-row-label">+ New group</c-label>
           </c-item>
@@ -553,7 +573,7 @@ defmodule Compos.Ui.MobileLive do
     """
   end
 
-  # a menu of the editor: a row runs its own key
+  # a menu of the editor: a tap selects and runs that row
   defp menu(assigns) do
     ~M"""
     <c-group class="hh-layer hh-prompt-layer">
@@ -566,7 +586,13 @@ defmodule Compos.Ui.MobileLive do
         <c-group class="hh-rows">
           <%= for g <- @t.groups do %>
             <c-headline :if={g.title not in [nil, ""]} class="hh-section">{g.title}</c-headline>
-            <c-item :for={item <- g.items} class="hh-row" phx-click="key" phx-value-k={item.key}>
+            <c-item
+              :for={item <- g.items}
+              class={"hh-row #{if item.selected or "active" in String.split(item.behavior), do: "on"}"}
+              selected={to_string(item.selected == true)}
+              phx-click="transient_pick"
+              phx-value-i={item[:index]}
+            >
               <c-label class="hh-row-label">{item.description}</c-label>
               <c-hint :if={item.value not in [nil, ""]} class="hh-row-sub">{item.value}</c-hint>
             </c-item>

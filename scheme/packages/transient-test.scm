@@ -635,3 +635,48 @@ between columns on the same row, and the edges do not wrap"
       (set! *llm-bundles* saved)
       (buffer-kill! buf)
       (test-one-window!))))
+
+(deftest 'transient-pick-selects-and-invokes-keyless-rows
+  "transient-pick! fires on-select before running a keyless row and ignores bad indexes"
+  (lambda ()
+    (tr-reset!)
+    (let ((seen '()) (ran '()))
+      (transient-define-prefix "zz-pick-menu" "Pick"
+        (list (list "Presets"
+                    (transient-suffix "" "Alpha" (lambda () (set! ran (cons "Alpha" ran))) 'transient 'stay)
+                    (transient-suffix "" "Beta" (lambda () (set! ran (cons "Beta" ran))) 'transient 'stay))
+              (list "Actions"
+                    (transient-suffix "x" "Apply" (lambda () (set! ran (cons "Apply" ran))))))
+        'on-select (lambda (_scope item) (set! seen (cons (plist-get item 'description) seen))))
+      (check-false! (transient-pick! 0) "inactive menu returns #f")
+      (run-command "zz-pick-menu")
+      (check-true! (transient-pick! 1) "picks second keyless row")
+      (check-equal! (car seen) "Beta" "on-select saw Beta before invoking it")
+      (check-equal! ran '("Beta") "invoked Beta")
+      (check-false! (transient-pick! 99) "out-of-range index returns #f")
+      (check-false! (transient-pick! -1) "negative index returns #f")
+      (check-true! (transient-pick! 2) "picks keyed exit row")
+      (check-equal! ran '("Apply" "Beta") "invoked Apply")
+      (check-false! (transient--active) "exit row closed the menu"))))
+
+(deftest 'transient-pick-chooses-llm-configure-preset
+  "picking a keyless preset row in llm-configure shows its config and applies it on exit"
+  (lambda ()
+    (tr-reset!)
+    (let ((buf (test-buffer! "zz-transient-pick-llm" "")) (saved *llm-bundles*))
+      (switch-to-buffer-here! buf)
+      (set! *llm-bundles*
+        (list '(name "Alpha" connector "codex-app-server" model "gpt-alpha" effort "low")
+              '(name "Neon" connector "antigravity" model "gemini-neon" effort "high")))
+      (llm-config-apply! buf "codex-app-server" "gpt-alpha" "low")
+      (run-command "llm-configure")
+      ;; row 0 is Alpha, row 1 is Neon
+      (check-true! (transient-pick! 1) "picking Neon succeeds")
+      (check-equal! (llm-config--selected-name) "Neon" "Neon is selected")
+      (check-equal! (llm-config--source-name) "Neon" "Neon is shown in the config column")
+      (tr-key! "ESC")
+      (check-equal! (buffer-local-value 'llm-model buf) "gemini-neon" "closing applies Neon's model")
+      (check-equal! (buffer-local-value 'llm-connector buf) "antigravity" "closing applies Neon's connector")
+      (set! *llm-bundles* saved)
+      (buffer-kill! buf)
+      (test-one-window!))))

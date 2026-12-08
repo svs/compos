@@ -3626,22 +3626,26 @@ defmodule Compos.Core.SchemeAPI do
       legend:
         Enum.map(Map.get(meta, "legend", []), fn [key, label] -> %{key: key, label: label} end),
       groups:
-        Enum.map(groups, fn [heading, rows] ->
-          %{
-            title: heading,
-            items:
-              Enum.map(rows, fn [key, description, value, kind, behavior, selected] ->
-                %{
-                  key: key,
-                  description: description,
-                  value: value,
-                  kind: Opts.plain(kind),
-                  behavior: Opts.plain(behavior),
-                  selected: selected
-                }
-              end)
-          }
+        groups
+        |> Enum.map_reduce(0, fn [heading, rows], idx ->
+          {items, next_idx} =
+            Enum.map_reduce(rows, idx, fn [key, description, value, kind, behavior, selected], i ->
+              item = %{
+                index: i,
+                key: key,
+                description: description,
+                value: value,
+                kind: Opts.plain(kind),
+                behavior: Opts.plain(behavior),
+                selected: selected
+              }
+
+              {item, i + 1}
+            end)
+
+          {%{title: heading, items: items}, next_idx}
         end)
+        |> elem(0)
     }
   end
 

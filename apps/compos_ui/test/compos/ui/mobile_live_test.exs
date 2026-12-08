@@ -104,6 +104,23 @@ defmodule Compos.Ui.MobileLiveTest do
     assert has_element?(view, "c-echo", "new chat")
   end
 
+  test "LLM config sits next to New chat in the chats sheet and opens llm-configure", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/m")
+    frame = view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#hh") |> LazyHTML.attribute("data-frame") |> hd()
+
+    on_exit(fn ->
+      Compos.Core.Session.eval("(when (transient--active) (run-command \"transient-quit-all\"))", frame)
+    end)
+
+    hook(view, "nav", %{"to" => "chats"})
+    assert has_element?(view, "c-list[data-sheet='chats'] .hh-row-actions c-item[data-nav='new']", "New chat")
+    assert has_element?(view, "c-list[data-sheet='chats'] .hh-row-actions c-item[data-nav='llm-configure']", "LLM config")
+
+    view |> element("c-list[data-sheet='chats'] c-item[data-nav='llm-configure']") |> render_click()
+    refute has_element?(view, "c-list[data-sheet='chats']")
+    assert has_element?(view, "c-list[kind='menu'] c-headline", "LLM setup")
+  end
+
   test "the buffers place marks the shown buffer; its place closes it again", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/m")
     buf = Compos.Core.Editor.current_buffer()
@@ -288,5 +305,40 @@ defmodule Compos.Ui.MobileLiveTest do
     hook(view, "cand", %{"i" => 2})
     refute has_element?(view, "c-minibuffer")
     assert has_element?(view, "c-echo", "picked gamma")
+  end
+
+  test "a transient menu row without a key responds to a tap and applies on close", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/m")
+    buf = Compos.Core.Editor.current_buffer()
+    frame = view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#hh") |> LazyHTML.attribute("data-frame") |> hd()
+
+    {:ok, _} =
+      Compos.Core.Session.eval(
+        ~s"""
+        (begin
+          (define zz-mob-bundles *llm-bundles*)
+          (set! *llm-bundles*
+            (list '(name "Alpha" connector "codex-app-server" model "gpt-alpha" effort "low")
+                  '(name "Neon" connector "antigravity" model "gemini-neon" effort "high")))
+          (llm-config-apply! "#{buf}" "codex-app-server" "gpt-alpha" "low")
+          (run-command "llm-configure"))
+        """,
+        frame
+      )
+
+    on_exit(fn ->
+      Compos.Core.Session.eval("(when (transient--active) (run-command \"transient-quit-all\"))", frame)
+      Compos.Core.Session.eval("(when (boundp 'zz-mob-bundles) (set! *llm-bundles* zz-mob-bundles))", frame)
+    end)
+
+    render(view)
+    assert has_element?(view, "c-list[kind='menu'] c-item[phx-click='transient_pick']", "Neon")
+
+    view |> element("c-list[kind='menu'] c-item", "Neon") |> render_click()
+    assert has_element?(view, "c-list[kind='menu'] c-headline", "Neon · config")
+
+    view |> element("c-list[kind='menu'] .hh-sheet-quit") |> render_click()
+    refute has_element?(view, "c-list[kind='menu']")
+    assert {:ok, "\"gemini-neon\""} = Compos.Core.Session.eval(~s{(buffer-local-value 'llm-model "#{buf}")}, frame)
   end
 end

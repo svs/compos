@@ -670,6 +670,21 @@
       (when (< index (length items))
         (run-command (plist-get (nth index items) 'wrapper))))))
 
+;; Select and invoke row INDEX of the active transient menu.
+(define (transient-pick! index)
+  (let* ((state (transient--active))
+         (prefix (and state (transient-prefix (plist-get state 'prefix))))
+         (items (if prefix
+                    (transient--visible-items (transient--visible-groups prefix state))
+                    '())))
+    (if (and state prefix (integer? index) (>= index 0) (< index (length items)))
+        (let ((item (nth index items)))
+          (when (transient--item-selectable? item)
+            (transient--select! state index))
+          (run-command (plist-get item 'wrapper))
+          #t)
+        #f)))
+
 (define (transient--history-use! delta)
   (let* ((state (transient--active))
          (name (and state (plist-get state 'prefix)))
@@ -739,3 +754,4 @@
 (public! 'transient-setup "(transient-setup NAME [SCOPE]) — activate a transient in this frame")
 (public! 'transient-args "(transient-args [NAME]) — return the active or most recently exported arguments")
 (public! 'transient-value "(transient-value ARGUMENT) — return one active infix value")
+(public! 'transient-pick! "(transient-pick! INDEX) -- select and invoke visible row INDEX of the active transient menu")

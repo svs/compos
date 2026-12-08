@@ -989,6 +989,42 @@ defmodule Compos.Ui.EditorLiveTest do
     assert has_element?(view, ".echo-area .echo", "no mode for this buffer")
   end
 
+  test "tapping a keyless preset in llm-configure selects it and footer closes to apply", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    frame = frame_id(view)
+    buf = Compos.Core.Editor.current_buffer()
+
+    {:ok, _} =
+      Compos.Core.Session.eval(
+        ~s"""
+        (begin
+          (define zz-saved-bundles *llm-bundles*)
+          (set! *llm-bundles*
+            (list '(name "Alpha" connector "codex-app-server" model "gpt-alpha" effort "low")
+                  '(name "Neon" connector "antigravity" model "gemini-neon" effort "high")))
+          (llm-config-apply! "#{buf}" "codex-app-server" "gpt-alpha" "low")
+          (run-command "llm-configure"))
+        """,
+        frame
+      )
+
+    on_exit(fn ->
+      Compos.Core.Session.eval("(when (transient--active) (run-command \"transient-quit-all\"))", frame)
+      Compos.Core.Session.eval("(when (boundp 'zz-saved-bundles) (set! *llm-bundles* zz-saved-bundles))", frame)
+    end)
+
+    render(view)
+    assert has_element?(view, ".transient-panel .transient-item[phx-click='transient_pick']", "Neon")
+
+    view |> element(".transient-panel .transient-item", "Neon") |> render_click()
+    assert has_element?(view, ".transient-panel .transient-subtitle", "selected: Neon")
+    assert has_element?(view, ".transient-panel .transient-group-title", "Neon · config")
+
+    view |> element(".transient-panel .transient-legend[phx-click='key']", "apply and close") |> render_click()
+    refute has_element?(view, ".transient-panel")
+    assert {:ok, "\"gemini-neon\""} = Compos.Core.Session.eval(~s{(buffer-local-value 'llm-model "#{buf}")}, frame)
+  end
+
   defp eventually(fun, tries \\ 60) do
     cond do
       fun.() ->

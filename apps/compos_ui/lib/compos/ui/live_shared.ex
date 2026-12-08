@@ -65,6 +65,21 @@ defmodule Compos.Ui.LiveShared do
 
   def window_event(_name, _params, _frame), do: :quiet
 
+  @doc "Select and invoke row I of the active transient menu for FRAME."
+  def transient_pick(frame, i) do
+    case win_id(i) do
+      index when is_integer(index) and index >= 0 ->
+        Input.run(frame, fn ->
+          Session.call_named("transient-pick!", [index])
+        end)
+
+        :refresh
+
+      _ ->
+        :quiet
+    end
+  end
+
   # select window WIN, then run F on the frame's input lane
   defp in_window(frame, win, f) do
     on_window(frame, win, fn id ->

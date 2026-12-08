@@ -2008,6 +2008,7 @@ c-action-key {
   display: grid; grid-template-columns: 2.8em minmax(0, 1fr) auto;
   gap: 12px; align-items: center; min-height: 2.4em; padding: 3px 10px 3px 6px;
   border-radius: 0; border-left: 3px solid transparent; font-size: 1em;
+  cursor: pointer;
 }
 .transient-item.selected {
   background: var(--select-bg); border-left-color: var(--accent-fg);
@@ -2119,6 +2120,7 @@ c-action-key {
   color: var(--dim-fg); font-size: 0.85em;
 }
 .transient-legend-key { margin-right: var(--s3); }
+.transient-legend[phx-click] { cursor: pointer; }
 /* the palette body: candidates left, the facts panel right */
 .mb-body { display: flex; flex: 1; min-height: 0; }
 .mb-body .mb-cands { flex: 1; min-width: 0; }

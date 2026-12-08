@@ -920,6 +920,73 @@
         img.src = src;
       },
     },
+    // Top-left compos menu: anchor directly below the wordmark, support
+    // click-to-toggle submenus on touch/trackpad, clamp submenu height to
+    // the viewport, and close on Escape.
+    AppMenu: {
+      mounted() {
+        this.place();
+        this._onKey = (e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            this.pushEvent("app_menu_close", {});
+          }
+        };
+        window.addEventListener("keydown", this._onKey, true);
+        this._onClick = (e) => {
+          const btn = e.target.closest(".app-menu-parent");
+          if (!btn || !this.el.contains(btn)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const branch = btn.closest(".app-menu-branch");
+          const wasOpen = branch.classList.contains("open");
+          this.el.querySelectorAll(".app-menu-branch.open").forEach((b) => b.classList.remove("open"));
+          if (!wasOpen) {
+            branch.classList.add("open");
+            this.clampSubmenu(branch);
+          }
+        };
+        this._onOver = (e) => {
+          const branch = e.target.closest(".app-menu-branch");
+          if (branch && this.el.contains(branch)) {
+            this.el.querySelectorAll(".app-menu-branch.open").forEach((b) => {
+              if (b !== branch) b.classList.remove("open");
+            });
+            this.clampSubmenu(branch);
+          }
+        };
+        this.el.addEventListener("click", this._onClick);
+        this.el.addEventListener("mouseover", this._onOver);
+      },
+      updated() { this.place(); },
+      destroyed() {
+        if (this._onKey) window.removeEventListener("keydown", this._onKey, true);
+        if (this._onClick) this.el.removeEventListener("click", this._onClick);
+        if (this._onOver) this.el.removeEventListener("mouseover", this._onOver);
+      },
+      place() {
+        const trigger = document.querySelector(".echo-bar .ml-wordmark");
+        if (!trigger) return;
+        const r = trigger.getBoundingClientRect();
+        this.el.style.top = Math.round(r.bottom) + "px";
+        this.el.style.left = Math.max(0, Math.round(r.left)) + "px";
+      },
+      clampSubmenu(branch) {
+        const sub = branch.querySelector(":scope > .app-submenu");
+        if (!sub) return;
+        sub.style.top = "-4px";
+        requestAnimationFrame(() => {
+          const sr = sub.getBoundingClientRect();
+          const overflow = sr.bottom - (window.innerHeight - 12);
+          if (overflow > 0) {
+            const br = branch.getBoundingClientRect();
+            const maxShift = Math.max(0, br.top - 8);
+            sub.style.top = (-4 - Math.min(overflow, maxShift)) + "px";
+          }
+        });
+      },
+    },
     Terminal: {
       mounted() {
         if (!window.Terminal || !window.FitAddon) {

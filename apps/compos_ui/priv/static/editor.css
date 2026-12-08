@@ -1508,13 +1508,103 @@ body.unfocused .window.active .cursor {
 /* the wordmark leads the bar: the emblem at cap height, the name
    tracked wide, both at full strength */
 .ml-wordmark {
-  display: inline-flex; align-items: center; gap: var(--s5);
+  display: inline-flex; align-items: center; gap: var(--s4);
   flex: 0 0 auto;
+  padding: 0 var(--s3); margin: 0 0 0 calc(var(--s3) * -1);
   font-weight: var(--fw-semi); letter-spacing: var(--ls-wide);
   text-transform: uppercase;
   color: var(--text-strong);
+  background: transparent; border: 0;
+  cursor: pointer; user-select: none;
 }
+.ml-wordmark:hover,
+.ml-wordmark.open { background: var(--surface-select); }
+.ml-wordmark.open { color: var(--accent); }
 .ml-wordmark img { width: 15px; height: 15px; display: block; }
+.ml-wordmark-caret { color: var(--text-faint); flex: 0 0 auto; }
+.ml-wordmark.open .ml-wordmark-caret { color: var(--accent); transform: rotate(180deg); }
+
+/* top-left compos dropdown menu and its cascading submenus */
+.app-menu-backdrop {
+  position: fixed; inset: 0;
+  z-index: var(--z-modal);
+  background: transparent;
+}
+.app-menu,
+.app-submenu {
+  min-width: 210px; max-width: 340px;
+  padding: var(--s2) 0;
+  background: var(--surface-raised);
+  color: var(--text-body);
+  border: var(--border);
+  border-radius: var(--r-none);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.24), 0 2px 6px rgba(0, 0, 0, 0.14);
+  font-family: var(--font-sans);
+  font-size: var(--fs-small);
+  line-height: 1.35;
+}
+.app-menu {
+  position: fixed; top: 24px; left: 4px;
+  z-index: var(--z-modal);
+  overflow: visible;
+}
+.app-menu-branch { position: relative; }
+.app-submenu {
+  display: none;
+  position: absolute; left: calc(100% - 1px); top: -4px;
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+}
+.app-menu-branch:hover > .app-submenu,
+.app-menu-branch:focus-within > .app-submenu,
+.app-menu-branch.open > .app-submenu { display: block; }
+.app-menu-parent,
+.app-menu-item {
+  display: flex; align-items: center; gap: var(--s4);
+  width: 100%; padding: var(--s3) var(--s6) var(--s3) var(--s4);
+  border: 0; background: transparent;
+  color: var(--text-body);
+  font: inherit; text-align: left;
+  cursor: pointer; white-space: nowrap;
+}
+.app-menu-item:hover,
+.app-menu-item:focus-visible,
+.app-menu-parent:hover,
+.app-menu-parent:focus-visible,
+.app-menu-branch:hover > .app-menu-parent,
+.app-menu-branch.open > .app-menu-parent {
+  background: var(--surface-select);
+  color: var(--text-strong);
+  outline: none;
+}
+.app-menu-check {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 12px; height: 12px; flex: 0 0 12px;
+  color: var(--accent);
+}
+.app-menu-label {
+  flex: 1 1 auto; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.app-menu-item.checked .app-menu-label { color: var(--text-strong); font-weight: var(--fw-med); }
+.app-menu-hint {
+  flex: 0 0 auto;
+  font-family: var(--font-mono); font-size: var(--fs-label);
+  color: var(--text-faint);
+}
+.app-menu-key {
+  flex: 0 0 auto;
+  font-family: var(--font-mono); font-size: var(--fs-label);
+  color: var(--text-faint);
+}
+.app-menu-arrow { flex: 0 0 auto; color: var(--text-faint); }
+.app-menu-sep { height: 1px; background: var(--edge-soft); margin: var(--s2) 0; }
+.app-menu-note {
+  display: block;
+  padding: var(--s3) var(--s6) var(--s3) 26px;
+  font-size: var(--fs-label);
+  color: var(--text-faint);
+}
 /* a visible hairline holds the two halves of the bar apart, in
    place of an invisible spacer */
 .ml-rule {
@@ -2416,7 +2506,7 @@ body.frame-arrive .window { animation: frame-arrive calc(var(--chrome-anim, 0ms)
     -webkit-app-region: drag;
     app-region: drag;
   }
-  .echo-bar > :not(.ml-wordmark):not(.ml-divider) {
+  .echo-bar > :not(.ml-divider) {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }

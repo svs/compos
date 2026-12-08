@@ -70,6 +70,7 @@ defmodule Compos.Ui.EditorLive do
           line_cache: %{},
           tabs: @no_tabs,
           tabs_key: nil,
+          app_menu: nil,
           wk_timer: nil,
           wk_shown: false,
           wk_pending: [],
@@ -90,6 +91,7 @@ defmodule Compos.Ui.EditorLive do
          line_cache: %{},
          tabs: @no_tabs,
          tabs_key: nil,
+         app_menu: nil,
          boot_id: :persistent_term.get(:compos_boot_id, "dev"),
          instance_name: identity.name,
          instance_accent: identity.accent
@@ -103,6 +105,11 @@ defmodule Compos.Ui.EditorLive do
   # handle_info
   @impl true
   def handle_event("key", %{"k" => spec} = p, socket) do
+    if spec in ["Escape", "C-g"] and is_list(Map.get(socket.assigns, :app_menu)) do
+      {:noreply, socket |> assign(app_menu: nil) |> ack(p)}
+    else
+      socket = if Map.get(socket.assigns, :app_menu), do: assign(socket, app_menu: nil), else: socket
+
     socket =
       own_input(socket, fn ->
         # text highlighted in the browser travels with the key: a rich
@@ -118,7 +125,8 @@ defmodule Compos.Ui.EditorLive do
         Compos.Core.KeyDispatch.handle_key(spec)
       end)
 
-    {:noreply, socket |> ack(p) |> drain() |> refresh()}
+      {:noreply, socket |> ack(p) |> drain() |> refresh()}
+    end
   end
 
   # an intent from the browser's text pipeline (beforeinput): what the user
@@ -290,6 +298,27 @@ defmodule Compos.Ui.EditorLive do
     end)
 
     {:noreply, socket |> drain() |> refresh()}
+  end
+
+  # top-left compos icon menu: Scheme builds the tree on open and handles clicks
+  def handle_event("app_menu_toggle", _params, socket) do
+    if Map.get(socket.assigns, :app_menu) do
+      {:noreply, assign(socket, app_menu: nil)}
+    else
+      {:noreply, assign(socket, app_menu: fetch_app_menu(socket.assigns[:frame]))}
+    end
+  end
+
+  def handle_event("app_menu_close", _params, socket) do
+    {:noreply, assign(socket, app_menu: nil)}
+  end
+
+  def handle_event("app_menu_act", %{"id" => id}, socket) when is_binary(id) do
+    Input.run(socket.assigns.frame, fn ->
+      Compos.Core.Session.call_named("compos-menu-act!", [id])
+    end)
+
+    {:noreply, socket |> assign(app_menu: nil) |> drain() |> refresh()}
   end
 
   def handle_event("notice_click", %{"seq" => seq}, socket) when is_binary(seq) do
@@ -1265,7 +1294,7 @@ defmodule Compos.Ui.EditorLive do
         <c-text class="workspace-bar-root">{@state.workspace.root}</c-text>
         <c-text class="workspace-bar-help">{chrome(@state, "workspace-help", "")}</c-text>
       </c-group>
-      <.frame_header_line state={@state} tabs={@tabs} />
+      <.frame_header_line state={@state} tabs={@tabs} app_menu={assigns[:app_menu]} />
       <.frame_echo state={@state} />
       <.frame_notices state={@state} />
       <.frame_keycast state={@state} />
@@ -1449,6 +1478,7 @@ defmodule Compos.Ui.EditorLive do
         <% else %>
         <% end %>
       <% end %>
+      <.frame_app_menu menu={assigns[:app_menu]} />
     </c-frame>
     """
   end
@@ -1461,9 +1491,17 @@ defmodule Compos.Ui.EditorLive do
   defp frame_header_line(assigns) do
     ~M"""
     <c-statusbar class="echo-bar">
-      <c-text class="ml-wordmark" title="compos">
+      <c-action
+        class={"ml-wordmark #{if assigns[:app_menu], do: "open"}"}
+        title="compos menu"
+        role="button"
+        aria-haspopup="menu"
+        aria-expanded={to_string(assigns[:app_menu] != nil)}
+        phx-click="app_menu_toggle"
+      >
         <img id="compos-logo" phx-hook="Logo" src={Compos.Ui.Logo.url(Map.get(@state, :chrome))} width="15" height="15" alt="" />compos
-      </c-text>
+        <svg class="ml-wordmark-caret" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg>
+      </c-action>
       <c-text class="ml-divider"></c-text>
       <c-tabs :if={@tabs.tabs != []} class="ml-tabs" data-walk={chrome(@state, "tabs-walk", "") != ""}>
         <c-tab
@@ -1488,6 +1526,60 @@ defmodule Compos.Ui.EditorLive do
         phx-click="notifications_bell"
       ><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v3L2 11.5v.5h12v-.5L12.5 9V6A4.5 4.5 0 0 0 8 1.5zM6.5 13a1.5 1.5 0 0 0 3 0z" fill="currentColor"/></svg><c-text :if={chrome(@state, "notifications-unread", "") != ""} class="ml-bell-count">{chrome(@state, "notifications-unread", "")}</c-text></c-action>
     </c-statusbar>
+    """
+  end
+
+  # The dropdown menu anchored under the compos wordmark. Scheme decides the
+  # sections, labels, checkmarks and actions (compos-menu.scm).
+  defp frame_app_menu(%{menu: nil} = assigns), do: ~M""
+  defp frame_app_menu(%{menu: []} = assigns), do: ~M""
+
+  defp frame_app_menu(assigns) do
+    ~M"""
+    <c-group class="app-menu-backdrop" phx-click="app_menu_close"></c-group>
+    <nav id="compos-app-menu" class="app-menu" role="menu" aria-label="compos menu" phx-hook="AppMenu">
+      <.app_menu_list items={@menu} />
+    </nav>
+    """
+  end
+
+  defp app_menu_list(assigns) do
+    ~M"""
+    <%= for entry <- @items do %>
+      <%= case entry do %>
+        <% %{kind: :sep} -> %>
+          <c-group class="app-menu-sep" role="separator"></c-group>
+        <% %{kind: :note, label: label} -> %>
+          <c-text class="app-menu-note">{label}</c-text>
+        <% %{kind: :submenu, id: id, label: label, hint: hint, children: children} -> %>
+          <c-group class="app-menu-branch" data-menu-id={id}>
+            <button type="button" class="app-menu-parent" role="menuitem" aria-haspopup="menu">
+              <c-text class="app-menu-check" aria-hidden="true"></c-text>
+              <c-text class="app-menu-label">{label}</c-text>
+              <c-text :if={hint != ""} class="app-menu-hint">{hint}</c-text>
+              <svg class="app-menu-arrow" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M3.5 2L6.5 5L3.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg>
+            </button>
+            <c-group class="app-submenu" role="menu" aria-label={label}>
+              <.app_menu_list items={children} />
+            </c-group>
+          </c-group>
+        <% %{kind: :item, id: id, label: label, key: key, checked: checked, hint: hint} -> %>
+          <button
+            type="button"
+            class={"app-menu-item #{if checked, do: "checked"}"}
+            role="menuitem"
+            phx-click="app_menu_act"
+            phx-value-id={id}
+          >
+            <c-text class="app-menu-check" aria-hidden="true">
+              <svg :if={checked} viewBox="0 0 10 10" width="10" height="10"><path d="M1.8 5.2L4.1 7.5L8.2 2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" /></svg>
+            </c-text>
+            <c-text class="app-menu-label">{label}</c-text>
+            <c-text :if={hint != ""} class="app-menu-hint">{hint}</c-text>
+            <c-action-key :if={key != ""} class="app-menu-key">{key}</c-action-key>
+          </button>
+      <% end %>
+    <% end %>
     """
   end
 
@@ -1649,6 +1741,51 @@ defmodule Compos.Ui.EditorLive do
   rescue
     _ -> @no_tabs
   end
+
+  defp fetch_app_menu(nil), do: nil
+
+  defp fetch_app_menu(fid) do
+    case Input.run(fid, fn -> Compos.Core.Session.call_named("compos-menu-items", []) end) do
+      {:ok, rows} when is_list(rows) -> parse_menu_items(rows)
+      _ -> nil
+    end
+  rescue
+    _ -> nil
+  end
+
+  defp parse_menu_items(rows) when is_list(rows) do
+    Enum.flat_map(rows, fn
+      ["sep"] ->
+        [%{kind: :sep}]
+
+      ["note", label] ->
+        [%{kind: :note, label: to_string(label)}]
+
+      ["submenu", id, label, hint, children] when is_list(children) ->
+        [%{
+          kind: :submenu,
+          id: to_string(id),
+          label: to_string(label),
+          hint: to_string(hint || ""),
+          children: parse_menu_items(children)
+        }]
+
+      ["item", id, label, key, checked, hint] ->
+        [%{
+          kind: :item,
+          id: to_string(id),
+          label: to_string(label),
+          key: to_string(key || ""),
+          checked: checked == true,
+          hint: to_string(hint || "")
+        }]
+
+      _ ->
+        []
+    end)
+  end
+
+  defp parse_menu_items(_), do: []
 
   defp workspace_port(url) do
     case URI.parse(url) do

@@ -735,6 +735,16 @@
 ;; final prose.  mcp.scm loads after this package and supplies the tool-side
 ;; fragments when it is present.
 (define (chat-context &optional buf)
+  (let ((chat (or buf (current-buffer))))
+    (append (chat-context--standing chat)
+            (list 'visible-context
+                  (let ((ctx (editor-context chat)))
+                    (string-append (if (equal? ctx "") "" (string-append ctx "\n"))
+                                   (editor-context-this-chat chat)))))))
+
+;; chat-context less what the windows show: a send reads this one, because
+;; its message carries the Editor context block already
+(define (chat-context--standing &optional buf)
   (let* ((chat (or buf (current-buffer)))
          (group (buffer-group chat))
          ;; This is the agent's full ambient context, including quiet buffers.
@@ -756,9 +766,6 @@
                       companions)
                  '())
       'directory (or (buffer-local-value 'default-directory chat) (default-directory))
-      'visible-context (let ((ctx (editor-context chat)))
-                         (string-append (if (equal? ctx "") "" (string-append ctx "\n"))
-                                        (editor-context-this-chat chat)))
       'companion-tab (if (boundp (quote companion-tab)) (companion-tab chat) #f)
       'prompt (if (and (boundp (quote chat-prompt-frozen?))
                        (chat-prompt-frozen? chat))
@@ -840,8 +847,8 @@
 ;; items ride in the Editor context block, so they are not repeated here.
 (define *chat-context-brief-members* 12)
 
-(define (chat-context-brief &optional buf)
-  (let* ((c (chat-context buf))
+(define (chat-context-brief &optional buf standing)
+  (let* ((c (or standing (chat-context--standing buf)))
          (q (lambda (s) (format "~s" s)))
          (members (plist-get c 'group-members))
          (n (length members))

@@ -174,13 +174,13 @@
 (define (agent-chat-context-once buf &optional force)
   (if (not (boundp 'chat-context-brief))
       ""
-      (let* ((c (chat-context buf))
+      (let* ((c (chat-context--standing buf))
              (key (list (plist-get c 'group) (plist-get c 'directory)
                         (plist-get c 'companions))))
         (if (and (not force) (equal? key (buffer-local-value 'chat-context-sent buf)))
             ""
             (begin (buffer-set-local! buf 'chat-context-sent key)
-                   (chat-context-brief buf))))))
+                   (chat-context-brief buf c))))))
 
 ;; A turn that an outsider's words started. A listener wakes the chat with
 ;; the text of a WhatsApp message, a mail, a webhook or a job: callback

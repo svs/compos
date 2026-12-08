@@ -4000,8 +4000,9 @@
 (define (editor-context-section buf line)
   ;; the imenu entry that holds LINE: the last one starting at or above it.
   ;; Picking a section in imenu moves point there, so that is how the user
-  ;; points the agent at one.
-  (let* ((rows (or (ignore-errors (lambda () (imenu-rows buf))) '()))
+  ;; points the agent at one. The page's tabs are no place in the text, and
+  ;; a list can count all its rows to label them: only the own rows are read.
+  (let* ((rows (or (ignore-errors (lambda () (imenu--own-rows buf))) '()))
          (best (fold (lambda (best r)
                        (if (and (integer? (car r)) (<= (car r) line)
                                 (or (not best) (>= (car r) (car best))))

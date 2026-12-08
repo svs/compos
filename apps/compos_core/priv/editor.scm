@@ -1052,6 +1052,32 @@
 ;;; entry, so C-k C-k C-k yanks back as one piece. A kill that follows
 ;;; anything else starts an entry.
 
+(define *kill-ring* '())        ; the killed texts, the newest first
+(define *kill-ring-max* 60)
+
+;; FN: ring -> ring. One writer at a time: a kill on one lane and a
+;; kill-append on another never lose each other.
+(define (kill-ring--update! fn)
+  (with-scheme-lock "kill-ring"
+    (lambda () (set! *kill-ring* (take (fn *kill-ring*) *kill-ring-max*)))))
+
+(define (kill-push! text)
+  (kill-ring--update! (lambda (ring) (cons text ring))))
+
+(define (kill-append! text before?)
+  (kill-ring--update!
+    (lambda (ring)
+      (cond ((null? ring) (list text))
+            (before? (cons (string-append text (car ring)) (cdr ring)))
+            (else (cons (string-append (car ring) text) (cdr ring)))))))
+
+(define (kill-ring-size) (length *kill-ring*))
+
+(define (kill-nth i)
+  (if (and (>= i 0) (< i (length *kill-ring*))) (list-ref *kill-ring* i) ""))
+
+(define (kill-top) (kill-nth 0))
+
 (define *kill-commands*
   '("kill-line" "kill-region" "kill-word" "backward-kill-word" "kill-whole-line"
     "kill-sexp" "backward-kill-sexp" "kill-paragraph"))
@@ -8266,8 +8292,8 @@
   '(buffer-anchor buffer-anchor-pos buffer-cols buffer-context?
     buffer-hidden buffer-overlays buffer-persistent? buffer-read-only?
     buffer-updates-since buffer-version buffer-version-token buffer-words
-    line-number-at-pos mark region-beginning region-end kill-nth
-    kill-ring-size kill-top meta-db-annotations meta-db-candidates
+    line-number-at-pos mark region-beginning region-end
+    meta-db-annotations meta-db-candidates
     meta-query process-list process-mark
     process-running? terminal-foreground terminal-status terminal-tty
     undo-exempt?))
@@ -8328,14 +8354,21 @@
   '(buffer-bury! buffer-detach! buffer-goto! buffer-insert-at-local!
     buffer-mark-saved! buffer-marker-local! buffer-merge! buffer-rename!
     buffer-replace-range! buffer-set-locals! buffer-set-read-only!
-    buffer-set-text! delete-region! exchange-point-and-mark! kill-append!
-    kill-push! undo! undo-boundary! undo-group! break-undo-chain!
+    buffer-set-text! delete-region! exchange-point-and-mark!
+    undo! undo-boundary! undo-group! break-undo-chain!
     raw-buffer-create raw-buffer-save! backward-char! backward-word!
     beginning-of-line! end-of-line! forward-char! forward-word! next-line!
     previous-line! process-send!
     ;; they start the history store when a hot reload left none
     ;; (Recent.ready), so their first call writes
     mru-groups mru-list))
+(public! 'kill-push! "(kill-push! TEXT) — put TEXT on the kill ring as its newest entry")
+(public! 'kill-append! "(kill-append! TEXT BEFORE?) — grow the newest kill-ring entry with TEXT, in front when BEFORE? is true")
+(effects! '(read))
+(public! 'kill-top "(kill-top) — the newest kill-ring entry, or \"\" when the ring is empty")
+(public! 'kill-nth "(kill-nth I) — kill-ring entry I, 0 the newest, or \"\" when there is none")
+(public! 'kill-ring-size "(kill-ring-size) — the number of kill-ring entries")
+(effects! '(write))
 
 ;; primitives with no catalog entry yet, some of them used by packages that
 ;; live outside this checkout (endpoint, google, web-server). They are

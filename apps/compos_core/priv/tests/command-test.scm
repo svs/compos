@@ -81,6 +81,31 @@
     (global-unset-key "<f9> k")
     (buffer-kill! "zz-command-test-buf")))
 
+(deftest 'the-kill-ring-keeps-sixty-and-answers-empty-past-its-end
+  "the newest first; a kill in front of the newest, or behind it"
+  (lambda ()
+    (let ((saved *kill-ring*))
+      (set! *kill-ring* '())
+      (check-equal! (list (kill-top) (kill-nth 3) (kill-ring-size)) '("" "" 0) "an empty ring")
+      (kill-append! "b" #f)
+      (kill-append! "a" #t)
+      (kill-append! "c" #f)
+      (check-equal! (list (kill-top) (kill-ring-size)) '("abc" 1) "one entry grew on both sides")
+      (let loop ((i 0)) (when (< i 70) (kill-push! (number->string i)) (loop (+ i 1))))
+      (check-equal! (list (kill-ring-size) (kill-top) (kill-nth 59) (kill-nth 60)) '(60 "69" "10" "") "the oldest go")
+      (set! *kill-ring* saved))))
+
+(deftest 'kills-from-two-lanes-do-not-lose-each-other
+  "every kill of four tasks is on the ring"
+  (lambda ()
+    (let ((saved *kill-ring*))
+      (set! *kill-ring* '())
+      (for-each (lambda (t) (task-await t 10000))
+        (map (lambda (n) (task-spawn (lambda () (for-each (lambda (i) (kill-push! (string-append n i))) '("1" "2" "3" "4" "5")))))
+             '("a" "b" "c" "d")))
+      (check-equal! (kill-ring-size) 20 "twenty kills")
+      (set! *kill-ring* saved))))
+
 (deftest 'undo-boundary-splits-one-command-into-two-steps
   "insert, boundary, insert; one undo takes back the second insert only"
   (lambda ()

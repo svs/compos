@@ -529,6 +529,37 @@ defmodule Compos.Scheme.Builtins do
       {"content-hash", "(content-hash S) — return the SHA-256 of S as lowercase hex, a key for content-addressed caches."} => fn [s] ->
         :crypto.hash(:sha256, s) |> Base.encode16(case: :lower)
       end,
+      # The secure mechanisms, from :crypto. What they protect is Scheme's.
+      {"random-bytes",
+       "(random-bytes N) — return N bytes, 1 to 1024, from the secure random source, as a string; for keys and tokens."} =>
+        fn
+          [n] when is_integer(n) and n in 1..1024 -> :crypto.strong_rand_bytes(n)
+          [n] -> raise Eval.Error, message: "random-bytes: #{inspect(n)} is not 1 to 1024"
+        end,
+      {"seal",
+       "(seal KEY TEXT CONTEXT) — encrypt TEXT with a KEY of 32 bytes (AES-256-GCM); only unseal with the same KEY and CONTEXT opens it."} =>
+        fn [key, text, context] ->
+          seal_key!("seal", key)
+          iv = :crypto.strong_rand_bytes(12)
+
+          {cipher, tag} =
+            :crypto.crypto_one_time_aead(:aes_256_gcm, key, iv, text, context, true)
+
+          iv <> tag <> cipher
+        end,
+      {"unseal",
+       "(unseal KEY SEALED CONTEXT) — the text that seal encrypted, or #f when the key, the context or the bytes are not the same."} =>
+        fn [key, sealed, context] ->
+          seal_key!("unseal", key)
+
+          with <<iv::binary-size(12), tag::binary-size(16), cipher::binary>> <- sealed,
+               text when is_binary(text) <-
+                 :crypto.crypto_one_time_aead(:aes_256_gcm, key, iv, cipher, context, tag, false) do
+            text
+          else
+            _ -> false
+          end
+        end,
       # a file read gives raw bytes; text consumers must refuse a binary
       {"string-valid-utf8?", "(string-valid-utf8? S) — return #t if S is valid UTF-8 text."} =>
         fn [s] -> is_binary(s) and String.valid?(s) end,
@@ -867,6 +898,10 @@ defmodule Compos.Scheme.Builtins do
 
     :binary.decode_unsigned(:binary.part(s, from, width), endian_of(endian))
   end
+
+  # the message never holds the key
+  defp seal_key!(_who, key) when is_binary(key) and byte_size(key) == 32, do: :ok
+  defp seal_key!(who, _key), do: raise(Eval.Error, message: "#{who}: the key must be 32 bytes")
 
   defp encode_int(n, width, endian) do
     if width < 1 or n < 0 or n >= 1 <<< (8 * width) do

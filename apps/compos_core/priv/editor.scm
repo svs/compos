@@ -8336,6 +8336,7 @@
 ;; read is taken or refused by it whether or not the package loaded
 (let ((stamps '(((read) count-words file-glob google-accounts google-oauth-status)
                 ((read) call-gate-armed?)
+                ((read) random-bytes seal unseal)
                 ((write) append-file! redo! vm-collect! buffer-store-export! buffer-store-adopt!)
                 ((write execute) with-call-gate)
                 ((write execute) release-install-binary!)

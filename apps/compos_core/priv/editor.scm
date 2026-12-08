@@ -4783,6 +4783,13 @@
         (write-refuse! path no)
         (raw-append-file! path text))))
 
+;; the same door for a secret: one step, and its owner alone can read it
+(define (write-private-file! path bytes)
+  (let ((no (write-check! path #f)))
+    (if no
+        (write-refuse! path no)
+        (raw-write-private-file! path bytes))))
+
 (define (buffer-save! &optional path)
   (let* ((source (current-buffer))
          (target (if path path (buffer-path source))))
@@ -8337,7 +8344,7 @@
 (let ((stamps '(((read) count-words file-glob google-accounts google-oauth-status)
                 ((read) call-gate-armed?)
                 ((read) random-bytes seal unseal)
-                ((write) append-file! redo! vm-collect! buffer-store-export! buffer-store-adopt!)
+                ((write) append-file! write-private-file! redo! vm-collect! buffer-store-export! buffer-store-adopt!)
                 ((write execute) with-call-gate)
                 ((write execute) release-install-binary!)
                 ((write external) google-http! google-oauth-start! web-server-start! web-server-stop!)
@@ -8354,7 +8361,7 @@
   '(copy-file! local-copy-file! make-directory! local-make-directory!
     make-symlink! local-make-symlink! rename-file! local-rename-file!
     set-file-mode! local-set-file-mode! touch-file! local-touch-file!
-    raw-write-file! raw-append-file!))
+    raw-write-file! raw-append-file! raw-write-private-file!))
 (domain! 'files)
 (effects! '(destroy))
 (editor--public-primitives!

@@ -56,6 +56,24 @@ defmodule Compos.Core.SchemeAPI do
     :ok = Buffer.replace_range(name, 0, Buffer.byte_size(name), text, source: :editor)
   end
 
+  defp write_private(path, bytes) do
+    File.mkdir_p!(Path.dirname(path))
+    tmp = path <> "." <> Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+
+    try do
+      File.open!(tmp, [:write, :binary, :exclusive], fn file ->
+        File.chmod!(tmp, 0o600)
+        :ok = IO.binwrite(file, bytes)
+        :ok = :file.sync(file)
+      end)
+
+      File.rename!(tmp, path)
+      true
+    after
+      File.rm(tmp)
+    end
+  end
+
   defp google_primitives do
     convert = &Compos.Core.LLM.json_to_scheme/1
 
@@ -1544,6 +1562,11 @@ defmodule Compos.Core.SchemeAPI do
           File.write!(path, text)
           true
         end,
+      # a secret on disk: no other user can read it at any moment, and a crash
+      # leaves the old file or the new one, never a part of one
+      {"write-private-file!",
+       "(write-private-file! PATH BYTES) — replace PATH with BYTES in one step, readable by its owner only, and create its parent directories; return #t."} =>
+        fn [p, bytes] -> write_private(Path.expand(p), bytes) end,
       # one write in append mode: the bytes go on the end, and a crash never
       # leaves the file shorter than it was, as a rewrite of the whole can
       {"append-file!",

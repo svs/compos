@@ -303,6 +303,9 @@
   "(permit? BUF TITLE KIND RAW) -> 'allow-always, 'ask or 'reject for one tool call, command or shell line in BUF's chat")
 (public! 'chat-permission-mode-set!
   "(chat-permission-mode-set! BUF 'approve|'auto|'ask) — set a session's permission stance, and tell a live agent")
+(public! 'chat-permission-mode
+  "(chat-permission-mode BUF) — the chat's permission stance: 'approve, 'auto or 'ask; the default when BUF has none")
+(catalog-meta! 'function "chat-permission-mode" 'effects '(read))
 (public! 'permission-policy-report
   "(permission-policy-report BUF) — the whole permission policy for one session as readable text")
 (public! 'agent-mode-set!

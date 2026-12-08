@@ -121,6 +121,8 @@
 ;; priv/stdlib). stdlib.scm loads the stock set in the order this file
 ;; used to.
 (require 'stdlib)
+;; dropdown menu on the top-left compos icon: buffers, chats, layouts
+(require 'compos-menu)
 
 ;; the run and result blocks live with the other blocks and lean on
 ;; block.scm; they load here because their kind registrations need the

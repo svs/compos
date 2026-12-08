@@ -171,8 +171,6 @@ defmodule Compos.Core.WebServer do
     :exit, reason -> {:error, "web server handler failed: #{inspect(reason)}"}
   end
 
-  # an Elixir fun is a handler that a core module owns, such as the
-  # Google OAuth redirect; every other handler is a Scheme procedure
   defp call_handler(handler, request, lane, name),
     do: Session.call_fn(handler, [request], nil, lane, "web server #{name}")
 

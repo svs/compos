@@ -13,8 +13,8 @@ Google is a flagship compos feature. Billing is deferred.
 7. Configure the Cloud project and verify a live account connection.
 
 The implementation does not depend on gog, gws, or browser scraping.
-Elixir provides OAuth, private credential storage, and authenticated HTTP.
-Scheme owns service endpoints, scopes, commands, and views.
+The google package does all of it in Scheme: OAuth, token files, requests, scopes, commands, and views.
+The core gives it generic mechanisms: `random-bytes`, `seal`, `unseal`, `write-private-file!`, `http-request`, and `web-server-start!`.
 
 ## Connect
 
@@ -165,7 +165,8 @@ require UI confirmation; the dired commands retain their interactive confirmatio
 
 OAuth uses cryptographic state, S256 PKCE, verified account identity, and ten-minute flow expiry.
 A callback is consumed once. The listener binds only to `127.0.0.1` and closes after completion.
-Refresh tokens remain in the native transport. Scheme sees only account identity and scopes.
+No public function answers a token: `google-accounts` gives account identity and scopes only.
+Tokens are Scheme values inside `google-auth.scm`, so code that runs in the editor can reach them.
 
 `<compos-home>/google/` has mode `0700`. Token files use AES-256-GCM and mode `0600`.
 The encryption key is a separate `0600` local file. This is not the OS keychain.

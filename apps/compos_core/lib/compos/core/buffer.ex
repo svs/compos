@@ -1835,18 +1835,24 @@ defmodule Compos.Core.Buffer do
   defp on_call({:replace_range, pos, len, text, src, author}, _from, state) do
     size = Rope.byte_size(state.rope)
 
-    if pos < 0 or len < 0 or pos + len > size do
-      {:reply, {:error, :out_of_bounds}, state}
-    else
-      # one snapshot for the pair: the whole replacement is one undo step
-      state = close_undo_step(state)
-      state = if len > 0, do: do_delete(state, pos, len, src, author, false), else: state
-      state = if text != "", do: do_insert(state, pos, text, src, author, false), else: state
-      # never a self-insert run: the next typed char starts its own undo step
-      state = %{state | insert_run: 0}
-      # The pair is one step, so it closes here rather than between its halves.
-      state = if batchable?(src), do: state, else: settle(state)
-      {:reply, :ok, state |> touch_state() |> checkpoint_later()}
+    cond do
+      pos < 0 or len < 0 or pos + len > size ->
+        {:reply, {:error, :out_of_bounds}, state}
+
+      # the rope holds UTF-8 only: raw bytes fail the edit, not the buffer
+      not String.valid?(text) ->
+        {:reply, {:error, :invalid_text}, state}
+
+      true ->
+        # one snapshot for the pair: the whole replacement is one undo step
+        state = close_undo_step(state)
+        state = if len > 0, do: do_delete(state, pos, len, src, author, false), else: state
+        state = if text != "", do: do_insert(state, pos, text, src, author, false), else: state
+        # never a self-insert run: the next typed char starts its own undo step
+        state = %{state | insert_run: 0}
+        # The pair is one step, so it closes here rather than between its halves.
+        state = if batchable?(src), do: state, else: settle(state)
+        {:reply, :ok, state |> touch_state() |> checkpoint_later()}
     end
   end
 

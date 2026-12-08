@@ -31,6 +31,20 @@
       (auto-revert-set! frame #t)
       (check-true! (auto-revert-on? frame) "and start again"))))
 
+(deftest 'a-binary-file-is-never-followed
+  "its buffer holds decoded bytes, so the raw file never equals it"
+  (lambda ()
+    (let ((p "/tmp/compos-autorevert-test.bin"))
+      (shell-command->string
+        "printf 'a\\n\\377\\376\\nb\\n' > /tmp/compos-autorevert-test.bin" "/tmp")
+      (find-file p)
+      (let ((before (buffer-text p)))
+        (auto-revert-woken! p)
+        (check-equal! (buffer-text p) before "the wake leaves the text alone")
+        (check-false! (auto-revert-follow! p) "and nothing is followed"))
+      (buffer-kill! p)
+      (shell-command->string "rm -f /tmp/compos-autorevert-test.bin" "/tmp"))))
+
 (deftest 'an-unmodified-buffer-takes-the-file-and-a-modified-one-keeps-its-edits
   "the revert itself, without the watcher"
   (lambda ()

@@ -24,6 +24,15 @@ defmodule Compos.BufferReplaceTest do
     assert Buffer.text(buf) == "(foo quux) baz\n"
   end
 
+  test "text that is not UTF-8 fails the edit and keeps the buffer" do
+    buf = buffer("abc\n")
+
+    assert {:error, :invalid_text} =
+             Buffer.replace_range(buf, 0, 1, <<0xFF, 0xFE>>, source: :editor)
+
+    assert Buffer.text(buf) == "abc\n"
+  end
+
   test "one undo restores the text" do
     buf = buffer("(foo bar) baz\n")
 

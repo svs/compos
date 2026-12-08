@@ -338,6 +338,9 @@
          (base (auto-revert-base buf)))
     (cond
       ((not (string? disk)) #f)
+      ;; A binary file's buffer holds its bytes decoded, so the raw file
+      ;; never equals it, and the rope refuses the raw bytes.
+      ((not (string-valid-utf8? disk)) #f)
       ;; Buffer and file agree, so the mark moves forward. This is also
       ;; how a save is noticed: the save's own file event lands here.
       ((equal? disk text)

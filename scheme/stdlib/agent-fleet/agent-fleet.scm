@@ -288,29 +288,36 @@
 ;; survives even a narrow table that drops the dot and label columns
 ;; a chat that works a task wears the task's mark in the icon column: an
 ;; open task a hollow diamond, a closed one a tick. One read of the todo
-;; files serves a whole draw; the index is read again after a second.
+;; files serves a whole draw; the index is checked again after a second.
 (define *chats-todo-index* (list #f '()))
 
+(define (chats-todo-index--build tasks)
+  (fold
+    (lambda (acc t)
+      (let ((ids (todo-chats t))
+            (open? (not (member (plist-get t 'state) '("done" "cancelled")))))
+        (if (null? ids)
+            acc
+            (let ((prev (assoc (car ids) acc)))
+              ;; an open task outranks a closed one
+              (if (and prev (cdr prev))
+                  acc
+                  (cons (cons (car ids) open?) acc))))))
+    '()
+    tasks))
+
 (define (chats-todo-index)
-  (let ((now (monotonic-ms)))
-    (if (and (car *chats-todo-index*) (< (- now (car *chats-todo-index*)) 1000))
-        (cadr *chats-todo-index*)
-        (let ((idx (if (todo-ready?)
-                       (fold
-                         (lambda (acc t)
-                           (let ((ids (todo-chats t))
-                                 (open? (not (member (plist-get t 'state) '("done" "cancelled")))))
-                             (if (null? ids)
-                                 acc
-                                 (let ((prev (assoc (car ids) acc)))
-                                   ;; an open task outranks a closed one
-                                   (if (and prev (cdr prev))
-                                       acc
-                                       (cons (cons (car ids) open?) acc))))))
-                         '()
-                         (todo-list '(all #t)))
-                       '())))
-          (set! *chats-todo-index* (list now idx))
+  ;; (CHECKED-MS INDEX STAMP): the stamp is asked once a second at most, and
+  ;; the index is built again only when a todo file changed. The build reads
+  ;; the tasks as they lie: an index needs no order.
+  (let ((now (monotonic-ms)) (memo *chats-todo-index*))
+    (if (and (car memo) (< (- now (car memo)) 1000))
+        (cadr memo)
+        (let* ((stamp (and (todo-ready?) (todo-stamp)))
+               (idx (cond ((not stamp) '())
+                          ((and (pair? (cddr memo)) (equal? stamp (caddr memo))) (cadr memo))
+                          (else (chats-todo-index--build (todo-tasks))))))
+          (set! *chats-todo-index* (list now idx stamp))
           idx))))
 
 (define (chats-todo-icon b)

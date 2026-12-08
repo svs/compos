@@ -475,6 +475,14 @@
 (define (todo--all)
   (fold (lambda (acc f) (append acc (todo--parsed f))) '() (todo--files)))
 
+(define (todo-tasks)
+  "(todo-tasks) — every task, open and closed, in file order: no filter and no sort, for an index"
+  (todo--all))
+
+(define (todo-stamp)
+  "(todo-stamp) — a value that changes when the text of a todo file does; keep an index until it moves"
+  (map (lambda (f) (list f (content-hash (todo--text f)))) (todo--files)))
+
 ;;; --- render ------------------------------------------------------------------
 
 (define (todo--render t)
@@ -724,6 +732,8 @@
 (public! 'todo-next "(todo-next WHO [SPEC]) — the most urgent ready task for WHO, else an unassigned one; #f when none")
 (public! 'todo-projects "(todo-projects) — every project name")
 (public! 'todo-ready? "(todo-ready?) — #t when the todo files are found, so a list costs no walk of the folders")
+(public! 'todo-tasks "(todo-tasks) — every task, open and closed, in file order: no filter and no sort, for an index")
+(public! 'todo-stamp "(todo-stamp) — a value that changes when the text of a todo file does; keep an index until it moves")
 
 ;;; --- the API: writing --------------------------------------------------------
 ;;; PROPS is a plist. Every writer may pass 'by, the name the change is

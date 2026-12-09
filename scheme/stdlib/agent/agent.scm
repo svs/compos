@@ -347,6 +347,8 @@
                             "agent-permission")))
                (agent-block-push! buf start (agent-mark slug) "permission"
                  (list title)))
+             ;; M-x questions lists the request until it is answered
+             (when (boundp 'questions-permission-changed!) (questions-permission-changed! buf))
              (agent-arm-permission-deadline! slug)
              (report-errors "ask the parent chat"
                (lambda () (permission-ask-parent! slug e)))

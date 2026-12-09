@@ -537,6 +537,8 @@
           (let ((opt (agent-perm-option (plist-get perm 'options) exact prefix)))
             (agent-permission-respond! slug (plist-get perm 'rpc-id)
               (if opt (car opt) #f))
+            (when (boundp 'questions-permission-changed!)
+              (questions-permission-changed! (agent-buf slug)))
             (when (string-prefix? "reject" prefix)
               (let ((start (agent-render! slug
                              (string-append "permission denied: "

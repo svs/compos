@@ -150,6 +150,36 @@
                            (string? (buffer-local-value 'chat-id b))))
           (buffer-find '(modes ("chat-mode") awake #t))))
 
+(define *questions-permission* "permission:")
+
+(define (questions--pending-permission b)
+  "the permission request chat B's agent waits on, or #f"
+  (let ((slug (buffer-local-value 'agent-slug b)))
+    (and slug (let ((info (ignore-errors (lambda () (agent-info slug)))))
+                (and (pair? info) (plist-get info 'permission))))))
+
+(define (questions--permission-pos b)
+  "where chat B's newest permission card starts, or #f"
+  (let ((p (find (lambda (blk) (equal? (nth 2 blk) "permission")) (agent-blocks b))))
+    (and p (car p))))
+
+(define (questions--permission-record b)
+  "the permission request chat B waits on, as a question; its row goes to the card in the chat"
+  (let ((id (chat-stable-id! b)) (p (questions--pending-permission b)))
+    (list 'id (string-append *questions-permission* id) 'kind 'permission 'todo #f 'open #t
+          'question (string-append (chats-title b) " asks permission: " (or (plist-get p 'title) "a tool call"))
+          'about (chats-title b) 'suggest #f
+          'options '(("Allow once" "the call runs, this once") ("Deny" "the call is refused"))
+          'facts '() 'files '() 'whatsapp '() 'todos '()
+          'due #f 'chat id 'buffer b 'pos (questions--permission-pos b) 'answer #f 'answered #f
+          'group (buffer-group b) 'client (questions--group-label (buffer-group b))
+          'created "")))
+
+(define (questions--permission-chats)
+  "the chats whose agent waits on a permission request"
+  (filter (lambda (b) (and (string? (buffer-local-value 'chat-id b)) (questions--pending-permission b)))
+          (buffer-find '(modes ("chat-mode") awake #t))))
+
 (define (questions--todo-questions)
   (let* ((ts (todo-list))
          (filed (map questions--record (filter questions--filed? ts)))
@@ -171,7 +201,7 @@
          (live (filter (lambda (q) (not (member (plist-get q 'chat) asked)))
                        (map questions--live-record (questions--waiting-chats)))))
     (map caddr (sort (map (lambda (q) (list (or (plist-get q 'due) "9999") (plist-get q 'id) q))
-                          (append kept live))))))
+                          (append kept live (map questions--permission-record (questions--permission-chats))))))))
 
 (define (questions-answered)
   "(questions-answered) -- every question that was answered or dropped, the newest first"
@@ -421,7 +451,7 @@
     (cond
      ((not q) #f)
      ((questions--live? q)
-      (let ((c (questions--chat-buffer q))) (when c (display-buffer-detail! c (questions--listing)))))
+      (let ((c (questions--chat-buffer q))) (when c (display-buffer-detail! c (questions--listing)) (questions--at-question! q c))))
      (at (display-buffer-detail! at (questions--listing)) (questions--at-question! q at))
      (else
       (let ((buf (questions--page! q)))
@@ -435,7 +465,8 @@
   (for-each (lambda (b) (when (app-watching? b) (list-refresh! b)))
             (filter buffer-exists? (buffer-find (list 'modes (list *questions-mode*))))))
 
-(define (questions--live? q) (eq? (plist-get q 'kind) 'live))
+;; a live question and a permission request have no page: their row goes to the chat
+(define (questions--live? q) (and (memq (plist-get q 'kind) '(live permission)) #t))
 
 (define (questions--notice-options q)
   "the options a notice has buttons for; the page has them all"
@@ -443,8 +474,9 @@
 
 (define (questions--at-question! q b)
   "put chat B's point on the line where Q was asked; B when Q knows its line"
-  (let ((line (plist-get q 'line)))
-    (when line (buffer-goto-line! b line) (buffer-windows-follow-point! b))
+  (let ((line (plist-get q 'line)) (pos (plist-get q 'pos)))
+    (cond (pos (buffer-goto! b pos) (buffer-windows-follow-point! b))
+          (line (buffer-goto-line! b line) (buffer-windows-follow-point! b)))
     b))
 
 (define (questions--open-chat! q)
@@ -530,7 +562,15 @@
         (let ((note (string-append "The user's answer, " (format-time (current-time) "%Y-%m-%d %H:%M") ": " text
                                    "\n(to: " (plist-get q 'question) ")"))
               (kind (plist-get q 'kind)))
-          (cond ((eq? kind 'filed)
+          (cond ((eq? kind 'permission)
+                 (let* ((t (string-downcase (string-trim text)))
+                        (slug (buffer-local-value 'agent-slug (plist-get q 'buffer))))
+                   (cond ((string-prefix? "allow" t) (agent-answer-permission! slug "allow_once" "allow"))
+                         ((or (string-prefix? "deny" t) (string-prefix? "reject" t)) (agent-answer-permission! slug "reject_once" "reject"))
+                         (else (agent-answer-permission! slug "reject_once" "reject")
+                               (ignore-errors (lambda () (agent-wake! (plist-get q 'buffer) 'todo
+                                                           (string-append "The user denied the call and said: " text))))))))
+                ((eq? kind 'filed)
                  (for-each (lambda (x) (ignore-errors (lambda () (todo-update x (list 'note note 'by todo-user))))) (plist-get q 'todos))
                  (questions--close! id text))
                 ((eq? kind 'blocked)
@@ -550,7 +590,9 @@
                    (questions--close! new text))))
           (notifications-resolve! (questions--page id))
           (questions-chat-sync! (plist-get q 'chat))
-          (let ((r (questions--tell! q text))) (questions--redraw!) r)))))
+          ;; a permission answer goes to the agent itself, which goes on with its turn
+          (let ((r (if (eq? kind 'permission) "the chat goes on" (questions--tell! q text))))
+            (questions--redraw!) r)))))
 
 ;;; ------------------------------------------------------------- notices
 ;; What agents-goal-notify! asks: a chat came to wait on the user, or no
@@ -582,6 +624,10 @@
   "(questions-chat-waits! BUF) -- chat BUF waits on the user: show its question in the corner, unless it filed one, which shows already"
   (when (null? (questions-of-chat (chat-stable-id! buf)))
     (questions--notify! (questions--live-record buf)))
+  (questions--redraw!))
+
+(define (questions-permission-changed! buf)
+  "(questions-permission-changed! BUF) -- chat BUF's agent asked for a permission, or had its answer: the listing reads again"
   (questions--redraw!))
 
 (define (questions-chat-resumed! buf)
@@ -686,6 +732,7 @@
     (questions--with
       (lambda (q)
         (cond ((eq? (plist-get q 'kind) 'blocked) (message "This one is the task itself: answer it, or o opens the task"))
+              ((eq? (plist-get q 'kind) 'permission) (message "A permission request: 1 allows it, 2 denies it"))
               (else
                (y-or-n "Drop this question? "
                  (lambda ()
@@ -742,6 +789,7 @@
 (public! 'questions-of-chat "(questions-of-chat CHAT-ID) -- the open questions that chat filed")
 (effects! '(write))
 (public! 'questions-chat-sync! "(questions-chat-sync! CHAT-ID) -- the live chat CHAT-ID shows the open questions it asked, answerable there")
+(public! 'questions-permission-changed! "(questions-permission-changed! BUF) -- chat BUF's agent asked for a permission, or had its answer: M-x questions reads again")
 (effects! '(read))
 (effects! '(write))
 (public! 'questions-ask! "(questions-ask! QUESTION PROPS) -- file a question for the user in M-x questions; PROPS: by suggest options ((LABEL EFFECT) ...) facts todos files whatsapp (\"JID NAME\") due client group chat; the same QUESTION again replaces its context; answers its id, and your chat is woken with the answer")

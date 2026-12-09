@@ -873,7 +873,7 @@
     'meta bookmark--meta
     'total (lambda (buf) (length (bookmark--ensure-loaded!)))
     'footer (lambda (buf)
-              '(("RET" "visit") ("o" "other window") ("SPC" "mark")
+              '(("RET" "visit") ("o" "other window") ("m" "mark")
                 ("v" "view targets") ("d" "flag delete") ("x" "execute")
                 ("a/e" "annotation") ("r/R" "rename/relocate")
                 ("s" "sort") ("t" "locations") ("/" "filter")

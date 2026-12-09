@@ -13,10 +13,28 @@
   (find (lambda (x) (and (pair? x) (equal? (car x) "item") (equal? (cadr x) id)))
         items))
 
+;; the logo's whole menu, as it reads with the menu bar off
+(define (compos-menu-test--full-items)
+  (let ((was menu-bar-mode))
+    (set! menu-bar-mode #f)
+    (let ((items (compos-menu-items)))
+      (set! menu-bar-mode was)
+      items)))
+
+(deftest 'compos-menu-with-the-menu-bar-keeps-setup-and-the-tutorial
+  "with the menu bar on, the logo menu holds only what the bar does not: setup and the tutorial"
+  (lambda ()
+    (let ((was menu-bar-mode))
+      (set! menu-bar-mode #t)
+      (let ((items (compos-menu-items)))
+        (set! menu-bar-mode was)
+        (check-equal! (map cadr items) '("cmd:setup" "cmd:help-with-tutorial")
+                      "setup, then the tutorial")))))
+
 (deftest 'compos-menu-has-buffers-chats-and-layouts-without-groups
   "root menu offers Buffers, Chats, and Layouts submenus and omits Groups"
   (lambda ()
-    (let* ((items (compos-menu-items))
+    (let* ((items (compos-menu-test--full-items))
            (sub-ids (map cadr (filter (lambda (x) (and (pair? x) (equal? (car x) "submenu"))) items))))
       (check-equal! sub-ids '("buffers" "chats" "layouts")
                     "exact submenu set")
@@ -28,7 +46,7 @@
 (deftest 'compos-menu-shows-a-few-recent-items-and-more-opens-ibuffer-or-chat-list
   "Buffers and Chats cap recent entries at 5 by default and link More... to ibuffer and chat-list"
   (lambda ()
-    (let* ((items (compos-menu-items))
+    (let* ((items (compos-menu-test--full-items))
            (buf-children (nth 4 (compos-menu-test--find-submenu items "buffers")))
            (chat-children (nth 4 (compos-menu-test--find-submenu items "chats")))
            (buf-rows (filter (lambda (x) (and (pair? x) (equal? (car x) "item") (string-prefix? "buf:" (cadr x)))) buf-children))
@@ -62,7 +80,7 @@
       (buffer-add-group! b2 g2)
       (switch-to-group! g1)
       (switch-to-buffer! b1)
-      (let* ((items (compos-menu-items))
+      (let* ((items (compos-menu-test--full-items))
              (buf-children (nth 4 (compos-menu-test--find-submenu items "buffers")))
              (chat-children (nth 4 (compos-menu-test--find-submenu items "chats")))
              (b1-row (compos-menu-test--find-item buf-children (string-append "buf:" b1)))
@@ -95,7 +113,7 @@
       (check-equal! (window-buffer (active-window)) b2 "switched to target buffer")
       (check-true! (compos-menu-act! "layout:halves") "layout action returns true")
       (check-equal! (panes-current-layout) 'halves "applied halves layout")
-      (let* ((items (compos-menu-items))
+      (let* ((items (compos-menu-test--full-items))
              (layout-sub (compos-menu-test--find-submenu items "layouts"))
              (halves-row (compos-menu-test--find-item (nth 4 layout-sub) "layout:halves")))
         (check-equal! (nth 3 layout-sub) "halves" "Layouts hint reflects current layout")

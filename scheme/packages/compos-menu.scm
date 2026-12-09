@@ -182,16 +182,22 @@
          (visible (if (boundp 'get-visible-buffers)
                       (or (ignore-errors (lambda () (get-visible-buffers))) '())
                       '())))
-    (list
-      (compos-menu--buffers-submenu mru active visible)
-      (compos-menu--chats-submenu mru active visible)
-      (compos-menu--layouts-submenu)
-      (list "sep")
-      (compos-menu--cmd-item "command-palette" "Command palette...")
-      (compos-menu--cmd-item "setup" "Setup...")
-      (compos-menu--cmd-item "help-with-tutorial" "Tutorial")
-      (compos-menu--cmd-item "load-theme" "Theme...")
-      (compos-menu--cmd-item "help-guide" "Help guide"))))
+    ;; with the menu bar on, the bar holds the rest: the logo keeps setup
+    ;; and the tutorial, the two ways in for a new user
+    (if (and (boundp 'menu-bar-mode) menu-bar-mode)
+        (list
+          (compos-menu--cmd-item "setup" "Setup...")
+          (compos-menu--cmd-item "help-with-tutorial" "Tutorial"))
+        (list
+          (compos-menu--buffers-submenu mru active visible)
+          (compos-menu--chats-submenu mru active visible)
+          (compos-menu--layouts-submenu)
+          (list "sep")
+          (compos-menu--cmd-item "command-palette" "Command palette...")
+          (compos-menu--cmd-item "setup" "Setup...")
+          (compos-menu--cmd-item "help-with-tutorial" "Tutorial")
+          (compos-menu--cmd-item "load-theme" "Theme...")
+          (compos-menu--cmd-item "help-guide" "Help guide")))))
 
 (public! 'compos-menu-items
   "(compos-menu-items) -- build the top-left compos dropdown menu tree for the current frame")
@@ -259,6 +265,45 @@
   (lambda ()
     (customize-save! 'menu-bar-mode (not menu-bar-mode))
     (message (if menu-bar-mode "Menu bar on" "Menu bar off"))))
+
+;; SPC leads the menu bar wherever SPC types nothing: in a list and in a
+;; special-mode buffer. SPC and a title's letter open that menu, and the
+;; arrow keys and RET walk it. SPC SPC opens File, as F10 does in Emacs.
+(define menu-bar-keys
+  '(("groups" "g") ("file" "f") ("edit" "e") ("buffers" "b") ("chats" "c")
+    ("layouts" "l") ("tools" "t") ("help" "h") ("mode" "m")))
+
+;; the letter that opens the menu ID after SPC, or ""
+(define (menu-bar-key id)
+  (let ((row (assoc id menu-bar-keys))) (if row (cadr row) "")))
+
+;; ask the page to open the menu ID. The time makes a second request for
+;; the same menu differ from the first one.
+(define (menu-bar-open! id)
+  (frame-chrome-set! "menu-bar-open" (string-append id " " (number->string (monotonic-ms)))))
+(public! 'menu-bar-open! "(menu-bar-open! ID) -- ask the page to open the menu-bar menu ID")
+
+;; a buffer's SPC began or stopped leading the menu bar without a change
+;; of buffer (C-g in a chat): the page asks menu-bar-leader? again
+(define (menu-bar-leader-changed!)
+  (frame-chrome-set! "menu-bar-state" (number->string (monotonic-ms))))
+(public! 'menu-bar-leader-changed! "(menu-bar-leader-changed!) -- tell the page that SPC in the active buffer began or stopped leading the menu bar")
+
+(define-command "menu-bar-open" "Open the first menu of the menu bar; the arrow keys and RET walk it"
+  (lambda () (menu-bar-open! "file")))
+
+(for-each
+  (lambda (row)
+    (define-command (string-append "menu-bar-open-" (car row))
+      (string-append "Open the " (car row) " menu of the menu bar")
+      (lambda () (menu-bar-open! (car row)))))
+  menu-bar-keys)
+
+(define-keymap! "menu-bar-leader-map")
+(define-key "menu-bar-leader-map" "SPC" "menu-bar-open")
+(for-each (lambda (row) (define-key "menu-bar-leader-map" (cadr row) (string-append "menu-bar-open-" (car row))))
+          menu-bar-keys)
+(bind-prefix! "special-mode-map" "SPC" "menu-bar-leader-map")
 
 (effects! '(read))
 
@@ -328,15 +373,27 @@
                                      (compos-menu--format-key keys) #f "")
                                out)))))))))
 
-;; the titles across the bar, ((ID LABEL) ...): the global menus, then the
-;; mode's menu when BUF's mode binds commands of its own
+;; #t when SPC in BUF leads the menu bar: the page lights the bar while
+;; SPC waits for its letter
+(define (menu-bar-leader? buf)
+  (let* ((mode (menu-bar--mode buf))
+         (maps (append (if (and (string? buf) (buffer-known? buf)) (buffer-minor-maps buf) '())
+                       (if (and mode (mode-keymap mode)) (list (mode-keymap mode)) '()))))
+    (and (pair? maps)
+         (equal? (keymap-lookup (car (filter (lambda (map) (keymap-lookup map "SPC")) (append maps '("global")))) "SPC f")
+                 "menu-bar-open-file"))))
+
+;; the titles across the bar, ((ID LABEL KEY) ...): the groups menu that
+;; the group's name opens, the global menus, then the mode's menu when BUF's
+;; mode binds commands of its own. KEY opens the menu after SPC.
 (define (menu-bar-titles &optional buf)
   (let ((mode (menu-bar--mode buf)))
-    (append '(("file" "File") ("edit" "Edit") ("buffers" "Buffers") ("chats" "Chats")
-              ("layouts" "Layouts") ("tools" "Tools") ("help" "Help"))
-            (if (and mode (pair? (menu-bar--mode-items mode)))
-                (list (list "mode" (menu-bar--mode-title mode)))
-                '()))))
+    (map (lambda (row) (list (car row) (cadr row) (menu-bar-key (car row))))
+         (append '(("groups" "Groups") ("file" "File") ("edit" "Edit") ("buffers" "Buffers")
+                   ("chats" "Chats") ("layouts" "Layouts") ("tools" "Tools") ("help" "Help"))
+                 (if (and mode (pair? (menu-bar--mode-items mode)))
+                     (list (list "mode" (menu-bar--mode-title mode)))
+                     '())))))
 
 ;; the items of the menu ID, in the tree the compos menu uses
 (define (menu-bar-menu id &optional buf)
@@ -357,8 +414,8 @@
       ((equal? id "groups") (menu-bar--groups))
       ((equal? id "layouts") (nth 4 (compos-menu--layouts-submenu)))
       ((equal? id "tools")
-       (menu-bar--cmds '(("command-palette" "Command palette...") ("setup" "Setup...")
-                         ("help-with-tutorial" "Tutorial") ("load-theme" "Theme...") "sep"
+       (menu-bar--cmds '(("command-palette" "Command palette...")
+                         ("load-theme" "Theme...") "sep"
                          ("menu-bar-mode" "Menu bar"))))
       ((equal? id "help")
        (menu-bar--cmds '(("help-guide" "Help guide") ("describe-key" "Describe key...")
@@ -368,5 +425,6 @@
          (if mode (menu-bar--mode-items mode) '())))
       (else '()))))
 
-(public! 'menu-bar-titles "(menu-bar-titles [BUF]) -- the menu bar's ((ID LABEL) ...): the global menus, then the menu of BUF's mode")
+(public! 'menu-bar-leader? "(menu-bar-leader? BUF) -- #t when SPC in BUF leads the menu bar")
+(public! 'menu-bar-titles "(menu-bar-titles [BUF]) -- the menu bar's ((ID LABEL KEY) ...): groups, the global menus, then the menu of BUF's mode; KEY follows SPC")
 (public! 'menu-bar-menu "(menu-bar-menu ID [BUF]) -- the items of the menu-bar menu ID, in the tree compos-menu-items uses")

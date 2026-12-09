@@ -1369,12 +1369,52 @@
 ;; every chat-mode buffer is that kind, before its keys are installed too
 (chat-surface-kind! "chat-mode" (chat-surface-spec-agent))
 
-;; C-g and ESC stop the reply in flight; with none, the plain quit
+;; The window state of a chat: the keys drive the window, not the input.
+;; SPC leads the menu bar there. Any other printable key, or RET, goes
+;; back to typing, and the printable key types.
+(define-keymap! "chat-window-map")
+(bind-prefix! "chat-window-map" "SPC" "menu-bar-leader-map")
+
+(define (chat-window-state? buf)
+  (and (member "chat-window-map" (buffer-minor-maps buf)) #t))
+
+(define (chat-window-state-on! buf)
+  (unless (chat-window-state? buf)
+    (buffer-minor-maps! buf (cons "chat-window-map" (buffer-minor-maps buf)))
+    (when (boundp 'menu-bar-leader-changed!) (menu-bar-leader-changed!))
+    (message "SPC opens the menus; type to write")))
+
+(define (chat-window-state-off! buf)
+  (when (chat-window-state? buf)
+    (buffer-minor-maps! buf (filter (lambda (m) (not (equal? m "chat-window-map"))) (buffer-minor-maps buf)))
+    (when (boundp 'menu-bar-leader-changed!) (menu-bar-leader-changed!))))
+
+(define-command "chat-window-type" "Leave the chat's window state and type the key"
+  (lambda ()
+    (chat-window-state-off! (current-buffer))
+    (run-command "self-insert-command"))
+  'modes '(chat-mode))
+
+(define-command "chat-window-leave" "Leave the chat's window state and go back to typing"
+  (lambda () (chat-window-state-off! (current-buffer)))
+  'modes '(chat-mode))
+
+(for-each (lambda (ch) (define-key "chat-window-map" ch "chat-window-type"))
+  (let ((s "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.,:;!?@#$%^&*()[]{}<>+=~`'/|\\\""))
+    (let loop ((i (- (string-length s) 1)) (out '()))
+      (if (< i 0) out (loop (- i 1) (cons (substring s i (+ i 1)) out))))))
+(define-key "chat-window-map" "RET" "chat-window-leave")
+
+(public! 'chat-window-state? "(chat-window-state? BUF) -- #t when C-g put the chat BUF in the window state, where SPC leads the menu bar")
+
+;; C-g and ESC stop the reply in flight; with none, they put the chat in
+;; the window state
 (mode-quit! "chat-mode"
   (lambda (buf)
     (let ((slug (agent-slug-of buf)))
-      (and slug (member (agent-status slug) '(running starting needs_attention))
-           (begin (run-command "chat-abort") #t)))))
+      (if (and slug (member (agent-status slug) '(running starting needs_attention)))
+          (begin (run-command "chat-abort") #t)
+          (begin (chat-window-state-on! buf) #t)))))
 
 (mode-keys! "chat-mode"
   '(

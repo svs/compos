@@ -926,13 +926,35 @@
     AppMenu: {
       mounted() {
         this.place();
+        // the menu takes the focus for the keyboard walk and gives it back
+        this._back = document.activeElement;
+        this.focusFirst();
+        // the keyboard walks an open menu: up and down step the items,
+        // RET runs one, right enters a submenu or steps to the next title,
+        // left leaves a submenu or steps to the previous title
         this._onKey = (e) => {
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            this.pushEvent("app_menu_close", {});
-          }
+          const ctrl = e.ctrlKey && !e.altKey && !e.metaKey;
+          const plain = !e.ctrlKey && !e.altKey && !e.metaKey;
+          const move =
+            (plain && e.key === "ArrowDown") || (ctrl && e.key === "n") ? "down" :
+            (plain && e.key === "ArrowUp") || (ctrl && e.key === "p") ? "up" :
+            (plain && e.key === "ArrowRight") || (ctrl && e.key === "f") ? "right" :
+            (plain && e.key === "ArrowLeft") || (ctrl && e.key === "b") ? "left" :
+            plain && e.key === "Enter" ? "run" :
+            (plain && e.key === "Escape") || (ctrl && e.key === "g") ? "close" : null;
+          // a printable key narrows the items, DEL takes one back
+          const typed = !move && !e.ctrlKey && !e.altKey && !e.metaKey && e.key.length === 1;
+          const del = !move && plain && e.key === "Backspace";
+          if (!move && !typed && !del) return;
+          e.preventDefault();
+          e.stopPropagation();
+          if (typed) this.narrow(this._q + e.key);
+          else if (del) this.narrow(this._q.slice(0, -1));
+          else if (move === "close" && this._q) this.narrow("");
+          else if (move === "close") this.pushEvent("app_menu_close", {});
+          else this.walk(move);
         };
+        this._q = "";
         window.addEventListener("keydown", this._onKey, true);
         // while a menu-bar menu is open, pointing at another title opens its menu
         this._onBarOver = (e) => {
@@ -967,8 +989,95 @@
         this.el.addEventListener("click", this._onClick);
         this.el.addEventListener("mouseover", this._onOver);
       },
-      updated() { this.place(); },
+      updated() {
+        this.place();
+        // a patch drops the misses: mark them again for the query
+        if (this._q) this.narrow(this._q, true);
+        this.focusFirst();
+      },
+      // Q narrows the menu as the minibuffer narrows: every word of Q is
+      // in the label, in any order. KEEP leaves the focus where it is.
+      narrow(q, keep) {
+        this._q = q;
+        const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+        this.el.classList.toggle("filtering", words.length > 0);
+        let line = this.el.querySelector(":scope > .app-menu-query");
+        if (q && !line) {
+          line = document.createElement("div");
+          line.className = "app-menu-query";
+          this.el.prepend(line);
+        }
+        if (line) { if (q) line.textContent = q; else line.remove(); }
+        this.el.querySelectorAll(".app-menu-item").forEach((b) => {
+          const label = (b.querySelector(".app-menu-label")?.textContent || "").toLowerCase();
+          b.toggleAttribute("data-miss", words.length > 0 && !words.every((w) => label.includes(w)));
+        });
+        this.el.querySelectorAll(".app-menu-branch").forEach((br) => {
+          br.toggleAttribute("data-miss", words.length > 0 && !br.querySelector(".app-menu-item:not([data-miss])"));
+        });
+        if (!keep) {
+          const first = this.items(this.el)[0];
+          if (first) first.focus({ preventScroll: true });
+        }
+      },
+      // a new menu (SPC f, or left and right) starts on its first item
+      focusFirst() {
+        if (this.el.contains(document.activeElement)) return;
+        const first = this.items(this.el)[0];
+        if (first) first.focus({ preventScroll: true });
+      },
+      // the buttons of the list that holds the focus: the open submenu,
+      // else the menu itself
+      items(list) {
+        if (this._q) return Array.from(this.el.querySelectorAll(".app-menu-item:not([data-miss])"));
+        return Array.from(list.children).flatMap((c) =>
+          c.matches(".app-menu-item") ? [c] :
+          c.matches(".app-menu-branch") ? [c.querySelector(":scope > .app-menu-parent")] : []);
+      },
+      walk(move) {
+        const cur = document.activeElement && this.el.contains(document.activeElement) &&
+          document.activeElement.closest(".app-menu-item, .app-menu-parent");
+        const list = this._q ? this.el : cur ? cur.closest(".app-submenu, nav.app-menu") : this.el;
+        const items = this.items(list);
+        const at = cur ? items.indexOf(cur) : -1;
+        const branch = cur && cur.matches(".app-menu-parent") ? cur.closest(".app-menu-branch") : null;
+        if (move === "down" || move === "up") {
+          if (!items.length) return;
+          const n = move === "down" ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
+          items[n].focus();
+        } else if (move === "run") {
+          if (!cur) return;
+          if (branch) this.openBranch(branch);
+          else cur.click();
+        } else if (move === "right" && branch) {
+          this.openBranch(branch);
+        } else if (move === "left" && list !== this.el) {
+          const owner = list.closest(".app-menu-branch");
+          owner.classList.remove("open");
+          owner.querySelector(":scope > .app-menu-parent").focus();
+        } else if (move === "right" || move === "left") {
+          const titles = Array.from(document.querySelectorAll(".echo-bar .ml-menu-title"));
+          const open = titles.findIndex((t) => t.classList.contains("open"));
+          if (open < 0) return;
+          const next = titles[(open + (move === "right" ? 1 : titles.length - 1)) % titles.length];
+          if (cur) cur.blur();
+          this.narrow("", true);
+          this.pushEvent("menu_bar_open", { id: next.getAttribute("phx-value-id") });
+        }
+      },
+      openBranch(branch) {
+        this.el.querySelectorAll(".app-menu-branch.open").forEach((b) => { if (b !== branch) b.classList.remove("open"); });
+        branch.classList.add("open");
+        this.clampSubmenu(branch);
+        const first = this.items(branch.querySelector(":scope > .app-submenu"))[0];
+        if (first) first.focus();
+      },
       destroyed() {
+        const back = this._back;
+        if (back && back.isConnected && back.focus &&
+            (!document.activeElement || document.activeElement === document.body)) {
+          back.focus({ preventScroll: true });
+        }
         if (this._onKey) window.removeEventListener("keydown", this._onKey, true);
         if (this._onBarOver) document.removeEventListener("mouseover", this._onBarOver);
         if (this._onClick) this.el.removeEventListener("click", this._onClick);

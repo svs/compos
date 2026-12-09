@@ -469,13 +469,15 @@
     ("/" "list-filter") ("f" "list-facets") ("\\" "list-filter-pop")
     ("<" "list-cycle-grouping") (">" "list-cycle-sorting")
     ("n" "list-next") ("p" "list-prev")
-    ("SPC" "list-toggle-mark") ("m" "list-mark")
+    ("m" "list-toggle-mark")
     ("u" "list-unmark") ("U" "list-unmark-all") ("*" "list-mark-all")
     ("x" "list-execute") ("g" "list-revert")))
+(bind-prefix! "list-mode-map" "SPC" "menu-bar-leader-map")
 
 ;; These keys are the grammar of every markable list, not suggestions inherited from
 ;; the parent map. Install them on each child too, so a mode cannot keep an
-;; older local meaning. SPC always marks the row at point.
+;; older local meaning. m always marks the row at point, and SPC leads the
+;; menu bar (menu-bar-leader-map, compos-menu.scm).
 ;;
 ;; / is the search key everywhere in this editor, so it is the search key
 ;; in every list: it narrows the rows to what you type. Grouping and
@@ -488,12 +490,18 @@
       (define-key (mode-keymap name) "/" "list-filter"))
     (define-key (mode-keymap name) "<" "list-cycle-grouping")
     (define-key (mode-keymap name) ">" "list-cycle-sorting")
-    ;; SPC toggles: a marked row loses its mark, any other row gets one,
-    ;; and point moves down. m marks only. A mode's mark-command replaces
-    ;; the toggle.
-    (unless (plist-get opts 'no-marks)
-      (define-key (mode-keymap name) "SPC"
-        (or (plist-get opts 'mark-command) "list-toggle-mark")))))
+    ;; m toggles: a marked row loses its mark, any other row gets one,
+    ;; and point moves down. A mode's mark-command replaces the toggle.
+    ;; SPC leads the menu bar. A mode whose own keys take m (the switcher
+    ;; types it) keeps its mark on SPC; a mode's own SPC stays.
+    (let* ((own (lambda (key) (assoc key (filter pair? (or (plist-get opts 'keys) '())))))
+           (mark (or (plist-get opts 'mark-command) "list-toggle-mark"))
+           (marks? (not (plist-get opts 'no-marks))))
+      (cond ((own "SPC") #f)
+            ((and marks? (own "m")) (define-key (mode-keymap name) "SPC" mark))
+            (else (bind-prefix! (mode-keymap name) "SPC" "menu-bar-leader-map")))
+      (when (and marks? (not (own "m")))
+        (define-key (mode-keymap name) "m" mark)))))
 
 ;; A hot reload does not re-run the packages that registered their modes.
 (for-each (lambda (entry) (list-mode-standard-keys! (car entry))) *list-modes*)
@@ -3606,7 +3614,7 @@ mode's own buffer when no other group holds it, else a copy BUF<n>"
 (effects! '(unknown))
 (category! 'commands)
 (public! 'define-list-mode!
-  "(define-list-mode! NAME OPTS) — create a selectable text-table mode. Read the app-creator skill before writing one: it owns what a list already does for you and what is yours to declare. Set transient to #f for persistent app buffers (default #t). KEYS. Four are TAKEN -- bound on your map after your own keys, so a mode that declares one silently does not get it: / narrows the rows (list-filter), < and > call the optional regroup and resort callbacks, SPC calls the optional mark-command or list-mark. / is the search key everywhere in this editor and it is the search key here. Another nine are INHERITED from list-mode-map and yours to shadow: f also filters, \\ pops the filter, ? describes the mode, n/p walk, m marks, u/U/* unmark and mark-all, x executes the marks, g reverts (most apps shadow g with their own refetch). Give your own verbs the letters none of these use. Responsive layouts are ordered profiles selected by min-cols, max-cols, or default, first match wins; profiles may override columns, cells, footer, and compact, and the chosen profile is cached per width in the list-layout-cache buffer local. A column width of #f takes the rest of the line, so put the widest text last and budget the fixed widths against the narrow, compact and wide turns. Rows are records, not text: keep the parsed value and let cells render it. Every text list exposes c-list/c-item semantic records. FILTERS. 'filters is a list of (PREFIX FIELD DOC), FIELD (buf entry) -> text: in the / filter a word PREFIXtext keeps the rows whose FIELD has text, and the other words match as before; list-define-filter! adds one to any mode. Optional composml-root and composml-record callbacks supply domain tags without changing text layout. Optional collection tag and composml (buf entry) callback project string-keyed rows as semantic blocks; the shared list styles field roles and owns navigation."
+  "(define-list-mode! NAME OPTS) — create a selectable text-table mode. Read the app-creator skill before writing one: it owns what a list already does for you and what is yours to declare. Set transient to #f for persistent app buffers (default #t). KEYS. Five are TAKEN -- bound on your map after your own keys, so a mode that declares one silently does not get it: / narrows the rows (list-filter), < and > call the optional regroup and resort callbacks, m calls the optional mark-command or list-toggle-mark, and SPC leads the menu bar; a mode whose keys take m keeps its mark on SPC. / is the search key everywhere in this editor and it is the search key here. Another nine are INHERITED from list-mode-map and yours to shadow: f also filters, \\ pops the filter, ? describes the mode, n/p walk, u/U/* unmark and mark-all, x executes the marks, g reverts (most apps shadow g with their own refetch). Give your own verbs the letters none of these use. Responsive layouts are ordered profiles selected by min-cols, max-cols, or default, first match wins; profiles may override columns, cells, footer, and compact, and the chosen profile is cached per width in the list-layout-cache buffer local. A column width of #f takes the rest of the line, so put the widest text last and budget the fixed widths against the narrow, compact and wide turns. Rows are records, not text: keep the parsed value and let cells render it. Every text list exposes c-list/c-item semantic records. FILTERS. 'filters is a list of (PREFIX FIELD DOC), FIELD (buf entry) -> text: in the / filter a word PREFIXtext keeps the rows whose FIELD has text, and the other words match as before; list-define-filter! adds one to any mode. Optional composml-root and composml-record callbacks supply domain tags without changing text layout. Optional collection tag and composml (buf entry) callback project string-keyed rows as semantic blocks; the shared list styles field roles and owns navigation."
   'ui)
 
 ;; A list's filters, for a caller that narrows without the prompt: a

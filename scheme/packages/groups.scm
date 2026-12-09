@@ -3672,7 +3672,7 @@ is forgotten and that group falls back to creation order in the switcher."
     ;; one line of title and meta and no rules, as ibuffer draws
     'compact #t
     'footer (lambda (buf)
-              '(("RET" "switch") ("SPC" "mark") ("*" "all") ("r" "rename")
+              '(("RET" "switch") ("m" "mark") ("*" "all") ("r" "rename")
                 ("d" "describe") ("n" "noise") ("x" "dissolve")
                 ("K" "kill buffers") ("b" "members") ("/" "filter")
                 ("g" "refresh") ("q" "quit")))

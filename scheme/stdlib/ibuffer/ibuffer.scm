@@ -1588,7 +1588,7 @@
 ;; mode's own words, and the meta line says so.
 (define (ibuffer-compact-footer buf) (ibuffer-wide-footer buf))
 (define (ibuffer-wide-footer buf)
-  '(("p" "preview") ("SPC" "mark") ("u" "unmark") ("U" "unmark all")
+  '(("p" "preview") ("m" "mark") ("u" "unmark") ("U" "unmark all")
     ("d" "flag") ("x" "execute") ("k" "kill")
     ("g" "refresh") ("M-↓/↑" "next/previous group")
     ("<" "group") (">" "sort") ("TAB" "fold")

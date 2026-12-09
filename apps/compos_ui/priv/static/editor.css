@@ -1534,6 +1534,18 @@ nav.app-menu, nav.app-menu .app-submenu { font-size: var(--fs-meta); line-height
   color: var(--buffer-group-color, var(--accent-fg)); font-weight: 600;
 }
 .ml-group-name .ml-wordmark-caret { color: var(--text-faint); }
+/* SPC leads the titles; each title's first letter is the key that opens
+   it after SPC, in the key's colour but the title's font */
+.ml-menubar > .ml-menu-leader { align-self: center; padding: 0 .3em 0 .6em; }
+.ml-menu-title .ml-menu-key { font-family: inherit; font-weight: 600; }
+.ml-menu-title .ml-menu-key-apart { margin-right: .35em; }
+/* the keys are muted while SPC types; where SPC leads the bar (a list,
+   a chat after C-g) the bar is lit and the keys take the action style.
+   SPC pending inverts the leader key. */
+.ml-menubar .ml-menu-leader, .ml-menubar .ml-menu-key { color: var(--text-faint); font-weight: 400; }
+.ml-menubar.armed { background: var(--surface-select); }
+.ml-menubar.armed .ml-menu-leader, .ml-menubar.armed .ml-menu-key { color: var(--accent); font-weight: var(--fw-semi); }
+.ml-menubar.leading > .ml-menu-leader { background: var(--accent); color: var(--surface-raised); }
 /* the wordmark leads the bar: the emblem at cap height, the name
    tracked wide, both at full strength */
 .ml-wordmark {
@@ -1587,6 +1599,22 @@ nav.app-menu, nav.app-menu .app-submenu { font-size: var(--fs-meta); line-height
 .app-menu-branch:hover > .app-submenu,
 .app-menu-branch:focus-within > .app-submenu,
 .app-menu-branch.open > .app-submenu { display: block; }
+/* typing narrows the menu, as the minibuffer narrows its candidates: the
+   query line leads, the submenus open in place, and a miss hides */
+.app-menu-query {
+  display: flex; gap: var(--s3); padding: var(--s2) var(--s4);
+  border-bottom: var(--border); color: var(--text-strong);
+  font-family: var(--font-mono);
+}
+.app-menu-query::before { content: "Narrow:"; color: var(--minibuffer-prompt-fg, var(--accent)); }
+.app-menu.filtering .app-submenu {
+  display: block; position: static; box-shadow: none; border: 0;
+  padding: 0; max-height: none; min-width: 0;
+}
+.app-menu.filtering .app-menu-parent,
+.app-menu.filtering .app-menu-sep,
+.app-menu.filtering .app-menu-note,
+.app-menu.filtering [data-miss] { display: none; }
 .app-menu-parent,
 .app-menu-item {
   display: flex; align-items: center; gap: var(--s4);

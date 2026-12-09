@@ -513,7 +513,7 @@
 (defcomponent 'ui/keys-bar
   "The keymap a list-mode buffer carries: a card at the window's bottom with the main keys, then the view keys on a line of their own, and `? all N`; expanded, the whole map as a grid per keymap."
   '((main list required) (view list optional) (grids list optional) (expanded boolean optional))
-  '(main (("RET" "visit") ("SPC" "mark") ("q" "quit"))
+  '(main (("RET" "visit") ("m" "mark") ("q" "quit"))
     grids (("dired" (("RET" "dired-find-file") ("m" "dired-mark")))))
   (lambda (p)
     (let* ((expanded (component--get p 'expanded #f))

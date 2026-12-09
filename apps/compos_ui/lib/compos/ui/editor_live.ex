@@ -907,6 +907,8 @@ defmodule Compos.Ui.EditorLive do
         menu_titles: menu_titles,
         menu_titles_key: menu_titles_key
       )
+      |> menu_bar_request(state)
+      |> menu_bar_leading(state)
 
     # a command left text for this client's OS clipboard (copy-buffer-link)
     socket =
@@ -1325,7 +1327,7 @@ defmodule Compos.Ui.EditorLive do
         <c-text class="workspace-bar-root">{@state.workspace.root}</c-text>
         <c-text class="workspace-bar-help">{chrome(@state, "workspace-help", "")}</c-text>
       </c-group>
-      <.frame_header_line state={@state} tabs={@tabs} app_menu={assigns[:app_menu]} menu_titles={assigns[:menu_titles] || []} menu_open={assigns[:menu_open]} />
+      <.frame_header_line state={@state} tabs={@tabs} app_menu={assigns[:app_menu]} menu_leading={assigns[:menu_leading] || false} menu_armed={assigns[:menu_armed] || false} menu_titles={assigns[:menu_titles] || []} menu_open={assigns[:menu_open]} />
       <.frame_echo state={@state} />
       <.frame_notices state={@state} />
       <.frame_keycast state={@state} />
@@ -1549,15 +1551,17 @@ defmodule Compos.Ui.EditorLive do
         phx-value-id="groups"
       >{(Enum.find(@tabs.tabs, & &1.current) || %{label: ""}).label}<svg class="ml-wordmark-caret" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg></c-action>
       <c-text class="ml-divider"></c-text>
-      <c-group :if={@menu_titles != []} class="ml-menubar" role="menubar">
+      <c-group :if={@menu_titles != []} class={"ml-menubar #{if @menu_armed, do: "armed"} #{if @menu_leading, do: "leading"}"} role="menubar">
+        <c-action-key class="ml-menu-leader" title="SPC and a highlighted letter open that menu">SPC</c-action-key>
         <c-action
-          :for={{id, label} <- @menu_titles}
+          :for={{id, label, key} <- @menu_titles}
+          :if={id != "groups"}
           class={"ml-menu-title #{if @app_menu && @menu_open == id, do: "open"}"}
           role="menuitem"
           aria-haspopup="menu"
           phx-click="menu_bar_open"
           phx-value-id={id}
-        >{label}</c-action>
+        ><%= case menu_title_split(label, key) do %><% {k, rest} -> %><c-action-key class="ml-menu-key">{k}</c-action-key>{rest}<% nil -> %><c-action-key :if={key != ""} class="ml-menu-key ml-menu-key-apart">{key}</c-action-key>{String.downcase(label)}<% end %></c-action>
       </c-group>
       <%!-- the groups as tabs show only while a walk steps through them --%>
       <c-tabs :if={@tabs.tabs != [] and chrome(@state, "tabs-walk", "") != ""} class="ml-tabs" data-walk={chrome(@state, "tabs-walk", "") != ""}>
@@ -1769,6 +1773,16 @@ defmodule Compos.Ui.EditorLive do
     end
   end
 
+  # a title reads in lower case, its first letter the key that opens it
+  # after SPC: {"f", "ile"}. nil when the label does not start with KEY.
+  defp menu_title_split(label, key) do
+    low = String.downcase(label)
+
+    if key != "" and String.starts_with?(low, key),
+      do: {key, String.slice(low, String.length(key)..-1//1)},
+      else: nil
+  end
+
   defp chrome(state, key, default \\ []),
     do: Map.get(Map.get(state, :chrome) || %{}, key, default)
 
@@ -1841,13 +1855,61 @@ defmodule Compos.Ui.EditorLive do
   defp fetch_menu_titles(fid, buf) do
     case Input.run(fid, fn -> Compos.Core.Session.call_named("menu-bar-titles", [buf]) end) do
       {:ok, rows} when is_list(rows) ->
-        for [id, label] <- rows, do: {to_string(id), to_string(label)}
+        for [id, label, key] <- rows, do: {to_string(id), to_string(label), to_string(key)}
 
       _ ->
         []
     end
   rescue
     _ -> []
+  end
+
+  # A command (menu-bar-open!, SPC f) asks for a menu through the frame's
+  # chrome: "ID STAMP". A new stamp opens the menu ID. The first draw only
+  # notes the stamp, so a reloaded page does not open an old request.
+  defp menu_bar_request(socket, state) do
+    req = chrome(state, "menu-bar-open", "")
+    seen = Map.get(socket.assigns, :menu_bar_req, :unset)
+
+    cond do
+      seen == :unset or req == seen or req == "" ->
+        assign(socket, menu_bar_req: req)
+
+      true ->
+        id = req |> String.split(" ") |> hd()
+        menu = fetch_menu_bar_menu(socket.assigns[:frame], id, active_buffer(state))
+        assign(socket, menu_bar_req: req, app_menu: menu, menu_open: menu && id)
+    end
+  end
+
+  # Where SPC leads the menu bar (a list, a chat in its window state) the
+  # bar is armed: lit, its keys in the action style. Elsewhere it is muted.
+  # Scheme answers once per active buffer and per menu-bar-state stamp, so
+  # a typed key costs nothing. SPC pending lights the leader key itself.
+  defp menu_bar_leading(socket, state) do
+    buf = active_buffer(state)
+    key = {buf, chrome(state, "menu-bar-state", "")}
+
+    armed =
+      if key == socket.assigns[:menu_armed_key] do
+        socket.assigns[:menu_armed] || false
+      else
+        socket.assigns[:frame] != nil and
+          match?(
+            {:ok, true},
+            Input.run(socket.assigns[:frame], fn ->
+              Compos.Core.Session.call_named("menu-bar-leader?", [buf])
+            end)
+          )
+      end
+
+    assign(socket,
+      menu_armed: armed,
+      menu_armed_key: key,
+      menu_leading: armed and Map.get(state, :pending, []) == ["SPC"]
+    )
+  rescue
+    _ -> assign(socket, menu_armed: false, menu_leading: false)
   end
 
   defp fetch_menu_bar_menu(nil, _id, _buf), do: nil

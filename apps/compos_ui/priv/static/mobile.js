@@ -43,10 +43,25 @@ const Hooks = {
     mounted() {
       this.stick = this.el.dataset.stick !== "false";
       this.followSeq = parseInt(this.el.dataset.followSeq || "0", 10);
+      // Only the reader's hand moves the place. A scroll they did not
+      // make (the hook's own placement, a reflow while a reply streams)
+      // neither drops the tail nor records a new place.
+      this.handAt = 0;
+      this.touching = false;
+      this.handH = (e) => {
+        this.handAt = Date.now();
+        if (e.type === "touchstart") this.touching = true;
+        else if (e.type === "touchend" || e.type === "touchcancel") this.touching = false;
+      };
+      ["touchstart", "touchmove", "touchend", "touchcancel", "wheel", "pointerdown"].forEach((t) =>
+        this.el.addEventListener(t, this.handH, { passive: true }));
       this.scrollH = () => {
         const s = this.el;
         if (!s.isConnected || s.clientHeight === 0) return;
-        this.stick = s.scrollHeight - s.scrollTop - s.clientHeight < 40;
+        const tail = s.scrollHeight - s.scrollTop - s.clientHeight < 40;
+        if (!this.byHand()) { if (this.stick && !tail) this.place(); return; }
+        this.handAt = Date.now();
+        this.stick = tail;
         clearTimeout(this.report);
         this.report = setTimeout(() => {
           this.pushEvent("follow_place", { buf: this.el.dataset.buf, stick: this.stick, top: Math.round(s.scrollTop) });
@@ -64,10 +79,20 @@ const Hooks = {
       this.el.addEventListener("click", this.linkH);
       this.place();
     },
-    // the distance from the reader's view to the end: a reveal of
-    // earlier blocks grows the list above the reader, and this
-    // distance is what stays the same
-    beforeUpdate() { const s = this.el; this.fromEnd = s.scrollHeight - s.scrollTop; },
+    // a finger on the glass, or its momentum still running: the page
+    // must not move under it (iOS also stops the fling on a scrollTop write)
+    byHand() { return this.touching || Date.now() - this.handAt < 600; },
+    // The block at the top of the view and where it sits. A reply
+    // streaming below and a reveal of earlier blocks above both leave
+    // this block where the reader sees it (iOS has no overflow-anchor).
+    topBlock() {
+      const s = this.el, r = s.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, Math.max(r.top, 0) + 2);
+      let block = hit && hit.closest && hit.closest("[data-index]");
+      if (!block || !s.contains(block)) block = [...s.children].find((c) => c.getBoundingClientRect().bottom > r.top);
+      return block ? { el: block, top: block.getBoundingClientRect().top } : null;
+    },
+    beforeUpdate() { this.pin = this.stick ? null : this.topBlock(); },
     updated() {
       const seq = parseInt(this.el.dataset.followSeq || "0", 10);
       if (this.el.dataset.buf !== this.buf) { this.buf = this.el.dataset.buf; this.stick = true; }
@@ -78,10 +103,18 @@ const Hooks = {
       }
       this.followSeq = seq;
       if (this.stick) this.place();
-      else if (this.fromEnd !== undefined) this.el.scrollTop = this.el.scrollHeight - this.fromEnd;
+      else if (this.pin && this.pin.el.isConnected && !this.touching) {
+        const delta = this.pin.el.getBoundingClientRect().top - this.pin.top;
+        if (Math.abs(delta) > 1) this.el.scrollTop += delta;
+      }
+      this.pin = null;
     },
-    place() { const s = this.el; if (this.stick) s.scrollTop = s.scrollHeight; },
-    destroyed() { this.el.removeEventListener("scroll", this.scrollH); this.el.removeEventListener("click", this.linkH); clearTimeout(this.report); }
+    place() { const s = this.el; if (this.stick && !this.byHand()) s.scrollTop = s.scrollHeight; },
+    destroyed() {
+      this.el.removeEventListener("scroll", this.scrollH); this.el.removeEventListener("click", this.linkH);
+      ["touchstart", "touchmove", "touchend", "touchcancel", "wheel", "pointerdown"].forEach((t) => this.el.removeEventListener(t, this.handH));
+      clearTimeout(this.report);
+    }
   },
   Handheld: {
     mounted() {

@@ -789,22 +789,23 @@
 
 ;; { and } on a row: the sidebar changes its width, a window its pane's
 ;; share; the focus stays in the list
+(define (panes-window-resize! win factor delta)
+  (if (and (boundp 'sidebar-window) (equal? win (sidebar-window)))
+      (sidebar-resize! delta)
+      (let* ((l (panes-layout))
+             (k (and l (panes-key-of-handle l win)))
+             (pid (and k (panes-pane-of l k)))
+             (p (and pid (panes-pane l pid))))
+        (if (not p)
+            (message "This window is in no pane")
+            (let ((me (active-window))
+                  (s (plist-get p 'share)))
+              (panes-apply! (panes-set-share l pid (* (if (and (number? s) (> s 0)) s 1) factor)))
+              (when (and (window-exists? me) (not (equal? me (active-window))))
+                (select-window! me)))))))
+
 (define (windows-list-resize! factor delta)
-  (windows-list-on-current
-    (lambda (win)
-      (if (and (boundp 'sidebar-window) (equal? win (sidebar-window)))
-          (sidebar-resize! delta)
-          (let* ((l (panes-layout))
-                 (k (and l (panes-key-of-handle l win)))
-                 (pid (and k (panes-pane-of l k)))
-                 (p (and pid (panes-pane l pid))))
-            (if (not p)
-                (message "This window is in no pane")
-                (let ((me (active-window))
-                      (s (plist-get p 'share)))
-                  (panes-apply! (panes-set-share l pid (* (if (and (number? s) (> s 0)) s 1) factor)))
-                  (when (and (window-exists? me) (not (equal? me (active-window))))
-                    (select-window! me)))))))))
+  (windows-list-on-current (lambda (win) (panes-window-resize! win factor delta))))
 
 (define-command "windows-list-wider" "Make the window on this line wider: its pane, or the sidebar"
   (lambda () (windows-list-resize! 1.25 0.02))
@@ -812,6 +813,16 @@
 (define-command "windows-list-narrower" "Make the window on this line narrower: its pane, or the sidebar"
   (lambda () (windows-list-resize! 0.8 -0.02))
   'modes '(windows-mode))
+
+;; } and { in the movement state (and the Layouts menu) resize the selected
+;; window's pane, as they resize a row's window in the windows list.
+(define-command "window-wider" "Make this window wider: its pane, or the sidebar"
+  (lambda () (panes-window-resize! (active-window) 1.25 0.02)))
+(define-command "window-narrower" "Make this window narrower: its pane, or the sidebar"
+  (lambda () (panes-window-resize! (active-window) 0.8 -0.02)))
+(define-key "movement-state-map" "}" "window-wider")
+(define-key "movement-state-map" "{" "window-narrower")
+(editing-neutral-commands! '("window-wider" "window-narrower"))
 
 (define-command "windows-list-visit" "Show the window on this line in the list's pane"
   (lambda () (windows-list-on-current windows-list-take!))

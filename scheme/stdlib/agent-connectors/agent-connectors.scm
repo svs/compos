@@ -39,10 +39,15 @@ nonstandard install out of the built-in connector catalog."
 ;; 'bundled names a program in priv that a compos release carries. Where it is,
 ;; it is the command, and 'bundled-config joins the config. A checkout has it
 ;; after bin/build-claude-bridge; without it the 'cmd on PATH runs.
+;; the program needs glibc on Linux: without its loader (Alpine, NixOS) the
+;; adapter on PATH serves, as it did before
+(define (connector-bundled-runs?)
+  (and (find file-exists? '("/System/Library" "/lib64/ld-linux-x86-64.so.2" "/lib/ld-linux-aarch64.so.1")) #t))
+
 (define (connector-bundled-config config)
   (let* ((rel (plist-get config 'bundled))
          (path (and rel (string-append (compos-priv-dir) "/" rel))))
-    (if (and path (file-exists? path))
+    (if (and path (file-exists? path) (connector-bundled-runs?))
         (append (list 'cmd path) (or (plist-get config 'bundled-config) '()) config)
         config)))
 

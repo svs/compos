@@ -248,6 +248,16 @@
                       config))))
     fn))
 
+(deftest 'a-machine-that-cannot-run-the-bundled-adapter-uses-path
+  "the bundled program is the command only where it can run"
+  (lambda ()
+    (let ((config '(cmd "zz-agent" bundled "init.scm" bundled-config (min-version ())))) 
+      (with-stub 'connector-bundled-runs? (lambda () #t)
+        (lambda () (check-equal! (plist-get (connector-bundled-config config) 'cmd)
+                                 (string-append (compos-priv-dir) "/init.scm") "it runs here")))
+      (with-stub 'connector-bundled-runs? (lambda () #f)
+        (lambda () (check-equal! (connector-bundled-config config) config "it cannot run here"))))))
+
 (deftest 'a-bundled-adapter-needs-only-the-users-claude
   "with the adapter in the release, setup asks for claude alone, and for an update when it is old"
   (lambda ()

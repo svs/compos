@@ -595,11 +595,21 @@
 ;;;                    so the mode setup re-declares it on every wake
 ;;;   'cache-inflight  one refresh at a time — runtime state
 
+;; Derived state is written to buffers the writer does not own, and another
+;; lane can kill one between the check and the write. That write has nothing
+;; left to do. Any other error goes on, also on a buffer that still lives.
+(define (unless-buffer-gone buf thunk)
+  (let ((r (try-call thunk)))
+    (cond ((eq? (car r) 'ok) (cadr r))
+          ((buffer-known? buf) (error (cadr r)))
+          (else #f))))
+
 ;; a local the desktop must not save: derived state a wake rebuilds
 (define (desktop-skip! buf key)
   (let ((cur (or (buffer-local-value 'desktop-skip-locals buf) '())))
     (unless (member key cur)
-      (buffer-set-local! buf 'desktop-skip-locals (cons key cur)))))
+      (unless-buffer-gone buf
+        (lambda () (buffer-set-local! buf 'desktop-skip-locals (cons key cur)))))))
 
 ;; The modeline's derived state is one local, 'modeline-cache, a flat plist:
 ;; name, name-segments, file, project, facts, group, group-color, expanded,
@@ -628,7 +638,7 @@
          (new (modeline-cache-with buf kvs)))
     (unless (equal? new old)
       (desktop-skip! buf 'modeline-cache)
-      (buffer-set-local! buf 'modeline-cache new))
+      (unless-buffer-gone buf (lambda () (buffer-set-local! buf 'modeline-cache new))))
     new))
 
 ;; one table of change watches per buffer, (KEY ID) rows in 'change-watches:
@@ -7580,6 +7590,8 @@
 (public! 'modeline-cache "(modeline-cache BUF) — BUF's derived modeline state as one plist: name, name-segments, file, project, facts, group, group-color, expanded, dash-blocks, dash-fp")
 (public! 'modeline-cache-get "(modeline-cache-get BUF KEY) — one value of BUF's modeline cache; #f when absent")
 (public! 'modeline-cache-with "(modeline-cache-with BUF KVS) — BUF's modeline cache with the KEY VALUE pairs of KVS put in; writes nothing")
+(public! 'unless-buffer-gone "(unless-buffer-gone BUF THUNK) — THUNK's value; #f when it raises because BUF was killed meanwhile. For derived state written to a buffer another lane may kill")
+(catalog-meta! 'function "unless-buffer-gone" 'domain 'buffers 'effects '(write))
 (public! 'modeline-cache-set! "(modeline-cache-set! BUF KEY VALUE ...) — put KEY VALUE pairs into BUF's modeline cache; no write when nothing changed")
 (catalog-meta! 'function "modeline-cache" 'domain 'buffers 'effects '(read))
 (domain! 'buffers)

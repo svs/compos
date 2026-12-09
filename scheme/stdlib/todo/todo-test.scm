@@ -108,6 +108,62 @@
                                          (todo--parse (todo--group-file g) (todo--text (todo--group-file g))))
                             "and gone from the old one"))))))))
 
+(deftest 'todo-turn-log-is-written-off-the-hook
+  "a judged turn's line lands on the chat's task from a task, so the hook does not wait for the write"
+  (lambda ()
+    (t--todo-in-group
+      (lambda (g id)
+        (todo-update id (list 'assignee "chat:zz:turn" 'by "agent:zz"))
+        (with-stubs (list (list 'chat-stable-id! (lambda (b) "chat:zz:turn")))
+          (lambda () (task-await (todo--on-chat-status! "zz" 'working "zz half way") 5000)))
+        (check-true! (any (lambda (l) (string-contains? l "turn: working - zz half way")) (plist-get (todo-get id) 'log))
+                     "the verdict is in the log")))))
+
+(deftest 'todo-writes-at-the-same-time-keep-every-line
+  "each write reads the whole file and writes it back; none drops another's"
+  (lambda ()
+    (t--todo-in-group
+      (lambda (g id)
+        (chat-parallel-map (lambda (n) (todo-log id (string-append "zz line " (number->string n)) "agent:zz"))
+                           '(1 2 3 4 5 6 7 8))
+        (check-equal! (length (filter (lambda (l) (string-contains? l "zz line ")) (plist-get (todo-get id) 'log))) 8
+                      "all eight lines are there")))))
+
+(deftest 'todo-reads-a-quiet-file-once
+  "a file whose mtime and size stand is not read again; one that changed lately is"
+  (lambda ()
+    (t--todo-in-group
+      (lambda (g id)
+        (let* ((f (todo--group-file g)) (reads 0) (text todo--text) (stamp '(1 2)))
+          (with-stubs (list (list 'todo--text (lambda (p) (when (equal? p f) (set! reads (+ reads 1))) (text p)))
+                            (list 'todo--file-stamp (lambda (p) stamp)))
+            (lambda ()
+              (todo--parsed f)
+              (set! reads 0)
+              (check-true! (pair? (todo--parsed f)) "the tasks")
+              (check-equal! reads 0 "without a read")
+              (set! stamp #f)
+              (todo--parsed f)
+              (check-equal! reads 1 "no stamp, so it reads"))))))))
+
+(deftest 'todo-parsed-upgrades-legacy-three-item-cache-entry
+  "a hot-reload can leave a 3-item cache row; todo--parsed reads it and upgrades it to 4 items"
+  (lambda ()
+    (t--todo-in-group
+      (lambda (g id)
+        (let* ((f (todo--group-file g))
+               (text (todo--text f))
+               (key (content-hash text))
+               (tasks (todo--parse f text)))
+          (set! *todo-parse-cache* (cons (list f key tasks) (alist-delete *todo-parse-cache* f)))
+          (with-stubs (list (list 'todo--file-stamp (lambda (p) '(1 2))))
+            (lambda ()
+              (let ((got (todo--parsed f))
+                    (row (assoc f *todo-parse-cache*)))
+                (check-true! (pair? got) "reads the tasks without a list-ref error")
+                (check-equal! (length row) 4 "upgrades the row to hold the stamp")
+                (check-equal! (nth 3 row) '(1 2) "stores the current stamp")))))))))
+
 (deftest 'todo-a-sub-task-result-lands-on-the-task-and-its-parent
   "the task is the record: a review summary is the sub-task's status and goes to the parent's log"
   (lambda ()

@@ -1894,13 +1894,17 @@ defmodule Compos.Core.Session do
        "(with-scheme-lock KEY THUNK) — run THUNK once at a time for KEY across Scheme processes."} =>
         fn [key, thunk], store ->
           lock = {{__MODULE__, :scheme_lock, key}, self()}
+          nodes = [node() | Node.list()]
+          take_scheme_lock(lock, nodes)
 
-          :global.trans(lock, fn ->
+          try do
             # A waiting eval can hold shared reads from before the lock. Refresh
             # them so the critical section sees the previous owner's writes.
             Compos.Scheme.Env.forget_cached_reads()
             Compos.Scheme.Eval.apply_fn(thunk, [], store)
-          end)
+          after
+            :global.del_lock(lock, nodes)
+          end
         end,
       # (wait-until PRED &optional TIMEOUT-MS INTERVAL-MS) -> #t | #f
       #
@@ -2361,6 +2365,16 @@ defmodule Compos.Core.Session do
   end
 
   defp modeline_extra(text), do: to_string(text)
+
+  # :global.trans waits for a busy lock with a random sleep that starts at up
+  # to 250 ms and grows to seconds. The sections here hold the lock for a few
+  # ms, and the UI lane takes it too, so ask again after 1 ms.
+  defp take_scheme_lock(lock, nodes) do
+    if not :global.set_lock(lock, nodes, 0) do
+      Process.sleep(1)
+      take_scheme_lock(lock, nodes)
+    end
+  end
 
   defp scheme_task_await(task, timeout) do
     case SchemeTask.await(task, timeout) do

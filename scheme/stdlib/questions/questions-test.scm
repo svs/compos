@@ -84,7 +84,7 @@
         (let ((id (t--questions-ask g)))
           (todo-update id (list 'assignee "chat:zz:1" 'by "agent:zz"))
           (with-stubs (list (list 'chat-stable-id! (lambda (b) "chat:zz:1")))
-            (lambda () (todo--on-chat-status! "zz" 'working "zz unrelated work")))
+            (lambda () (todo--turn-log! "chat:zz:1" 'working "zz unrelated work")))
           (check-false! (any (lambda (l) (string-contains? l "zz unrelated work")) (plist-get (todo-get id) 'log)) "not logged"))))))
 
 (deftest 'questions-verbs-are-on-both-maps

@@ -1314,9 +1314,11 @@
 ;; Events invalidate hidden presentation. Any frame can supply a reader.
 (define (dashboard--sync! buf)
   (when (buffer-exists? buf)
-    (if (member buf (map cadr (window-list-all)))
-        (dashboard--render! buf)
-        (buffer-mark-dirty! buf 'dashboard))))
+    (unless-buffer-gone buf
+      (lambda ()
+        (if (member buf (map cadr (window-list-all)))
+            (dashboard--render! buf)
+            (buffer-mark-dirty! buf 'dashboard))))))
 
 (define (dashboard--on-refresh! buf keys)
   (when (memq 'dashboard keys)

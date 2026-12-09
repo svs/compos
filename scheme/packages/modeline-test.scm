@@ -26,6 +26,20 @@
       (buffer-kill! path))
     (t--modeline-reset!)))
 
+(deftest 'a-killed-buffer-takes-no-modeline-write-and-raises-nothing
+  "another lane can kill a buffer before its derived state lands"
+  (lambda ()
+    (let ((buf "*zz-modeline-killed*"))
+      (test-buffer! buf "")
+      (buffer-kill! buf)
+      (check-equal! (car (try-call (lambda () (modeline-cache-set! buf 'name "x")))) 'ok "the cache write")
+      (check-equal! (car (try-call (lambda () (desktop-skip! buf 'zz)))) 'ok "the skip list write")
+      (check-false! (buffer-known? buf) "and the buffer stays gone")
+      (test-buffer! buf "")
+      (check-equal! (car (try-call (lambda () (unless-buffer-gone buf (lambda () (error "zz real")))))) 'error
+                    "an error on a live buffer goes on")
+      (buffer-kill! buf))))
+
 (deftest 'a-non-file-buffer-keeps-its-buffer-name-in-the-modeline
   "the file path policy does not rename a non-file buffer"
   (lambda ()

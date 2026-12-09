@@ -459,17 +459,31 @@
 ;; the text they came from and parsed again only when that text changes
 (define *todo-parse-cache* '())
 
+;; F's mtime and size, or #f when they do not prove its text: a buffer holds
+;; unsaved edits, or the file changed so lately that a second write in the
+;; same second could leave both as they are
+(define (todo--file-stamp f)
+  (and (not (todo--via-buffer? f))
+       (let ((m (file-mtime f)))
+         (and (> m 0) (< m (- (current-time) 2)) (list m (file-size f))))))
+
+;; each entry is (FILE HASH TASKS STAMP); a hot-reload may leave old 3-item rows.
+;; A file whose stamp stands is not read at all: the read and the hash of a 4.7 MB file took 56 ms a call.
 (define (todo--parsed f)
-  (let* ((text (todo--text f))
-         (key (content-hash text))
-         (hit (assoc f *todo-parse-cache*)))
-    (if (and hit (equal? (cadr hit) key))
+  (let* ((stamp (todo--file-stamp f))   ; before the text, so it is never newer
+         (hit (assoc f *todo-parse-cache*))
+         (has-stamp? (and hit (> (length hit) 3))))
+    (if (and has-stamp? stamp (equal? stamp (nth 3 hit)))
         (caddr hit)
-        (let ((tasks (todo--parse f text)))
-          (set! *todo-parse-cache*
-                (take-n (cons (list f key tasks)
-                              (alist-delete *todo-parse-cache* f))
-                        (max todo--cache-files (length (todo--files)))))
+        (let* ((text (todo--text f))
+               (key (content-hash text))
+               (same? (and hit (equal? (cadr hit) key)))
+               (tasks (if same? (caddr hit) (todo--parse f text))))
+          (when (or stamp (not same?) (not has-stamp?))
+            (set! *todo-parse-cache*
+                  (take-n (cons (list f key tasks stamp)
+                                (alist-delete *todo-parse-cache* f))
+                          (max todo--cache-files (length (todo--files))))))
           tasks))))
 
 (define (todo--all)
@@ -564,6 +578,11 @@
   (when (buffer-exists? path)
     (morg-when-visible! path 'todo-follow (lambda () (auto-revert-follow! path)))))
 
+;; A write reads the file, changes one task and writes the whole file back.
+;; Chats and tasks do it at the same time, so each read-change-write runs
+;; under this lock; it is re-entrant. No hook runs inside it.
+(define (with-todo-lock thunk) (with-scheme-lock 'todo-files thunk))
+
 ;; replace task T's lines with NEW, or delete them (and one blank after)
 ;; when NEW is #f
 (define (todo--write-span! t new)
@@ -589,6 +608,10 @@
   (todo--changed!))
 
 (define (todo--append! path text)
+  (with-todo-lock (lambda () (todo--append-file! path text)))
+  (todo--changed!))
+
+(define (todo--append-file! path text)
   (let ((sep (lambda (cur) (cond ((equal? cur "") "")
                                  ((string-suffix? "\n" cur) "\n")
                                  (else "\n\n")))))
@@ -603,8 +626,7 @@
           (else
            (write-file! path (string-append "# " (if (todo--group-path? path) "todos" (todo--file-project path)) "\n\n" text "\n"))
            (set! *todo-files* (append (todo--files) (list path)))
-           (todo--agenda-sync!))))
-  (todo--changed!))
+           (todo--agenda-sync!)))))
 
 ;; the agenda reads every project's todos.md; a new project joins it here.
 ;; A todos.todo is the todo list's own, and stays out of the agenda.
@@ -767,8 +789,11 @@
 
 (define (todo-create title &optional props)
   "(todo-create TITLE PROPS) — file a task; return its id. PROPS must hold group, a group name or id: the task shows in that group's todo list, and assigning starts the chat there. Without it, or with an unknown one, it errors with the groups to pick from. PROPS may also hold project, state (default inbox), assignee, priority, deadline, scheduled, tags, source, parent, depends, goal, notes, by. A source already filed is not filed twice: that task's id comes back."
-  (let* ((props (or props '()))
-         (src (plist-get props 'source))
+  ;; the lock spans the look for the source and the write, so two chats file it once
+  (with-todo-lock (lambda () (todo--create! title (or props '())))))
+
+(define (todo--create! title props)
+  (let* ((src (plist-get props 'source))
          (dup (and (not (todo--blank? src))
                    (todo--first (lambda (t) (equal? (plist-get t 'source) src)) (todo--all)))))
     (if dup
@@ -883,9 +908,25 @@
 ;; OLD and NEW are the task before and after, TEXT the log line that came with the move.
 (define (todo-update id props)
   "(todo-update ID PROPS) — change a task; return it. PROPS: any of title, state, project, assignee, chats, priority, urgent (#t or #f), deadline, scheduled, tags, source, parent, depends, goal (one line: what is true when it is done), notes (#f or blank clears one), status (what is done and what is left; it replaces the old), plus note (text added to the notes), log (a line for the log) and by (who). Each change is logged."
-  (let* ((t (todo--must id))
-         (who (or (plist-get props 'by) todo-user))
+  (let* ((who (or (plist-get props 'by) todo-user))
          (props (todo--split-log props))
+         (text (plist-get props 'log))
+         (moved (with-todo-lock (lambda () (todo--update-file! id props who))))
+         (t (car moved))
+         (new (cadr moved)))
+    (if (not new)
+        t
+        (begin
+          (todo--tell-parent! t new who text)
+          ;; a source (Linear, mail, ...) hears its task move: (FN OLD NEW WHO TEXT)
+          (unless (equal? (plist-get t 'state) (plist-get new 'state))
+            (run-hook-with-args 'todo-state-functions t new who text))
+          (todo-get id)))))
+
+;; the read, the change and the write of todo-update, under the lock;
+;; (OLD NEW), NEW #f when nothing changed
+(define (todo--update-file! id props who)
+  (let* ((t (todo--must id))
          ;; a task that stops waiting stops waiting for anything
          (props (if (and (todo--has-key? props 'state) (plist-get t 'until)
                          (not (todo--has-key? props 'until))
@@ -917,7 +958,7 @@
                  (lines (map (lambda (c) (todo--log-line who c))
                              (append (reverse changes) (if (todo--blank? text) '() (list text))))))
             (if (null? lines)
-                t
+                (list t #f)
                 (let ((new (plist-put new 'log (append (plist-get new 'log) lines))))
                   ;; a task lives in its group's folder: a new group moves it there,
                   ;; and so does any change to a task still in an old project file.
@@ -927,11 +968,7 @@
                         (todo--write-span! t (todo--render new))
                         (begin (todo--write-span! t #f)
                                (todo--append! home (todo--render new)))))
-                  (todo--tell-parent! t new who text)
-                  ;; a source (Linear, mail, ...) hears its task move: (FN OLD NEW WHO TEXT)
-                  (unless (equal? (plist-get t 'state) (plist-get new 'state))
-                    (run-hook-with-args 'todo-state-functions t new who text))
-                  (todo-get id))))))))
+                  (list t new))))))))
 
 ;; What a log, done, wait or review call answers: the task's state after
 ;; the write and the last log line, not the whole task with its notes.
@@ -3270,22 +3307,29 @@ task that matches, and every ancestor of one so it keeps its place, as
                (and s (todo--goal-text s (buffer-local-value 'chat-goal-why c)))))
         "")))
 
-(define (todo--on-chat-status! buf status why)
+(define (todo--turn-log! chat status why)
   ;; a judged turn leaves one log line on each open task the chat is
   ;; assigned, so the task file says where the work stands; the same
   ;; verdict twice in a row is logged once
+  (let ((line (string-append "turn: " (todo--goal-text status why))))
+    (for-each
+      (lambda (t)
+        (let ((logs (or (plist-get t 'log) '())))
+          (unless (and (pair? logs) (string-suffix? line (car (reverse logs))))
+            (todo-update (plist-get t 'id) (list 'log line 'by "summary")))))
+      ;; a question for the user is not work: its log is the question and the answer
+      (filter (lambda (t) (not (member "question" (or (plist-get t 'tags) '()))))
+              (todo-list (list 'assignee chat))))))
+
+(define (todo--on-chat-status! buf status why)
+  ;; the hook runs on the UI lane, and the write rewrites the whole file: it
+  ;; goes to a task. The chat's id is read here, while the buffer is there.
   (when todo-turn-log
-    (report-errors "todo-turn-log"
-      (lambda ()
-        (let ((line (string-append "turn: " (todo--goal-text status why))))
-          (for-each
-            (lambda (t)
-              (let ((logs (or (plist-get t 'log) '())))
-                (unless (and (pair? logs) (string-suffix? line (car (reverse logs))))
-                  (todo-update (plist-get t 'id) (list 'log line 'by "summary")))))
-            ;; a question for the user is not work: its log is the question and the answer
-            (filter (lambda (t) (not (member "question" (or (plist-get t 'tags) '()))))
-                    (todo-list (list 'assignee (chat-stable-id! buf))))))))))
+    (let ((chat (chat-stable-id! buf)))
+      (task-spawn
+        (lambda ()
+          (report-errors "todo-turn-log"
+            (lambda () (todo--turn-log! chat status why))))))))
 
 ;; a chat that starts a turn on its task is working it: a task still in the
 ;; inbox or todo moves to doing. review, waiting, done and cancelled stay as

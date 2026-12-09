@@ -44,5 +44,34 @@
   "The chat pane's share of the frame in the two-chat layout, such as 0.25. The other two panes share the rest equally."
   'group 'windows 'type 'number)
 
+;; The gap between windows and the border around each one belong to the
+;; theme (its chrome face and skin). window-gap overrides the theme's gap
+;; when it is a number; window-border turns the theme's border off.
+(define (window-chrome--css)
+  (string-append
+    (if (and (number? window-gap) (>= window-gap 0))
+        (string-append ":root:root { --chrome-gap: " (number->string window-gap) "px; }\n")
+        "")
+    (if window-border
+        ""
+        (string-append
+          ".windows .window, .windows .window.inactive, .windows .window.active { border: 0 !important; }\n"
+          ".split.h > .split-child + .split-child { border-left: 0 !important; }\n"))))
+
+(define (window-chrome-publish!)
+  (define-style! 'window-chrome (window-chrome--css)))
+
+(defcustom 'window-gap 'theme
+  "The space between windows and around them, in pixels, such as 0 or 6. 'theme keeps the gap the theme sets."
+  'group 'windows 'type 'sexp
+  'set (lambda (_) (window-chrome-publish!)))
+
+(defcustom 'window-border #t
+  "Draw the border the theme gives each window. #f draws none, whatever the theme."
+  'group 'windows 'type 'boolean
+  'set (lambda (_) (window-chrome-publish!)))
+
+(window-chrome-publish!)
+
 (domain! 'unknown)
 (effects! '(unknown))

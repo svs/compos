@@ -172,7 +172,11 @@
 (define (define-theme-skin! name css)
   (set! *theme-skins*
         (cons (list name css)
-              (filter (lambda (s) (not (equal? (car s) name))) *theme-skins*))))
+              (filter (lambda (s) (not (equal? (car s) name))) *theme-skins*)))
+  ;; a reload that changes the skin of the theme on screen puts the new
+  ;; skin on the page; at boot no theme is current yet
+  (when (and (boundp '*current-theme*) (equal? name *current-theme*))
+    (define-style! 'theme-skin css)))
 
 ;; the CSS NAME wears, or "" for a theme with no skin
 (define (theme-skin name)
@@ -2280,6 +2284,268 @@
 ;; *theme-pairs*: ((LIGHT . DARK) ...), the canonical pair of each family
 (define *theme-pairs* '())
 
+;;; --- emacs: the look of GNU Emacs with no theme loaded ----------------------
+;;; The faces copy the Emacs 29 defaults. "emacs" is the light frame,
+;;; "emacs-dark" is the frame of a dark background (emacs -rv). The skin
+;;; removes the compos chrome: no gap, no card, no shadow, one font. It
+;;; reads only faces, so both themes wear the same skin.
+
+(define-theme "emacs"
+  (list
+    ;; font-lock-*-face for a light background
+    (list 'ts-keyword 'fg "#a020f0")          ; Purple
+    (list 'ts-function 'fg "#0000ff")         ; Blue1
+    (list 'ts-string 'fg "#8b2252")           ; VioletRed4
+    (list 'ts-comment 'fg "#b22222")          ; Firebrick
+    (list 'ts-number 'fg "#000000")
+    (list 'ts-constant 'fg "#008b8b")         ; dark cyan
+    (list 'ts-type 'fg "#228b22")             ; ForestGreen
+    (list 'ts-module 'fg "#228b22")
+    (list 'ts-operator 'fg "#000000")
+    (list 'ts-punctuation 'fg "#000000")
+    (list 'ts-tag 'fg "#0000ff")
+    (list 'ts-attribute 'fg "#a0522d")        ; sienna
+    (list 'ts-variable 'fg "#a0522d")
+    (list 'ts-property 'fg "#a0522d")
+    (list 'ts-escape 'fg "#483d8b")           ; dark slate blue (builtin)
+    (list 'default 'bg "#ffffff" 'fg "#000000")
+    (list 'window 'bg "#ffffff")
+    (list 'paper 'bg "#ffffff")
+    (list 'window-inactive 'bg "#ffffff")
+    (list 'body 'fg "#000000")
+    (list 'border 'bg "#7f7f7f")
+    (list 'border-soft 'bg "#bfbfbf")
+    ;; mode-line: grey75 with a released-button box; hi and lo are the
+    ;; two edges of the box. mode-line-inactive: grey90, grey20 ink.
+    (list 'modeline 'bg "#e5e5e5" 'fg "#333333" 'edge "#bfbfbf")
+    (list 'modeline-active 'bg "#bfbfbf" 'fg "#000000" 'hi "#ffffff" 'lo "#7f7f7f")
+    (list 'header-line 'bg "#e5e5e5" 'fg "#333333")
+    (list 'cursor 'bg "#000000")
+    (list 'region 'bg "#eedc82")              ; lightgoldenrod2
+    (list 'select 'bg "#b4eeb4")              ; highlight: darkseagreen2
+    ;; Emacs draws no current line by default; compos always does, so
+    ;; it is a faint grey and not the darkseagreen2 of hl-line-mode
+    (list 'hl-line 'bg "#f2f2f2")
+    (list 'linenum 'fg "#b3b3b3")
+    (list 'accent 'fg "#0000cd")              ; minibuffer-prompt
+    (list 'minibuffer-prompt 'fg "#0000cd")
+    (list 'link 'fg "#3a5fcd" 'decoration "underline")   ; RoyalBlue3
+    (list 'llm-response 'fg "#000000")
+    (list 'llm-prompt 'fg "#000000")
+    (list 'agent-you 'bg "#f2f2f2" 'fg "#000000")
+    (list 'diff-block 'fg "#a020f0")
+    (list 'diff-block-source 'fg "#7f7f7f")
+    (list 'dim 'fg "#7f7f7f")                 ; shadow
+    (list 'faint 'fg "#b3b3b3")
+    (list 'warn 'fg "#ff8c00" 'weight "700")  ; warning: DarkOrange
+    (list 'ok 'fg "#228b22" 'weight "700")    ; success: ForestGreen
+    (list 'alert 'fg "#ff0000" 'weight "700") ; error: Red1
+    ;; outline-1..4 take the function, variable, keyword, comment faces
+    (list 'org-level-1 'fg "#0000ff")
+    (list 'org-level-2 'fg "#a0522d")
+    (list 'org-level-3 'fg "#a020f0")
+    (list 'org-level-4 'fg "#b22222")
+    (list 'group-color-1 'fg "#0000ff")
+    (list 'group-color-2 'fg "#b22222")
+    (list 'group-color-3 'fg "#228b22")
+    (list 'group-color-4 'fg "#a020f0")
+    (list 'group-color-5 'fg "#a0522d")
+    (list 'group-color-6 'fg "#008b8b")
+    (list 'org-todo 'fg "#ff0000" 'weight "700")
+    (list 'org-done 'fg "#228b22" 'weight "700")
+    (list 'org-priority 'fg "#a020f0")
+    (list 'org-date 'fg "#a020f0" 'decoration "underline")
+    (list 'org-tag 'fg "#000000" 'weight "700")
+    (list 'org-checkbox 'fg "#000000" 'weight "700")
+    (list 'org-cookie 'fg "#000000" 'weight "700")
+    (list 'org-meta 'fg "#b22222")
+    (list 'fold-marker 'fg "#7f7f7f")
+    (list 'nm-date 'fg "#000000")
+    (list 'nm-author 'fg "#0000ff")
+    (list 'nm-tags 'fg "#228b22")
+    (list 'nm-subject 'fg "#000000")
+    (list 'nm-marked 'fg "#ff0000")
+    (list 'nm-hdr 'fg "#0000ff")
+    (list 'nm-sep 'fg "#7f7f7f")
+    ;; diff-mode: grey headers, green and red lines
+    (list 'diff-file 'fg "#000000" 'bg "#b3b3b3" 'weight "700")
+    (list 'diff-hunk 'fg "#000000" 'bg "#cccccc")
+    (list 'diff-add 'fg "#000000" 'bg "#ddffdd")
+    (list 'diff-del 'fg "#000000" 'bg "#ffdddd")
+    (list 'diff-add-word 'bg "#aaffaa")
+    (list 'diff-del-word 'bg "#ffbbbb")
+    (list 'code-scope 'bg "#f2f2f2")
+    ;; the mono font stays the user's setting (mono-font-family); the
+    ;; skin draws sans and serif text in it
+    ;; windows touch: no gap, no corner, no shadow
+    (list 'chrome 'gap "0" 'radius "0" 'border "0"
+          'shadow "none" 'shadow-deep "none")))
+
+(define-theme-from "emacs-dark" "emacs"
+  (list
+    ;; font-lock-*-face for a dark background
+    (list 'ts-keyword 'fg "#00ffff")          ; Cyan1
+    (list 'ts-function 'fg "#87cefa")         ; LightSkyBlue
+    (list 'ts-string 'fg "#ffa07a")           ; LightSalmon
+    (list 'ts-comment 'fg "#ff7f24")          ; chocolate1
+    (list 'ts-number 'fg "#ffffff")
+    (list 'ts-constant 'fg "#7fffd4")         ; Aquamarine
+    (list 'ts-type 'fg "#98fb98")             ; PaleGreen
+    (list 'ts-module 'fg "#98fb98")
+    (list 'ts-operator 'fg "#ffffff")
+    (list 'ts-punctuation 'fg "#ffffff")
+    (list 'ts-tag 'fg "#87cefa")
+    (list 'ts-attribute 'fg "#eedd82")        ; LightGoldenrod
+    (list 'ts-variable 'fg "#eedd82")
+    (list 'ts-property 'fg "#eedd82")
+    (list 'ts-escape 'fg "#b0c4de")           ; LightSteelBlue (builtin)
+    ;; a GUI Emacs on a dark grey ground, not the pure black of -rv
+    (list 'default 'bg "#1c1c1f" 'fg "#d4d4d4")
+    (list 'window 'bg "#1c1c1f")
+    (list 'paper 'bg "#1c1c1f")
+    (list 'window-inactive 'bg "#1c1c1f")
+    (list 'body 'fg "#d4d4d4")
+    (list 'border 'bg "#3a3a40")
+    (list 'border-soft 'bg "#2c2c31")
+    ;; a flat mode line: the box edges take the ground of the line
+    (list 'modeline 'bg "#232327" 'fg "#8c8c8c" 'edge "#232327")
+    (list 'modeline-active 'bg "#303036" 'fg "#e6e6e6" 'hi "#303036" 'lo "#303036")
+    (list 'header-line 'bg "#232327" 'fg "#bdbdbd")
+    (list 'cursor 'bg "#d4d4d4")
+    (list 'region 'bg "#3a3d5c")
+    (list 'select 'bg "#33354a")
+    (list 'hl-line 'bg "#222226")
+    (list 'linenum 'fg "#55555c")
+    (list 'accent 'fg "#87cefa")              ; LightSkyBlue
+    (list 'minibuffer-prompt 'fg "#87cefa")
+    (list 'link 'fg "#a5b0ff" 'decoration "underline")
+    (list 'llm-response 'fg "#d4d4d4")
+    (list 'llm-prompt 'fg "#d4d4d4")
+    (list 'agent-you 'bg "#26262b" 'fg "#e6e6e6")
+    (list 'diff-block 'fg "#00ffff")
+    (list 'diff-block-source 'fg "#b3b3b3")
+    (list 'dim 'fg "#8c8c8c")
+    (list 'faint 'fg "#5a5a61")
+    (list 'warn 'fg "#ff8c00" 'weight "700")
+    (list 'ok 'fg "#98fb98" 'weight "700")
+    (list 'alert 'fg "#ff6347" 'weight "700")
+    (list 'org-level-1 'fg "#87cefa")
+    (list 'org-level-2 'fg "#eedd82")
+    (list 'org-level-3 'fg "#00ffff")
+    (list 'org-level-4 'fg "#ff7f24")
+    (list 'group-color-1 'fg "#87cefa")
+    (list 'group-color-2 'fg "#ff7f24")
+    (list 'group-color-3 'fg "#98fb98")
+    (list 'group-color-4 'fg "#00ffff")
+    (list 'group-color-5 'fg "#eedd82")
+    (list 'group-color-6 'fg "#ffa07a")
+    (list 'org-todo 'fg "#ffc0cb" 'weight "700")   ; Pink
+    (list 'org-done 'fg "#98fb98" 'weight "700")
+    (list 'org-priority 'fg "#00ffff")
+    (list 'org-date 'fg "#00ffff" 'decoration "underline")
+    (list 'org-tag 'fg "#ffffff" 'weight "700")
+    (list 'org-checkbox 'fg "#ffffff" 'weight "700")
+    (list 'org-cookie 'fg "#ffffff" 'weight "700")
+    (list 'org-meta 'fg "#ff7f24")
+    (list 'fold-marker 'fg "#b3b3b3")
+    (list 'nm-date 'fg "#ffffff")
+    (list 'nm-author 'fg "#87cefa")
+    (list 'nm-tags 'fg "#98fb98")
+    (list 'nm-subject 'fg "#ffffff")
+    (list 'nm-marked 'fg "#ff6347")
+    (list 'nm-hdr 'fg "#87cefa")
+    (list 'nm-sep 'fg "#b3b3b3")
+    (list 'diff-file 'fg "#e6e6e6" 'bg "#3a3a40" 'weight "700")
+    (list 'diff-hunk 'fg "#e6e6e6" 'bg "#2c2c31")
+    (list 'diff-add 'fg "#d4d4d4" 'bg "#2a3d2a")
+    (list 'diff-del 'fg "#d4d4d4" 'bg "#432a2a")
+    (list 'diff-add-word 'bg "#2f6b2f")
+    (list 'diff-del-word 'bg "#7a2f2f")
+    (list 'code-scope 'bg "#222226")))
+
+(begin
+;; one form, so a hot reload that changes the CSS also installs it
+(define emacs-theme-skin "
+/* one font: sans and serif text draws in the mono face, whatever the
+   font settings say (the rule theme-monospace writes) */
+:root:root { --sans-family: var(--mono-family); --serif-family: var(--mono-family);
+  --font-sans: var(--font-mono); --font-serif: var(--font-mono); }
+/* a window is a flat rectangle; side-by-side windows share one rule */
+.windows { padding: 0; background: var(--window-bg); }
+.split { gap: 0; }
+.split.h > .split-child + .split-child { border-left: 1px solid var(--border-bg); }
+.window, .window.inactive, .window.active,
+.window.active:has(> .dash-top .dash-state-focus),
+.window.active:has(> .dash-top .dash-state-editing) {
+  border: 0; border-radius: 0; box-shadow: none; outline: 0;
+  --surface-pane: var(--window-bg);
+  --surface-chrome: var(--window-bg);
+  --surface-sunken: var(--window-bg);
+  --surface-select: var(--select-bg);
+  --edge: var(--border-bg);
+  --edge-soft: var(--border-soft-bg);
+  background: var(--window-bg);
+}
+/* Emacs does not dim a window at rest: only its mode line changes */
+.window.inactive {
+  --text-strong: var(--default-fg);
+  --text-body: var(--default-fg);
+  --text-soft: var(--dim-fg);
+  --accent: var(--accent-fg);
+}
+/* the mode line: the selected one is a raised button, the others flat */
+.modeline, .window.active .modeline {
+  padding: 2px 6px; gap: 2ch;
+  background: var(--modeline-bg); color: var(--modeline-fg);
+  border-top: 1px solid var(--modeline-edge); border-bottom: 1px solid var(--modeline-edge);
+  font-size: var(--fs-body); letter-spacing: 0;
+}
+.window.active .modeline {
+  background: var(--modeline-active-bg); color: var(--modeline-active-fg);
+  border-top: 1px solid var(--modeline-active-hi);
+  border-bottom: 1px solid var(--modeline-active-lo);
+}
+.modeline *, .window.active .modeline * { color: inherit; opacity: 1; }
+.modeline .ml-dot { background: currentColor; }
+.modeline .ml-dot.modified { background: var(--warn-fg); }
+.modeline > .mb-spacer { background: transparent; }
+/* the header line: one quiet grey line, no rule, no accent */
+c-headerline, .dash-persistent, .window.active c-headerline.dash-persistent,
+.buffer-header, .dash-top {
+  background: var(--header-line-bg); color: var(--header-line-fg);
+  border-top: 0; border-bottom: 0; box-shadow: none;
+  font-weight: 400; letter-spacing: 0;
+  --dash-ink: var(--header-line-fg);
+}
+/* a list starts at the window edge, as tabulated-list-mode does: no
+   inset around the head or the rows */
+.blocks-scroll { padding: 0 0 4px; }
+c-list.semantic-list { padding: 0 4px; }
+.semantic-list-header { padding: 0 7px; }
+/* the frame bar is a plain line, as the Emacs menu bar is */
+.echo-bar {
+  background: var(--default-bg); color: var(--default-fg);
+  border-bottom: 1px solid var(--border-soft-bg);
+}
+/* the echo area is empty until a message comes */
+.echo-area {
+  background: var(--default-bg); color: var(--default-fg);
+  border-top: 0;
+}
+.echo-area .echo { color: var(--default-fg); background: var(--default-bg); }
+.echo-hint, .echo-area .ml-rule { display: none; }
+/* the minibuffer reads at the foot of the frame, full width */
+.mb-modal-layer { align-items: flex-end; padding: 0; background: transparent; }
+.mb-panel, .mb-panel.palette {
+  width: 100%; max-height: 40dvh;
+  border: 0; border-top: 1px solid var(--border-bg);
+  box-shadow: none;
+}
+.prompt { color: var(--minibuffer-prompt-fg); font-weight: 400; }
+")
+(define-theme-skin! "emacs" emacs-theme-skin)
+(define-theme-skin! "emacs-dark" emacs-theme-skin))
+
 (define (define-theme-pair! light dark)
   (set! *theme-pairs*
         (cons (cons light dark)
@@ -2290,6 +2556,7 @@
 (define-theme-pair! "paper" "paper-night")
 (define-theme-pair! "compos" "compos-dark")
 (define-theme-pair! "dos" "dos-dark")
+(define-theme-pair! "emacs" "emacs-dark")
 
 ;; the canonical light (DARK? #f) or dark (DARK? #t) theme of NAME: its
 ;; pair, else NAME itself when it already is that, else paper or paper-night

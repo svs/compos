@@ -183,7 +183,13 @@ Always run `npm install -g` inside the user's login shell so it targets the same
 
 #### A. Claude Code (`claude-code`)
 
-Claude Code requires two programs: the `claude` CLI and the `@agentclientprotocol/claude-agent-acp` adapter.
+compos installs the standalone adapter from the ACP Registry. The archive holds the adapter and the `claude` it runs. It needs no Node and no `PATH`. The download is about 230 MB, and the files take about 500 MB.
+
+Ask the user, then run `(setup-install-agent! "claude-code")`, or press `i` on `claude-code` in `M-x llm-connectors`. A terminal shows the download. compos checks the checksum and starts the program once before it uses it. `M-x llm-connectors` offers an update when the registry has one. Running chats keep the version they started with.
+
+When you are not signed in to Claude, press `l` on `claude-code`. A sign-in you already have for Claude Code works.
+
+Use npm only on a machine that the registry has no archive for. Claude Code then requires two programs: the `claude` CLI and the `@agentclientprotocol/claude-agent-acp` adapter.
 
 1. Install what is missing (ask the user first):
 

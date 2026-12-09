@@ -263,10 +263,14 @@
       (check-contains! script "-l" "a login shell stays"))))
 
 (deftest 'an-installed-agent-starts-no-terminal
-  "nothing runs when every program is present"
+  "nothing runs when every program is present and the registry has nothing new"
   (lambda ()
-    (check-false! (setup-test--with-present '("claude" "claude-agent-acp" "npm")
-                    (lambda () (setup-install-agent! "claude-code")))
+    (check-false! (with-stubs
+                    (list (list 'acp-registry-stale? (lambda () #f))
+                          (list 'acp-registry-offer (lambda (id) #f)))
+                    (lambda ()
+                      (setup-test--with-present '("claude" "claude-agent-acp" "npm")
+                        (lambda () (setup-install-agent! "claude-code")))))
                   "no install")
     (check-false! (buffer-exists? (setup-agent-install-buffer "claude-code"))
                   "no terminal buffer")))

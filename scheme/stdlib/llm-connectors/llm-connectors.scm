@@ -222,12 +222,23 @@
       (list (list (cadr name) "list-section-name") "" "" "" "")
       (llm-connectors--row-cells buf name)))
 
+;; the install step of a newer version of an agent that works, or #f
+(define (llm-connectors--update name)
+  (and (not (llm-connectors--provider name))
+       (llm-connectors--memo (list 'update name) (lambda () (setup-agent-update-step name)))))
+
+;; only a newer version of what compos installed is news on the list
+(define (llm-connectors--newer? name)
+  (let ((id (plist-get (connector-config (llm-connectors--connector name)) 'registry)))
+    (and id (acp-registry-installed id) (llm-connectors--update name) #t)))
+
 (define (llm-connectors--row-cells buf name)
   (let ((state (llm-connectors-state name)))
     (list (if (llm-connectors--default? name)
               (list (string-append "✓ " (llm-connectors--title name)) "llm-connectors-default")
               (list (string-append "  " (llm-connectors--title name)) "llm-connectors-name"))
-          (list state (if (equal? state "ready") "success" "warning"))
+          (list (if (and (equal? state "ready") (llm-connectors--newer? name)) "ready, update" state)
+                (if (equal? state "ready") "success" "warning"))
           (list (number->string (length (llm-connectors-models name))) "dim")
           (list (llm-connectors--test-text name) (llm-connectors--test-face name))
           (list (llm-connectors--about name) "dim"))))
@@ -314,6 +325,16 @@
                           "no")
                       (if (llm-connectors--default? name) #f '("d" "makes it the default"))))
           (if (plist-get c 'cmd) (list (fact "command" "command" (plist-get c 'cmd))) '())
+          ;; where the program of an ACP Registry agent comes from, and its update
+          (if (and (plist-get c 'registry) (equal? (llm-connectors-state name) "ready"))
+              (let ((v (acp-registry-installed (plist-get c 'registry)))
+                    (step (llm-connectors--update name)))
+                (list (fact "version" "version"
+                            (cond ((setup--own-command? name) "your own command")
+                                  (v (string-append v ", standalone"))
+                                  (else "the one on PATH"))
+                            (and step (list "i" (caddr step))))))
+              '())
           (let ((pv (llm-connectors--provider name)))
             (if pv
                 (append
@@ -327,14 +348,13 @@
                             '("t" "tests it"))))
                 '()))
           ;; only what is still to install: a present program needs no instructions
-          (let ((steps (filter (lambda (step) (not (setup--program-present? (car step))))
-                               (or (plist-get c 'install) '()))))
+          (let ((steps (if (llm-connectors--provider name) '() (setup-agent-missing-steps name))))
             (if (null? steps)
                 '()
                 (cons (list 'section "Install")
                       (map (lambda (step)
                              (fact (string-append "install:" (car step)) (car step) "missing"
-                                   (list "i" (string-append "installs it: " (cadr step)))))
+                                   (list "i" (if (> (length step) 2) (caddr step) (string-append "installs it: " (cadr step))))))
                            steps))))
           ;; only what is still to do: a reply proves the sign-in, and a key that
           ;; is set needs nothing (k still changes it)
@@ -461,6 +481,15 @@
   (for-each (lambda (b) (when (buffer-local-value 'llm-connector b) (list-refresh! b)))
             (mode-group-buffers "llm-connectors-detail-mode")))
 
+(effects! '(write external))
+;; what the ACP Registry offers shows on the rows when it answers; FORCE asks
+;; also when the last answer is fresh
+(define (llm-connectors--ask-registry! force)
+  (when (or force (acp-registry-stale?))
+    (acp-registry-refresh! (setup-registry-ids)
+      (lambda (ok) (when ok (llm-connectors--recheck!))))))
+(effects! '(write))
+
 (define (llm-connectors--list)
   (if (equal? (buffer-local-value 'mode-name (current-buffer)) "llm-connectors-mode")
       (current-buffer)
@@ -518,9 +547,14 @@
 (define (llm-connectors-install! name)
   "(llm-connectors-install! NAME) -- install the agent program of connector NAME in a terminal beside the list"
   (let ((buf (and (not (llm-connectors--provider name))
-                  (setup-install-agent! name display-buffer-other-window!))))
-    (cond (buf (llm-connectors--join! buf)
-               (message (string-append name ": installing; t tests it when the terminal is done")))
+                  (let ((list-buf (llm-connectors--list)))
+                    ;; the terminal can open later, when the registry answered
+                    (setup-install-agent! name
+                      (lambda (b)
+                        (when (buffer-exists? list-buf)
+                          (with-current-buffer list-buf (lambda () (llm-connectors--join! b))))
+                        (display-buffer-other-window! b)))))))
+    (cond (buf (message (string-append name ": installing; t tests it when the terminal is done")))
           ((null? (or (plist-get (connector-config (llm-connectors--connector name)) 'install) '()))
            (message (string-append name " declares no install steps"))))))
 
@@ -792,7 +826,12 @@
   'modes '(llm-connectors-mode))
 
 (define-command "llm-connectors-refresh" "Check every connector again and redraw"
-  (lambda () (llm-connectors--recheck!) (message "connectors checked again"))
+  (lambda ()
+    ;; another compos can have installed or removed a program
+    (acp-registry-rescan!)
+    (llm-connectors--recheck!)
+    (llm-connectors--ask-registry! #t)
+    (message "connectors checked again"))
   'modes '(llm-connectors-detail-mode llm-connectors-mode))
 
 (define-command "llm-connectors-make-default" "Make the model on this line, or else the connector, the one new chats use"
@@ -803,7 +842,7 @@
 
 (effects! '(write execute external))
 
-(define-command "llm-connectors-install" "Install the agent program of the connector on this line"
+(define-command "llm-connectors-install" "Install or update the agent program of the connector on this line"
   (lambda () (llm-connectors--on-current llm-connectors-install!))
   'modes '(llm-connectors-detail-mode llm-connectors-mode))
 
@@ -850,7 +889,7 @@
     'doc (string-append
            "The model connectors, under agent, API and browser headings: "
            "what each still needs, and what its last test said. Moving the point shows the "
-           "connector's page beside the list. i installs the agent program, l signs in, "
+           "connector's page beside the list. i installs or updates the agent program, l signs in, "
            "k adds or changes the API key, t sends a test message and times the reply, "
            "T tests every ready connector at once, d makes the connector the default for "
            "new chats. a adds a hosted provider or a server of your own, asks for its key and tests it. RET shows the page, g checks again, / narrows, q quits.")
@@ -901,7 +940,7 @@
            "One model connector: what it needs (its command, the install steps, the sign-in and "
            "the keys), its last test, and under Models every model it offers, each with its own "
            "last test. On a model, t tests that model and d makes it the model new chats use; "
-           "elsewhere they act on the connector. RET shows the whole last test, with the error a failed test gave, in the other window. / searches the models; a adds a model id of your own, saves it and tests it. i installs, l signs in, k adds the key, "
+           "elsewhere they act on the connector. RET shows the whole last test, with the error a failed test gave, in the other window. / searches the models; a adds a model id of your own, saves it and tests it. i installs or updates, l signs in, k adds the key, "
            "/ narrows, g checks again, q quits.")
     'transient #f
     'rows (lambda (buf) (llm-connectors--page-rows buf))
@@ -921,6 +960,8 @@
     'keys (append '(("RET" "llm-connectors-show-test") ("a" "llm-connectors-add-model")) *llm-connectors-keys*)))
 
 (add-hook! 'setup-connector-chosen-hook 'llm-connectors-refresh!)
+;; an install finished: what each connector needs is another answer now
+(add-hook! 'exec-path-changed-hook 'llm-connectors--recheck!)
 
 ;; an app page is not source: no line numbers
 (define (llm-connectors--no-line-numbers!) (buffer-set-local! (current-buffer) 'line-numbers "off"))
@@ -963,6 +1004,7 @@
 
 (define-command "llm-connectors" "Set up each model connector and test its connection"
   (lambda ()
+    (llm-connectors--ask-registry! #f)
     (let ((buf (list-mode-show! "llm-connectors-mode")))
       (with-current-buffer buf (lambda () (let ((r (list-current buf))) (when (string? r) (llm-connectors-show-detail! r)))))
       buf)))

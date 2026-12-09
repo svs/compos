@@ -1634,17 +1634,10 @@ the chat."
 ;; places this text in the selectable code section.
 (define *chat-edit-protocol*
   (string-append
-    "Never guess buffer contents. With eval-scheme, inspect source via "
-    "(code-outline \"NAME\") and (code-read \"NAME\" LINE); edit via "
-    "(code-replace! \"NAME\" LINE NEW) or (code-sexp-replace! \"NAME\" "
-    "ANCHOR NEW). Read prose with (buffer-text \"NAME\") and make exact "
-    "text edits with (buffer-replace! \"NAME\" OLD NEW). Edits affect the "
-    "live buffer and never display it. Treat \"buffer\" and \"window\" precisely. When the "
-    "user says \"open it in the other buffer\" or \"show it in the other "
-    "buffer\", show the named target with (display-buffer-other-window! NAME). "
-    "When the user says \"switch to "
-    "the other buffer\", run (run-command \"previous-buffer\"). Do not ask a "
-    "question when the target is clear."))
+    "Treat \"buffer\" and \"window\" precisely. \"Open it in the other buffer\" "
+    "or \"show it in the other buffer\" means (display-buffer-other-window! NAME) "
+    "on the named target; \"switch to the other buffer\" means "
+    "(run-command \"previous-buffer\"). When the target is clear, act without asking."))
 
 ;; The dynamic group belongs to chat-context, not to the cached prompt.
 ;; These fragments stay stable while buffers join, leave, or change roles.
@@ -2534,7 +2527,7 @@ the chat."
 ;; mail): its preset section is the short driver prompt (the driver preset,
 ;; mcp.scm) and its prompt-disabled list turns off the coding primer.
 (define *llm-driver-prompt-cuts*
-  '("identity" "quiet-editor" "scope" "chat-context"
+  '("identity" "scope" "chat-context"
     "scheme" "discovery" "reading" "repository"
     "browser" "components" "catalog" "recipes"
     "skills" "code" "code-agent"))

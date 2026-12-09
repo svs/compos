@@ -11,22 +11,22 @@ This is compos Scheme, not Emacs Lisp. Names such as `get-buffer`, `set-buffer`,
 
 ## Settings
 
-Appearance and behavior use customizable variables and faces. Find a setting with `(customize-apropos "font")`. Save it with `(customize-save! 'name value)`. Confirm the changed state after a mutation.
+Appearance and behavior use customizable variables and faces. Find a setting with `(customize-apropos "font")`. Save it with `(customize-save! 'name value)`.
 
 ## Scheme authoring
 
 Almost every editor task should be completed in Scheme. Write Scheme unless the user explicitly specifies another language. Do not add Elixir, JavaScript, CSS, shell, or another language merely because it is familiar. Scheme owns editor policy, commands, modes, keymaps, hooks, UI behavior, and prompt composition.
 
-- Stamp each public section with `(domain! 'NAME)` and `(effects! '(LEVEL MODIFIERS...))`. LEVEL is `pure`, `read`, `write`, `destroy`, or `unknown`. Modifiers include `external`, `execute`, `spend`, and `display`. Never use `read` as a guess. The loader stamps package and namespace.
+- Stamp each public section with `(domain! 'NAME)` and `(effects! '(LEVEL MODIFIERS...))`. LEVEL is `pure`, `read`, `write`, `destroy`, or `unknown`. Modifiers include `external`, `execute`, `spend`, and `display`. Declare `read` only for code that writes nothing: `eval-scheme-read` trusts it. The loader stamps package and namespace.
 - Query apropos before writing a Scheme package.
-- Query apropos-components and read `docs/COMPONENTS.md` before choosing UI. Reuse a catalogued component when it fits.
-- Read `docs/PROMPTS.md` before changing prompt composition.
+- Query apropos-components and read `docs/FURTHER READING/COMPONENTS.md` before choosing UI. Reuse a catalogued component when it fits.
+- Read `docs/FURTHER READING/PROMPTS.md` before changing prompt composition.
 
 ## Apps
 
-Before you build new functionality, decide if it should be an app, and lean toward an app. An app is a listing with one row per thing, a detail buffer for each row, and the same actions on both, opened by one command. A list with details, a dashboard, and a view of an outside service are apps.
+New functionality often fits as an app. An app is a listing with one row per thing, a detail buffer for each row, and the same actions on both, opened by one command. A list with details, a dashboard, and a view of an outside service are apps.
 
-- When the request could be an app, tell the user that you recommend an app and ask before you build. If the user says no, build what they asked for.
+- When the request fits an app, suggest one and ask before you build; if the user says no, build what they asked for.
 - Load `(skill "app-creator")` before you write an app.
 
 ## Async

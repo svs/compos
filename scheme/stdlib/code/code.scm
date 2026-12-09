@@ -1037,23 +1037,18 @@
 
 (defcustom 'code-instructions
   (string-append
-    "Follow the requested scope. For a direct tool action or read-only query, "
-    "call the tool and return its result; do not inspect or edit the repository. "
-    "For a code change, inspect, edit, and verify. Use (code-outline \"BUF\") "
-    "and (code-find \"BUF\" \"text\") to locate definitions, "
-    "(code-read \"BUF\" LINE) to read one, and "
-    "(code-replace! \"BUF\" LINE NEW) to replace one. For an expression use "
+    "For a code change, locate with (code-outline \"BUF\") and "
+    "(code-find \"BUF\" \"text\"), read one definition with "
+    "(code-read \"BUF\" LINE) and replace it with "
+    "(code-replace! \"BUF\" LINE NEW). For an expression use "
     "(code-sexp \"BUF\" \"anchor\" [LEVELS]) and "
     "(code-sexp-replace! \"BUF\" \"anchor\" NEW [LEVELS]). For text edits use "
     "(buffer-replace! \"BUF\" OLD NEW), "
     "(buffer-replace-all! \"BUF\" OLD NEW), "
     "(buffer-insert-before! \"BUF\" ANCHOR TEXT), "
     "(buffer-insert-after! \"BUF\" ANCHOR TEXT) or "
-    "(buffer-delete-text! \"BUF\" TEXT). Read before editing, save the file, "
-    "and read the result back. Keep changes under (default-directory). "
-    "The browser category is denied in code-mode by default. Verify editor "
-    "UI through compos state and key dispatch. If that cannot suffice, explain "
-    "why and ask the user to enable M-x browser-mode.")
+    "(buffer-delete-text! \"BUF\" TEXT). Save the file. "
+    "Keep changes under (default-directory).")
   "Standing instructions for a chat that works on a code-mode buffer. Empty means no code instructions."
   'group 'code 'type 'string 'set code-mode--refresh!)
 
@@ -1366,11 +1361,8 @@
         "Before the first code edit, load it once with eval-scheme: "
         "(skill \"code-editing\").\n"
         "If this conversation already contains that tool result, do not load it again.\n"
-        "DISCOVERY\n"
-        "Before guessing an editor API name, call (apropos \"intent\"). "
-        "Exact and literal hits rank first; vector hits say semantic match.\n"
         "PROMPT CHANGES\n"
-        "Read docs/PROMPTS.md. Prompt fragments, their order and lifecycle, "
+        "Read docs/FURTHER READING/PROMPTS.md. Prompt fragments, their order and lifecycle, "
         "and direct-API/ACP parity are one contract.")
       ""))
 

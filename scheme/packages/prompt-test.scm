@@ -23,7 +23,7 @@
           (acp (compos-acp-prompt-parts)))
       (check-equal! direct acp "the lane guidance is identical")
       (check-equal! (map car direct)
-                    '("identity" "quiet-editor" "scope" "chat-context"
+                    '("identity" "scope" "chat-context"
                       "scheme" "discovery" "reading" "repository"
                       "browser" "components" "catalog")
                     "the checked-in fragment order is explicit")
@@ -38,8 +38,8 @@
                        "every agent learns to inspect its context")
       (check-contains! (hello) "(code-sexp-replace! BUF ANCHOR NEW [LEVELS])"
                        "agents know surgical source editing is available")
-      (check-true! (< (string-length (prompt-file-text "quiet-editor.md")) 2000)
-                   "quiet-editor stays compact")
+      (check-true! (< (string-length (prompt-file-text "identity.md")) 2400)
+                   "identity, with the quiet-editor policy, stays compact")
       (check-true! (< (string-length (prompt-file-text "discovery.md")) 2000)
                    "discovery stays compact")
       (check-true! (< (string-length (prompt-file-text "repository.md")) 1600)

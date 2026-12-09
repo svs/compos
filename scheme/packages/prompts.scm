@@ -19,7 +19,7 @@
 ;; The default files keep this order, so the prompt bytes stay stable and the
 ;; identity leads. Any other file follows, by name.
 (define *prompt-file-order*
-  '("identity" "quiet-editor" "scope" "chat-context" "scheme" "discovery"
+  '("identity" "scope" "chat-context" "scheme" "discovery"
     "reading" "repository" "browser"))
 
 (define (prompt--rank name)
@@ -117,7 +117,6 @@
       (remove (lambda (n) (equal? n key)) (prompt-disabled-parts buf)))))
 
 ;; Compatibility values for callers that still request one joined string.
-(define *agent-quiet-prompt* (prompt-file-text "quiet-editor.md"))
 (define *llm-system* (prompt-parts-text (compos-direct-prompt-parts)))
 
 ;; The RPC initialize response and ACP use the same shared composition.

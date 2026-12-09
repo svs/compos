@@ -2,6 +2,8 @@
 
 Check the user's real page, not a mock. `(dom-measure SELECTOR [LIMIT])` gives the size, position and visibility of the matching elements in the editor tab. `(dom-eval JS)` runs JS in the editor tab.
 
+In code-mode the browser category is off. Verify editor UI there through compos state and the key dispatcher, and ask the user for `M-x browser-mode` only when that cannot answer.
+
 ## Reading a page
 
 `(browse URL)` reads a page as text into its own buffer, `*browse:host/path*`, and gives the buffer name. From an agent it shows nothing.

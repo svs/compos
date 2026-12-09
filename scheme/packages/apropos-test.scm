@@ -363,10 +363,9 @@
       (check-contains! hello "windows" "another area")
       ;; Discovery has a stopping rule: known names are reused and an
       ;; unfamiliar operation gets one search, not a synonym loop.
-      (check-contains! hello "## Workflow" "the workflow")
-      (check-contains! hello "do not rediscover them" "the reuse rule")
-      (check-contains! hello "Never repeat an equivalent search" "the stopping rule")
-      (check-contains! hello "read the affected state back" "the check rule"))))
+      (check-contains! hello "Reuse the names you already know" "the reuse rule")
+      (check-contains! hello "a repeated search after a usable hit" "the stopping rule")
+      (check-contains! hello "check it once against what the user asked" "the check rule"))))
 
 (deftest 'the-done-when-one-hello-one-apropos-the-right-expression
   "a cold agent wants to split the window and open a file in it"

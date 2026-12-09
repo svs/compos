@@ -6,7 +6,7 @@ section: each Markdown prompt file, each generated part (`catalog`,
 
 `C-c b` (`llm-configure`), then `+` (more fields), then `i` opens the
 sections as switches, in prompt order. The default files are
-`identity`, `quiet-editor`, `scope`, `chat-context`, `scheme`, `discovery`,
+`identity`, `scope`, `chat-context`, `scheme`, `discovery`,
 `reading`, `repository` and `browser`.
 
 Toggle any number, then press `x` once to apply them. `a` selects all, `n`
@@ -169,8 +169,8 @@ session immediately and defers a busy ACP reconnect until the next turn.
 
 ## Quiet editor policy
 
-`priv/prompts/quiet-editor.md` owns the default visible-state policy and appears
-as its own section. Agents work on named buffers without displaying or selecting
+`priv/prompts/identity.md` owns the default visible-state policy, under its
+`## Quiet editor` heading. Agents work on named buffers without displaying or selecting
 them. Display is only for an explicit presentation request.
 
 ## Inspection

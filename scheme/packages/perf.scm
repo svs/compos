@@ -1016,9 +1016,9 @@
 .perf-panel:has(> svg.chart) { overflow-y: auto; }
 .perf-panel > svg.chart { flex: 0 0 auto; width: 100%; height: auto; }
 .c-stats.perf-stats { flex-wrap: nowrap; gap: 6px; padding: 10px 8px 4px; }
-.perf-stats .c-stat { flex: 1 1 0; min-width: 0; gap: 2px; padding: 8px 9px; border: 1px solid var(--border-bg); border-radius: 10px; background: color-mix(in srgb, currentColor 5%, transparent); }
-.perf-stats .c-stat-sub, .perf-stats .c-stat-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.perf-stats .c-stat-label { font-size: .68em; letter-spacing: .03em; line-height: 1.2; }
+.perf-stats .c-stat { flex: 1 1 0; min-width: 0; gap: 2px; padding: 8px 7px; border: 1px solid var(--border-bg); border-radius: 10px; background: color-mix(in srgb, currentColor 5%, transparent); }
+.perf-stats .c-stat-label, .perf-stats .c-stat-sub, .perf-stats .c-stat-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.perf-stats .c-stat-label { font-size: .66em; letter-spacing: 0; line-height: 1.2; }
 .perf-stats .c-stat-value { font-size: 1.25em; line-height: 1.25; }
 .perf-stats .c-stat-sub { font-size: .72em; opacity: .85; }
 .perf-head, .perf-bar { display: flex; align-items: baseline; gap: 16px; padding: 6px 12px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim-fg); white-space: nowrap; overflow: hidden; }

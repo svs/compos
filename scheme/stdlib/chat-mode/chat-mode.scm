@@ -2988,6 +2988,9 @@ the chat."
 (define (chat-input-text buf)
   (let ((r (chat-input-region buf)))
     (substring-bytes (buffer-text buf) (car r) (car (cdr r)))))
+(public! 'chat-input-text
+  "(chat-input-text BUF) — the text in the input area of chat BUF, the draft not yet sent")
+(catalog-meta! 'function "chat-input-text" 'domain 'chat 'effects '(read))
 
 (define (chat-clear-input! buf &optional read)
   "Delete the input. READ is the input text as the caller read it: the

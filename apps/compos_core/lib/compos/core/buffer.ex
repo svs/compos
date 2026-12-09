@@ -1,17 +1,30 @@
 defmodule Compos.Core.Buffer do
   @moduledoc """
-  A buffer is a process: rope + point + undo history + metadata. All content
-  mutations broadcast change events (with provenance) via `Compos.Core.Events`.
+  A buffer is a process: a rope, point and mark, overlays, folds and text
+  properties, buffer-locals, and the Loro document that records its history.
+  All content mutations broadcast change events (with provenance) via
+  `Compos.Core.Events`.
 
   This is deliberately a *primitive* layer: motion and editing operations only.
   Commands (kill-line-the-command, find-file, ...) are Scheme, built on these.
 
-  Undo: persistent ropes make snapshots free — history is a list of
-  `{rope, point}` (capped). TODO: undo grouping (amalgamate consecutive
-  self-inserts), redo via Emacs-style undo-the-undos.
+  The GenServer here owns the state and the message protocol; the pure parts
+  live in `Compos.Core.Buffer.*`, each a set of functions over that state:
+  `Document` (the Loro mirror, undo steps, changesets), `Authorship` (actors,
+  spans, the edit journal), `Markers` (how positions move through edits),
+  `Geometry` (motion and diffs), `Checkpoint` (what the file and the restore
+  hold) and `Policy` (the runtime limits). `Compos.Core.Buffer.Syntax` is a
+  separate tree-sitter worker per code buffer, so a parse never blocks this
+  process.
 
-  Point is a byte offset; motion ops are grapheme-aware. TODO: goal column
-  for line motion, marks, text properties.
+  Undo: each actor has its own undo stack in the buffer's Loro document
+  (`Compos.Core.BufferHistory`), capped by `Policy.undo_limit/0`; undo and
+  redo replay those steps and restore the rope and point.
+
+  Point and mark are byte offsets; motion ops are grapheme-aware and keep a
+  goal column for line motion. Overlays and folds are interval trees
+  (`Compos.Core.Itree`), and text properties live in `Compos.Core.TextProps`;
+  all of them adjust through edits.
 
   Authorship: every mutation carries an author — an explicit `author:` opt,
   the caller-process `:compos_edit_author` value, or a name derived from the
@@ -54,12 +67,11 @@ defmodule Compos.Core.Buffer do
   import Compos.Core.Buffer.{Checkpoint, Document, Geometry, Markers}
   import Compos.Core.Buffer.Authorship, except: [map_through: 4]
 
-  alias Compos.Core.Buffer.{Authorship, Syntax}
+  alias Compos.Core.Buffer.{Authorship, Policy, Syntax}
   alias Compos.Core.{BufferHistoryStore, BufferStore, BufferView, Events, Itree, JitLock, Rope, Text, TextProps}
   alias Compos.Core.BufferHistory, as: History
 
   @registry Compos.Core.BufferRegistry
-  @checkpoint_debounce 1_500
 
   defmodule Unrestorable do
     @moduledoc """
@@ -1121,13 +1133,22 @@ defmodule Compos.Core.Buffer do
   # A hot reload can add a field to the state map. A buffer process that
   # started before the reload still holds the old map, and the first
   # message that reads the field would stop the process. Every entry
-  # point fills the field in first. Add a line here with the field.
+  # point fills the field in first. Add the field to the fast-path match
+  # and a line to the slow clause.
+  #
+  # The first clause is the steady state: a current map matches it and
+  # passes through without a single Map.put_new.
+  defp upgrade(
+         %{narrow_range: _, log_current: _, syntax: _, syntax_edits: _, props: _} = state
+       ),
+       do: state
+
   defp upgrade(state) do
     state
-    |> Map.put_new(:narrow_range, Map.get(state, :display_range))
+    |> Map.put_new(:narrow_range, nil)
     |> Map.put_new(:log_current, false)
+    |> Map.put_new(:props, %{})
     |> upgrade_syntax()
-    |> upgrade_ranges()
   end
 
   # A process from before `Compos.Core.Buffer.Syntax` holds the parser and
@@ -1136,22 +1157,6 @@ defmodule Compos.Core.Buffer do
 
   defp upgrade_syntax(state),
     do: state |> Map.drop([:ts, :fontify]) |> Map.merge(%{syntax: nil, syntax_edits: []})
-
-  # A process from before the tree holds overlays and folds as lists, and
-  # the jit-lock marks as a list of its own. The marks are dropped: the
-  # next draw asks again.
-  defp upgrade_ranges(%{props: _} = state), do: state
-
-  defp upgrade_ranges(state) do
-    state
-    |> Map.put(:overlays, Map.new(state.overlays, fn {tag, v} -> {tag, overlay_tree(v)} end))
-    |> Map.put(:hidden, hidden_trees(state.hidden))
-    |> Map.put(:props, %{})
-    |> Map.delete(:jit)
-  end
-
-  defp overlay_tree(list) when is_list(list), do: Itree.from_list(list)
-  defp overlay_tree(tree), do: tree
 
   defp published({:reply, reply, state}, before),
     do: {:reply, reply, publish_and_notify(state, before)}
@@ -2290,7 +2295,7 @@ defmodule Compos.Core.Buffer do
     do: %{
       state
       | dirty: true,
-        checkpoint_timer: Process.send_after(self(), :checkpoint, @checkpoint_debounce)
+        checkpoint_timer: Process.send_after(self(), :checkpoint, Policy.checkpoint_debounce())
     }
 
   defp checkpoint_later(state), do: %{state | dirty: true}

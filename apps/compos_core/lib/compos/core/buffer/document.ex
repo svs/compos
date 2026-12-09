@@ -10,14 +10,13 @@ defmodule Compos.Core.Buffer.Document do
   import Compos.Core.Buffer.Authorship
 
   alias Compos.Core.{BufferHistoryStore, Rope}
+  alias Compos.Core.Buffer.Policy
   alias Compos.Core.BufferHistory, as: History
-
-  @undo_limit 500
 
   # Typing does not write the log to disk. Each keystroke appends one
   # operation to a pending changeset; the checkpoint boundary writes
-  # the batch. The cap bounds the journal when a burst outruns the timer.
-  @provenance_batch_limit 200
+  # the batch. `Policy.provenance_batch_limit/0` bounds the journal when a
+  # burst outruns the timer.
 
   # The recording policy, which the checkpoint restores and this seeds. It is
   # four fields about whether to record, not a record of anything: the history
@@ -469,7 +468,7 @@ defmodule Compos.Core.Buffer.Document do
     scope = undo_scope(actor)
 
     unless History.actor?(state.history, scope) do
-      History.register_actor(state.history, scope, undo_excludes(scope), @undo_limit)
+      History.register_actor(state.history, scope, undo_excludes(scope), Policy.undo_limit())
     end
 
     state
@@ -562,7 +561,7 @@ defmodule Compos.Core.Buffer.Document do
       # closing between them would make them two changes and two undo steps.
       not batchable?(src) and whole? -> settle(state)
       not batchable?(src) -> flush_provenance(state)
-      length(state.pending_ops) >= @provenance_batch_limit -> settle(state)
+      length(state.pending_ops) >= Policy.provenance_batch_limit() -> settle(state)
       true -> state
     end
   end

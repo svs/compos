@@ -7,7 +7,7 @@ defmodule Compos.Core.Buffer.Authorship do
 
   import Compos.Core.Buffer.Markers, only: [adjust_delete: 3, adjust_insert: 3]
 
-  @edit_log_limit 500
+  alias Compos.Core.Buffer.Policy
 
   def resolve_spans(spans, origins) do
     spans
@@ -217,9 +217,10 @@ defmodule Compos.Core.Buffer.Authorship do
   def log_edit(state, author, pos, ins, del) do
     log = [{state.version, author, pos, ins, del} | state.edit_log]
     len = state.edit_log_len + 1
+    limit = Policy.edit_log_limit()
 
-    if len > @edit_log_limit * 2,
-      do: %{state | edit_log: Enum.take(log, @edit_log_limit), edit_log_len: @edit_log_limit},
+    if len > limit * 2,
+      do: %{state | edit_log: Enum.take(log, limit), edit_log_len: limit},
       else: %{state | edit_log: log, edit_log_len: len}
   end
 

@@ -2446,19 +2446,21 @@
     // the bottom, which is the bug this exists to prevent.
     // the prompt's own HTML over its rows: a click on an element with
     // data-pick picks the row of that label, and the element that stands
-    // for the highlighted row wears .selected
+    // for the highlighted row wears .selected. The tab row wears the hook
+    // too: data-event names the event its clicks send
     MbHtml: {
       mounted() {
         this.el.addEventListener("click", (e) => {
           const t = e.target.closest("[data-pick]");
           if (!t || !this.el.contains(t)) return;
           e.preventDefault();
-          this.pushEvent("mb_pick", { label: t.dataset.pick });
+          this.pushEvent(this.el.dataset.event || "mb_pick", { label: t.dataset.pick });
         });
         this.mark();
       },
       updated() { this.mark(); },
       mark() {
+        if (this.el.dataset.event) return;
         const on = this.el.dataset.selected || "";
         this.el.querySelectorAll("[data-pick]").forEach((n) =>
           n.classList.toggle("selected", n.dataset.pick === on));

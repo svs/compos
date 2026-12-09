@@ -2158,7 +2158,9 @@ c-action-key {
    panel only gives it room. An element with data-pick is a row's
    stand-in: it takes the pointer, and .selected follows the highlight. */
 .mb-html { padding: 10px 14px; border-bottom: 1px solid var(--border-bg); overflow: auto; max-height: 40vh; }
-.mb-html [data-pick] { cursor: pointer; }
+.mb-html [data-pick], .mb-tabs [data-pick], .mb-cand[phx-click] { cursor: pointer; }
+.mb-cand[phx-click] { user-select: none; }
+.mb-cand[phx-click]:hover:not(.selected) { background: color-mix(in srgb, var(--select-bg) 45%, transparent); }
 .mb-preview {
   flex: 0 0 172px;
   /* min-width:auto would let the long title win over the

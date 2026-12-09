@@ -260,11 +260,20 @@ defmodule Compos.Ui.EditorLive do
     end
   end
 
-  # a click on an element of the prompt's own HTML that names a row:
-  # minibuffer.scm picks that row as RET would
+  # a click on a prompt's row, or on an element of the prompt's own HTML
+  # that names one: minibuffer.scm picks that row as RET would
   def handle_event("mb_pick", %{"label" => label}, socket) when is_binary(label) do
     Input.run(socket.assigns.frame, fn ->
       Compos.Core.Session.call_named("minibuffer-pick!", [label])
+    end)
+
+    {:noreply, socket |> drain() |> refresh()}
+  end
+
+  # a click on a prompt's tab: minibuffer.scm goes there
+  def handle_event("mb_tab", %{"label" => label}, socket) when is_binary(label) do
+    Input.run(socket.assigns.frame, fn ->
+      Compos.Core.Session.call_named("minibuffer-tab-pick!", [label])
     end)
 
     {:noreply, socket |> drain() |> refresh()}
@@ -1350,7 +1359,7 @@ defmodule Compos.Ui.EditorLive do
             aria-label={String.trim_trailing(@state.minibuffer.prompt, ": ")}
           >
           <%= if mb_geom(@state.minibuffer) == "modal" do %>
-            <c-group class="mb-head">
+            <c-group id="mb-head" class="mb-head" phx-hook="MbHtml" data-event="mb_tab">
               <c-text :if={Map.get(@state.minibuffer, :tabs, []) == []} class="mb-head-title">{String.trim_trailing(@state.minibuffer.prompt, ": ")}</c-text>
               <%= if Map.get(@state.minibuffer, :tabs, []) != [] do %>{Phoenix.HTML.raw(Map.get(@state.minibuffer, :tabs_html) || "")}<% end %>
               <c-text class="mb-head-spacer"></c-text>
@@ -1360,7 +1369,7 @@ defmodule Compos.Ui.EditorLive do
               </c-text>
             </c-group>
           <% else %>
-            <c-group class="mb-label-row">
+            <c-group id="mb-label-row" class="mb-label-row" phx-hook="MbHtml" data-event="mb_tab">
               <%= case {Map.get(@state.minibuffer, :tabs, []), Map.get(@state.minibuffer, :legend, [])} do %>
                 <% {[_ | _], _} -> %>
                   {Phoenix.HTML.raw(Map.get(@state.minibuffer, :tabs_html) || "")}
@@ -1387,6 +1396,7 @@ defmodule Compos.Ui.EditorLive do
                 <% else %>
                   <.dynamic_tag tag_name={if Map.get(c, :kind) == "symbol", do: "symbol-entry", else: "c-completion"}
                     {[{"selected", to_string(c.selected)}]} class={"mb-cand #{if c.selected, do: "selected"}"}
+                    phx-click="mb_pick" phx-value-label={c.label}
                     {if Map.get(c, :kind) == "symbol", do: symbol_attrs(c), else: []}>
                     <%= if Map.get(c, :kind) == "symbol" do %>
                       <symbol-name class={"mb-label #{candidate_face_class(c)}"}>{c.label}</symbol-name>

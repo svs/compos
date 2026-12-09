@@ -175,10 +175,14 @@
     (if locked (filter cadr row) row)))
 
 (effects! '(write display))
+;; the rows the tab row shows now: a click names one by its label
+(define *mb-tab-rows* '())
+
 (define (minibuffer-tab-row! rows)
   ;; ROWS is ((LABEL CURRENT? [KEY]) ...): the ui/tabs component draws the
   ;; row, SPC once and each KEY marked inside its name, and the prompt
   ;; shows that markup. '() takes the row away
+  (set! *mb-tab-rows* rows)
   (if (null? rows)
       (minibuffer-tabs! '())
       (minibuffer-tabs! rows
@@ -543,7 +547,8 @@
     (message "Quit the outer prompt"))
   ;; A deferred list draw belongs to this prompt only.
   (set! *mb-list-flush* #f)
-  ;; a rail belongs to one prompt: the next one starts without it
+  ;; a rail and a tab row belong to one prompt: the next one starts without
+  (set! *mb-tab-rows* '())
   (mb-rail-reset!)
   (let ((split (minibuffer--split handlers)))
     (minibuffer--show! prompt cands (car split))
@@ -1135,9 +1140,12 @@
 (public! 'minibuffer-read* "(minibuffer-read* PROMPT CANDIDATES HANDLERS) — activate the minibuffer with a handler alist: confirm, cancel, complete, change, collect, initial, filter, match-hint, completion-style, preselect, selected (the label of the row it opens on), style (\"palette\" floats), note (the palette rail's footer line), legend (((KEY LABEL) ...) for the palette head), html (markup drawn over the rows, as it is; an element with data-pick=LABEL picks that row on a click and wears .selected while the highlight is on it). A candidate is LABEL, (LABEL HINT), (LABEL HINT KIND), (LABEL HINT KIND CHIPS [FACE]), or (LABEL HINT KIND CHIPS FACE FACTS) where FACTS is ((KEY VALUE) ...) for the palette rail.")
 (public! 'minibuffer-input "(minibuffer-input) — what the open prompt holds, \"\" without one")
 (public! 'minibuffer-confirm! "(minibuffer-confirm!) — close the prompt; run its confirm handler with the value.")
-;; a click on the prompt's own HTML: move the highlight to the row LABEL
-;; and take it as RET would. #f when the open prompt shows no such row.
+;; a click on a row, or on the prompt's own HTML: move the highlight to the
+;; row LABEL and take it as RET would. #f when the open prompt shows no such row.
 (define (minibuffer-pick! label)
+  ;; a prompt line that holds the selection gives it to the rows, or the
+  ;; first row would submit the input instead of itself
+  (when (member label (map car (minibuffer--filtered))) (minibuffer--move! 0))
   ;; the highlight skips separator rows, so walk it one row at a time
   ;; toward LABEL instead of counting rows
   (let* ((labels (map (lambda (r) (if (pair? r) (car r) r)) (or (prompt--do 'filtered) '())))
@@ -1148,11 +1156,36 @@
     (and want now
          (let ((step (if (< want now) -1 1)))
            (let walk ((n (length labels)))
-             (cond ((equal? (minibuffer-selected) label) (minibuffer-confirm!) #t)
+             (cond ((equal? (minibuffer-selected) label)
+                    ;; the preview of the row runs first, as the arrows run it
+                    (unless (equal? want now) (mb-select-notify!))
+                    (minibuffer-confirm!)
+                    #t)
                    ((= n 0) #f)
                    (else (prompt--do 'move step) (walk (- n 1)))))))))
 (public! 'minibuffer-pick! "(minibuffer-pick! LABEL) — highlight the row LABEL of the open prompt and take it as RET would; #f when it shows no such row")
 (catalog-meta! 'function "minibuffer-pick!" 'domain 'interaction 'effects '(write))
+;; a click on a tab: its SPC key jumps there, and a row without keys walks
+;; there as the side arrows do. #f when the open prompt has no such tab.
+(define (minibuffer-tab-pick! label)
+  (let* ((mb (minibuffer-state))
+         (tabs (filter (lambda (t) (not (equal? (car t) ""))) (if mb *mb-tab-rows* '())))
+         (at (lambda (ok?) (let loop ((ts tabs) (i 0))
+                             (cond ((null? ts) #f) ((ok? (car ts)) i) (else (loop (cdr ts) (+ i 1)))))))
+         (want (at (lambda (t) (equal? (car t) label))))
+         (now (or (at (lambda (t) (and (pair? (cdr t)) (cadr t)))) 0)))
+    (cond ((not want) #f)
+          ((= want now) #t)
+          (else
+            (let* ((row (nth want tabs))
+                   (key (and (> (length row) 2) (caddr row))))
+              (or (and key *mb-leader-fn* (*mb-leader-fn* key))
+                  (let walk ((n (abs (- want now))))
+                    (cond ((= n 0) #t)
+                          ((mb-tab-step! (if (< want now) -1 1)) (walk (- n 1)))
+                          (else #f)))))))))
+(public! 'minibuffer-tab-pick! "(minibuffer-tab-pick! LABEL) — go to the tab LABEL of the open prompt, as a click on it does; #f when it has no such tab")
+(catalog-meta! 'function "minibuffer-tab-pick!" 'domain 'interaction 'effects '(write display))
 (public! 'minibuffer-confirm-input! "(minibuffer-confirm-input!) — close the prompt; submit the input, not the candidate.")
 (public! 'minibuffer-cancel! "(minibuffer-cancel!) — close the prompt; run its cancel handler; echo Quit.")
 (public! 'minibuffer-detach! "(minibuffer-detach!) — close the prompt; return its state and closures, or #f.")

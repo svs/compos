@@ -579,6 +579,50 @@ defmodule Compos.Ui.EditorLiveTest do
     keys(view, ["C-g"])
   end
 
+  test "a click on a minibuffer row takes that row", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/")
+
+    open = fn opts ->
+      assert {:ok, _} =
+               Compos.Core.Session.eval("""
+               (begin (define t--mb-clicked #f)
+                 (minibuffer-read* "Choose: " '("one" ("rest" "" "separator") "two" "three")
+                   (list (list 'confirm (lambda (v) (set! t--mb-clicked v))) #{opts})))
+               """)
+    end
+
+    for label <- ["three", "one"] do
+      open.("")
+      view |> element(".mb-cand", label) |> render_click()
+      refute has_element?(view, ".mb-panel")
+      assert Compos.Core.Session.eval("t--mb-clicked") == {:ok, inspect(label)}
+    end
+
+    # the prompt line holds the selection: a click still takes the row
+    open.("(list 'preselect 'prompt) (list 'complete (lambda (input sel) (list sel '())))")
+    refute has_element?(view, ".mb-cand.selected")
+    view |> element(".mb-cand", "one") |> render_click()
+    assert Compos.Core.Session.eval("t--mb-clicked") == {:ok, inspect("one")}
+  end
+
+  test "a click on a minibuffer tab goes to that tab", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/")
+
+    assert {:ok, _} =
+             Compos.Core.Session.eval("""
+             (begin (define t--mb-tab #f)
+               (minibuffer-read-preview "Choose: " '("one") (lambda (s) s) (lambda (v) v) (lambda () #f))
+               (minibuffer-tabbed! '((a "Alpha") (sep "") (b "Beta") (c "Gamma")) 'a
+                 (lambda (id) (set! t--mb-tab (symbol->string id)))))
+             """)
+
+    assert has_element?(view, "#mb-label-row[phx-hook='MbHtml'] .c-tab-on[data-pick='Alpha']")
+    view |> element("#mb-label-row") |> render_hook("mb_tab", %{"label" => "Gamma"})
+    assert Compos.Core.Session.eval("t--mb-tab") == {:ok, inspect("c")}
+    assert has_element?(view, ".c-tab-on[data-pick='Gamma']")
+    keys(view, ["C-g"])
+  end
+
   test "minibuffer styles select their declared geometry", %{conn: conn} do
     {:ok, view, _} = live(conn, "/")
 

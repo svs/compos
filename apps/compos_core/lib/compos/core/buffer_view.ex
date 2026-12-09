@@ -44,7 +44,7 @@ defmodule Compos.Core.BufferView do
 
   use GenServer
 
-  alias Compos.Core.Buffer.Ref
+  alias Compos.Core.Buffer.{Ref, Syntax}
   alias Compos.Core.{BufferStore, Rope}
 
   @table :compos_buffer_view
@@ -296,6 +296,18 @@ defmodule Compos.Core.BufferView do
     end
   end
 
+  # The faces are not in the row: their worker holds them, and the reader
+  # moves them to the version of the row.
+  def field(name, :fontification) when is_binary(name) do
+    case project(name, [:syntax, :syntax_edits, :version], []) do
+      {:ok, [syntax, edits, version]} ->
+        {:ok, Syntax.faces(%{syntax: syntax, syntax_edits: edits, version: version})}
+
+      :error ->
+        :error
+    end
+  end
+
   def field(name, key) when is_binary(name) and is_atom(key) do
     # the guard keeps a missing KEY out of the body: a body that raises
     # answers the atom EXIT, not a failed match
@@ -433,7 +445,7 @@ defmodule Compos.Core.BufferView do
       size: view.size,
       rope: view.rope,
       edit_positions: Map.get(view, :edit_positions, []),
-      fontification: Map.get(view, :fontification, []),
+      fontification: Syntax.faces(view),
       point: point,
       mark: mark,
       version: view.version,

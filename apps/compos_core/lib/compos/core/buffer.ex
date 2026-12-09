@@ -51,18 +51,15 @@ defmodule Compos.Core.Buffer do
 
   require Logger
 
-  alias Compos.Core.{BufferHistoryStore, BufferStore, BufferView, Events, Itree, JitLock, Rope, Text, TextProps, TS}
+  import Compos.Core.Buffer.{Checkpoint, Document, Geometry, Markers}
+  import Compos.Core.Buffer.Authorship, except: [map_through: 4]
+
+  alias Compos.Core.Buffer.{Authorship, Syntax}
+  alias Compos.Core.{BufferHistoryStore, BufferStore, BufferView, Events, Itree, JitLock, Rope, Text, TextProps}
   alias Compos.Core.BufferHistory, as: History
 
   @registry Compos.Core.BufferRegistry
-  @undo_limit 500
-  @edit_log_limit 500
   @checkpoint_debounce 1_500
-
-  # Typing does not write the log to disk. Each keystroke appends one
-  # operation to a pending changeset; the checkpoint boundary above writes
-  # the batch. The cap bounds the journal when a burst outruns the timer.
-  @provenance_batch_limit 200
 
   defmodule Unrestorable do
     @moduledoc """
@@ -118,8 +115,10 @@ defmodule Compos.Core.Buffer do
             hidden: %{},
             props: %{},
             narrow_range: nil,
-            ts: nil,
-            fontify: %{task: nil, timer: nil, pending: [], cache: []},
+            # the tree-sitter worker (`Compos.Core.Buffer.Syntax`): nil before
+            # the first question, :none when the language has no grammar
+            syntax: nil,
+            syntax_edits: [],
             win_points: %{},
             authors: [],
             origins: %{},
@@ -636,17 +635,6 @@ defmodule Compos.Core.Buffer do
     %{spans: Map.get(cp, :authors) || [], origins: Map.get(cp, :origins) || %{}}
   end
 
-  defp resolve_spans(spans, origins) do
-    spans
-    |> Enum.map(fn {s, e, id} ->
-      case origins[id] do
-        %{actor: actor} -> {s, e, actor_label(actor) || "unknown"}
-        _ -> {s, e, "unknown"}
-      end
-    end)
-    |> merge_spans()
-  end
-
   @doc """
   Attribution by line: `[{line, author, bytes}]`, 1-based, line order.
 
@@ -683,23 +671,7 @@ defmodule Compos.Core.Buffer do
     do: GenServer.call(via(name), {:map_since, v, byte})
 
   @doc false
-  def map_through(log, current, v, byte) do
-    since = log |> Enum.take_while(fn {ver, _, _, _, _} -> ver > v end) |> Enum.reverse()
-
-    cond do
-      v > current or byte < 0 ->
-        :error
-
-      Enum.map(since, &elem(&1, 0)) != Enum.to_list((v + 1)..current//1) ->
-        :error
-
-      true ->
-        {:ok,
-         Enum.reduce(since, byte, fn {_, _, pos, ins, del}, p ->
-           p |> adjust_delete(pos, del) |> adjust_insert(pos, ins)
-         end)}
-    end
-  end
+  defdelegate map_through(log, current, v, byte), to: Authorship
 
   @doc "Return the durable Provenance status for the buffer."
   def provenance(name), do: GenServer.call(via(name), :provenance)
@@ -930,7 +902,7 @@ defmodule Compos.Core.Buffer do
   Highlight spans from the buffer's incremental tree-sitter state ([] if the
   buffer has no ts-lang). Cached per version, shared by every client.
   """
-  def ts_highlight(name), do: GenServer.call(via(name), :ts_highlight, 30_000)
+  def ts_highlight(name), do: syntax_query(name, :highlight, [])
 
   @doc """
   A node and its neighbours, from the same incremental tree the highlighter
@@ -938,11 +910,34 @@ defmodule Compos.Core.Buffer do
   once per keypress, so it must never reparse from scratch.
   """
   def ts_node(name, kind, start, stop, op),
-    do: GenServer.call(via(name), {:ts_node, kind, start, stop, op}, 30_000)
+    do: syntax_query(name, {:node, kind, start, stop, op}, nil)
 
   @doc "Every named child of one node, from the same tree ([] without ts-lang)."
   def ts_children(name, kind, start, stop),
-    do: GenServer.call(via(name), {:ts_children, kind, start, stop}, 30_000)
+    do: syntax_query(name, {:children, kind, start, stop}, [])
+
+  # The buffer names its worker and its version; the caller waits on the
+  # worker, so a parse holds up no one else. A worker that died gets one
+  # more try, with the new worker that the buffer starts.
+  defp syntax_query(name, request, default, tries \\ 2) do
+    case GenServer.call(via(name), :syntax, 30_000) do
+      nil ->
+        default
+
+      {pid, version} ->
+        try do
+          {:ok, Syntax.query(pid, version, request)}
+        catch
+          :exit, {:timeout, _} = reason -> exit(reason)
+          :exit, _ -> :gone
+        end
+        |> case do
+          {:ok, reply} -> reply
+          :gone when tries > 1 -> syntax_query(name, request, default, tries - 1)
+          :gone -> default
+        end
+    end
+  end
 
   @doc """
   Break the undo chain (Emacs: any command other than undo does this).
@@ -1131,9 +1126,16 @@ defmodule Compos.Core.Buffer do
     state
     |> Map.put_new(:narrow_range, Map.get(state, :display_range))
     |> Map.put_new(:log_current, false)
-    |> Map.put_new(:fontify, %{task: nil, timer: nil, pending: [], cache: []})
+    |> upgrade_syntax()
     |> upgrade_ranges()
   end
+
+  # A process from before `Compos.Core.Buffer.Syntax` holds the parser and
+  # the faces itself. They are dropped: the next draw asks a worker.
+  defp upgrade_syntax(%{syntax: _, syntax_edits: _} = state), do: state
+
+  defp upgrade_syntax(state),
+    do: state |> Map.drop([:ts, :fontify]) |> Map.merge(%{syntax: nil, syntax_edits: []})
 
   # A process from before the tree holds overlays and folds as lists, and
   # the jit-lock marks as a list of its own. The marks are dropped: the
@@ -1150,16 +1152,6 @@ defmodule Compos.Core.Buffer do
 
   defp overlay_tree(list) when is_list(list), do: Itree.from_list(list)
   defp overlay_tree(tree), do: tree
-
-  defp hidden_trees(by_tag) when is_map(by_tag),
-    do: Map.new(by_tag, fn {tag, v} -> {tag, hidden_tree(v)} end)
-
-  defp hidden_trees(_), do: %{}
-
-  defp hidden_tree(list) when is_list(list), do: Itree.from_list(Enum.map(list, fn {s, e} -> {s, e, nil} end))
-  defp hidden_tree(tree), do: tree
-
-  defp hidden_pairs(tree), do: tree |> Itree.to_list() |> Enum.map(fn {s, e, _} -> {s, e} end)
 
   defp published({:reply, reply, state}, before),
     do: {:reply, reply, publish_and_notify(state, before)}
@@ -1179,10 +1171,6 @@ defmodule Compos.Core.Buffer do
     state = publish(state, before)
     notify_meta(state, before)
 
-    if state.fontify.cache != before.fontify.cache do
-      Events.broadcast_display(state.name)
-    end
-
     if state.hidden != before.hidden do
       Events.broadcast_editor(:locals)
       broadcast(state, state.point, "", 0, :locals)
@@ -1195,8 +1183,8 @@ defmodule Compos.Core.Buffer do
   # message that only reads costs one pointer comparison each and writes
   # nothing.
   @view_fields ~w(name id rope bin version saved_version path read_only
-                  point mark locals overlays overlay_gen hidden props narrow_range win_points fontify
-                  persistent discard dirty)a
+                  point mark locals overlays overlay_gen hidden props narrow_range win_points
+                  syntax syntax_edits persistent discard dirty)a
 
   # The facts a listing reads. A change to one is a `buffer_meta`
   # broadcast holding only what changed (`Events.broadcast_meta/2`). A text
@@ -1288,7 +1276,8 @@ defmodule Compos.Core.Buffer do
       props: state.props,
       narrow_range: state.narrow_range,
       win_points: state.win_points,
-      fontification: Map.get(state, :fontify, %{cache: []}).cache,
+      syntax: state.syntax,
+      syntax_edits: state.syntax_edits,
       edit_positions: Map.get(state, :edit_positions, [])
     }
   end
@@ -1299,24 +1288,14 @@ defmodule Compos.Core.Buffer do
   end
 
   defp on_cast({:fontify, version, start, stop}, state) do
-    request = {version, start, stop}
-    f = state.fontify
-    cached? = Enum.any?(f.cache, fn {v, s, e, _} -> v == version and s <= start and e >= stop end)
+    state = if version == state.version, do: ensure_syntax(state), else: state
 
-    running? =
-      case f.task do
-        {_ref, _pid, ^request, res} -> state.ts != nil and state.ts.res == res
-        _ -> false
-      end
-
-    if state.ts == nil or version != state.version or stop > Rope.byte_size(state.rope) or cached? or
-         running? or request in f.pending do
-      {:noreply, state}
-    else
-      pending = Enum.filter(f.pending, fn {v, _, _} -> v == version end) ++ [request]
-      timer = f.timer || Process.send_after(self(), :fontify, 25)
-      {:noreply, %{state | fontify: %{f | pending: pending, timer: timer}}}
+    case state.syntax do
+      %{pid: _} = syntax when version == state.version -> Syntax.fontify(syntax, version, start, stop)
+      _ -> :ok
     end
+
+    {:noreply, state}
   end
 
   defp on_cast(:touch, state), do: {:noreply, touch_state(state)}
@@ -1353,98 +1332,15 @@ defmodule Compos.Core.Buffer do
     {:noreply, state}
   end
 
-  defp on_info(:fontify, state) do
-    state = put_in(state.fontify.timer, nil)
-    {:noreply, start_fontification(state)}
-  end
-
-  defp on_info({ref, {:fontified, request, parsed, spans}}, state) do
-    case state.fontify.task do
-      {^ref, _pid, ^request, original} ->
-        Process.demonitor(ref, [:flush])
-        {version, start, stop} = request
-        state = put_in(state.fontify.task, nil)
-
-        state =
-          if version == state.version and parsed != nil and state.ts != nil and
-               state.ts.res == original do
-            cache =
-              [
-                {version, start, stop, spans}
-                | Enum.reject(state.fontify.cache, fn {_, s, e, _} ->
-                    start <= s and stop >= e
-                  end)
-              ]
-              |> Enum.take(8)
-
-            state
-            |> put_in([Access.key(:fontify), :cache], cache)
-            |> put_in([Access.key(:ts), :res], parsed)
-          else
-            state
-          end
-
-        {:noreply, start_fontification(state)}
-
-      _ ->
-        {:noreply, state}
-    end
-  end
-
-  defp on_info({:DOWN, ref, :process, _pid, _reason}, state) do
-    case state.fontify.task do
-      {^ref, _, _, _} ->
-        {:noreply, state |> put_in([Access.key(:fontify), :task], nil) |> start_fontification()}
-
-      _ ->
-        {:noreply, state}
-    end
-  end
+  # The worker crashed. The text is not its work, so nothing here changes,
+  # and the next question starts a new worker.
+  defp on_info({:DOWN, ref, :process, _pid, _reason}, %{syntax: %{ref: ref}} = state),
+    do: {:noreply, %{state | syntax: nil, syntax_edits: []}}
 
   defp on_info(_, state), do: {:noreply, state}
 
-  defp start_fontification(state) do
-    f = state.fontify
-    pending = Enum.filter(f.pending, fn {v, _, _} -> v == state.version end)
-
-    cond do
-      f.task != nil ->
-        state
-
-      state.ts == nil or pending == [] ->
-        put_in(state.fontify.pending, [])
-
-      true ->
-        [{version, start, stop} = request | rest] = pending
-        original = state.ts.res
-        lang = state.locals["ts-lang"]
-        rope = state.rope
-        parsed = TS.ts_state_fork(original, lang)
-
-        task =
-          Task.Supervisor.async_nolink(Compos.Core.TaskSupervisor, fn ->
-            spans =
-              if parsed,
-                do: TS.ts_state_highlight_range(parsed, Rope.to_binary(rope), start, stop),
-                else: []
-
-            {:fontified, request, parsed, spans}
-          end)
-
-        %{
-          state
-          | fontify: %{
-              f
-              | task: {task.ref, task.pid, {version, start, stop}, original},
-                pending: rest
-            }
-        }
-    end
-  end
-
   @impl true
   def terminate(_reason, %{discard: true} = state) do
-    cancel_fontification(state)
     BufferView.forget(state.name)
     flush_provenance(state)
     :ok
@@ -1452,17 +1348,7 @@ defmodule Compos.Core.Buffer do
 
   # The row is not dropped here: the read model rewrites it as the dormant
   # row of the checkpoint this writes, when it sees the process go.
-  def terminate(_reason, state) do
-    cancel_fontification(state)
-    write_checkpoint(state)
-  end
-
-  defp cancel_fontification(state) do
-    case Map.get(state, :fontify) do
-      %{task: {_ref, pid, _, _}} -> Process.exit(pid, :shutdown)
-      _ -> :ok
-    end
-  end
+  def terminate(_reason, state), do: write_checkpoint(state)
 
   defp on_call(:text, _from, state) do
     {text, state} = fetch_text(state)
@@ -1501,6 +1387,7 @@ defmodule Compos.Core.Buffer do
       {:ok, _} ->
         Registry.unregister(@registry, state.name)
         old = state.name
+        if is_map(state.syntax), do: Syntax.rename(state.syntax, new_name)
         locals = BufferView.move_big(old, new_name, state.locals)
         # the row moves with the name; the name it leaves keeps no row
         BufferView.forget(old)
@@ -1559,11 +1446,7 @@ defmodule Compos.Core.Buffer do
     else
       state = %{state | locals: merged}
 
-      state =
-        case Map.fetch(locals, "ts-lang") do
-          {:ok, lang} -> init_ts(state, lang)
-          :error -> state
-        end
+      state = if Map.has_key?(locals, "ts-lang"), do: drop_syntax(state), else: state
 
       Events.broadcast_editor(:locals)
       broadcast(state, state.point, "", 0, :locals)
@@ -1574,7 +1457,7 @@ defmodule Compos.Core.Buffer do
   defp on_call({:set_local, key, val}, _from, state) do
     stored = BufferView.store_big(state.name, key, val, Map.get(state.locals, key))
     state = %{state | locals: Map.put(state.locals, key, stored)}
-    state = if key == "ts-lang", do: init_ts(state, val), else: state
+    state = if key == "ts-lang", do: drop_syntax(state), else: state
     # Locals feed rendering ('style, mode-name, 'render-blocks) and
     # persistence. The editor firehose reaches the Desktop; the buffer's own
     # channel reaches every frame that shows the buffer, so views repaint
@@ -1886,7 +1769,7 @@ defmodule Compos.Core.Buffer do
   defp on_call(:edit_log, _from, state), do: {:reply, state.edit_log, state}
 
   defp on_call({:map_since, v, byte}, _from, state),
-    do: {:reply, map_through(state.edit_log, state.version, v, byte), state}
+    do: {:reply, Authorship.map_through(state.edit_log, state.version, v, byte), state}
 
   defp on_call(:provenance, _from, state) do
     state = flush_provenance(state)
@@ -2153,7 +2036,7 @@ defmodule Compos.Core.Buffer do
        size: Rope.byte_size(state.rope),
        rope: state.rope,
        edit_positions: Map.get(state, :edit_positions, []),
-       fontification: state.fontify.cache,
+       fontification: Syntax.faces(state),
        point: point,
        mark: mark,
        version: state.version,
@@ -2210,31 +2093,21 @@ defmodule Compos.Core.Buffer do
     end
   end
 
-  defp on_call(:ts_highlight, _from, %{ts: nil} = state), do: {:reply, [], state}
+  # A hot reload can leave a question from the code before the worker in the
+  # mailbox. It gets the answer of a buffer with no language: one question
+  # without an answer is better than a buffer that stops.
+  defp on_call(:ts_highlight, _from, state), do: {:reply, [], state}
+  defp on_call({:ts_node, _kind, _s, _e, _op}, _from, state), do: {:reply, nil, state}
+  defp on_call({:ts_children, _kind, _s, _e}, _from, state), do: {:reply, [], state}
 
-  defp on_call(:ts_highlight, _from, %{ts: %{spans: spans}} = state) when spans != nil,
-    do: {:reply, spans, state}
+  # the worker and the version to ask it for; nil without a language
+  defp on_call(:syntax, _from, state) do
+    state = ensure_syntax(state)
 
-  defp on_call(:ts_highlight, _from, %{ts: ts} = state) do
-    {text, state} = fetch_text(state)
-    spans = TS.ts_state_highlight(ts.res, text)
-    {:reply, spans, %{state | ts: %{ts | spans: spans}}}
-  end
-
-  defp on_call({:ts_node, _kind, _s, _e, _op}, _from, %{ts: nil} = state),
-    do: {:reply, nil, state}
-
-  defp on_call({:ts_node, kind, s, e, op}, _from, %{ts: ts} = state) do
-    {text, state} = fetch_text(state)
-    {:reply, TS.ts_state_node(ts.res, text, kind, s, e, op), state}
-  end
-
-  defp on_call({:ts_children, _kind, _s, _e}, _from, %{ts: nil} = state),
-    do: {:reply, [], state}
-
-  defp on_call({:ts_children, kind, s, e}, _from, %{ts: ts} = state) do
-    {text, state} = fetch_text(state)
-    {:reply, TS.ts_state_children(ts.res, text, kind, s, e), state}
+    case state.syntax do
+      %{pid: pid} -> {:reply, {pid, state.version}, state}
+      _ -> {:reply, nil, state}
+    end
   end
 
   defp on_call({:undo_group, true}, _from, state) do
@@ -2307,481 +2180,7 @@ defmodule Compos.Core.Buffer do
   defp merge_actor(_state),
     do: local_actor("system:remote", "system", "remote", :merge)
 
-  # The recording policy, which the checkpoint restores and this seeds. It is
-  # four fields about whether to record, not a record of anything: the history
-  # itself lives in the weave and its log.
-  defp attach_provenance(%{provenance: %{enabled: _}} = state), do: state
-
-  defp attach_provenance(state) do
-    %{
-      state
-      | provenance: %{
-          enabled: true,
-          policy_source: "default",
-          retention: if(state.persistent, do: "durable", else: "session"),
-          gap: false
-        }
-    }
-  end
-
   defp policy_of(opts), do: Keyword.get(opts, :policy_source, "user")
-
-  # A changeset id is local to this buffer: the authorship fold names it and
-  # the origins map resolves it. The history has its own ids for its own
-  # changes, and the two never have to agree.
-  defp new_changeset_id, do: Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
-
-  # --- the Loro document -----------------------------------------------------
-  #
-  # See `docs/PROVENANCE-CRDT.md`. The document mirrors the rope: the rope
-  # leads for a local edit, and every mutation path funnels through `do_insert`
-  # and `do_delete`, so mirroring in those two places covers all of them.
-  #
-  # Nothing reads the document yet. It records history and merges concurrent
-  # work; the rope stays the working representation and the line index.
-
-  # A buffer whose mode opted out of recording gets no document either, so one
-  # policy governs both. `attach_provenance` always answers with a map, so
-  # there is no nil case here.
-  defp attach_history(%{provenance: %{enabled: false}} = state), do: state
-
-  # the text came out of the log at restore: the document is the text
-  defp attach_history(%{history: %History{} = weave} = state),
-    do: %{state | history_persisted: History.version(weave)}
-
-  defp attach_history(state) do
-    {text, state} = fetch_text(state)
-
-    case restore_history(state, text) do
-      nil ->
-        %{state | history: seed_history(state, text)}
-
-      # The version on disk is the one before the reconcile, so the next
-      # persist writes the reconcile change too. The log is the text only
-      # when it already held these bytes.
-      {weave, persisted, same?} ->
-        %{state | history: weave, history_persisted: persisted, log_current: same?}
-    end
-  rescue
-    # A history is not worth losing a buffer over. Without one the buffer
-    # behaves as it did before any of this.
-    e ->
-      Logger.error("no history attached to #{state.name}: #{inspect(e)}")
-      state
-  end
-
-  # A buffer the store has never seen. The seed change says how the text got
-  # here, so even a buffer with no log on disk has an origin.
-  defp seed_history(state, text) do
-    weave = History.new(History.replica_peer())
-    if text != "", do: History.insert(weave, 0, text)
-
-    History.commit(
-      weave,
-      "system",
-      history_message(
-        local_actor(
-          "system:buffer",
-          "system",
-          "buffer",
-          if(state.path, do: :file_load, else: :buffer_create)
-        ),
-        buffer_group(state)
-      )
-    )
-
-    weave
-  end
-
-  # The log holds everything this buffer ever was. Reading it back is the whole
-  # point of writing it: an evicted buffer that comes back keeps its history,
-  # and so does one that comes back after a restart.
-  defp restore_history(state, text) do
-    case BufferHistoryStore.read(state.id) do
-      [] ->
-        nil
-
-      blobs ->
-        weave = History.new(History.replica_peer())
-        Enum.each(blobs, &History.import(weave, &1))
-        persisted = History.version(weave)
-
-        case reconcile_history(state, weave, text) do
-          nil -> nil
-          {weave, same?} -> {weave, persisted, same?}
-        end
-    end
-  rescue
-    e ->
-      Logger.error("could not restore the history for #{state.name}: #{inspect(e)}")
-      nil
-  end
-
-  # The text can move while the buffer is away: a file re-read from disk, or an
-  # edit made by something else. What came before is still this buffer's, so the
-  # history takes the new text as a change rather than being thrown away.
-  defp reconcile_history(state, weave, text) do
-    case History.text(weave) do
-      ^text ->
-        {weave, true}
-
-      other when is_binary(other) ->
-        History.update(weave, text)
-
-        History.commit(
-          weave,
-          "system",
-          history_message(
-            local_actor("system:reload", "system", "reload", :external_change),
-            buffer_group(state)
-          )
-        )
-
-        {weave, false}
-
-      _ ->
-        nil
-    end
-  end
-
-  # Recording can stop after the history is attached. A stopped buffer flushes
-  # nothing, so a mirrored operation would never get a message. One test
-  # answers both questions.
-  defp mirroring?(%{history: nil}), do: false
-  defp mirroring?(%{provenance: %{enabled: true}}), do: true
-  defp mirroring?(_), do: false
-
-  defp mirror_insert(state, pos, text, actor) do
-    if mirroring?(state) do
-      state = keep_undone(state, actor)
-
-      state
-      |> commit_on_actor_change(actor)
-      |> history_result(History.insert(state.history, pos, text), "insert")
-      |> claim(actor)
-    else
-      state
-    end
-  end
-
-  defp mirror_delete(state, pos, len, actor) do
-    if mirroring?(state) do
-      state = keep_undone(state, actor)
-
-      state
-      |> commit_on_actor_change(actor)
-      |> history_result(History.delete(state.history, pos, len), "delete")
-      |> claim(actor)
-    else
-      state
-    end
-  end
-
-  # Emacs never loses an undone state: an undo is itself an edit, so undoing
-  # far enough brings it back. Loro drops its redo stack at the next edit, so
-  # just before that edit the undone steps are replayed and each undo goes back
-  # in as an ordinary step. The text ends where it was; the history keeps every
-  # state on the way, and undo after the new edit walks back through them.
-  defp keep_undone(state, actor) do
-    scope = undo_scope(actor)
-
-    with true <- History.actor?(state.history, scope),
-         {_undos, redos} when redos > 0 <- History.undo_count(state.history, scope) do
-      state = commit_history(state)
-
-      # newest first: the text after every redo, down to the text now
-      seen =
-        Enum.reduce_while(1..redos, [History.text(state.history)], fn _, acc ->
-          if History.redo(state.history, scope) == true,
-            do: {:cont, [History.text(state.history) | acc]},
-            else: {:halt, acc}
-        end)
-
-      origin = history_origin(actor)
-      msg = history_message(actor, buffer_group(state))
-
-      Enum.each(tl(seen), fn text ->
-        History.update(state.history, text)
-        History.commit(state.history, origin, msg)
-      end)
-
-      state
-    else
-      _ -> state
-    end
-  rescue
-    # the edit still goes in; only the undone states are lost, as before
-    e ->
-      Logger.error("keeping undone states failed for #{state.name}: #{Exception.message(e)}")
-      state
-  end
-
-  # Who owns the operations sitting uncommitted in the document. Provenance
-  # clears `pending_actor` on its own schedule, so the document keeps its own
-  # answer and the two no longer have to flush together.
-  defp claim(state, actor),
-    do: %{state | history_actor: actor, history_group: buffer_group(state)}
-
-  # A change holds one actor's work. A different actor closes the open one.
-  defp commit_on_actor_change(%{history_actor: nil} = state, _actor), do: state
-
-  defp commit_on_actor_change(state, actor) do
-    if state.history_actor.id == actor.id and state.history_group == buffer_group(state),
-      do: state,
-      else: commit_history(state)
-  end
-
-  # Undo swaps the whole rope, so the document takes the result and works out
-  # the operations.
-  defp mirror_update(state, text) do
-    if mirroring?(state),
-      do: history_result(state, History.update(state.history, text), "update"),
-      else: state
-  end
-
-  # A failed mirror leaves the document behind the rope. The checkpoint
-  # comparison finds that and resynchronizes, so log it and keep editing.
-  # A failed Loro call leaves the document behind: the NIF reported a
-  # poisoned lock once, and the next call into that document panicked
-  # inside Loro and aborted the VM. The text is the rope's; the weave is a
-  # mirror. Drop the mirror and keep editing; the checkpoint on disk holds
-  # the last good weave.
-  defp history_result(state, {:error, reason}, what) do
-    Logger.error(
-      "loro #{what} failed for #{state.name}: #{inspect(reason)}; provenance mirroring stops for this buffer"
-    )
-
-    %{state | history: nil}
-  end
-
-  defp history_result(state, _ok, _what), do: state
-
-  defp commit_history(%{history_actor: nil} = state), do: state
-
-  # inside an undo group (one command) the edits stay one step; the group's
-  # end commits them. Map.get: a hot swap keeps a state built before the key.
-  defp commit_history(%{undo_group: true} = state), do: state
-
-  defp commit_history(state) do
-    state =
-      if mirroring?(state) do
-        try do
-          History.commit(
-            state.history,
-            history_origin(state.history_actor),
-            history_message(state.history_actor, state.history_group)
-          )
-
-          state
-        rescue
-          e ->
-            # a panic inside the NIF surfaces here; the document is not to
-            # be touched again (see history_result)
-            history_result(state, {:error, Exception.message(e)}, "commit")
-        end
-      else
-        state
-      end
-
-    %{state | history_actor: nil, history_group: nil}
-  end
-
-  # The origin is the live label the undo managers filter on. The actor id
-  # already reads `user:local`, `agent:codex`, `system:undo`, so a
-  # prefix match on it separates the actors.
-  defp history_origin(actor), do: Map.get(actor, :id, "unknown")
-
-  # The durable record. A Loro change carries no origin field, so everything
-  # that must survive an export goes in the message.
-  defp history_message(actor, group) do
-    Jason.encode!(%{actor: actor, group: group})
-  rescue
-    _ -> to_string(Map.get(actor, :id, "unknown"))
-  end
-
-  # The invariant: the rope and the document hold the same bytes. Checked at
-  # every checkpoint boundary, which is also where the buffer already compares
-  # content hashes.
-  #
-  # The rope is authoritative, so a mismatch resynchronizes the document
-  # from the rope.
-  defp verify_history(%{history: nil} = state), do: state
-
-  # Recording can be off while the document stays attached. Then the rope is
-  # meant to run ahead: the mirror is off, and `provenance_start` bridges the
-  # interval with one change. A comparison here reports a divergence that it
-  # cannot repair, once per checkpoint, for as long as the buffer lives.
-  defp verify_history(%{provenance: %{enabled: false}} = state), do: state
-
-  defp verify_history(state) do
-    {text, state} = fetch_text(state)
-
-    case History.text(state.history) do
-      ^text ->
-        state
-
-      other when is_binary(other) ->
-        Logger.error(
-          "history diverged in #{state.name}: rope #{Kernel.byte_size(text)} B, " <>
-            "history #{Kernel.byte_size(other)} B; resynchronizing from the rope"
-        )
-
-        state
-        |> mirror_update(text)
-        |> claim(resync_actor())
-        |> commit_history()
-
-      {:error, reason} ->
-        Logger.error("history unreadable in #{state.name}: #{inspect(reason)}")
-        %{state | log_current: false}
-    end
-  end
-
-  defp resync_actor,
-    do: local_actor("system:resync", "system", "resync", :history_resync)
-
-  # --- persisting the document -----------------------------------------------
-  #
-  # Appended at every checkpoint boundary, which costs about 1.2 KB per 500
-  # typed characters. The log is rewritten as one snapshot when it grows past
-  # a multiple of the text, so the file tracks the buffer instead of the number
-  # of edits ever made to it.
-
-  defp persist_history(%{history: nil} = state), do: state
-  defp persist_history(%{discard: true} = state), do: state
-  defp persist_history(%{persistent: false} = state), do: state
-
-  defp persist_history(state) do
-    # Nothing written yet means the log starts empty, so it wants everything.
-    # Exporting "since the current version" would write nothing at all.
-    exported =
-      case state.history_persisted do
-        nil -> History.export_all(state.history)
-        from -> History.export_updates(state.history, from)
-      end
-
-    case exported do
-      updates when is_binary(updates) and Kernel.byte_size(updates) > 0 ->
-        written = BufferHistoryStore.append(state.id, updates)
-
-        if written > 0 do
-          %{state | history_persisted: History.version(state.history), log_current: true}
-          |> maybe_compact()
-        else
-          # the append failed: the next checkpoint carries the text, and
-          # the next persist exports from the version the log does hold
-          %{state | log_current: false}
-        end
-
-      _ ->
-        state
-    end
-  rescue
-    e ->
-      # The checkpoint carries the text while the log is behind. Losing the
-      # log costs history, which is worth a loud message and not a dead
-      # buffer.
-      Logger.error("could not persist the document for #{state.name}: #{inspect(e)}")
-      %{state | log_current: false}
-  end
-
-  # A snapshot of an 85 KB source file is about 75 KB, so a log several times
-  # that has more update frames than content and is worth collapsing.
-  @history_log_slack 4
-
-  defp maybe_compact(state) do
-    if BufferHistoryStore.size(state.id) >
-         max(@history_log_slack * Rope.byte_size(state.rope), 64 * 1024) do
-      case History.export_snapshot(state.history) do
-        snapshot when is_binary(snapshot) ->
-          if BufferHistoryStore.compact(state.id, snapshot) > 0,
-            do: %{state | history_persisted: History.version(state.history)},
-            else: %{state | log_current: false}
-
-        _ ->
-          state
-      end
-    else
-      state
-    end
-  end
-
-  # --- anchors ---------------------------------------------------------------
-  #
-  # A cursor names an operation, so it keeps naming the same place while text
-  # is inserted and deleted around it. The bytes cross into Scheme and out to a
-  # tool call as base64, because an anchor travels through JSON.
-
-  defp take_anchor(%{history: nil}, _pos), do: nil
-
-  defp take_anchor(state, pos) do
-    case History.cursor(state.history, min(pos, Rope.byte_size(state.rope))) do
-      cursor when is_binary(cursor) -> Base.url_encode64(cursor, padding: false)
-      _ -> nil
-    end
-  end
-
-  defp read_anchor(%{history: nil}, _anchor), do: nil
-
-  defp read_anchor(state, anchor) do
-    with {:ok, bytes} <- Base.url_decode64(anchor, padding: false),
-         pos when is_integer(pos) <- History.cursor_pos(state.history, bytes) do
-      min(pos, Rope.byte_size(state.rope))
-    else
-      _ -> nil
-    end
-  end
-
-  # --- undo ------------------------------------------------------------------
-  #
-  # One commit is one undo step. The buffer decides where a step ends, exactly
-  # where it used to push a snapshot, and the document remembers the rest.
-  # A run of typed characters stays one step because nothing commits until the
-  # run breaks.
-
-  # One undo tree per buffer. Emacs keeps one undo list per buffer, and an
-  # agent is an extension of the user here: text an agent added is the user's
-  # to walk back with C-/. So the user's scope records every actor that writes
-  # the buffer's content - user, agent, editor, mode, legacy. Only `process`
-  # output (a terminal transcript, not content anyone wrote to keep) stays on
-  # its own scope, out of the user's undo.
-  defp undo_scope(%{kind: "process"}), do: "process"
-  defp undo_scope(_actor), do: "user"
-
-  defp undo_excludes("user"), do: ~w(process)
-  defp undo_excludes("process"), do: ~w(user agent system mode legacy unknown)
-  defp undo_excludes(_other), do: ~w(user process system mode legacy unknown)
-
-  defp close_undo_step(state), do: commit_history(state)
-
-  defp ensure_undo_actor(%{history: nil} = state, _actor), do: state
-
-  defp ensure_undo_actor(state, actor) do
-    scope = undo_scope(actor)
-
-    unless History.actor?(state.history, scope) do
-      History.register_actor(state.history, scope, undo_excludes(scope), @undo_limit)
-    end
-
-    state
-  end
-
-  # Emacs: a run of undos keeps walking back, and the first undo after the run
-  # breaks replays them instead.
-  defp undo_or_redo(state, id) do
-    {undos, redos} = History.undo_count(state.history, id)
-
-    cond do
-      not state.undo_run and redos > 0 -> result(History.redo(state.history, id))
-      undos > 0 -> result(History.undo(state.history, id))
-      redos > 0 -> result(History.redo(state.history, id))
-      true -> :none
-    end
-  end
-
-  defp result(true), do: {:ok, true}
-  defp result(false), do: :none
-  defp result({:error, reason}), do: {:error, reason}
 
   # The document led, so the rope follows. Comparing the two texts gives one
   # contiguous replacement that always reaches the right result. A step that
@@ -2804,13 +2203,12 @@ defmodule Compos.Core.Buffer do
   end
 
   defp rewrite(state, actor, pos, removed, inserted, src) do
-    old_rope = state.rope
     rope = if removed > 0, do: Rope.delete(state.rope, pos, removed), else: state.rope
     rope = if inserted != "", do: Rope.insert(rope, pos, inserted), else: rope
     added = Kernel.byte_size(inserted)
 
     state = %{state | rope: rope, bin: nil, version: state.version + 1} |> track_edit_pos(pos)
-    state = ts_track(state, old_rope, pos, pos + removed, pos + added)
+    state = track_syntax(state, pos, pos + removed, pos + added, :reset)
 
     state =
       state
@@ -2850,82 +2248,13 @@ defmodule Compos.Core.Buffer do
 
     state = log_edit(state, actor_label(actor), pos, added, removed)
     state = record_op(state, actor, pos, inserted, "", src, true)
-    state = ts_invalidate(state)
     broadcast(state, 0, "", 0, src)
     # The change was written and closed elsewhere, by the undo manager or by
     # another replica, so this buffer holds no uncommitted work of its own.
     %{state | history_actor: nil, history_group: nil}
   end
 
-  # The one contiguous replacement between two texts: skip the common prefix,
-  # skip the common suffix, and what is left is the change. Both ends step back
-  # to a character boundary, because the rope floors a byte offset that lands
-  # inside a character and would otherwise cut one in half.
-  defp text_delta(same, same), do: nil
-
-  defp text_delta(old, new) do
-    prefix = char_floor(old, common_prefix(old, new, 0))
-
-    suffix =
-      common_suffix(
-        old,
-        new,
-        min(Kernel.byte_size(old) - prefix, Kernel.byte_size(new) - prefix)
-      )
-
-    suffix = suffix_floor(old, suffix)
-    removed = Kernel.byte_size(old) - prefix - suffix
-    inserted = binary_part(new, prefix, Kernel.byte_size(new) - prefix - suffix)
-    {prefix, removed, inserted}
-  end
-
-  defp common_prefix(old, new, i) do
-    limit = min(Kernel.byte_size(old), Kernel.byte_size(new))
-
-    if i < limit and :binary.at(old, i) == :binary.at(new, i),
-      do: common_prefix(old, new, i + 1),
-      else: i
-  end
-
-  defp common_suffix(old, new, limit, i \\ 0)
-  defp common_suffix(_old, _new, limit, i) when i >= limit, do: limit
-
-  defp common_suffix(old, new, limit, i) do
-    a = :binary.at(old, Kernel.byte_size(old) - 1 - i)
-    b = :binary.at(new, Kernel.byte_size(new) - 1 - i)
-    if a == b, do: common_suffix(old, new, limit, i + 1), else: i
-  end
-
-  # A UTF-8 continuation byte is 0b10xxxxxx. The prefix ends earlier and the
-  # suffix starts later, so both moves widen the changed span rather than
-  # cutting a character in half.
-  defp continuation?(bin, i),
-    do: i < Kernel.byte_size(bin) and Bitwise.band(:binary.at(bin, i), 0xC0) == 0x80
-
-  defp char_floor(_bin, 0), do: 0
-  defp char_floor(bin, i), do: if(continuation?(bin, i), do: char_floor(bin, i - 1), else: i)
-
-  defp char_ceil(bin, i), do: if(continuation?(bin, i), do: char_ceil(bin, i + 1), else: i)
-
-  defp suffix_floor(bin, suffix) do
-    start = char_ceil(bin, Kernel.byte_size(bin) - suffix)
-    Kernel.byte_size(bin) - start
-  end
-
   defp new_id, do: Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
-
-  defp read_checkpoint(nil), do: nil
-
-  # Version 1 carries the text. Version 2 carries the text only when the
-  # log could not answer for it (see `checkpoint/1`).
-  defp read_checkpoint(path) do
-    with {:ok, bin} <- File.read(path),
-         %{version: v} = cp when v in [1, 2] <- :erlang.binary_to_term(bin),
-         do: cp,
-         else: (_ -> nil)
-  rescue
-    _ -> nil
-  end
 
   defp restored_state(cp, {:ok, {text, weave}}) do
     version = cp[:buffer_version] || 0
@@ -2953,101 +2282,6 @@ defmodule Compos.Core.Buffer do
     }
   end
 
-  # Where the text is: in the checkpoint when it carries one, else in the
-  # log, which then becomes the document as well. A checkpoint without
-  # text whose log is missing, unreadable or corrupt is an error: the
-  # buffer does not start, rather than start empty and write that empty
-  # text over a log that may only be unreadable for now.
-  defp restored_text(%{text: text}) when is_binary(text), do: {:ok, {text, nil}}
-
-  defp restored_text(%{id: id}) do
-    case BufferHistoryStore.load_text(id, History.replica_peer()) do
-      {:ok, weave, text} -> {:ok, {text, weave}}
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  # A checkpoint written before the fold existed restores no spans, and a
-  # span cannot outlive the text it describes: a file re-read from disk can
-  # be shorter than the buffer that wrote the checkpoint.
-  defp restored_authors(cp, size) do
-    (cp[:authors] || [])
-    |> Enum.map(fn {s, e, id} -> {min(s, size), min(e, size), id} end)
-    |> Enum.reject(fn {s, e, _} -> s >= e end)
-  end
-
-  # The log is the text. The checkpoint carries the text only when the log
-  # cannot answer for it: a mode that opted out of recording, a mirror
-  # that failed, or a log write that failed. `write_checkpoint/1` runs
-  # `verify_history` and `persist_history` first, so "the log is current"
-  # means the log on disk holds the same bytes as the rope.
-  defp checkpoint(state) do
-    modified = state.version != state.saved_version
-
-    base = %{
-      version: 2,
-      id: state.id,
-      name: state.name,
-      path: state.path,
-      size: Rope.byte_size(state.rope),
-      point: state.point,
-      mark: state.mark,
-      read_only: state.read_only,
-      encoding: state.encoding,
-      locals: BufferStore.checkpoint_locals(state.locals, modified),
-      hidden: Map.new(state.hidden, fn {tag, tree} -> {tag, hidden_pairs(tree)} end),
-      buffer_version: state.version,
-      modified: modified,
-      provenance: state.provenance,
-      authors: state.authors,
-      origins: Map.take(state.origins, Enum.map(state.authors, fn {_, _, id} -> id end))
-    }
-
-    if log_holds_text?(state) do
-      base
-    else
-      {text, _} = fetch_text(state)
-      Map.put(base, :text, text)
-    end
-  end
-
-  defp log_holds_text?(state) do
-    mirroring?(state) and Map.get(state, :log_current, false) and
-      BufferHistoryStore.size(state.id) > 0
-  end
-
-  # Provenance flushes on every checkpoint boundary, including the ones that
-  # write no state: a dormant, unsaved, or discarded buffer still owns its
-  # history.
-  defp write_checkpoint(state),
-    do:
-      state
-      |> flush_provenance()
-      |> close_undo_step()
-      |> verify_history()
-      |> persist_history()
-      |> prune_origins()
-      |> write_state_checkpoint()
-
-  defp write_state_checkpoint(%{discard: true} = state), do: state
-  defp write_state_checkpoint(%{persistent: false} = state), do: state
-
-  # Nothing changed since the last write, so the file on disk is current.
-  # A forced checkpoint of a clean buffer costs one comparison, not one
-  # serialization of the whole text.
-  defp write_state_checkpoint(%{dirty: false} = state), do: state
-
-  defp write_state_checkpoint(state) do
-    BufferStore.atomic_write(
-      BufferStore.checkpoint_path(state.id),
-      :erlang.term_to_binary(checkpoint(state))
-    )
-
-    %{state | dirty: false}
-  rescue
-    _ -> state
-  end
-
   # Every state mutation marks the buffer dirty here, so the flag is the
   # answer to "did anything change since the last write?".
   defp checkpoint_later(%{persistent: false, pending_ops: []} = state), do: state
@@ -3062,25 +2296,6 @@ defmodule Compos.Core.Buffer do
   defp checkpoint_later(state), do: %{state | dirty: true}
 
   defp schedule_checkpoint(state), do: checkpoint_later(state)
-
-  # The rope stores UTF-8. Map arbitrary file bytes through Latin-1 so every
-  # byte has a reversible representation, and keep such buffers read-only to
-  # prevent ordinary text edits from silently changing a binary file.
-  defp decode_file_bytes(bytes) do
-    if String.valid?(bytes),
-      do: {bytes, :utf8},
-      else: {:unicode.characters_to_binary(bytes, :latin1, :utf8), :latin1}
-  end
-
-  defp encode_file_text(text, :utf8), do: text
-
-  defp encode_file_text(text, :latin1) do
-    case :unicode.characters_to_binary(text, :utf8, :latin1) do
-      bytes when is_binary(bytes) -> bytes
-      {:error, _, _} -> raise ArgumentError, "binary buffer contains characters outside Latin-1"
-      {:incomplete, _, _} -> raise ArgumentError, "binary buffer contains incomplete UTF-8"
-    end
-  end
 
   defp touch_state(state) do
     if state.persistent, do: BufferStore.touch(state.name)
@@ -3106,76 +2321,11 @@ defmodule Compos.Core.Buffer do
   # --- mutation helpers ------------------------------------------------------
 
   # snap?: false only inside :replace_range, which snapshots once for the pair
-  # --- marker locals ---------------------------------------------------------
-  #
-  # A buffer-local named in "marker-locals" is a marker: a byte position the
-  # buffer keeps current through every edit, exactly as it keeps point.
-  # Holding a byte in a process of your own is holding a stale copy; hold the
-  # local's name and read it. When a buffer carries a live history weave, the
-  # same declaration can resolve through a CRDT cursor instead — the
-  # arithmetic below is the lane for buffers that record nothing.
-
-  defp marker_pairs([{:sym, n}, {:sym, t} | rest]),
-    do: [{n, if(t == "stay", do: :stay, else: :advance)} | marker_pairs(rest)]
-
-  defp marker_pairs(_), do: []
-
-  defp marker_type(state, local) do
-    case Map.get(state.locals, "marker-locals") do
-      nil -> nil
-      decl -> decl |> marker_pairs() |> List.keyfind(local, 0) |> then(&(&1 && elem(&1, 1)))
-    end
-  end
-
-  defp put_local_state(state, local, value),
-    do: %{state | locals: Map.put(state.locals, local, value)}
-
-  defp adjust_marker_locals(state, f) do
-    case Map.get(state.locals, "marker-locals") do
-      nil ->
-        state
-
-      decl ->
-        locals =
-          decl
-          |> marker_pairs()
-          |> Enum.reduce(state.locals, fn {name, type}, acc ->
-            case Map.get(acc, name) do
-              m when is_integer(m) -> Map.put(acc, name, f.(m, type))
-              _ -> acc
-            end
-          end)
-
-        %{state | locals: locals}
-    end
-  end
-
-  defp marker_insert(pos, len) do
-    fn m, type ->
-      cond do
-        pos < m -> m + len
-        pos == m and type == :advance -> m + len
-        true -> m
-      end
-    end
-  end
-
-  defp marker_delete(pos, len) do
-    fn m, _type ->
-      cond do
-        m <= pos -> m
-        m >= pos + len -> m - len
-        true -> pos
-      end
-    end
-  end
-
   defp do_insert(state, pos, text, src, author, snap? \\ true) do
     len = Kernel.byte_size(text)
     actor = resolve_actor(author, src)
     author = actor_label(actor)
     state = if snap?, do: maybe_close_undo_step(state, pos, text, src), else: state
-    old_rope = state.rope
 
     state = %{
       state
@@ -3184,7 +2334,7 @@ defmodule Compos.Core.Buffer do
         version: state.version + 1
     } |> track_edit_pos(pos)
 
-    state = ts_track(state, old_rope, pos, pos, pos + len)
+    state = track_syntax(state, pos, pos, pos + len)
     state = adjust_point_insert(state, pos, len)
 
     state =
@@ -3235,8 +2385,7 @@ defmodule Compos.Core.Buffer do
     actor = resolve_actor(author, src)
     author = actor_label(actor)
     state = if snap?, do: close_undo_step(state), else: state
-    old_rope = state.rope
-    deleted = Rope.slice(old_rope, pos, len)
+    deleted = Rope.slice(state.rope, pos, len)
 
     state = %{
       state
@@ -3245,7 +2394,7 @@ defmodule Compos.Core.Buffer do
         version: state.version + 1
     } |> track_edit_pos(pos)
 
-    state = ts_track(state, old_rope, pos, pos + len, pos)
+    state = track_syntax(state, pos, pos + len, pos)
     state = adjust_point_delete(state, pos, len)
     state = ranges_delete(state, pos, len)
     state = jit_touch(state, pos, pos)
@@ -3260,319 +2409,6 @@ defmodule Compos.Core.Buffer do
     broadcast(state, pos, "", len, src)
     state
   end
-
-  # trim lazily at 2x the cap: amortizes the O(limit) Enum.take so a burst of
-  # keystrokes doesn't rebuild a 500-cons list on every edit
-  # --- authorship ------------------------------------------------------------
-
-  # The durable actor is structured. actor_label/1 preserves the old author
-  # spans and edit-log API until callers migrate.
-  defp resolve_actor(%{} = actor, src) do
-    actor
-    |> Map.put_new(:source, inspect(src))
-    |> Map.put_new(:assurance, "explicit")
-  end
-
-  defp resolve_actor(:none, src) do
-    %{
-      id: "system:materialization",
-      kind: "system",
-      display_name: "materialization",
-      assurance: "system",
-      source: inspect(src),
-      stamp: false
-    }
-  end
-
-  defp resolve_actor(nil, :user), do: local_actor("user:local", "user", "user", :user)
-  defp resolve_actor(nil, :editor), do: local_actor("system:editor", "system", "editor", :editor)
-
-  defp resolve_actor(nil, :process),
-    do: local_actor("process:local", "process", "process", :process)
-
-  defp resolve_actor(nil, {:agent, slug}) do
-    local_actor("agent:" <> slug, "agent", "agent:" <> slug, {:agent, slug})
-    |> Map.put(:run_id, slug)
-  end
-
-  defp resolve_actor(nil, src) do
-    local_actor("unknown:" <> inspect(src), "unknown", inspect(src), src)
-    |> Map.put(:assurance, "unverified")
-  end
-
-  defp resolve_actor(author, src) do
-    label = to_string(author)
-
-    kind =
-      cond do
-        String.starts_with?(label, "agent:") -> "agent"
-        String.starts_with?(label, "mode:") -> "mode"
-        String.starts_with?(label, "process:") -> "process"
-        String.starts_with?(label, "user:") -> "user"
-        true -> "legacy"
-      end
-
-    id = if kind == "legacy", do: "legacy:" <> label, else: label
-
-    local_actor(id, kind, label, src)
-    |> Map.put(:assurance, "legacy")
-  end
-
-  defp local_actor(id, kind, display_name, source) do
-    %{
-      id: id,
-      kind: kind,
-      display_name: display_name,
-      authority: "local",
-      assurance: "local",
-      session_id: nil,
-      source: inspect(source)
-    }
-  end
-
-  defp actor_label(%{stamp: false}), do: nil
-  defp actor_label(%{display_name: display_name}), do: display_name
-
-  # Byte spans become line rows: each span is cut at the newlines it crosses,
-  # and the pieces are summed per line and per actor. A line the agent only
-  # renamed one word in still names the human who wrote the rest, with the
-  # byte counts that say who owns most of it.
-  defp line_rows(_text, [], _origins), do: []
-
-  defp line_rows(text, spans, origins) do
-    starts = line_start_index(text)
-    size = Kernel.byte_size(text)
-
-    spans
-    |> Enum.flat_map(fn {s, e, id} ->
-      span_line_bytes(starts, size, s, e, label_for(origins, id))
-    end)
-    |> Enum.reduce(%{}, fn {line, author, bytes}, acc ->
-      Map.update(acc, {line, author}, bytes, &(&1 + bytes))
-    end)
-    |> Enum.map(fn {{line, author}, bytes} -> {line, author, bytes} end)
-    |> Enum.sort_by(fn {line, author, bytes} -> {line, -bytes, author} end)
-  end
-
-  defp label_for(origins, id) do
-    case origins[id] do
-      %{actor: actor} -> actor_label(actor) || "unknown"
-      _ -> "unknown"
-    end
-  end
-
-  defp line_start_index(text),
-    do: List.to_tuple([0 | Enum.map(:binary.matches(text, "\n"), fn {at, _} -> at + 1 end)])
-
-  defp span_line_bytes(starts, size, s, e, author) do
-    first = line_at_pos(starts, s)
-    last = line_at_pos(starts, max(e - 1, s))
-
-    for line <- first..last do
-      from = max(s, elem(starts, line - 1))
-      to = min(e, line_end(starts, size, line))
-      {line, author, max(to - from, 0)}
-    end
-    |> Enum.reject(fn {_, _, bytes} -> bytes == 0 end)
-  end
-
-  defp line_end(starts, size, line) do
-    if line < tuple_size(starts), do: elem(starts, line) - 1, else: size
-  end
-
-  # 1-based line for a byte offset, by binary search over the line starts
-  defp line_at_pos(starts, pos), do: line_at_pos(starts, pos, 0, tuple_size(starts) - 1)
-
-  defp line_at_pos(_starts, _pos, low, high) when low >= high, do: low + 1
-
-  defp line_at_pos(starts, pos, low, high) do
-    mid = div(low + high + 1, 2)
-
-    if elem(starts, mid) <= pos,
-      do: line_at_pos(starts, pos, mid, high),
-      else: line_at_pos(starts, pos, low, mid - 1)
-  end
-
-  # The fold keeps one span per changeset. Two runs by one actor stay apart
-  # there, because they are different work; the label view merges them,
-  # because they read the same.
-
-  # An origin outlives its bytes only until the next checkpoint. Undo used to
-  # restore an old span wholesale, so the snapshot stack held a claim on its
-  # origin. It no longer does: an undo stamps what it restores with the actor
-  # that asked for it, so only the live spans keep their origins.
-  defp prune_origins(state) do
-    live =
-      state.authors
-      |> Enum.map(fn {_, _, id} -> id end)
-      |> MapSet.new()
-
-    %{state | origins: Map.take(state.origins, MapSet.to_list(live))}
-  end
-
-  # a span that contains the insertion point splits — the inserted text
-  # must not inherit the surrounding span's author
-  defp stamp_insert(authors, pos, len, author) do
-    spans =
-      Enum.flat_map(authors, fn {s, e, a} ->
-        cond do
-          e <= pos -> [{s, e, a}]
-          s >= pos -> [{s + len, e + len, a}]
-          true -> [{s, pos, a}, {pos + len, e + len, a}]
-        end
-      end)
-
-    spans = if author, do: [{pos, pos + len, author} | spans], else: spans
-    spans |> Enum.sort() |> merge_spans()
-  end
-
-  defp stamp_delete(authors, pos, len) do
-    authors
-    |> Enum.map(fn {s, e, a} -> {adjust_delete(s, pos, len), adjust_delete(e, pos, len), a} end)
-    |> Enum.reject(fn {s, e, _} -> s >= e end)
-    |> merge_spans()
-  end
-
-  defp merge_spans([{s1, e1, a}, {s2, e2, a} | rest]) when e1 == s2,
-    do: merge_spans([{s1, e2, a} | rest])
-
-  defp merge_spans([span | rest]), do: [span | merge_spans(rest)]
-  defp merge_spans([]), do: []
-
-  # same lazy 2x trim as the undo history
-  defp log_edit(state, author, pos, ins, del) do
-    log = [{state.version, author, pos, ins, del} | state.edit_log]
-    len = state.edit_log_len + 1
-
-    if len > @edit_log_limit * 2,
-      do: %{state | edit_log: Enum.take(log, @edit_log_limit), edit_log_len: @edit_log_limit},
-      else: %{state | edit_log: log, edit_log_len: len}
-  end
-
-  # One changeset holds one actor's uninterrupted run of edits, and its id is
-  # the id of the revision the store records. Opening it is the only place
-  # that decides "same work or new work", so the span the fold stamps and the
-  # revision the store writes can never disagree. An edit by anyone else, or
-  # in another group, closes the open one first.
-  defp open_changeset(state, actor, src) do
-    group = buffer_group(state)
-
-    if continues?(state, actor, group, src) do
-      {state.changeset_id, state}
-    else
-      state = flush_provenance(state)
-      # Before the actor's first operation reaches the document, because an
-      # undo manager records only what happens after it exists. This runs on an
-      # actor change, not per keystroke.
-      state = ensure_undo_actor(state, actor)
-      id = new_changeset_id()
-
-      {id,
-       %{
-         state
-         | changeset_id: id,
-           pending_actor: actor,
-           pending_group: group,
-           origins: Map.put(state.origins, id, origin(actor))
-       }}
-    end
-  end
-
-  defp continues?(%{changeset_id: nil}, _actor, _group, _src), do: false
-
-  defp continues?(state, actor, group, src) do
-    batchable?(src) and state.pending_actor != nil and
-      state.pending_actor.id == actor.id and state.pending_group == group
-  end
-
-  # What a span's id resolves to. The log holds the same actor, so this is a
-  # cache that keeps `authors/1` off the log, and the only copy for a buffer
-  # whose recording is off.
-  defp origin(actor), do: %{actor: actor, at: now_ms()}
-
-  defp now_ms, do: System.system_time(:millisecond)
-
-  # `author: :none` (desktop restore) adjusts the spans and stamps nothing.
-  defp stamp_id(actor, changeset), do: if(Map.get(actor, :stamp, true), do: changeset, else: nil)
-
-  defp record_op(%{provenance: nil} = state, _actor, _pos, _inserted, _deleted, _src, _whole?),
-    do: state
-
-  defp record_op(
-         %{provenance: %{enabled: false} = provenance} = state,
-         _actor,
-         _pos,
-         _inserted,
-         _deleted,
-         _src,
-         _whole?
-       ) do
-    %{state | provenance: %{provenance | gap: true}}
-  end
-
-  defp record_op(state, actor, pos, inserted, deleted, src, whole?) do
-    op = %{pos: pos, inserted: inserted, deleted: deleted}
-
-    state = %{
-      state
-      | pending_ops: [op | state.pending_ops],
-        pending_actor: actor,
-        pending_group: buffer_group(state)
-    }
-
-    cond do
-      # An atomic edit is durable before its caller hears that it worked. An
-      # agent writes a whole hunk at a time, so the commit and the append are
-      # rare and the round trip hides inside the tool call that asked for it.
-      # An atomic edit is durable before its caller hears that it worked. Only
-      # when it is a whole step: a replacement is a delete and an insert, and
-      # closing between them would make them two changes and two undo steps.
-      not batchable?(src) and whole? -> settle(state)
-      not batchable?(src) -> flush_provenance(state)
-      length(state.pending_ops) >= @provenance_batch_limit -> settle(state)
-      true -> state
-    end
-  end
-
-  # Close the open change and put it on disk.
-  defp settle(state),
-    do: state |> flush_provenance() |> close_undo_step() |> persist_history()
-
-  # groups.scm owns the policy; the buffer-local is the mechanism, and this
-  # reads it without asking Scheme, because a mutation cannot call back in.
-  #
-  # Every buffer, a chat or not, holds its one group in `group-id`.
-  #
-  # `group` is the local before it. `buffer-add-group!` sets it to
-  # false on every join, so a buffer that still carries a string there has not
-  # been touched since the migration.
-  defp buffer_group(state) do
-    case state.locals do
-      %{"group-id" => id} when is_binary(id) -> id
-      %{"group" => name} when is_binary(name) -> name
-      _ -> nil
-    end
-  end
-
-  # Only keyboard typing batches. Everything else arrives whole.
-  defp batchable?(:user), do: true
-  defp batchable?(_), do: false
-
-  # The pending changeset becomes one revision: N operations, one hash, one
-  # transaction. Called at every checkpoint boundary, on an actor change, and
-  # before anything reads the durable history.
-  defp flush_provenance(%{pending_ops: []} = state), do: %{state | changeset_id: nil}
-
-  defp flush_provenance(%{provenance: nil} = state),
-    do: %{state | pending_ops: [], pending_actor: nil, pending_group: nil, changeset_id: nil}
-
-  # The history itself is a change in the weave, written by commit_history and
-  # persisted by the log. Nothing is recorded twice, so this only closes the
-  # pending batch and leaves the store its cell, its actors and its policy.
-  defp flush_provenance(state) do
-    %{state | pending_ops: [], pending_actor: nil, pending_group: nil, changeset_id: nil}
-  end
-
   defp adjust_point_insert(state, pos, len) do
     %{
       state
@@ -3693,22 +2529,6 @@ defmodule Compos.Core.Buffer do
     state
   end
 
-  defp adjust_insert(p, pos, len) when p >= pos, do: p + len
-  defp adjust_insert(p, _pos, _len), do: p
-
-  # window points don't advance over text inserted exactly at them
-  # (Emacs window-point-insertion-type nil) — the buffer point does
-  defp adjust_insert_stay(p, pos, len) when p > pos, do: p + len
-  defp adjust_insert_stay(p, _pos, _len), do: p
-
-  defp adjust_delete(p, pos, len) do
-    cond do
-      p <= pos -> p
-      p >= pos + len -> p - len
-      true -> pos
-    end
-  end
-
   defp broadcast(state, pos, inserted, deleted, src) do
     # The row goes out BEFORE the event that announces it. A subscriber
     # wakes on this message and reads the row without asking us, so a row
@@ -3735,196 +2555,43 @@ defmodule Compos.Core.Buffer do
 
   defp ro(state), do: {:reply, {:error, :read_only}, state}
 
-  # flattening the rope is O(buffer) — do it once per version, not per read
-  defp fetch_text(%{bin: nil} = state) do
-    bin = Rope.to_binary(state.rope)
-    {bin, %{state | bin: bin}}
-  end
+  # --- the tree-sitter worker --------------------------------------------------
 
-  defp fetch_text(state), do: {state.bin, state}
+  defp ensure_syntax(%{syntax: :none} = state), do: state
 
-  # --- incremental tree-sitter ------------------------------------------------
-
-  # a mode that leaves clears 'ts-lang, and the local carries #f (false) to
-  # say so. No language, no parser: false must drop the state, not hold it.
-  defp init_ts(state, lang) when lang in [nil, false],
-    do: %{state | ts: nil, fontify: %{state.fontify | cache: []}}
-
-  defp init_ts(state, lang) do
-    case TS.ts_state_new(lang) do
-      nil -> %{state | ts: nil, fontify: %{state.fontify | cache: []}}
-      res -> %{state | ts: %{res: res, spans: nil}, fontify: %{state.fontify | cache: []}}
+  # a worker can be dead before its DOWN arrives
+  defp ensure_syntax(%{syntax: %{pid: pid, ref: ref}} = state) do
+    if Process.alive?(pid) do
+      state
+    else
+      Process.demonitor(ref, [:flush])
+      ensure_syntax(%{state | syntax: nil, syntax_edits: []})
     end
   end
 
-  # feed the edit into the held tree; points are O(log n) rope lookups.
-  # start is identical in old and new text; old_end reads the pre-edit rope,
-  # new_end the post-edit one.
-  defp ts_track(%{ts: nil} = state, _old_rope, _start, _old_end, _new_end), do: state
-
-  defp ts_track(%{ts: ts} = state, old_rope, start, old_end, new_end) do
-    {sr, sc} = ts_point(old_rope, start)
-    {oer, oec} = ts_point(old_rope, old_end)
-    {ner, nec} = ts_point(state.rope, new_end)
-    TS.ts_state_edit(ts.res, start, old_end, new_end, sr, sc, oer, oec, ner, nec)
-    # Keep provisional faces attached to their text while the worker catches
-    # up. Retain their old version so they cannot satisfy a fresh request.
-    shift = fn pos, edge ->
-      cond do
-        pos < start -> pos
-        pos > old_end -> pos + new_end - old_end
-        edge == :start -> start
-        true -> new_end
-      end
+  # A mode that leaves sets 'ts-lang to #f (false): no language, no worker.
+  defp ensure_syntax(state) do
+    case state.locals["ts-lang"] do
+      lang when lang in [nil, false] -> state
+      lang -> %{state | syntax: Syntax.start(state.name, lang, state.rope, state.version) || :none}
     end
-
-    cache =
-      Enum.map(state.fontify.cache, fn {v, s, e, spans} ->
-        spans =
-          Enum.flat_map(spans, fn {a, b, scope} ->
-            a = shift.(a, :start)
-            b = shift.(b, :end)
-            if b > a, do: [{a, b, scope}], else: []
-          end)
-
-        {v, shift.(s, :start), shift.(e, :end), spans}
-      end)
-
-    %{state | ts: %{ts | spans: nil}, fontify: %{state.fontify | cache: cache}}
   end
 
-  # undo (or any wholesale content swap): no edit to feed — drop the tree
-  defp ts_invalidate(%{ts: nil} = state), do: state
-
-  defp ts_invalidate(%{ts: ts} = state) do
-    TS.ts_state_reset(ts.res)
-    %{state | ts: %{ts | spans: nil}}
+  # The language changed. The row loses its worker now, and with it the faces.
+  defp drop_syntax(state) do
+    if is_map(state.syntax), do: Syntax.stop(state.syntax)
+    %{state | syntax: nil, syntax_edits: []}
   end
 
-  defp ts_point(rope, pos) do
-    line = Rope.byte_to_line(rope, pos)
-    {line, pos - Rope.line_to_byte(rope, line)}
+  defp track_syntax(state, start, old_end, new_end, tree \\ :edit)
+
+  defp track_syntax(%{syntax: %{pid: _} = syntax} = state, start, old_end, new_end, tree) do
+    edit = {state.version, start, old_end, new_end}
+    Syntax.edit(syntax, edit, state.rope, tree)
+    %{state | syntax_edits: Syntax.note_edit(state.syntax_edits, edit)}
   end
+
+  defp track_syntax(state, _start, _old_end, _new_end, _tree), do: state
 
   defp clamp(pos, state), do: pos |> max(0) |> min(Rope.byte_size(state.rope))
-
-  # --- text geometry (grapheme-aware, byte offsets) --------------------------
-
-  # byte length of the next n graphemes — iterates instead of materializing
-  # the whole rest of the buffer as a grapheme list
-  defp chars_len(text, pos, n) do
-    rest = binary_part(text, pos, Kernel.byte_size(text) - pos)
-    take_graphemes(rest, n, 0)
-  end
-
-  defp take_graphemes(_bin, 0, acc), do: acc
-
-  defp take_graphemes(bin, n, acc) do
-    case String.next_grapheme(bin) do
-      nil -> acc
-      {g, rest} -> take_graphemes(rest, n - 1, acc + Kernel.byte_size(g))
-    end
-  end
-
-  defp back_up(text, pos, n), do: Text.back_graphemes(text, pos, n)
-
-  defp apply_motion(:forward, text, pos, _), do: pos + chars_len(text, pos, 1)
-  defp apply_motion(:backward, text, pos, _), do: back_up(text, pos, 1)
-  defp apply_motion(:bob, _text, _pos, _), do: 0
-  defp apply_motion(:eob, text, _pos, _), do: Kernel.byte_size(text)
-  defp apply_motion(:bol, text, pos, _), do: text |> Text.line_bounds(pos) |> elem(0)
-  defp apply_motion(:eol, text, pos, _), do: text |> Text.line_bounds(pos) |> elem(1)
-
-  defp apply_motion(:next_line, text, pos, goal) do
-    {bol, eol} = Text.line_bounds(text, pos)
-    col = goal || String.length(binary_part(text, bol, pos - bol))
-
-    if eol >= Kernel.byte_size(text) do
-      pos
-    else
-      {nbol, neol} = Text.line_bounds(text, eol + 1)
-      column_pos(text, nbol, neol, col)
-    end
-  end
-
-  defp apply_motion(:prev_line, text, pos, goal) do
-    {bol, _eol} = Text.line_bounds(text, pos)
-    col = goal || String.length(binary_part(text, bol, pos - bol))
-
-    if bol == 0 do
-      pos
-    else
-      {pbol, peol} = Text.line_bounds(text, bol - 1)
-      column_pos(text, pbol, peol, col)
-    end
-  end
-
-  # words: [A-Za-z0-9_] runs, Emacs-style — skip separators, then the word
-  defp apply_motion(:forward_word, text, pos, _) do
-    len = Kernel.byte_size(text)
-    pos = skip_while(text, pos, len, &(!word_byte?(&1)))
-    skip_while(text, pos, len, &word_byte?/1)
-  end
-
-  defp apply_motion(:backward_word, text, pos, _) do
-    pos = skip_back_while(text, pos, &(!word_byte?(&1)))
-    skip_back_while(text, pos, &word_byte?/1)
-  end
-
-  # the byte where grapheme column COL of the line BOL..EOL begins, or the
-  # end of the line when the line is shorter
-  defp column_pos(text, bol, eol, col) do
-    line = binary_part(text, bol, eol - bol)
-
-    line
-    |> String.graphemes()
-    |> Enum.take(col)
-    |> Enum.reduce(bol, fn g, acc -> acc + Kernel.byte_size(g) end)
-  end
-
-  defp snap_atomic_overlay(point, motion, state) do
-    range =
-      state.overlays
-      |> Enum.flat_map(fn {_tag, t} -> Itree.at(t, point) end)
-      |> Enum.find(fn
-        {s, e, face} when is_binary(face) ->
-          String.contains?(face, "img-embed") and point > s and point < e
-
-        _ ->
-          false
-      end)
-
-    case {range, motion} do
-      {{s, _e, _face}, motion} when motion in [:backward, :backward_word, :prev_line] -> s
-      {{_s, e, _face}, motion} when motion in [:forward, :forward_word, :next_line] -> e
-      _ -> point
-    end
-  end
-
-  defp in_hidden?(p, hidden), do: Enum.any?(hidden, fn {s, e} -> p > s and p <= e end)
-
-  defp skip_hidden(motion, text, point, goal, hidden, orig) do
-    next = apply_motion(motion, text, point, goal)
-
-    cond do
-      next == point -> orig
-      in_hidden?(next, hidden) -> skip_hidden(motion, text, next, goal, hidden, orig)
-      true -> next
-    end
-  end
-
-  defp word_byte?(b),
-    do: b in ?a..?z or b in ?A..?Z or b in ?0..?9 or b == ?_ or b > 127
-
-  defp skip_while(_text, pos, len, _f) when pos >= len, do: pos
-
-  defp skip_while(text, pos, len, f) do
-    if f.(:binary.at(text, pos)), do: skip_while(text, pos + 1, len, f), else: pos
-  end
-
-  defp skip_back_while(_text, 0, _f), do: 0
-
-  defp skip_back_while(text, pos, f) do
-    if f.(:binary.at(text, pos - 1)), do: skip_back_while(text, pos - 1, f), else: pos
-  end
 end

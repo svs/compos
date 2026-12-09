@@ -115,7 +115,7 @@ defmodule Compos.Core.TS do
   @doc "dlopen a grammar library and register it: \"ok\" | \"error: ...\"."
   def ts_load_grammar(_name, _lib_path, _highlights), do: :erlang.nif_error(:nif_not_loaded)
 
-  # stateful parser resource (incremental fontification; owned by a Buffer)
+  # stateful parser resource (incremental fontification; owned by a Buffer.Syntax worker)
   @doc "Parser resource for a language, or nil if unknown."
   def ts_state_new(_lang), do: :erlang.nif_error(:nif_not_loaded)
 

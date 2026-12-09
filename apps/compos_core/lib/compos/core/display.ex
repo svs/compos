@@ -272,7 +272,7 @@ defmodule Compos.Core.Display do
       nil ->
         Compos.Core.Buffer.request_fontification(leaf.buffer, leaf.version, start, stop)
 
-        # The buffer rebases provisional faces through every edit. Keep them
+        # `Buffer.Syntax.faces/1` moved these through every edit. Keep them
         # visible until fresh faces arrive, including when an edit exposes a
         # little more text than the previous viewport covered.
         provisional =

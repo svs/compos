@@ -110,6 +110,7 @@ dispatch it to another worker.
   of one keystroke share it. `telemetry.scm` owns the list mode (`M-x
   telemetry`), filtering, thresholds, and commands.
 - **TS** — Rustler NIF (`native/compos_ts`): highlight, structural nav, queries.
+- **Buffer.Syntax** - the parser of one code buffer, in a process of its own. It starts at the first question about syntax and stops with the buffer. It holds the faces in its own ETS table, and the reader moves them through the edits that came after. The pure parts of `Buffer` are in `buffer/*.ex`: `Authorship`, `Checkpoint`, `Document`, `Geometry`, `Markers`.
 - **Terminal** — PTY processes streaming into buffers (raw terminal, or comint
   with `raw: false`).
 - **Endpoint** — named long-lived connections to the world outside the

@@ -113,9 +113,9 @@ defmodule Compos.Ui.TextDisplayTest do
     await_element(view, ".ts-number", "42")
 
     # Hold the worker's timer so the intermediate render is deterministic.
-    [{pid, _}] = Registry.lookup(Compos.Core.BufferRegistry, name)
+    %{pid: pid} = Compos.Core.BufferView.get(name, :syntax)
     timer = Process.send_after(pid, :fontify, 60_000)
-    :sys.replace_state(pid, fn state -> put_in(state.fontify.timer, timer) end)
+    :sys.replace_state(pid, fn state -> %{state | timer: timer} end)
     on_exit(fn -> Process.cancel_timer(timer) end)
 
     Input.dispatch(fid, "#")

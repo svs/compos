@@ -193,10 +193,14 @@ defmodule Compos.Core.Agent do
 
   @doc """
   The Scheme lane this agent's callbacks run in. Fixed at agent start
-  from the chat buffer's group.
+  from the chat buffer. Legacy `{:group, _}` entries fall back to `{:agent, slug}`
+  so chats started before a hot reload stop sharing a group lane immediately.
   """
   def lane(slug) do
-    Roots.get({:agent_lane, slug}) || {:agent, slug}
+    case Roots.get({:agent_lane, slug}) do
+      {:buffer, _} = l -> l
+      _ -> {:agent, slug}
+    end
   end
 
 
@@ -215,7 +219,7 @@ defmodule Compos.Core.Agent do
     buffer_ref = Buffer.ref(buffer)
 
     # the agent's Scheme (renderer, policy and record fns) runs in this
-    # lane: serial with itself and its group, concurrent with the UI
+    # lane: serial with itself, concurrent with the UI and other chats
     Roots.put({:agent_lane, slug}, Compos.Core.Lane.for_buffer(buffer))
 
     backend = Backend.module(config)

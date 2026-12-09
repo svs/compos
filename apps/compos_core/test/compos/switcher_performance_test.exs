@@ -141,4 +141,47 @@ defmodule Compos.SwitcherPerformanceTest do
     eval!("(windows-shown-catchup!)")
     assert eval!("*zz-hidden-dashboards*") == "1"
   end
+
+  test "a burst of window mutations coalesces window-configuration-changed!" do
+    Compos.Core.create_buffer("*zz-perf-hidden*", text: "a")
+    Compos.Core.create_buffer("*zz-perf-chat*", text: "b")
+
+    # Drain any pending configuration hook from setup before counting.
+    eventually(fn -> eval!("(window-buffer (active-window))") == ~s("*scratch*") end)
+    Process.sleep(30)
+
+    eval!(~S"""
+    (begin
+      (define *zz-wcc-runs* 0)
+      (advice-add! 'window-configuration-changed! 'before 'zz-perf
+        (lambda () (set! *zz-wcc-runs* (+ *zz-wcc-runs* 1)))))
+    """)
+
+    on_exit(fn -> eval!("(advice-remove! 'window-configuration-changed! 'zz-perf)") end)
+
+    eval!(~S"""
+    (let ((w1 (window-id-new!))
+          (w2 (window-id-new!)))
+      (window-arrange! (list 'h '(0.5 0.5) (list (list w1 "*scratch*") (list w2 "*zz-perf-hidden*"))))
+      (window-set-buffer! w1 "*zz-perf-chat*")
+      (select-window! w2)
+      (select-window! w1))
+    """)
+
+    eventually(fn -> eval!("*zz-wcc-runs*") != "0" end)
+    Process.sleep(40)
+    assert eval!("*zz-wcc-runs*") == "1"
+  end
+
+  test "mru-note-buffer! bumps recent order without moving focus" do
+    Compos.Core.create_buffer("*zz-perf-hidden*", text: "a")
+    Compos.Core.create_buffer("*zz-perf-chat*", text: "b")
+    Editor.set_window_buffer("*scratch*")
+    before_win = Editor.active_window()
+
+    eval!(~S{(mru-note-buffer! "*zz-perf-hidden*")})
+
+    assert Editor.active_window() == before_win
+    assert hd(Compos.Core.Recent.buffers()) == "*zz-perf-hidden*"
+  end
 end

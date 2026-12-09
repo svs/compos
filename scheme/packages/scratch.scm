@@ -213,9 +213,9 @@
 (define (project-scratch--tag! root)
   (for-each
     (lambda (b)
-      (when (and (not (buffer-group b)) (equal? (buffer-project-root b) root))
+      (when (equal? (buffer-project-root b) root)
         (buffer-set-local! b 'group root)))
-    (buffer-list)))
+    (buffer-find '(ungrouped #t awake #t))))
 
 (define (project-scratch--prepare! root from scratch)
   (unless (buffer-exists? scratch)

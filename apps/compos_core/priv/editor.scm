@@ -8446,7 +8446,7 @@
     event-log-position-set! finish-command! fs-on-change!
     function-interpose! jit-lock-enable! job-local-set! listener-restart!
     message-emit meta-db-groups! meta-db-labels! model-rules-install!
-    mru-note-group! on-change! remove-on-change! remove-buffer-on-change!
+    mru-note-buffer! mru-note-group! on-change! remove-on-change! remove-buffer-on-change!
     preview-run-langs!
     profile-start! profile-cancel! refresh-primitives! set-symbol-value!
     telemetry-reattach! unbind-global! undefine-command workflow-define!

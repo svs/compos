@@ -776,6 +776,15 @@ defmodule Compos.Core.SchemeAPI do
           Compos.Core.Recent.bump({:group, g})
           :void
         end,
+      {"mru-note-buffer!", "(mru-note-buffer! BUF) — record BUF as recently used without selecting a window."} =>
+        fn [buf] ->
+          name = Compos.Core.Prims.s(buf)
+          Compos.Core.BufferStore.touch(name)
+          Compos.Core.BufferView.note_used(name, System.system_time(:millisecond))
+          if Buffer.exists?(name), do: Buffer.touch(name)
+          Compos.Core.Recent.bump(name)
+          :void
+        end,
       {"buffer-exists?", "(buffer-exists? NAME) — return #t if the buffer NAME exists."} => fn [
                                                                                                  name
                                                                                                ] ->
@@ -876,7 +885,7 @@ defmodule Compos.Core.SchemeAPI do
           :void
         end,
       {"buffer-replace-range!",
-       "(buffer-replace-range! BUF POS LEN TEXT [VERSION]) - replace LEN bytes at byte POS with TEXT as one undo step; ignores read-only. With VERSION, refuse without editing when the buffer moved past VERSION and return #f (else #t)."} =>
+       "(buffer-replace-range! BUF POS LEN TEXT [VERSION]) — replace LEN bytes at byte POS with TEXT as one undo step; ignores read-only. With VERSION, refuse without editing when the buffer moved past VERSION and return #f (else #t)."} =>
         fn
           [name, pos, len, text] ->
             :ok = Buffer.replace_range(name, pos, len, text, source: :editor)

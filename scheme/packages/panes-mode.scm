@@ -476,9 +476,13 @@
       (lambda ()
         (when (and (pair? items) (null? (filter (lambda (i) (not i)) items)))
             (let* ((float (and (boundp 'float-window) (float-window)))
-                   (side (and (boundp 'sidebar-window) (sidebar-window)))
-                   (side (and side (not (member side handles)) (not (equal? side float)) side))
-                   (leaving (filter (lambda (w) (not (or (member w handles) (equal? w float) (equal? w side))))
+                   (side (cond ((boundp 'sidebar-arrange-item) (sidebar-arrange-item))
+                               ((boundp 'sidebar-window) (sidebar-window))
+                               (else #f)))
+                   (side-id (if (pair? side) (car side) side))
+                   (side (and side (not (member side-id handles)) (not (equal? side-id float)) side))
+                   (side-id (and side side-id))
+                   (leaving (filter (lambda (w) (not (or (member w handles) (equal? w float) (equal? w side-id))))
                                     (map car (window-list))))
                    (layout (panes--park-points! layout leaving))
                    (made (filter (lambda (h) (not (window-exists? h))) handles)))
@@ -1847,24 +1851,27 @@
 
 ;; hiding or restoring a pane redraws the empty pane and the home page
 (define (pane-home--redraw!)
-  "Draw again each page of a pane whose content changed: the empty pane,
-   the pane home and each pane card. panes-apply! calls it."
-  (begin
-    ;; only a page whose content changed is drawn again: a redraw that
-    ;; changes nothing still makes the page jump
-    (when (and (buffer-exists? panes-empty-buffer)
-               (not (equal? (pane-home--empty-blocks) (buffer-local-value 'render-blocks panes-empty-buffer))))
-      (panes--empty-render!))
-    (when (and (buffer-exists? pane-home-buffer)
-               (not (equal? (pane-home--blocks) (buffer-local-value 'render-blocks pane-home-buffer))))
-      (pane-home--render!))
-    ;; a card's text holds the count of tasks; its blocks do not
-    (let ((card (pane-home--empty-blocks "Pane")) (text (pane-home--text)))
-      (for-each (lambda (b)
-                  (unless (and (equal? card (buffer-local-value 'render-blocks b))
-                               (equal? text (buffer-text b)))
-                    (pane-card--render! b)))
-                (pane-card--buffers)))))
+  "Draw again each visible page of a pane whose content changed: the empty
+   pane, the pane home and each pane card. panes-apply! calls it."
+  ;; only a visible page whose content changed is drawn again: hidden cards
+  ;; catch up when their group is entered and panes-apply! shows them
+  (when (and (buffer-exists? panes-empty-buffer)
+             (window-showing panes-empty-buffer)
+             (not (equal? (pane-home--empty-blocks) (buffer-local-value 'render-blocks panes-empty-buffer))))
+    (panes--empty-render!))
+  (when (and (buffer-exists? pane-home-buffer)
+             (window-showing pane-home-buffer)
+             (not (equal? (pane-home--blocks) (buffer-local-value 'render-blocks pane-home-buffer))))
+    (pane-home--render!))
+  ;; a card's text holds the count of tasks; its blocks do not
+  (let ((cards (filter window-showing (pane-card--buffers))))
+    (when (pair? cards)
+      (let ((card (pane-home--empty-blocks "Pane")) (text (pane-home--text)))
+        (for-each (lambda (b)
+                    (unless (and (equal? card (buffer-local-value 'render-blocks b))
+                                 (equal? text (buffer-text b)))
+                      (pane-card--render! b)))
+                  cards)))))
 
 ;; the pages drew a count of 0 when they woke before the todo files were found
 (define (pane-home--todos-found!)
@@ -1978,7 +1985,7 @@
 
 (define (pane-card--buffers)
   "Every pane's card: each pane has its own, so a card shows in the pane it was called from."
-  (filter pane-card? (buffer-list)))
+  (buffer-find '(modes ("pane-card-mode") awake #t)))
 
 (define (pane-card--render! buf)
   (buffer-set-text! buf (pane-home--text) #t)

@@ -23,7 +23,9 @@
   (let ((here (current-buffer)) (g (frame-group)))
     (if (and here (buffer-derived-mode? here "panes-list-mode"))
         here
-        (or (find (lambda (b) (and (buffer-derived-mode? b "panes-list-mode") (equal? (buffer-group b) g))) (buffer-list))
+        (or (let ((hits (buffer-find (append '(modes ("panes-list-mode") awake #t)
+                                                     (if g (list 'groups (list g)) '(ungrouped #t))))))
+                  (and (pair? hits) (car hits)))
             (let loop ((n 1))
               (let ((name (if (= n 1) *panes-board-buffer* (string-append *panes-board-buffer* "<" (number->string n) ">"))))
                 (if (buffer-known? name)

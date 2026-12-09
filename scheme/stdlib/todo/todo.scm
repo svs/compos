@@ -542,7 +542,7 @@
 (define (todo--changed!)
   (debounce! 'todo-changed todo-redraw-quiet-ms
     (lambda (_)
-      (for-each (lambda (b) (if (window-showing b) (list-refresh! b) (buffer-mark-dirty! b 'todo-list)))
+      (for-each (lambda (b) (list-render! b #t))
                 (filter app-watching? (todo--buffers)))
       (for-each (lambda (b) (if (window-showing b) (todo--detail-render! b) (buffer-mark-dirty! b 'todo-detail)))
                 (filter app-watching? (todo--detail-buffers))))
@@ -3163,12 +3163,12 @@ task that matches, and every ancestor of one so it keeps its place, as
     (for-each (lambda (b)
                 (if (window-showing b)
                     (todo--cards-redraw-soon! b)
-                    (buffer-mark-dirty! b 'todo-cards)))
+                    (list-render! b #f)))
               (todo--buffers))))
 
 (define (todo--on-refresh! b keys)
-  (cond ((memq 'todo-list keys) (list-refresh! b))
-        ((memq 'todo-cards keys) (list-redraw! b))
+  (cond ((memq 'todo-list keys) (list-render! b #t))
+        ((memq 'todo-cards keys) (unless (memq 'list keys) (list-redraw! b)))
         ((memq 'todo-detail keys) (todo--detail-render! b))))
 
 (event-subscribe! "todo-cards" "chat:*" 'todo--on-chat-event)

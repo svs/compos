@@ -211,3 +211,21 @@
                 (check-equal! (window-buffer (active-window)) a2
                               "the selection stays in that pane")))
             (lambda () (pmt-done! (list a c a2)))))))))
+
+(deftest 'pane-home-redraw-skips-hidden-cards
+  "pane-home--redraw! does not re-render a hidden pane card"
+  (lambda ()
+    (let ((card (string-append "*pane card zz-" (number->string (monotonic-ms)) "*"))
+          (renders 0))
+      (buffer-create card)
+      (with-current-buffer card (lambda () (set-mode! "pane-card-mode")))
+      (advice-add! 'pane-card--render! 'before 'zz-pmt-card
+        (lambda (b) (when (equal? b card) (set! renders (+ renders 1)))))
+      (unwind-protect
+        (lambda ()
+          (check-true! (and (member card (pane-card--buffers)) #t) "found via meta.db")
+          (pane-home--redraw!)
+          (check-equal! renders 0 "hidden card not rendered"))
+        (lambda ()
+          (advice-remove! 'pane-card--render! 'zz-pmt-card)
+          (buffer-kill! card))))))

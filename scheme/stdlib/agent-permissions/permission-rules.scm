@@ -499,7 +499,7 @@
                               (add! (list 'kind 'shell 'function sig) (list 'chat cid) 'allow "was the chat's Always")
                               (set! dropped (cons (list c sig) dropped))))
                         (or (buffer-local-value 'permission-always-rules c) '()))))
-          (filter (lambda (b) (equal? (buffer-local-value 'mode-name b) "chat-mode")) (buffer-list)))
+          (buffer-find '(modes ("chat-mode") awake #t)))
         (permission-rules--save!)
         (list 'added (- (length (permission-rules)) before) 'dropped (reverse dropped)))))
 

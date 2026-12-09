@@ -63,6 +63,26 @@
          (equal? (frame-local 'sidebar-group) (sidebar--group))
          w)))
 
+;; The arrange item for this group's sidebar, for panes--draw! to include in
+;; its single window-arrange! pass: the live sidebar window id, or (ID BUF)
+;; when this group remembers an open sidebar not yet on screen.
+(define (sidebar-arrange-item)
+  (let ((w (sidebar-window)))
+    (cond (w w)
+          ((and (boundp '*group-look-active*) *group-look-active*) #f)
+          (else
+           (let ((stale (frame-local 'sidebar-window)))
+             (when (and stale (assoc stale (window-list)))
+               (sidebar--keys! (window-buffer stale) #f)))
+           (let ((e (sidebar--entry)))
+             (and e (caddr e) (string? (cadr e)) (buffer-known? (cadr e))
+                  (let ((id (window-id-new!))
+                        (buf (cadr e)))
+                    (sidebar--keys! buf #t)
+                    (set-frame-local! 'sidebar-window id)
+                    (set-frame-local! 'sidebar-group (sidebar--group))
+                    (list id buf))))))))
+
 ;; the buffer the sidebar shows, else #f
 (define (sidebar-buffer)
   (let ((w (sidebar-window))) (and w (window-buffer w))))

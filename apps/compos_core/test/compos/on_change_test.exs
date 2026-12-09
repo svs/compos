@@ -162,8 +162,8 @@ defmodule Compos.OnChangeTest do
     {:ok, _} = Core.create_buffer(src)
     {:ok, _} = Core.create_buffer(sink)
     {:ok, _} = Core.create_buffer(screen)
-    :ok = Buffer.set_local(src, "group", "ws")
-    :ok = Buffer.set_local(screen, "group", "ws")
+    :ok = Buffer.set_local(src, "group-id", "ws")
+    :ok = Buffer.set_local(screen, "group-id", "ws")
     show(screen)
 
     {:ok, _} =

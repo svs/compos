@@ -234,11 +234,12 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; The chats you used most recently, the most recent first. The recency
 ;; ring holds every buffer, so the walk stops when it has enough chats.
 (define (last-chats)
-  (let loop ((rest (buffer-list-mru)) (out '()) (n 0))
-    (cond ((or (null? rest) (>= n last-chats-limit)) (reverse out))
-          ((and (buffer-known? (car rest)) (chat-buffer? (car rest)))
-           (loop (cdr rest) (cons (car rest) out) (+ n 1)))
-          (else (loop (cdr rest) out n)))))
+  (if (<= last-chats-limit 0)
+      '()
+      (map car (cadr (buffer-rows (list 'modes '("chat-mode")
+                                        'context-only #t
+                                        'limit last-chats-limit
+                                        'fields '()))))))
 
 (define-pseudo-group! "Last chats" last-chats)
 
@@ -1646,13 +1647,18 @@ is forgotten and that group falls back to creation order in the switcher."
 
 (define (group--note-landed!)
   "A landing is a use: the buffers the frame shows after a group switch
-   come to the front of the recent ring, the focused one first. Each
-   window is selected in the frame alone (raw-select-window!), the
-   focused one last, so the model and the focus stay as they are."
+   come to the front of the recent ring, the focused one first, without
+   moving focus or triggering extra window configuration hooks."
   (let* ((focus (active-window))
-         (others (filter (lambda (w) (not (equal? w focus))) (display--work-windows))))
-    (for-each raw-select-window! (reverse others))
-    (when focus (raw-select-window! focus))))
+         (others (filter (lambda (w) (not (equal? w focus))) (display--work-windows)))
+         (note (lambda (w)
+                 (let ((buf (window-buffer w)))
+                   (when (string? buf)
+                     (if (boundp 'mru-note-buffer!)
+                         (mru-note-buffer! buf)
+                         (raw-select-window! w)))))))
+    (for-each note (reverse others))
+    (when focus (note focus))))
 
 (define (switch-to-group! g)
   (let ((id (begin (group-migrate-live!) (group-resolve-id g))))
@@ -2867,17 +2873,26 @@ is forgotten and that group falls back to creation order in the switcher."
               (minibuffer-read-preview "Switch group: " candidates
                 preview!
                 (lambda (name)
-                  (let ((id (group-switch-id name)))
+                  (let* ((id (group-switch-id name))
+                         (same-preview? (and id
+                                             (not (group-elsewhere-frame id))
+                                             (group-preview-shown? id))))
                     (close!)
-                    ;; the switch saves the layout you leave, so put the
-                    ;; windows back before it looks: a preview is not the
-                    ;; arrangement you were working in
-                    (show-here!)
+                    (if same-preview?
+                        ;; the preview already arranged ID on screen and parked
+                        ;; the old group's points; drop the pre-preview snapshot
+                        ;; instead of flashing back to the old group first
+                        (begin
+                          (when (preview-slot) (preview-end #t))
+                          (set! *group-preview-last* (list id (map cadr (window-list)))))
+                        (show-here!))
                     (cond ((and id (group-elsewhere-frame id))
                            ;; an isolated frame keeps the group: go to that
                            ;; frame rather than pull its windows into this one
                            (group-frame-raise! (group-elsewhere-frame id)))
-                          (id (switch-to-group! id))
+                          (id
+                           (switch-to-group! id)
+                           (group-preview-forget!))
                           ;; a name no group has makes that group
                           ((and name (not (equal? (string-trim name) "")))
                            (group-switch-run-new-action! action (string-trim name)))
@@ -2983,19 +2998,20 @@ is forgotten and that group falls back to creation order in the switcher."
 (define (group-cycle-ring &optional mode-only)
   (let* ((gid (group-cycle-group))
          (here (current-buffer))
-         (mode (buffer-local-value 'mode-name here)))
+         (mode (buffer-local-value 'mode-name here))
+         (candidates (map car (cadr (buffer-rows
+                                      (append (if gid
+                                                  (list 'groups (group--aliases gid))
+                                                  '(ungrouped #t))
+                                              (list 'exclude-names (list here) 'fields '())))))))
     (define (same-mode? b)
       (or (not mode-only)
           (if mode (buffer-derived-mode? b mode) (not (buffer-local-value 'mode-name b)))))
     (cons here
           (filter (lambda (b)
-                    (and (group-cycle-member? b gid)
-                         (same-mode? b)
-                         (not (string-prefix? " " b))
-                         (not (buffer-context-only? b))
-                         (not (float--class? b))
-                         (not (equal? b here))))
-                  (buffer-list-mru)))))
+                    (and (same-mode? b)
+                         (not (float--class? b))))
+                  candidates))))
 
 (define (group-cycle! dir &optional mode-only)
   (unless (member (last-command)
@@ -3725,41 +3741,46 @@ is forgotten and that group falls back to creation order in the switcher."
                                                 'groups keys))))))
     (dedupe-names (filter (lambda (n) (member n hits)) names))))
 
+(define (group--aliases id)
+  (let ((record (and id (group-record-by-id id))))
+    (filter (lambda (s) s)
+            (list id
+                  (and record (group-record-name record))
+                  (and record (group-record-origin record))))))
+
 (define (group-buffers g &optional all)
   ;; the live buffers of G; with ALL, also the ones whose memory waits
   ;; on disk, which buffer-list does not name
   (let ((id (group-resolve-id g)))
     (cond ((pseudo-group-id? id) (pseudo-group-buffers id))
-          ((and all id)
-           (map car (cadr (buffer-rows (list 'groups (list id) 'hidden #t 'context-only #t 'fields '(name))))))
-          (else (group-members-of (buffer-list) id)))))
+          ((not id) '())
+          (all (buffer-find (list 'groups (group--aliases id))))
+          (else (buffer-find (list 'groups (group--aliases id) 'awake #t))))))
 
 ;; group-buffers answers the live members only. A kill must reach the
 ;; dormant ones too: they stay asleep in the listings, and a group killed
 ;; without them leaves them behind with no group.
 (define (group-known-buffers g)
   (let ((id (group-resolve-id g)))
-    (if (pseudo-group-id? id)
-        (pseudo-group-buffers id)
-        (group-members-of (map car (cadr (buffer-rows (list 'hidden #t 'fields '()))))
-                          id))))
+    (cond ((pseudo-group-id? id) (pseudo-group-buffers id))
+          ((not id) '())
+          (else (map car (cadr (buffer-rows (list 'groups (group--aliases id) 'hidden #t 'fields '()))))))))
 
 ;; Members in MRU order; buffers never visited this session trail.
-;; A group is a set, so the list dedupes by name.
+;; meta.db sorts by Recent order directly.
 (define (group-buffers-mru g)
   (let ((id (group-resolve-id g)))
     ;; a pseudo group answers in its own order, and that order is the point
-    (if (pseudo-group-id? id)
-        (pseudo-group-buffers id)
-        (let ((mru (group-members-of (buffer-list-mru) id)))
-          (dedupe-names
-            (append mru
-                    (remove (lambda (b) (member b mru))
-                            (group-buffers id))))))))
+    (cond ((pseudo-group-id? id) (pseudo-group-buffers id))
+          ((not id) '())
+          (else (buffer-find (list 'groups (group--aliases id)))))))
 
 (define (group-user-buffers-mru g)
-  (filter (lambda (b) (not (buffer-context-only? b)))
-          (group-buffers-mru g)))
+  (let ((id (group-resolve-id g)))
+    (cond ((pseudo-group-id? id)
+           (filter (lambda (b) (not (buffer-context-only? b))) (pseudo-group-buffers id)))
+          ((not id) '())
+          (else (map car (cadr (buffer-rows (list 'groups (group--aliases id) 'hidden #t 'fields '()))))))))
 
 (define *group-dying* #f)
 
@@ -3807,14 +3828,11 @@ is forgotten and that group falls back to creation order in the switcher."
 (define (group-kill-last-chat group name)
   (let ((id (group-resolve-id group)))
     (and id
-         (let loop ((bs (buffer-list-mru)))
-           (cond ((null? bs) #f)
-                 ((and (not (equal? (car bs) name))
-                       (buffer-exists? (car bs))
-                       (chat-buffer? (car bs))
-                       (equal? (chat-group-id (car bs)) id))
-                  (car bs))
-                 (else (loop (cdr bs))))))))
+         (let ((hits (buffer-find (list 'modes '("chat-mode")
+                                        'groups (group--aliases id)
+                                        'exclude-names (list name)
+                                        'awake #t))))
+           (and (pair? hits) (car hits))))))
 
 ;; the scratch the group already has, other than NAME
 (define (group-kill-existing-scratch group name)

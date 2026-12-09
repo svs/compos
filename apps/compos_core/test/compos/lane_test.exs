@@ -323,6 +323,17 @@ defmodule Compos.LaneTest do
     assert_receive {:mb_done, :ok}, 1_000
   end
 
+  test "Agent.lane ignores legacy group lanes and isolates each chat" do
+    slug = "zz-legacy-agent-#{System.unique_integer([:positive])}"
+    Compos.Core.Roots.put({:agent_lane, slug}, {:group, "grp:old"})
+    on_exit(fn -> Compos.Core.Roots.drop({:agent_lane, slug}) end)
+
+    assert Compos.Core.Agent.lane(slug) == {:agent, slug}
+
+    Compos.Core.Roots.put({:agent_lane, slug}, {:buffer, "*chat*"})
+    assert Compos.Core.Agent.lane(slug) == {:buffer, "*chat*"}
+  end
+
   defp wait_registered(lane) do
     case Registry.lookup(Compos.Core.LaneRegistry, lane) do
       [] -> Process.sleep(5) && wait_registered(lane)

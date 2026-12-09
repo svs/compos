@@ -1710,6 +1710,26 @@ defmodule Compos.Core.Editor do
     changed(:ok, state, f.id)
   end
 
+  def handle_call({:config_gen, fid}, _from, state) do
+    {:reply, Map.get(Map.get(state, :config_gen, %{}), fid, 0), state}
+  end
+
+  def handle_call({:config_hook_done, fid, seen}, _from, state) do
+    gens = Map.get(state, :config_gen, %{})
+    running = Map.get(state, :config_running, %{})
+
+    if Map.get(gens, fid, 0) > seen and Session.ready?() do
+      {:reply, :again, state}
+    else
+      {:reply, :done, Map.put(state, :config_running, Map.delete(running, fid))}
+    end
+  end
+
+  def handle_call({:config_hook_clear, fid}, _from, state) do
+    running = Map.get(state, :config_running, %{})
+    {:reply, :ok, Map.put(state, :config_running, Map.delete(running, fid))}
+  end
+
   defp build_render_state(fid, state) do
     f = frame(state, fid)
     {tree, rendered} = render_walk(f.tree, f.total_rows, f.win_rows, Map.get(f, :group_label), Map.get(f, :win_stacks, %{}))
@@ -1907,6 +1927,8 @@ defmodule Compos.Core.Editor do
   # this server.
   defp notify_configuration(state, fids) do
     keys = Map.get(state, :config_keys, %{})
+    gens = Map.get(state, :config_gen, %{})
+    running = Map.get(state, :config_running, %{})
 
     {keys, changed} =
       Enum.reduce(fids, {keys, []}, fn fid, {keys, acc} ->
@@ -1923,19 +1945,55 @@ defmodule Compos.Core.Editor do
         end
       end)
 
-    if changed != [] and Session.ready?() do
-      for fid <- changed do
-        Task.start(fn ->
-          try do
-            Session.call_named(@config_hook, [], fid, 5_000)
-          catch
-            _, _ -> :ok
+    {gens, running} =
+      if changed != [] and Session.ready?() do
+        # Coalesce a burst of frame mutations (such as panes--draw!) into one
+        # window-configuration-changed! call per frame, re-running only when
+        # another change arrives after the hook starts.
+        Enum.reduce(changed, {gens, running}, fn fid, {gens, running} ->
+          gens = Map.put(gens, fid, Map.get(gens, fid, 0) + 1)
+
+          if Map.get(running, fid) do
+            {gens, running}
+          else
+            Task.start(fn -> run_config_hook(fid) end)
+            {gens, Map.put(running, fid, true)}
           end
         end)
+      else
+        {gens, running}
       end
-    end
 
-    Map.put(state, :config_keys, keys)
+    state
+    |> Map.put(:config_keys, keys)
+    |> Map.put(:config_gen, gens)
+    |> Map.put(:config_running, running)
+  end
+
+  defp run_config_hook(fid) do
+    seen =
+      Compos.Core.Lane.run(
+        :ui,
+        fn _from ->
+          gen = GenServer.call(__MODULE__, {:config_gen, fid})
+          Session.exec_call_named(@config_hook, [], fid)
+          {:reply, gen}
+        end,
+        5_000,
+        "call \#{@config_hook}"
+      )
+
+    case GenServer.call(__MODULE__, {:config_hook_done, fid, seen}) do
+      :again -> run_config_hook(fid)
+      :done -> :ok
+    end
+  catch
+    _, _ ->
+      try do
+        GenServer.call(__MODULE__, {:config_hook_clear, fid})
+      catch
+        _, _ -> :ok
+      end
   end
 
   # --- frame helpers ---------------------------------------------------------

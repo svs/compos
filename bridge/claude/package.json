@@ -1,0 +1,8 @@
+{
+  "name": "compos-claude-bridge",
+  "private": true,
+  "description": "The ACP adapter for Claude that a compos release carries; bin/build-claude-bridge builds it",
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.115.1"
+  }
+}

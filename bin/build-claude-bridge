@@ -1,0 +1,78 @@
+#!/bin/sh
+# Build the ACP adapter for Claude as one program, without the claude that its
+# SDK offers: compos runs the claude the user installed. The program holds the
+# Bun runtime, so it needs no Node.
+#
+#   bin/build-claude-bridge [OUT]
+#
+# OUT is the directory it fills, by default apps/compos_core/priv/bridge, where
+# a checkout finds it. A release build (mix.exs) names its own. BURRITO_TARGET
+# selects the target; the default is this machine.
+#
+# bridge/claude pins the adapter (package.json, bun.lock). To move it: change
+# the version, run `bun install --lockfile-only` there, and test a chat.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=${1:-$root/apps/compos_core/priv/bridge}
+case $out in /*) ;; *) out=$PWD/$out ;; esac
+work=$root/_build/claude-bridge
+bun_version=1.4.2
+# Bun writes inside the build directory only
+export BUN_TMPDIR="$work/tmp" BUN_INSTALL_CACHE_DIR="$work/cache" TMPDIR="$work/tmp"
+mkdir -p "$work/tmp" "$work/cache"
+
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) host=macos_arm ;;
+  Linux-x86_64) host=linux ;;
+  Linux-aarch64) host=linux_arm ;;
+  *) echo "no Bun is pinned for this machine" >&2; exit 1 ;;
+esac
+target=${BURRITO_TARGET:-$host}
+
+# Bun from npm's registry, checked against its pinned sha512. linux is the
+# baseline build: it runs on a CPU without AVX2 too.
+bun_for() {
+  case $1 in
+    macos_arm) pkg=bun-darwin-aarch64
+      sum=MXdZkP1featqxZ+/VTXWG1BVjM4OGBehVY2Q88EeUj/7L0UMeCGItmyPYTN+wxvlGJ6F66JEtzsw+GvQWewnag== ;;
+    linux) pkg=bun-linux-x64-baseline
+      sum=OKKzX/SOVIUVARCzTg+2r4Rcc4fPyWnQmBsd3K08buxeu7DAof4iwW9zSb6Lt1NhTCu4Uhi8k9UeI6f7GEE4Zg== ;;
+    linux_arm) pkg=bun-linux-aarch64
+      sum=3BBP9ovJ2RGHFH6Ae1CAtxNtG1+YY6GD6rmYbsUosoAk9+OEl6zeDQ/k4fBkc6dYOJCtWnx8hUxzNzQATSmvYQ== ;;
+    *) echo "unknown target $1" >&2; exit 1 ;;
+  esac
+  dir=$work/$pkg-$bun_version
+  if [ ! -x "$dir/package/bin/bun" ]; then
+    rm -rf "$dir"; mkdir -p "$dir"
+    curl -fsSL --retry 3 -o "$dir.tgz" "https://registry.npmjs.org/@oven/$pkg/-/$pkg-$bun_version.tgz"
+    got=$(openssl dgst -sha512 -binary "$dir.tgz" | openssl base64 -A)
+    [ "$got" = "$sum" ] || { echo "$pkg: the checksum is wrong" >&2; exit 1; }
+    tar -xzf "$dir.tgz" -C "$dir"; rm -f "$dir.tgz"; chmod +x "$dir/package/bin/bun"
+  fi
+  echo "$dir/package/bin/bun"
+}
+
+bun=$(bun_for "$host")
+runtime=$(bun_for "$target")
+case $target in
+  macos_arm) bun_target=bun-darwin-arm64 ;;
+  linux) bun_target=bun-linux-x64-baseline ;;
+  linux_arm) bun_target=bun-linux-arm64 ;;
+esac
+
+mkdir -p "$work/src" "$out"
+cp "$root/bridge/claude/package.json" "$root/bridge/claude/bun.lock" "$work/src/"
+cd "$work/src"
+"$bun" install --frozen-lockfile --production --omit optional --ignore-scripts --silent
+
+# --no-compile-autoload-*: the program starts in the user's project, whose
+# .env and bunfig.toml are not for it
+"$bun" build node_modules/@agentclientprotocol/claude-agent-acp/dist/index.js \
+  --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
+  --target "$bun_target" --compile-executable-path "$runtime" --outfile "$work/claude-agent-acp"
+
+mv -f "$work/claude-agent-acp" "$out/claude-agent-acp"
+cp node_modules/@agentclientprotocol/claude-agent-acp/LICENSE "$out/LICENSE.claude-agent-acp"
+cp node_modules/@anthropic-ai/claude-agent-sdk/LICENSE.md "$out/LICENSE.claude-agent-sdk.md"
+if [ "$host" = "$target" ]; then "$out/claude-agent-acp" --version </dev/null; fi

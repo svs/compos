@@ -4,8 +4,6 @@
 ;;; fragments, and the connector modeline. Prompt fragments preserve their
 ;;; session-start order.
 
-(require 'acp-registry)
-
 (domain! 'agents)
 (effects! '(write))
 (category! 'chat)
@@ -36,8 +34,17 @@ nonstandard install out of the built-in connector catalog."
              (string? (cadr override))
              (not (equal? (cadr override) "")))
         (append (list 'cmd (cadr override)) config)
-        ;; the program compos installed from the ACP Registry, else PATH's
-        (acp-registry-config config))))
+        (connector-bundled-config config))))
+
+;; 'bundled names a program in priv that a compos release carries. Where it is,
+;; it is the command, and 'bundled-config joins the config. A checkout has it
+;; after bin/build-claude-bridge; without it the 'cmd on PATH runs.
+(define (connector-bundled-config config)
+  (let* ((rel (plist-get config 'bundled))
+         (path (and rel (string-append (compos-priv-dir) "/" rel))))
+    (if (and path (file-exists? path))
+        (append (list 'cmd path) (or (plist-get config 'bundled-config) '()) config)
+        config)))
 
 (define-connector! "claude-code"
   ;; @agentclientprotocol/claude-agent-acp ships this executable. Resolve it
@@ -58,11 +65,13 @@ nonstandard install out of the built-in connector catalog."
     install (("claude" "curl -fsSL https://claude.ai/install.sh | bash")
              ("claude-agent-acp" "npm install -g --no-audit --no-fund --prefer-offline @agentclientprotocol/claude-agent-acp"))
     signin "claude"
-    ;; the registry's archive holds the adapter and the claude it runs, and
-    ;; needs no Node. The steps above serve a machine it has no archive for
-    registry "claude-acp"
-    registry-signin "claude"
-    registry-note "a download of about 230 MB that needs no Node"
+    ;; a release carries the adapter as one program without a claude of its
+    ;; own: it runs the claude the user installed and signed in to, and needs
+    ;; no npm and no Node. An older claude cannot read what the adapter sends
+    bundled "bridge/claude-agent-acp"
+    bundled-config (install (("claude" "curl -fsSL https://claude.ai/install.sh | bash"))
+                    env-programs (("CLAUDE_CODE_EXECUTABLE" "claude"))
+                    min-version (("claude" "2.1.328" "claude update")))
     ;; the compos tools load up front: deferred behind ToolSearch, apropos
     ;; and eval-scheme each cost a round before the first call
     ;; auto memory (~/.claude/projects/*/memory) and CLAUDE.md files stay

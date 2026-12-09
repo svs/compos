@@ -95,9 +95,38 @@ defmodule Compos.ExecPathTest do
     assert {^file, ["--acp"]} = Launch.resolve("zz-shell-adapter --acp", dir)
   end
 
+  test "a command that is a file with a space in its path is one word", %{tmp_dir: dir} do
+    file = program(Path.join(dir, "Application Support"), "zz-bridge")
+    assert {^file, []} = Launch.resolve(file, dir)
+  end
+
+  defmodule EnvTransport do
+    def open(cmd, opts, owner) do
+      send(owner, {:opened, cmd, opts[:env]})
+      {:ok, :fake}
+    end
+  end
+
+  test "an adapter gets the path of the user's program, unless it is set", %{tmp_dir: dir} do
+    file = program(dir, "zz-user-claude")
+    ExecPath.add([Path.dirname(file)])
+    open = &Compos.Core.Agent.Backend.JsonLines.open(&1, "zz", EnvTransport)
+    config = %{"cmd" => "zz", "env" => [["A", "1"]], "env-programs" => [["ZZ_EXE", "zz-user-claude"]]}
+
+    open.(config)
+    assert_received {:opened, "zz", [["A", "1"], ["ZZ_EXE", ^file]]}
+
+    open.(%{config | "env" => [["ZZ_EXE", "/mine"]]})
+    assert_received {:opened, "zz", [["ZZ_EXE", "/mine"]]}
+
+    assert_raise RuntimeError, ~r/not found: zz-no-claude/, fn ->
+      open.(%{config | "env-programs" => [["ZZ_EXE", "zz-no-claude"]]})
+    end
+  end
+
   test "a missing adapter says where compos looked and what installs it" do
     error = assert_raise RuntimeError, fn -> Launch.resolve("zz-no-such-adapter") end
-    assert error.message =~ "agent adapter not found: zz-no-such-adapter"
+    assert error.message =~ "agent program not found: zz-no-such-adapter"
     assert error.message =~ "setup-install-connector"
     assert error.message =~ System.get_env("PATH")
   end

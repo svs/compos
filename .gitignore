@@ -25,6 +25,8 @@ apps/compos_core/native/compos_ts/target/
 apps/compos_core/native/compos_loro/target/
 apps/compos_core/native/compos_rope/target/
 apps/compos_core/priv/native/
+# bin/build-claude-bridge
+apps/compos_core/priv/bridge/
 desktop/src-tauri/target/
 burrito_out/
 

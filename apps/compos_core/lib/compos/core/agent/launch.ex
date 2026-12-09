@@ -38,10 +38,15 @@ defmodule Compos.Core.Agent.Launch do
     # a probe of the shell's PATH that runs now decides what is found, and
     # which PATH the adapter inherits
     ExecPath.await()
-    answer = cmd |> String.split(" ", trim: true) |> unwrap_npx() |> direct(cwd)
+    answer = cmd |> words() |> unwrap_npx() |> direct(cwd)
     :persistent_term.put(key, answer)
     answer
   end
+
+  # a command that is the path of a file is one word: a release on macOS
+  # unpacks under "Application Support"
+  defp words("/" <> _ = cmd), do: if(File.regular?(cmd), do: [cmd], else: String.split(cmd, " ", trim: true))
+  defp words(cmd), do: String.split(cmd, " ", trim: true)
 
   @doc "npx PKG ARGS -> BIN ARGS when the package's bin is installed; other argv unchanged."
   def unwrap_npx(["npx" | rest] = argv) do
@@ -81,8 +86,9 @@ defmodule Compos.Core.Agent.Launch do
     end
   end
 
-  defp not_found(exe) do
-    "agent adapter not found: #{exe}. M-x setup-install-connector installs it. " <>
+  @doc "What a missing program says: its name, what installs it, and where compos looked."
+  def not_found(exe) do
+    "agent program not found: #{exe}. M-x setup-install-connector installs it. " <>
       "compos looked in #{System.get_env("PATH")}"
   end
 

@@ -36,7 +36,7 @@ defmodule Compos.MixProject do
           compos_rpc: :permanent
         ],
         include_executables_for: [:unix],
-        steps: [:assemble, &copy_scheme_packages/1, &Burrito.wrap/1],
+        steps: [:assemble, &copy_scheme_packages/1, &build_claude_bridge/1, &Burrito.wrap/1],
         burrito: [
           targets: [
             macos_arm: [os: :darwin, cpu: :aarch64],
@@ -87,6 +87,15 @@ defmodule Compos.MixProject do
       ~s|(version "#{release.version}" commit "#{commit()}" built "#{built}")\n|
     )
 
+    release
+  end
+
+  # The ACP adapter for Claude, as one program that needs no Node. It runs the
+  # claude the user installed (agent-connectors.scm).
+  defp build_claude_bridge(release) do
+    vsn = release.applications[:compos_core][:vsn]
+    dest = Path.join([release.path, "lib", "compos_core-#{vsn}", "priv", "bridge"])
+    {_, 0} = System.cmd(Path.expand("bin/build-claude-bridge"), [dest], into: IO.stream(), stderr_to_stdout: true)
     release
   end
 

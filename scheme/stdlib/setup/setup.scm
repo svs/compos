@@ -122,10 +122,15 @@
 ;; an install terminal says it finished: the program can be in a directory
 ;; that only a new shell has on PATH
 (define (setup--installed-heard buf name value)
-  (when (equal? name "compos-setup")
-    (setup--registry-installed!)
-    (setup-refresh-path!)))
+  (when (equal? name "compos-setup") (setup-refresh-path!)))
 (add-hook! 'terminal-var-hook 'setup--installed-heard)
+
+(define (setup--bundled-hidden-by? name path)
+  (let* ((e (assoc name *agent-connectors*))
+         (config (if e (cadr e) '()))
+         (program (setup--cmd-program (plist-get config 'cmd))))
+    (and program (plist-get (connector-bundled-config config) 'env-programs)
+         (equal? path (setup--npm-program program)))))
 
 (define (setup--adopt-npm-command! name)
   "When the program of connector NAME is not on PATH but npm installed it,
@@ -136,7 +141,11 @@
         (saved (assoc name agent-connector-command-overrides)))
     (when (and saved (string? (cadr saved))
                (let ((p (setup--cmd-program (cadr saved))))
-                 (and p (equal? (substring p 0 1) "/") (not (file-exists? p)))))
+                 (and p (equal? (substring p 0 1) "/")
+                      (or (not (file-exists? p))
+                          ;; the npm path saved here before would hide the
+                          ;; adapter that compos now carries
+                          (setup--bundled-hidden-by? name p)))))
       (customize-save! 'agent-connector-command-overrides others))
     (let* ((cmd (plist-get (connector-config name) 'cmd))
            (program (and (string? cmd) (setup--cmd-program cmd)))
@@ -246,7 +255,10 @@
 
 (define (setup--cmd-program cmd)
   "The program a connector's cmd runs: the first word, before its arguments."
-  (if (or (not cmd) (equal? cmd "")) #f (car (string-split cmd " "))))
+  (cond ((or (not cmd) (equal? cmd "")) #f)
+        ;; the path of a file is one word: it can have a space in it
+        ((and (string-prefix? "/" cmd) (file-exists? cmd)) cmd)
+        (else (car (string-split cmd " ")))))
 
 (define (setup--cmd-available? cmd)
   "#t when this machine can actually run the connector's command. The first
@@ -334,9 +346,12 @@
        (setup--adopt-npm-command! name)
        (let* ((config (connector-config name))
               (cmd (plist-get config 'cmd))
+              ;; a bundled adapter is always here; what it runs can be missing
+              (missing (if (plist-get config 'env-programs) (setup-agent-missing-steps name) '()))
               (signed-in (setup--signed-in-by-file? config)))
-         (cons (list 'kind 'program 'owner name 'met (setup--cmd-available? cmd)
-                     'program (setup--cmd-label cmd) 'install (plist-get config 'install))
+         (cons (list 'kind 'program 'owner name 'met (and (null? missing) (setup--cmd-available? cmd))
+                     'program (if (pair? missing) (car (car missing)) (setup--cmd-label cmd))
+                     'install (plist-get config 'install))
                (map (lambda (s)
                       (list 'kind 'secret 'owner name 'secret s
                             'met (or signed-in (secret-set? s))))
@@ -701,8 +716,7 @@
 ;; A connector declares its install: 'install is ((PROGRAM COMMAND) ...), the
 ;; steps that install each program that is missing, in order, and 'signin is
 ;; the command the user runs once after the install. The npm packages resolve
-;; through PATH, so the connectors find them. 'registry names an agent of the
-;; ACP Registry (acp-registry.scm), whose standalone program comes first.
+;; through PATH, so the connectors find them.
 
 ;; the config of connector NAME when it declares install steps, else #f
 (define (setup--agent-install name)
@@ -710,51 +724,38 @@
     (and (pair? (plist-get config 'install)) config)))
 
 (define (setup-agent-missing-steps name)
-  "The (PROGRAM COMMAND [SUMMARY SIGNIN]) steps of connector NAME whose program
-   is not on PATH. What the ACP Registry has for this machine replaces them."
-  (let* ((config (connector-config name))
-         (id (plist-get config 'registry))
-         (missing (if (and id (acp-registry-installed id))
-                      '()
-                      (filter (lambda (step) (not (setup--program-present? (car step))))
-                              (or (plist-get config 'install) '()))))
-         (step (and (pair? missing) (acp-registry-step config))))
-    (if step (list step) missing)))
+  "The (PROGRAM COMMAND) steps of connector NAME whose program is not on PATH,
+   and the update of one that is older than the connector can use."
+  (let ((config (connector-config name)))
+    (append
+      (filter (lambda (step) (not (setup--program-present? (car step))))
+              (or (plist-get config 'install) '()))
+      (map (lambda (m) (list (car m) (caddr m)))
+           (filter (lambda (m) (setup--program-old? (car m) (cadr m)))
+                   (or (plist-get config 'min-version) '()))))))
 
-(define (setup-agent-update-step name)
-  "The step that moves connector NAME, which works now, to what the ACP Registry
-   has, or #f. A command of the user's own stays."
-  (and (null? (setup-agent-missing-steps name))
-       (not (setup--own-command? name))
-       (acp-registry-step (connector-config name))))
+;; (PATH VERSION) of each program that was new enough: programs only move up,
+;; so one good answer is enough
+(define *setup--new-enough* '())
 
-;; an override that is not the npm path setup--adopt-npm-command! saved
-(define (setup--own-command? name)
-  (let ((saved (assoc name agent-connector-command-overrides)))
-    (and saved (string? (cadr saved)) (not (equal? (cadr saved) ""))
-         (not (setup--adopted? name (cadr saved))))))
+(define (setup--program-version path)
+  "The version PATH says with --version, such as 2.1.339, or #f."
+  (let ((word (car (string-split (string-trim (shell-command->string
+                                                (string-append (sh-quote path) " --version 2>/dev/null </dev/null")))
+                                 " "))))
+    (and (pair? (cdr (string-split word ".")))
+         (string->number (car (string-split word ".")))
+         word)))
 
-(define (setup--adopted? name cmd)
-  (let* ((e (assoc name *agent-connectors*))
-         (program (and e (setup--cmd-program (plist-get (cadr e) 'cmd)))))
-    (and program (equal? (setup--cmd-program cmd) (setup--npm-program program)))))
-
-;; what the registry installed is in use from now on: the npm path that setup
-;; saved before would hide it
-(define (setup--registry-installed!)
-  (let ((ids (acp-registry-rescan!)))
-    (for-each
-      (lambda (o)
-        (let ((e (assoc (car o) *agent-connectors*)))
-          (when (and e (member (plist-get (cadr e) 'registry) ids)
-                     (string? (cadr o)) (setup--adopted? (car o) (cadr o)))
-            (customize-save! 'agent-connector-command-overrides
-                             (alist-delete agent-connector-command-overrides (car o))))))
-      agent-connector-command-overrides)))
-
-(define (setup-registry-ids)
-  "The ACP Registry ids the connectors name."
-  (filter string? (map (lambda (c) (plist-get (cadr c) 'registry)) *agent-connectors*)))
+(define (setup--program-old? program least)
+  "#t when PROGRAM is here and says a version before LEAST."
+  (let ((path (executable-find program)))
+    (and path
+         (not (member (list path least) *setup--new-enough*))
+         (let ((v (setup--program-version path)))
+           (if (and v (release-version<? v least))
+               #t
+               (begin (set! *setup--new-enough* (cons (list path least) *setup--new-enough*)) #f))))))
 
 (define (setup--steps-need-npm? steps)
   (and (find (lambda (step) (string-prefix? "npm " (cadr step))) steps) #t))
@@ -769,8 +770,7 @@
 (define (setup-agent-install-script name steps)
   "The shell text that runs STEPS for agent NAME, then leaves a login shell.
    The shell stays so that the user can read the output and sign in."
-  (let ((signin (or (find string? (map (lambda (step) (and (> (length step) 3) (nth 3 step))) steps))
-                    (plist-get (setup--agent-install name) 'signin))))
+  (let ((signin (plist-get (setup--agent-install name) 'signin)))
     (string-append
       ;; a quiet download looks like a hung black screen: say what runs
       ;; and that it takes a while, before each step
@@ -799,21 +799,8 @@
   "Install the coding agent NAME in a terminal buffer. Return the buffer, or
    #f when nothing runs: every program is present, or npm is missing. SHOW
    puts the buffer on screen; the default opens it in the next column,
-   so the screen that asked for the install stays. A connector of the ACP
-   Registry asks the registry first when its last answer is old; the terminal
-   then opens when it answered, and this returns #f."
-  (if (and (plist-get (connector-config name) 'registry) (acp-registry-stale?))
-      (begin
-        (message (string-append "Setup: asking the ACP Registry about " name "..."))
-        (acp-registry-refresh! (setup-registry-ids)
-          (lambda (ok) (setup--install-agent-now! name show)))
-        #f)
-      (setup--install-agent-now! name show)))
-
-(define (setup--install-agent-now! name show)
-  (let* ((missing (setup-agent-missing-steps name))
-         (update (and (null? missing) (setup-agent-update-step name)))
-         (steps (if update (list update) missing)))
+   so the screen that asked for the install stays."
+  (let ((steps (setup-agent-missing-steps name)))
     (cond
       ((null? steps)
        (message (string-append "Setup: " name " is already installed"))

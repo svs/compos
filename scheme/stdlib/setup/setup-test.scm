@@ -168,7 +168,9 @@
   "built-in ACP commands resolve through PATH instead of an author's checkout"
   (lambda ()
     (check-equal!
-      (plist-get (agent-resolve-config '(connector "claude-code")) 'cmd)
+      ;; a checkout can have built the adapter a release carries
+      (with-stub 'connector-bundled-config (lambda (config) config)
+        (lambda () (plist-get (agent-resolve-config '(connector "claude-code")) 'cmd)))
       "claude-agent-acp"
       "the maintained Claude ACP executable")
     (check-equal!
@@ -235,10 +237,37 @@
 
 ;;; --- install a coding agent ----------------------------------------------------
 
-(define (setup-test--with-present present fn)
-  (with-stub 'setup--program-present?
-    (lambda (program) (and (member program present) #t))
+;; BUNDLED is #t for a compos that carries the Claude adapter
+(define (setup-test--with-present present fn &optional bundled)
+  (with-stubs
+    (list (list 'setup--program-present? (lambda (program) (and (member program present) #t)))
+          (list 'connector-bundled-config
+                (lambda (config)
+                  (if (and bundled (plist-get config 'bundled))
+                      (append (list 'cmd "/bin/sh") (plist-get config 'bundled-config) config)
+                      config))))
     fn))
+
+(deftest 'a-bundled-adapter-needs-only-the-users-claude
+  "with the adapter in the release, setup asks for claude alone, and for an update when it is old"
+  (lambda ()
+    (let ((needs (lambda (present version)
+                   (with-stubs
+                     (list (list 'executable-find (lambda (p) (and (member p present) (string-append "/zz/" p))))
+                           (list 'setup--program-version (lambda (p) version))
+                           (list 'agent-connector-command-overrides '())
+                           (list '*setup--new-enough* '()))
+                     (lambda ()
+                       (setup-test--with-present present
+                         (lambda ()
+                           (list (setup-agent-missing-steps "claude-code")
+                                 (plist-get (car (setup-connector-requirements "claude-code")) 'met)))
+                         #t))))))
+      (check-equal! (map car (car (needs '() #f))) '("claude") "a bare machine needs claude, not the adapter")
+      (check-false! (cadr (needs '() #f)) "and is not ready")
+      (check-equal! (needs '("claude") "2.1.339") '(() #t) "claude is here: ready")
+      (check-equal! (needs '("claude") "2.1.99") '((("claude" "claude update")) #f) "an old claude is updated")
+      (check-equal! (needs '("claude") #f) '(() #t) "a version it cannot read does not stop the user"))))
 
 (deftest 'an-agent-install-runs-only-the-missing-steps
   "a program already on PATH is not installed again"
@@ -263,14 +292,10 @@
       (check-contains! script "-l" "a login shell stays"))))
 
 (deftest 'an-installed-agent-starts-no-terminal
-  "nothing runs when every program is present and the registry has nothing new"
+  "nothing runs when every program is present"
   (lambda ()
-    (check-false! (with-stubs
-                    (list (list 'acp-registry-stale? (lambda () #f))
-                          (list 'acp-registry-offer (lambda (id) #f)))
-                    (lambda ()
-                      (setup-test--with-present '("claude" "claude-agent-acp" "npm")
-                        (lambda () (setup-install-agent! "claude-code")))))
+    (check-false! (setup-test--with-present '("claude" "claude-agent-acp" "npm")
+                    (lambda () (setup-install-agent! "claude-code")))
                   "no install")
     (check-false! (buffer-exists? (setup-agent-install-buffer "claude-code"))
                   "no terminal buffer")))

@@ -9,6 +9,7 @@ defmodule Compos.Core.Agent.Backend.JsonLines do
   `pending_rpc` (id -> the method the answer belongs to).
   """
 
+  alias Compos.Core.ExecPath
   alias Compos.Core.JsonRpc
 
   @doc "Open the adapter CONFIG names, DEFAULT-CMD when it names none, for this process: the transport fields of a state."
@@ -16,10 +17,32 @@ defmodule Compos.Core.Agent.Backend.JsonLines do
     cmd = Map.get(config, "cmd", default_cmd)
 
     {:ok, tp} =
-      transport.open(cmd, [cd: Map.get(config, "cwd"), env: Map.get(config, "env")], self())
+      transport.open(cmd, [cd: Map.get(config, "cwd"), env: env(config)], self())
 
     %{transport: transport, tp: tp, partial: "", next_id: 1, pending_rpc: %{}}
   end
+
+  # "env-programs" is [[VARIABLE, PROGRAM]]: the adapter reads the full path of
+  # a program the user installed from VARIABLE. A value that is set stays.
+  defp env(config) do
+    env = Map.get(config, "env")
+
+    case Map.get(config, "env-programs") do
+      [_ | _] = programs ->
+        set = for pair <- env || [], do: pair_name(pair)
+
+        (env || []) ++
+          for [name, program] <- programs, name not in set do
+            [name, ExecPath.find(program) || raise(Compos.Core.Agent.Launch.not_found(program))]
+          end
+
+      _ ->
+        env
+    end
+  end
+
+  defp pair_name({name, _}), do: name
+  defp pair_name([name | _]), do: name
 
   @doc "What a message to the backend is: {:data, bytes} or {:exit, status} from its transport, or :other."
   def classify({:acp_data, data}, _state), do: {:data, data}

@@ -416,11 +416,15 @@
 (effects! '(write display external))
 (define (questions-show! q)
   "(questions-show! QUESTION) -- draw QUESTION's page and show it beside the listing"
-  (when q
+  (cond
+   ((not q) #f)
+   ((questions--live? q)
+    (let ((c (questions--chat-buffer q))) (when c (display-buffer-detail! c (questions--listing)))))
+   (else
     (let ((buf (questions--page! q)))
       (questions--claim! buf 'detail)
       (questions--wa-fetch! q #f)
-      (display-buffer-detail! buf (questions--listing)))))
+      (display-buffer-detail! buf (questions--listing))))))
 
 ;;; ------------------------------------------------------------- ask
 (effects! '(write))
@@ -428,9 +432,16 @@
   (for-each (lambda (b) (when (and (equal? (buffer-local-value 'mode-name b) *questions-mode*) (app-watching? b)) (list-refresh! b)))
             (buffer-list)))
 
+(define (questions--live? q) (eq? (plist-get q 'kind) 'live))
+
 (define (questions--notice-options q)
   "the options a notice has buttons for; the page has them all"
   (let ((o (plist-get q 'options))) (if (> (length o) 4) (take-n o 4) o)))
+
+(define (questions--open-chat! q)
+  "go to the chat that asked Q"
+  (let ((b (questions--chat-buffer q)))
+    (if b (todo--show-chat! b) (message "No chat for this question"))))
 
 (define (questions--notify! q)
   "the corner shows Q until you open it or answer it"
@@ -439,7 +450,8 @@
     (notify! "question" (plist-get q 'question)
              (or (and (plist-get q 'suggest) (string-append "Suggestion: " (plist-get q 'suggest))) (plist-get q 'about) (plist-get q 'client))
              (list 'buffer page 'question (plist-get q 'id) 'sticky #t
-                   'actions (append (map (lambda (o) (questions--short (car o) 60)) (questions--notice-options q)) '("Answer…"))))))
+                   'actions (if (questions--live? q) '("Open chat")
+                                (append (map (lambda (o) (questions--short (car o) 60)) (questions--notice-options q)) '("Answer…")))))))
 
 (define (questions--unique-id! id title)
   "two todos filed in one second can share an id: give this one its own, or an answer lands on the other"
@@ -584,8 +596,9 @@
   (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open))))
     (if (not q)
         (begin (notifications-resolve! (questions--page id)) (message "That question is closed"))
+        (if (questions--live? q) (questions--open-chat! q)
         (let ((opts (questions--notice-options q)))
-          (questions--send! q (and (< n (length opts)) (car (list-ref opts n))) #t)))))
+          (questions--send! q (and (< n (length opts)) (car (list-ref opts n))) #t))))))
 
 (for-each
   (lambda (n)
@@ -660,8 +673,9 @@
 (define (questions-visit! id)
   "(questions-visit! ID) -- open M-x questions with question ID's page; what a click on its notice does"
   (let ((q (questions-get id)))
-    (run-command "questions")
-    (if q (questions-show! q) (message "That question is closed"))))
+    (if (and q (questions--live? q)) (questions--open-chat! q)
+        (begin (run-command "questions")
+               (if q (questions-show! q) (message "That question is closed"))))))
 
 (effects! '(read))
 (public! 'questions-open "(questions-open) -- every open question for the user as plists, the one due first on top")

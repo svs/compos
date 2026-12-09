@@ -592,13 +592,16 @@
     'initial (or initial "")))
 
 (define (questions-notice-act! id n)
-  "(questions-notice-act! ID N) -- button N (from 0) on question ID's notice: the answer prompt with that option typed, or empty for the last button. RET sends it; no window changes"
+  "(questions-notice-act! ID N) -- button N (from 0) on question ID's notice: an option button sends that option as the answer, the last button opens an empty answer prompt; no window changes"
   (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open))))
     (if (not q)
         (begin (notifications-resolve! (questions--page id)) (message "That question is closed"))
         (if (questions--live? q) (questions--open-chat! q)
         (let ((opts (questions--notice-options q)))
-          (questions--send! q (and (< n (length opts)) (car (list-ref opts n))) #t))))))
+          (if (< n (length opts))
+              (let ((pick (car (list-ref opts n))))
+                (message (string-append "Answered " pick ": " (questions-answer! (plist-get q 'id) pick))))
+              (questions--send! q #f #t)))))))
 
 (for-each
   (lambda (n)

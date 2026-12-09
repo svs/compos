@@ -157,13 +157,22 @@
         (project-defaults-apply! buf root)))
     (buffer-list)))
 
-(define (project-config-load! root)
-  (let ((path (and root (string-append root "/compos.scm"))))
+(define (project-config-load! root &optional buf)
+  ;; BUF names the one buffer that asked, a visit or a wake. It alone gets the
+  ;; defaults unless compos.scm changed them: walking every buffer of the
+  ;; project on each wake made waking a buffer cost the whole buffer list.
+  (let* ((path (and root (string-append root "/compos.scm")))
+         (before (assoc root *project-defaults*))
+         (apply! (lambda ()
+                   (let ((after (assoc root *project-defaults*)))
+                     (if (and buf (equal? before after))
+                         (project-defaults-apply! buf root)
+                         (project-defaults-apply-project! root))))))
     (if (not (and path (file-exists? path)))
         (begin
           (set! *project-defaults*
             (alist-delete *project-defaults* root))
-          (project-defaults-apply-project! root)
+          (apply!)
           '())
         (let ((source (read-file path)))
           (set! *project-default-root* root)
@@ -173,7 +182,7 @@
             (if (equal? (car result) 'ok)
                 (begin
                   (set! *project-defaults* (alist-put *project-defaults* root *project-default-pending*))
-                  (project-defaults-apply-project! root)
+                  (apply!)
                   *project-default-pending*)
                 (begin
                   (message
@@ -408,7 +417,7 @@ with or without --max-columns in project-ripgrep-args." 'group 'project)
   (let ((root (project-buffer-root buf)))
     (when root
       (with-current-buffer buf
-        (lambda () (project-config-load! root)))))
+        (lambda () (project-config-load! root buf)))))
   buf)
 
 (define (project--config-hook!)

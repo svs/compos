@@ -1239,6 +1239,9 @@
   "(preview-dismiss!) — dismiss the preview overlay on screen; #t when there was one")
 (public! 'preview-shown
   "(preview-shown) — the buffer the frame's preview overlay shows, or #f")
+(public! 'preview-slot
+  "(preview-slot) — the frame's open preview record (BUF WHERE FROM SHOWN DATA TREE), or #f when no preview is open")
+(catalog-meta! 'function "preview-slot" 'domain 'windows 'effects '(read))
 (public! 'preview-too-big?
   "(preview-too-big? PATH) — #t when a preview of PATH would open a file over preview-max-file-size; a path with a buffer already, a directory, and a remote path answer #f")
 (public! 'preview-say-too-big!

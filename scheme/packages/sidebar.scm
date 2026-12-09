@@ -67,21 +67,31 @@
 ;; its single window-arrange! pass: the live sidebar window id, or (ID BUF)
 ;; when this group remembers an open sidebar not yet on screen.
 (define (sidebar-arrange-item)
-  (let ((w (sidebar-window)))
-    (cond (w w)
-          ((and (boundp '*group-look-active*) *group-look-active*) #f)
-          (else
-           (let ((stale (frame-local 'sidebar-window)))
-             (when (and stale (assoc stale (window-list)))
-               (sidebar--keys! (window-buffer stale) #f)))
-           (let ((e (sidebar--entry)))
-             (and e (caddr e) (string? (cadr e)) (buffer-known? (cadr e))
-                  (let ((id (window-id-new!))
-                        (buf (cadr e)))
-                    (sidebar--keys! buf #t)
-                    (set-frame-local! 'sidebar-window id)
-                    (set-frame-local! 'sidebar-group (sidebar--group))
-                    (list id buf))))))))
+  ;; a group look (C-x g preview) draws the group it looks at, and to a
+  ;; look the sidebar is just another buffer of that group: the group's own
+  ;; open sidebar, in a window of the look's own that nothing records, or
+  ;; none. The look's end puts the frame you came from back.
+  (cond
+    ((and (boundp '*group-look-group*) *group-look-group*)
+     (let ((e (assoc *group-look-group* (or (frame-local 'sidebars) '()))))
+       (and e (caddr e) (string? (cadr e)) (buffer-known? (cadr e))
+            (list (window-id-new!) (cadr e)))))
+    ((and (boundp '*group-look-active*) *group-look-active*) #f)
+    (else
+      (let ((w (sidebar-window)))
+        (cond (w w)
+              (else
+               (let ((stale (frame-local 'sidebar-window)))
+                 (when (and stale (assoc stale (window-list)))
+                   (sidebar--keys! (window-buffer stale) #f)))
+               (let ((e (sidebar--entry)))
+                 (and e (caddr e) (string? (cadr e)) (buffer-known? (cadr e))
+                      (let ((id (window-id-new!))
+                            (buf (cadr e)))
+                        (sidebar--keys! buf #t)
+                        (set-frame-local! 'sidebar-window id)
+                        (set-frame-local! 'sidebar-group (sidebar--group))
+                        (list id buf))))))))))
 
 ;; the buffer the sidebar shows, else #f
 (define (sidebar-buffer)

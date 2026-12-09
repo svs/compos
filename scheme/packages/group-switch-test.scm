@@ -1289,8 +1289,8 @@
           (group-preview-layout-cache-clear!))))
     (t--sw-done!)))
 
-(deftest 'group-preview-shows-dormant-checkpoint-without-waking
-  "highlighting a group with a dormant buffer previews checkpoint text and keeps it asleep"
+(deftest 'group-preview-shows-dormant-buffer-and-sleeps-it-on-cancel
+  "highlighting a group shows its dormant buffer for real, and cancel puts it back to sleep"
   (lambda ()
     (t--sw-setup!)
     (let* ((style group-switch-style)
@@ -1316,23 +1316,15 @@
           (run-command "group-switch")
           (t--sw-type! "zzsw-dorm-there")
           (check-true!
-            (wait-until (lambda ()
-                          (let ((shown (map cadr (window-list))))
-                            (and (pair? shown) (group-preview-buffer? (car shown)))))
+            (wait-until (lambda () (equal? (map cadr (window-list)) (list dorm)))
                         1500 20)
-            "preview renders an ephemeral preview buffer")
-          (let ((pbuf (car (map cadr (window-list)))))
-            (check-false! (buffer-exists? dorm) "dormant buffer stays asleep during preview")
-            (check-contains! (buffer-text pbuf) "checkpoint preview body line"
-                             "preview shows the checkpoint text")
-            (check-equal! (buffer-modeline-name pbuf) (buffer-modeline-name dorm)
-                          "preview modeline shows the dormant buffer name"))
+            "preview shows the real buffer")
+          (check-contains! (buffer-text dorm) "checkpoint preview body line"
+                           "the woken buffer has its text")
           (t--sw-key! "cancel")
           (check-equal! (map cadr (window-list)) (list t--sw-first)
                         "cancel restores the original frame")
-          (check-false! (buffer-exists? dorm) "cancel never wakes the dormant buffer")
-          (check-equal! (filter group-preview-buffer? (buffer-list)) '()
-                        "cancel kills ephemeral preview buffers"))
+          (check-false! (buffer-exists? dorm) "cancel puts the woken buffer back to sleep"))
         (lambda ()
           (when (minibuffer-active?) (minibuffer-cancel!))
           (group-preview-cleanup!)
@@ -1341,8 +1333,62 @@
           (set! group-switch-style style))))
     (t--sw-done!)))
 
-(deftest 'group-preview-wakes-dormant-buffer-only-on-ret
-  "confirming a previewed group with RET wakes its dormant buffer and drops the preview buffer"
+(deftest 'group-preview-draws-the-groups-own-sidebar
+  "a preview draws the group it looks at with its own sidebar, not this group's; cancel brings this one back"
+  (lambda ()
+    (t--sw-setup!)
+    (let* ((style group-switch-style)
+           (ms group-switch-preview-ms)
+           (here (group-record-create! "zzsw-side-here"))
+           (there (group-record-create! "zzsw-side-there"))
+           (other "*zzsw-side-other*")
+           (side (string-append "*zzsw-side-" (number->string (monotonic-ms)) "*"))
+           (side2 (string-append "*zzsw-side2-" (number->string (monotonic-ms)) "*")))
+      (test-buffer! other "the other group")
+      (buffer-create side)
+      (buffer-add-group! t--sw-first here)
+      (buffer-add-group! other there)
+      (delete-other-windows!)
+      (t--sw-show-here! other)
+      (group-layout-save! there)
+      (delete-other-windows!)
+      (t--sw-show-here! t--sw-first)
+      (set-frame-local! 'current-group here)
+      (sidebar-show! side)
+      (check-equal! (sidebar-buffer) side "sidebar open here")
+      (buffer-create side2)
+      (set-frame-local! 'sidebars
+        (cons (list there side2 #t) (or (frame-local 'sidebars) '())))
+      (set! group-switch-style "popup")
+      (set! group-switch-preview-ms 20)
+      (unwind-protect
+        (lambda ()
+          (run-command "group-switch")
+          (t--sw-type! "zzsw-side-there")
+          (check-true!
+            (wait-until (lambda ()
+                          (let ((shown (map cadr (window-list))))
+                            (and (member other shown) (member side2 shown)
+                                 (not (member side shown)))))
+                        1500 20)
+            "the preview shows the other group with its own sidebar, not this one's")
+          (t--sw-key! "cancel")
+          (check-true! (member side (map cadr (window-list)))
+                       "cancel brings the sidebar back"))
+        (lambda ()
+          (when (minibuffer-active?) (minibuffer-cancel!))
+          (when (sidebar-window) (sidebar-close!))
+          (when (buffer-known? side) (buffer-kill! side))
+          (when (buffer-known? side2) (buffer-kill! side2))
+          (set-frame-local! 'sidebars
+            (filter (lambda (e) (not (equal? (car e) there))) (or (frame-local 'sidebars) '())))
+          (when (buffer-known? other) (buffer-kill! other))
+          (set! group-switch-preview-ms ms)
+          (set! group-switch-style style))))
+    (t--sw-done!)))
+
+(deftest 'group-preview-keeps-woken-buffer-on-ret
+  "confirming a previewed group with RET keeps the buffer the preview woke"
   (lambda ()
     (t--sw-setup!)
     (let* ((style group-switch-style)
@@ -1367,18 +1413,13 @@
           (run-command "group-switch")
           (t--sw-type! "zzsw-wake-there")
           (check-true!
-            (wait-until (lambda ()
-                          (let ((shown (map cadr (window-list))))
-                            (and (pair? shown) (group-preview-buffer? (car shown)))))
+            (wait-until (lambda () (equal? (map cadr (window-list)) (list dorm)))
                         1500 20)
-            "preview shows ephemeral buffer first")
-          (check-false! (buffer-exists? dorm) "still asleep before RET")
+            "preview shows the real buffer")
           (t--sw-key! "confirm")
-          (check-true! (buffer-exists? dorm) "RET wakes the dormant buffer")
+          (check-true! (buffer-exists? dorm) "RET keeps the buffer awake")
           (check-equal! (map cadr (window-list)) (list dorm)
-                        "frame now displays the real buffer")
-          (check-equal! (filter group-preview-buffer? (buffer-list)) '()
-                        "ephemeral preview buffers are cleaned up"))
+                        "frame displays the group's buffer"))
         (lambda ()
           (when (minibuffer-active?) (minibuffer-cancel!))
           (group-preview-cleanup!)

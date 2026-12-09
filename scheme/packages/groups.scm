@@ -2690,6 +2690,10 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; Invalidated when a group layout, membership, or non-internal buffer changes.
 (define *group-preview-layout-cache* '())
 
+;; The group a look is drawing, only while it draws: its sidebar is drawn
+;; as one of its buffers (sidebar.scm).
+(define *group-look-group* #f)
+
 (define *group-preview-buffer-prefix* " *group-preview:")
 
 (define (group-preview-buffer? name)
@@ -2861,28 +2865,29 @@ is forgotten and that group falls back to creation order in the switcher."
       (cons out substituted))))
 
 (define (group-preview-apply! g layout &optional dormant-texts)
-  ;; Draw LAYOUT for previewing G. Dormant visible buffers render from
-  ;; checkpoint text in ephemeral preview buffers and stay asleep until RET.
+  ;; Draw LAYOUT for previewing G with its real buffers, and answer the
+  ;; dormant ones the look woke, for the prompt to put back to sleep. A
+  ;; wake is cheap enough for this (project-configure-buffer! no longer
+  ;; walks every buffer); a plain-text stand-in lost the buffer's mode and
+  ;; faces. DORMANT-TEXTS is accepted and ignored.
   (if (group-preview-shown? g)
       '()
-      (let* ((sub (group-preview--substitute-dormant layout (or dormant-texts '())))
-             (draw-layout (car sub))
-             (substituted? (cdr sub))
-             (had-saved? (and (not substituted?) (panes-layout-of g) #t))
+      (let* ((asleep (group-preview--dormant-visible layout))
+             (had-saved? (and (panes-layout-of g) #t))
              (standing *group-current-inhibit*))
         (set! *group-current-inhibit* #t)
         ;; Stays set until the frame is yours again: the look outlives the draw.
         (set! *group-look-active* #t)
-        (let ((drawn (panes-look! draw-layout (and had-saved? g))))
+        ;; the sidebar draws as G's own (sidebar.scm sidebar-arrange-item)
+        (set! *group-look-group* g)
+        (let ((drawn (unwind-protect
+                       (lambda () (panes-look! layout (and had-saved? g)))
+                       (lambda () (set! *group-look-group* #f)))))
           (when had-saved?
             (group-preview--cache-put! g drawn)))
         (set! *group-current-inhibit* standing)
-        (let ((shown (map cadr (window-list))))
-          (when (and substituted? (boundp 'dashboard--sync!))
-            (for-each (lambda (b) (when (group-preview-buffer? b) (dashboard--sync! b)))
-                      shown))
-          (set! *group-preview-last* (list g shown)))
-        '())))
+        (set! *group-preview-last* (list g (map cadr (window-list))))
+        (filter buffer-exists? asleep))))
 
 (define (group-preview-draw! index g &optional dormant-texts)
   ;; Draw G's preview layout without waking dormant buffers.
@@ -3059,7 +3064,9 @@ is forgotten and that group falls back to creation order in the switcher."
                      (preview-show
                        (lambda ()
                          (unless (preview-stale? gen name)
-                           (group-preview-apply! id layout checkpoint-cache)))
+                           (set! woken
+                             (append (group-preview-apply! id layout)
+                                     woken))))
                        'frame home))))
                (preview-now!
                  (lambda (gen name)
@@ -3069,27 +3076,8 @@ is forgotten and that group falls back to creation order in the switcher."
                            ;; An unmatched filter leaves the invoking windows intact.
                            (show-here!)
                            (unless (group-preview-shown? id)
-                             (let* ((layout (group-preview-target-layout index id))
-                                    (asleep (group-preview--dormant-visible layout))
-                                    (missing (filter (lambda (b) (not (assoc b checkpoint-cache))) asleep)))
-                               (if (null? missing)
-                                   (draw-preview! gen name id layout)
-                                   (begin
-                                     (cancel-preview-task!)
-                                     (set! preview-task
-                                       (task-run!
-                                         (lambda ()
-                                           (map (lambda (b) (cons b (group-preview--read-dormant-text b)))
-                                                missing))
-                                         (lambda (ok? res)
-                                           (set! preview-task #f)
-                                           (when (and ok? (list? res))
-                                             (for-each
-                                               (lambda (pair)
-                                                 (set! checkpoint-cache
-                                                       (alist-put checkpoint-cache (car pair) (cdr pair))))
-                                               res))
-                                           (draw-preview! gen name id layout)))))))))))))
+                             (draw-preview! gen name id
+                                            (group-preview-target-layout index id))))))))
                ;; a look per highlight that RESTS: C-n held down moves the
                ;; highlight faster than a frame draws.
                (preview!
@@ -5666,6 +5654,8 @@ is forgotten and that group falls back to creation order in the switcher."
 (public! 'group-members-of "(group-members-of NAMES G) — the buffers of NAMES that belong to group G")
 (public! 'group-switch-prompt-rows "(group-switch-prompt-rows) -> ((CANDIDATE ...) . ((LABEL ID) ...)): the group switcher's rows and the group each label means")
 (public! 'group-switch-prompt-data "(group-switch-prompt-data) -> (CANDIDATES ROWS INDEX): the group switcher's cards, the group each label means, and the member index")
+(public! 'group-members-index "(group-members-index [ROWS]) -> ((ID BUF ...) ...): every group's members, most recent first")
+(public! 'group-buffer-rows "(group-buffer-rows) -> (GROUPS MODES): the buffer list bucketed by group key and by mode")
 (for-each (lambda (n) (catalog-meta! 'function (symbol->string n) 'effects '(read)))
   '(group-display-name group-short-name group-label group-meta group-noise
     group-dirty? group-docs group-known-buffers group-user-buffers-mru
@@ -5673,7 +5663,8 @@ is forgotten and that group falls back to creation order in the switcher."
     group-record-id group-record-name group-visible-groups
     group-visible-work-buffers group-work-buffer? group-membership-buffer?
     group-scratch-buffer? group-id-string? group-members-of
-    group-switch-prompt-rows group-switch-prompt-data))
+    group-switch-prompt-rows group-switch-prompt-data
+    group-members-index group-buffer-rows))
 
 (effects! '(pure))
 (public! 'group-preview-buffer? "(group-preview-buffer? NAME) — #t when NAME is a group switcher preview buffer")

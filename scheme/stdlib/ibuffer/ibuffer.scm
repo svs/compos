@@ -66,6 +66,35 @@
 (define *ibuffer-sorts* '(name recent mode))
 (define *ibuffer-groupings* '(group mode directory none))
 
+;; A list mode built on this table may add a grouping of its own:
+;; ((LIST-MODE NAME SECTIONS-FN DEFAULT?) ...). SECTIONS-FN takes the
+;; view and its rows and answers the rows with their headings, as
+;; ibuffer-section builds them.
+(define *ibuffer-extra-groupings* '())
+
+(define (ibuffer-define-grouping! list-mode name sections-fn &optional default?)
+  "(ibuffer-define-grouping! LIST-MODE NAME SECTIONS-FN [DEFAULT?]) -- views in LIST-MODE may group by NAME; SECTIONS-FN (BUF ROWS) builds the sections; DEFAULT? makes it the mode's first grouping"
+  (set! *ibuffer-extra-groupings*
+    (cons (list list-mode name sections-fn default?)
+          (filter (lambda (g) (not (and (equal? (car g) list-mode) (equal? (cadr g) name))))
+                  *ibuffer-extra-groupings*))))
+
+(define (ibuffer-extra-groupings-of buf)
+  (let ((mode (list-mode-of buf)))
+    (filter (lambda (g) (equal? (car g) mode)) *ibuffer-extra-groupings*)))
+
+(define (ibuffer-groupings-for buf)
+  "the groupings view BUF cycles through: its list mode's own first"
+  (append (map cadr (ibuffer-extra-groupings-of buf)) *ibuffer-groupings*))
+
+(define (ibuffer-extra-sections-fn buf grouping)
+  (let ((g (find (lambda (g) (equal? (cadr g) grouping)) (ibuffer-extra-groupings-of buf))))
+    (and g (nth 2 g))))
+
+(define (ibuffer-mode-default-grouping buf)
+  (let ((g (find (lambda (g) (nth 3 g)) (ibuffer-extra-groupings-of buf))))
+    (and g (cadr g))))
+
 ;; the tint under a marked row: a background alone, so the row's own
 ;; faces show through
 (defface! 'ibuffer-marked 'bg "var(--list-marked-bg, color-mix(in srgb, var(--accent-fg, #7aa2f7) 22%, transparent))")
@@ -658,6 +687,7 @@
         (and (member (list-mode-of buf) '("ibuffer-mode" "ibuffer-pretty-mode"))
              (ibuffer-render-option buf 'group-by ibuffer-group-by))
         (ibuffer-view-default buf 'grouping)
+        (ibuffer-mode-default-grouping buf)
         ibuffer-default-grouping)))
 
 (define (ibuffer-collapsed &optional buf)
@@ -975,7 +1005,8 @@
     (if (equal? (ibuffer-sort buf) 'recent)
         (set! *ibuffer-name-ranks* #f)
         (ibuffer-note-name-ranks! rows))
-    (cond ((equal? grouping 'mode) (ibuffer-mode-sections buf rows))
+    (cond ((ibuffer-extra-sections-fn buf grouping) ((ibuffer-extra-sections-fn buf grouping) buf rows))
+          ((equal? grouping 'mode) (ibuffer-mode-sections buf rows))
           ((equal? grouping 'directory) (ibuffer-directory-sections buf rows))
           ;; 'none says the table is one list: no heading, no section, the
           ;; rows in the view's own order. The switch prompts read this way
@@ -1546,7 +1577,7 @@
   (ibuffer-join-parts
     (append (ibuffer-counts-parts buf n dirty bytes)
             (list (list "   " #f))
-            (ibuffer-chips "GROUP" (map symbol->string *ibuffer-groupings*)
+            (ibuffer-chips "GROUP" (map symbol->string (ibuffer-groupings-for buf))
                            (symbol->string (ibuffer-grouping buf)))
             (list (list "   " #f))
             (ibuffer-chips "SORT" (map symbol->string *ibuffer-sorts*)
@@ -2005,6 +2036,8 @@
 (public! 'listing-preview-schedule! "(listing-preview-schedule! OWNER TARGET) — debounce a peek of the selected row of OWNER")
 (public! 'listing-preview! "(listing-preview! OWNER TARGET) — peek TARGET, the row of list OWNER, beside it; focus stays in the list")
 (public! 'listing-preview-dismiss! "(listing-preview-dismiss! OWNER) — dismiss OWNER's peek")
+(public! 'listing-preview-owner "(listing-preview-owner) -> the list whose peek is showing in this frame, or #f")
+(catalog-meta! 'function "listing-preview-owner" 'effects '(read))
 (public! 'listing-visit! "(listing-visit! VIEW TARGET) — leave VIEW and visit TARGET in its owning group")
 
 (define (listing-visit-beside! view target)
@@ -2019,10 +2052,18 @@
          (popup (and popup (equal? popup home) popup)))
     (unless (listing-preview--kept? view target)
       (listing-preview-dismiss! view)
-      (let ((shown (and (buffer-known? target) (window-showing target))))
+      (let* ((shown (and (buffer-known? target) (window-showing target)))
+             ;; the list picks the pane, so mode affinity is the list's to keep:
+             ;; a window of the pick's mode takes it before the other window,
+             ;; which is often the empty pane a split or column-add just made.
+             ;; A pane you choose yourself (an empty pane's actions) is not this.
+             (mode (and (buffer-known? target) (buffer-local-value 'mode-name target)))
+             (kin (and mode (find (lambda (w) (and (not (equal? w home)) (equal? (window-mode w) mode)))
+                                  (map car (window-list))))))
         (cond (shown (select-window! shown))
               (popup (select-window! (or (popper-return-window)
                                          (begin (select-window! home) (get-other-window)))))
+              (kin (select-window! kin))
               (home (select-window! home) (select-window! (get-other-window)))))
       (listing-visit! view target))
     ;; a kept peek is the pick too: the popup goes either way
@@ -2065,16 +2106,23 @@
          ;; history's buffer in this pane and lost what stood beside it.
          ;; The minibuffer form floats a shaped popup and takes no window,
          ;; so it records nothing.
-         (_t (unless (buffer-local-value 'window-shape buf)
+         ;; a sidebar buffer opens in the sidebar, never in the user's pane
+         (side? (and (not (buffer-local-value 'window-shape buf))
+                     (boundp 'sidebar-buffer?) (sidebar-buffer? buf)))
+         (_t (unless (or side? (buffer-local-value 'window-shape buf))
                (transient-frame-rearm! 'ibuffer buf)))
          ;; a list a command opens comes to the pane the user is in
-         (_m (unless (buffer-local-value 'window-shape buf) (listing--come-here! buf)))
-         (_d (if (buffer-local-value 'window-shape buf)
+         (_m (unless (or side? (buffer-local-value 'window-shape buf)) (listing--come-here! buf)))
+         (_d (cond
+               (side?
+                 (let ((w (sidebar-show! buf)))
+                   (if w (select-window! w) (switch-to-buffer-here! buf))))
+               ((buffer-local-value 'window-shape buf)
                  (begin
                    (display-buffer buf)
                    (let ((w (window-showing-other buf from)))
-                     (if w (select-window! w) (switch-to-buffer-here! buf))))
-                 (begin (switch-to-buffer-here! buf))))
+                     (if w (select-window! w) (switch-to-buffer-here! buf)))))
+               (else (switch-to-buffer-here! buf))))
          (t2 (monotonic-ms))
          ;; the mode goes on the VIEW, whatever buffer is current: a prompt
          ;; can be current here, and a floated switch leaves the work buffer
@@ -2505,7 +2553,7 @@
 (define-command "ibuffer-toggle-grouping"
   "Cycle what a section is: group, mode, directory"
   (lambda ()
-    (let ((next (ibuffer-cycle-after (ibuffer-grouping) *ibuffer-groupings*)))
+    (let ((next (ibuffer-cycle-after (ibuffer-grouping) (ibuffer-groupings-for (ibuffer-view)))))
       (ibuffer-set-grouping! next)
       (message (string-append "grouped by " (symbol->string next))))))
 
@@ -2814,7 +2862,7 @@
                   (message "no section here"))))
     'regroup (lambda (buf)
                (let ((next (ibuffer-cycle-after (ibuffer-grouping buf)
-                                                *ibuffer-groupings*)))
+                                                (ibuffer-groupings-for buf))))
                  (ibuffer-set-grouping! next buf)
                  (message (string-append "grouped by " (symbol->string next)))))
     'resort (lambda (buf)
@@ -3241,6 +3289,7 @@ buffers[profile=pretty] .ibuffer-section-info { padding-right: 1ch; }
 (public! 'ibuffer-kind! "(ibuffer-kind! NAME PLIST) — register a row kind: 'when? 'dot 'icon 'name 'size 'label 'last 'match 'face 'modified? 'parent fns of a row; a row follows its listed parent, indented")
 (public! 'ibuffer-scope! "(ibuffer-scope! NAME THUNK) — register a named scope; a view's 'ibuffer-scope local names it")
 (public! 'ibuffer-view! "(ibuffer-view! BUF . DEFAULTS) — register a table buffer with its default 'sort, 'grouping, and 'footer fn")
+(public! 'ibuffer-define-grouping! "(ibuffer-define-grouping! LIST-MODE NAME SECTIONS-FN [DEFAULT?]) -- a list mode's own grouping: SECTIONS-FN (BUF ROWS) answers the rows under headings built with ibuffer-section; DEFAULT? makes it the mode's first")
 (public! 'ibuffer-mode-opts "(ibuffer-mode-opts OVERRIDES) — the template's list-mode options with OVERRIDES; 'keys replace the template's by key, and add the rest")
 (public! 'ibuffer-prompt! "(ibuffer-prompt! SCOPE VIEW MODE LABEL PICK) — the table in the minibuffer form: a bottom popup with its filter line; RET calls (PICK ROW CLOSE!)")
 (public! 'ibuffer-pick! "(ibuffer-pick! ROW CLOSE! [WHERE]) — open a row: WHERE 'other keeps it in the window that previewed it, else the window the table leaves; CLOSE! closes the table")
@@ -3248,3 +3297,4 @@ buffers[profile=pretty] .ibuffer-section-info { padding-right: 1ch; }
 
 (effects! '(read))
 (public! 'ibuffer-starred-first "(ibuffer-starred-first ROWS) — ROWS with the starred ones first, each part in its order; ROWS itself when none is starred")
+(public! 'ibuffer-grouping "(ibuffer-grouping [BUF]) — how the table BUF, else the view at hand, is sectioned: 'group, 'mode, 'directory, 'none, or a list mode's own key")

@@ -88,7 +88,7 @@ Press `C-x l` to choose a layout. Then press one key:
 | `=` | Two equal panes |
 | `c` | Three columns |
 | `r` | Two rows |
-| `+` | Two equal panes, and the group's chat in a narrow pane |
+| `+` | Two equal panes, and the main buffer's own chat in a narrow pane |
 | `f` | Free: you split by hand |
 
 A layout arranges the windows that the group has. It does not open more

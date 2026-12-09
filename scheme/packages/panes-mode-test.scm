@@ -190,6 +190,35 @@
           (panes--tile-preview '(1 1 1) #f)
           (check-equal! (catalog-generation) gen "the catalog generation stays the same"))))))
 
+(deftest 'an-empty-pane-takes-the-hidden-window-of-the-mode
+  "a buffer displayed from an empty pane brings its mode's window from behind another pane, stack and all, instead of a second window of that mode"
+  (lambda ()
+    (with-fresh-group "zz-panes-empty-hidden"
+      (lambda (id)
+        (let ((a (pmt-buffer! "zz-ph-a" "zz-a-mode"))
+              (c (pmt-buffer! "zz-ph-c" "zz-c-mode"))
+              (a2 (pmt-buffer! "zz-ph-a2" "zz-a-mode")))
+          (unwind-protect
+            (lambda ()
+              (let* ((l (pmt-two-panes! id a c))
+                     (ids (panes-pane-ids l))
+                     (ka (panes-mode-window l "zz-a-mode"))
+                     ;; the zz-a-mode window goes behind c, its pane left empty
+                     (drawn (panes-apply! (panes-move-window l ka (cadr ids) 1)))
+                     (blank (plist-get (panes-pane drawn (car ids)) 'blank)))
+                (check-true! (and ka blank #t) "a hidden zz-a-mode window and a blank pane")
+                (buffer-add-group! a2 id)
+                (select-window! blank)
+                (display-buffer a2)
+                (let ((after (panes-layout)))
+                  (check-equal! (window-buffer (active-window)) a2 "the empty pane shows the buffer")
+                  (check-equal! (length (filter (lambda (k) (equal? (panes-window-mode after k) "zz-a-mode"))
+                                                (panes-window-keys after)))
+                                1 "the mode keeps one window")
+                  (check-true! (and (member a (panes-window-buffers after (panes-mode-window after "zz-a-mode"))) #t)
+                               "its stack came along"))))
+            (lambda () (pmt-done! (list a c a2)))))))))
+
 (deftest 'a-command-run-from-an-empty-pane-shows-its-buffer-in-that-pane
   "a buffer displayed while the selection stands in an empty pane fills that pane, even when its mode has a window in another pane"
   (lambda ()
@@ -229,3 +258,20 @@
         (lambda ()
           (advice-remove! 'pane-card--render! 'zz-pmt-card)
           (buffer-kill! card))))))
+
+
+(deftest 'layout-shares-hold-when-every-pane-has-the-same-non-one-share
+  "a named layout's shares still apply when every pane holds the same non-1 share, while unequal manual shares stay"
+  (lambda ()
+    (let* ((r window-layout-chat-ratio)
+           (base (panes-set-layout (panes-default-layout '("a.scm" "b.scm") (lambda (_) "text-mode")) 'two-chat))
+           ;; drop to 2 panes and stamp both with the same non-1 share (e.g. 0.8 beside a sidebar)
+           (ids (panes-pane-ids base))
+           (two (if (> (length ids) 2) (panes-remove-pane base (caddr ids)) base))
+           (ids2 (panes-pane-ids two))
+           (uniform (panes-set-share (panes-set-share two (car ids2) 0.8) (cadr ids2) 0.8))
+           (resized (panes-set-share uniform (car ids2) 1.6)))
+      (check-equal! (panes-layout-shares uniform #t) (list (- 1 r) r)
+                    "uniform non-1 shares still follow two-chat")
+      (check-equal! (panes-layout-shares resized #t) (list (/ 2 3) (/ 1 3))
+                    "unequal hand-resized shares stay"))))

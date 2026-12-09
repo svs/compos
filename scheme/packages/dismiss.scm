@@ -133,6 +133,13 @@
 ;; Only descendants owned by this buffer participate. Prefer a visible
 ;; descendant in this frame, deepest first, before touching hidden children.
 (define (dismiss--child-target buf)
+  (if (eq? (mode-inherited (buffer-local-value 'mode-name buf) 'dismiss-children) 'never)
+      #f
+      (dismiss--child-target-of buf)))
+
+;; A mode that puts 'dismiss-children 'never takes q for itself: its own
+;; q runs even while it owns open children.
+(define (dismiss--child-target-of buf)
   (let* ((shown (map cadr (window-list)))
          (all-shown (map cadr (window-list-all)))
          (children (filter (lambda (child)
@@ -162,7 +169,12 @@
             (lambda (row)
               (when (equal? (cadr row) child)
                 (let* ((win (car row)) (rec (window-restore win))
-                       (past (window-eligible-history win)))
+                       ;; q goes back past the parent's other children: closing
+                       ;; one mail must not bring up the mail opened before it
+                       (past (if parent
+                                 (filter (lambda (b) (not (equal? (buffer-parent b) parent)))
+                                         (window-eligible-history win))
+                                 (window-eligible-history win))))
                   (cond
                     ((equal? win (float-window)) (float-close!))
                     ((and rec (equal? (car rec) 'window) (> (length (window-list)) 1))

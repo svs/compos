@@ -184,54 +184,35 @@
       (check-equal! (buffer-group-summary chat) "ungrouped" "the summary says so")
       (t--gs-kill! chat first))))
 
-(deftest 'a-group-can-own-many-chats-and-one-primary-chat
-  "the second chat is a new buffer; the group's own chat stays the first"
+(deftest 'a-group-can-own-many-chats-and-its-buffer-keeps-its-own
+  "a second chat is a new buffer; the group's chat stays its work buffer's own"
   (lambda ()
     (let* ((id (group-record-create! "zzgs-chat-owner"))
+           (work (t--gs-buf))
+           (_ (buffer-add-group! work id))
            (first (group-chat id))
            (second (group-chat-new! id)))
+      (check-equal! first (string-append "C: " work) "the group's chat is the buffer's own")
       (check-false! (equal? first second) "two chats, two buffers")
       (check-equal! (chat-group-id first) id "the first belongs to the group")
       (check-equal! (chat-group-id second) id "and so does the second")
-      (check-equal! (buffer-group-role first id) "chat" "a group chat has the chat role")
-      (check-equal! (group-primary-chat id) first "an explicit new chat does not replace the group's chat")
       (check-equal! (group-chat id) first "every ask resolves the same one chat")
-      (check-equal! (length (filter chat-buffer? (group-buffers id))) 2 "the group owns both")
-      (t--gs-kill! first second)
+      (t--gs-kill! first second work)
       (t--gs-drop! id))))
 
 (deftest 'a-group-chat-is-ready-before-any-window-shows-it
-  "scene layouts can use the chat immediately after group-chat creates it"
+  "scene layouts can use the chat immediately after group-chat makes it"
   (lambda ()
     (let* ((id (group-record-create! "zzgs-ready-chat"))
+           (work (t--gs-buf))
+           (_ (buffer-add-group! work id))
            (chat (group-chat id)))
       (check-equal! (buffer-local-value 'mode-name chat) "chat-mode" "the mode is set")
       (check-true! (buffer-local-value 'agent-saved-mark chat) "the rich input exists")
-      (t--gs-kill! chat)
+      (t--gs-kill! chat work)
       (t--gs-drop! id))))
 
-(deftest 'an-identity-only-primary-chat-heals-its-mode-and-its-name
-  "a restored chat cannot remain an inert buffer or duplicate itself"
-  (lambda ()
-    (let* ((id (group-record-create! "zzgs-heal-chat"))
-           (chat "*zz-gs-renamed-primary*")
-           (want (group-chat-name id))
-           (chat-id "chat:zzgs-heal"))
-      (test-buffer! chat "")
-      (buffer-set-local! chat 'group-id id)
-      (buffer-set-local! chat 'chat-id chat-id)
-      (group-record-update! id 'primary-chat-id chat-id)
 
-      ;; the stable identity wins: the SAME buffer answers, and it takes
-      ;; the name of its group rather than a second buffer appearing there
-      (check-equal! (group-chat id) want "the chat takes its group's name")
-      (check-equal! (buffer-local-value 'chat-id want) chat-id "and it is the same chat")
-      (check-false! (buffer-known? chat) "the old name is gone, so there is no duplicate")
-
-      (check-equal! (buffer-local-value 'mode-name want) "chat-mode" "the mode heals")
-      (check-true! (buffer-local-value 'agent-saved-mark want) "the input heals")
-      (t--gs-kill! chat want)
-      (t--gs-drop! id))))
 
 ;;; --- dissolve and layout ------------------------------------------------------
 

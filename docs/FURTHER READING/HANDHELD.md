@@ -22,7 +22,7 @@ lives in the client. The policy lives in
   moves point with `handheld-scrub!`. The rail is not shown for a chat.
 - **The composer.** One field with three registers. A literal chord, such
   as `C-x b`, dispatches its keys. `M-x NAME` runs the command. Any other
-  text goes to the group's chat as a message. `handheld-compose!` decides.
+  text goes to the chat of the group's main buffer as a message. `handheld-compose!` decides.
   While a prompt is open, the field feeds the prompt one key at a time.
 - **The chips.** Commands above the field, one per context. Each chip shows the key
   bound to its command, or `M-x NAME` when nothing binds it. A tap sends

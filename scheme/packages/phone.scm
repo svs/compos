@@ -196,7 +196,9 @@
   (let ((id (group-resolve-id g)))
     (cond ((not id) (message "No such group") #f)
           (else (unless (equal? id (frame-group)) (switch-to-group! id))
-                (phone-show! (group-chat id))))))
+                ;; a group has no chat of its own: its work buffer's, else a new one
+                (let ((c (group-chat id)))
+                  (if c (phone-show! c) (phone-new-chat!)))))))
 
 (define (phone-new-group!)
   "Ask for a name, make the group, go there and show its chat."

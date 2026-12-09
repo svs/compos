@@ -662,6 +662,23 @@
         (tree-move panes--shape (panes--normal layout) key pane-id (or index 0))
         layout)))
 
+(define (panes-merge-window layout from into)
+  "Window FROM joins window INTO: FROM's stack goes on top of INTO's, so
+   the buffer FROM showed shows, and FROM goes. INTO comes to the front
+   of its pane and keeps FROM's point; it becomes its mode's preferred
+   window when FROM was. FROM and INTO the same, or either unknown,
+   changes nothing."
+  (let ((wf (panes-window layout from)) (wi (panes-window layout into)))
+    (if (or (not wf) (not wi) (equal? from into))
+        layout
+        (let* ((merged (panes--update-window (panes-remove-window layout from) into
+                         (lambda (w)
+                           (let ((w (panes--put w 'buffers (panes--uniq (append (plist-get wf 'buffers) (plist-get w 'buffers))))))
+                             (if (plist-get wf 'point) (panes--put w 'point (plist-get wf 'point)) w)))))
+               (merged (if (plist-get wf 'preferred) (panes-set-preferred merged into) merged))
+               (pid (panes-pane-of merged into)))
+          (panes-move-window merged into pid 0)))))
+
 (define (panes-move-buffer layout buf to)
   "BUF leaves the window that holds it and comes to the front of window
    TO, and TO to the front of its pane. A window BUF leaves empty
@@ -901,13 +918,15 @@
 (define (panes-layout-shares layout &optional columns?)
   "The share of each pane, normalized to sum 1; with COLUMNS?, the width
    of each column, its first pane's share. A pane resized by hand keeps
-   its own share; while every one keeps the default, the shares of
+   its own share; while every pane holds the same share, the shares of
    LAYOUT's layout hold, else they are equal. A share that is not a
    positive number counts as 1."
   (let* ((ps (if columns? (map car (panes-columns layout)) (panes-panes layout)))
          (raw (map (lambda (p) (panes--positive (plist-get p 'share))) ps))
          (n (length raw))
-         (plain (null? (filter (lambda (s) (not (= s 1))) raw)))
+         (plain (or (null? raw)
+                    (let ((first (car raw)))
+                      (null? (filter (lambda (s) (> (abs (- s first)) 1e-6)) raw)))))
          (spec (panes-layout-spec (panes-layout-name layout)))
          (f (and spec (plist-get spec 'shares)))
          (given (and plain (procedure? f) (> n 0) (f n)))
@@ -1276,6 +1295,10 @@
 (public! 'panes-layout? "(panes-layout? X) -> BOOL: #t when X is a well-formed layout, a layout in the old shape too; pure")
 (public! 'panes-layout-spec "(panes-layout-spec NAME) -> PLIST | #f: the registered spec of the layout NAME, a symbol; reads the layout registry")
 (catalog-meta! 'function "panes-layout-spec" 'effects '(read))
+(public! 'panes-layout-name "(panes-layout-name LAYOUT) -> SYMBOL | #f: the name of the layout LAYOUT is in; pure")
+(catalog-meta! 'function "panes-layout-name" 'effects '(pure))
+(public! 'panes-panes "(panes-panes LAYOUT) -> (PANE ...): the panes of LAYOUT, left to right; a layout in the old shape reads in the new; pure")
+(catalog-meta! 'function "panes-panes" 'effects '(pure))
 (catalog-meta! 'function "panes-blank-layout" 'effects '(pure))
 (public! 'panes-remove-buffer "(panes-remove-buffer LAYOUT BUF) -> LAYOUT: BUF leaves its window; the next buffer shows, an emptied window closes and the next window of its pane shows; pure")
 (catalog-meta! 'function "panes-remove-buffer" 'effects '(pure))
@@ -1315,6 +1338,8 @@
 (catalog-meta! 'function "panes-remove-window" 'effects '(pure))
 (public! 'panes-move-window "(panes-move-window LAYOUT KEY PANE [AT]) -> LAYOUT: window KEY moves to PANE at index AT, the front when absent; the pane it leaves stays; pure")
 (catalog-meta! 'function "panes-move-window" 'effects '(pure))
+(public! 'panes-merge-window "(panes-merge-window LAYOUT FROM INTO) -> LAYOUT: FROM's stack goes on top of INTO's, FROM goes and INTO comes to the front of its pane; pure")
+(catalog-meta! 'function "panes-merge-window" 'effects '(pure))
 (public! 'panes-move-buffer "(panes-move-buffer LAYOUT BUF KEY) -> LAYOUT: BUF leaves its window for the front of window KEY; a window left empty closes")
 (catalog-meta! 'function "panes-move-buffer" 'effects '(read))
 (public! 'panes-focus "(panes-focus LAYOUT) -> ID: the focused pane; its front window is the focused window; pure")

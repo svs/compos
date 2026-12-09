@@ -1414,7 +1414,11 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; is loud, the chat alone when it has no documents, *scratch* when it has nothing
 (define (group-default-panes g)
   (let* ((docs (filter group-primary-fill? (group-docs g)))
-         (chat (if (pair? docs) (group-primary-chat g) (group-chat g)))
+         ;; a group has no chat of its own: a loud group shows its main
+         ;; buffer's own chat, and an empty group a plain chat made now
+         (chat (if (pair? docs)
+                   (and (equal? (group-noise g) "loud") (group-chat g))
+                   (or (group-chat g) (let ((id (group-resolve-id g))) (and id (group-chat-make! id))))))
          (loud (and chat (pair? docs) (equal? (group-noise g) "loud")))
          (capacity (or (and (panes-current-layout) (panes-layout-capacity (panes-current-layout))) 2))
          (work (take docs (min (length docs) (if loud (- capacity 1) capacity)))))
@@ -1436,7 +1440,9 @@ is forgotten and that group falls back to creation order in the switcher."
   (let* ((id (group-resolve-id g))
          (clean #t)
          (members (group-user-buffers-mru id))
-         (pool (if (pair? members) members (list (group-chat id))))
+         ;; an empty group's window needs something of the group to show: a
+         ;; plain chat, made then and only then
+         (pool (if (pair? members) members (list (or (group-chat id) (group-chat-make! id)))))
          (shown
            (filter (lambda (buf) (buffer-in-group? buf id))
                    (map cadr (window-list)))))
@@ -3321,7 +3327,10 @@ is forgotten and that group falls back to creation order in the switcher."
   (lambda () (consolidate!)))
 
 (define (mode-consolidate!)
-  (let ((me (active-window)))
+  (let ((me (active-window))
+        ;; a buffer an agent only read for context is no one's work: it
+        ;; counts in no mode and moves to no window
+        (mode-of (lambda (b) (and (not (buffer-context-only? b)) (panes--buffer-mode b)))))
     (if (not (window-buffer me))
         (begin (message "Nothing to consolidate in this pane") #f)
         ;; the window model regroups its stacks: every buffer of the mode
@@ -3330,15 +3339,15 @@ is forgotten and that group falls back to creation order in the switcher."
         ;; stay behind in the window this mode claims
         (let* ((m (panes--buffer-mode (window-buffer me)))
                (l (panes--ensure-layout!))
-               (touched (filter (lambda (k) (find (lambda (b) (equal? (panes--buffer-mode b) m)) (panes-window-buffers l k)))
+               (touched (filter (lambda (k) (find (lambda (b) (equal? (mode-of b) m)) (panes-window-buffers l k)))
                                 (panes-window-keys l)))
                (modes (cons m (filter (lambda (x) x)
-                                      (map panes--buffer-mode
+                                      (map mode-of
                                            (apply append (map (lambda (k) (panes-window-buffers l k)) touched))))))
                ;; the group's buffers of the mode that no window holds join too
-               (extra (filter (lambda (b) (equal? (panes--buffer-mode b) m))
+               (extra (filter (lambda (b) (equal? (mode-of b) m))
                               (group-buffers (frame-group) #t)))
-               (after (panes-consolidate l panes--buffer-mode modes extra)))
+               (after (panes-consolidate l mode-of modes extra)))
           (panes-apply! after)
           (when (window-exists? me) (select-window! me))
           (message (string-append "Consolidated " m))
@@ -4488,32 +4497,31 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; only, this answered #f and every caller then handed #f to
 ;; switch-to-buffer!.
 (define (group-chat g)
-  ;; the group's one chat: live, else asleep, else archived and read back.
-  ;; A group without one adopts its newest chat, else gets a new one.
+  ;; a group has no chat of its own: its chat is the own chat of its main
+  ;; work buffer, C: BUF, made quietly when it has none. A group with no work
+  ;; buffer answers its newest chat, else #f: nothing is made for the group.
   (let* ((id (group-ensure-record! g))
-         (primary (and id (or (group-primary-chat id) (group-chat--revive id))))
-         (chats (and id (not primary) (filter chat-buffer? (group-buffers-mru id)))))
-    (cond (primary
-           (group-chat--keep! (group-chat-init! (group-chat--heal-name! primary id) id) id))
-          ((and chats (pair? chats))
-           (let ((buf (car chats)))
-             (group-chat-init! buf id)
-             (group-chat--keep! buf id)))
-          (id
-            (let ((buf (group-chat-name id)))
-              (unless (buffer-exists? buf)
-                (buffer-create buf))
-              (group-chat--claim-name! buf)
-              (group-chat-init! buf id)
-              ;; the named default first, so a group's own config overrides it
-              (when (boundp (quote llm-default-bundle-apply!))
-                (llm-default-bundle-apply! buf id))
-              (chat-set-group! buf id)
-              (group-chat--keep! buf id)
-              (when (boundp (quote workspace-chat-inherit!))
-                (workspace-chat-inherit! buf (group-name id)))
-              buf))
+         (docs (and id (group-docs id)))
+         (chats (and id (filter chat-buffer? (group-buffers-mru id)))))
+    (cond ((and (pair? docs) (boundp 'llm-companion-ensure!))
+           (let ((chat (car (llm-companion-ensure! (car docs) id))))
+             ;; a chat in a worktree's group works in that worktree
+             (when (boundp 'workspace-chat-inherit!)
+               (workspace-chat-inherit! chat (group-name id)))
+             chat))
+          ((pair? chats) (car chats))
           (else #f))))
+
+;; a plain chat in group ID, made quietly: shown nowhere, the group's
+;; defaults applied, no claim to be the group's own
+(define (group-chat-make! id)
+  (let ((buf (group-chat-new-name id)))
+    (buffer-create buf)
+    (group-chat-init! buf id)
+    (when (boundp 'llm-default-bundle-apply!) (llm-default-bundle-apply! buf id))
+    (chat-set-group! buf id)
+    (when (boundp 'workspace-chat-inherit!) (workspace-chat-inherit! buf (group-name id)))
+    buf))
 
 ;; the group's chat when no live buffer holds it: a dormant buffer by its
 ;; stable id, else the archived conversation, read back from its file
@@ -4582,7 +4590,7 @@ is forgotten and that group falls back to creation order in the switcher."
           (end-of-buffer!)
           buf))))
 
-(define-command "group-chat" "Show or create the current group's primary chat"
+(define-command "group-chat" "Show the chat of the current group's main work buffer"
   (lambda ()
     (let ((id (or (frame-local 'current-group)
                   (buffer-group (current-buffer)))))
@@ -5371,20 +5379,8 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; C-c w toggles sides: in a work buffer it opens (or refocuses) the group
 ;; chat, grouping the buffer by itself first if needed; in the chat it hops
 ;; to the group's most recent work buffer; in a groupless chat it adopts
-(define-command "chat-companion" "Toggle between a work buffer and its group chat"
-  (lambda ()
-    (let* ((cur (current-buffer))
-           (g (buffer-group cur)))
-      (cond ((and (chat-buffer? cur) g)
-             (let ((docs (group-docs g)))
-               (if (null? docs)
-                   (message (string-append "Group " (group-display-name g) " has no work buffers"))
-                   (let ((w (window-showing (car docs))))
-                     (if w
-                         (select-window! w)
-                         (switch-to-buffer! (car docs)))))))
-            ((chat-buffer? cur) (run-command "chat-adopt"))
-            (else (group-chat-show! (group-ensure! cur)))))))
+(define-command "chat-companion" "Deprecated: the same as llm-companion-open, the buffer's own chat; a group has no chat of its own"
+  (lambda () (run-command "llm-companion-open")))
 
 ;; The chat window you used last, other than the selected one: the focus
 ;; moves there and nothing else changes, no buffer, no pane, no layout.
@@ -5403,14 +5399,43 @@ is forgotten and that group falls back to creation order in the switcher."
     (let ((w (chat-window-last)))
       (if w (select-window! w) (message "No other chat window on screen")))))
 
-;; C-c RET in a work buffer: talk to the group chat without leaving it.
+;; C-c RET in a work buffer: talk to its own chat without leaving it.
 ;; (In a chat buffer it just sends, exactly like RET.)
-(define-command "chat-companion-ask" "Ask the group's chat about this buffer without leaving it"
+(define-command "chat-companion-ask" "Ask this buffer's own chat about it without leaving it"
   (lambda ()
     (let ((cur (current-buffer)))
       (if (chat-buffer? cur)
           (run-command "agent-send")
-          (group-ask! (group-ensure! cur))))))
+          (companion-ask! cur)))))
+
+;; the question goes to BUF's own chat, C: BUF, made quietly when it has none;
+;; the chat shows in the other window and the focus stays in BUF
+(define (companion-ask! src)
+  (let ((pos (point)))
+    (minibuffer-read (string-append "Ask " (llm-mode--companion-name src) ": ")
+      (history-items 'companion-ask)
+      (lambda (prompt)
+        (history-push! 'companion-ask prompt)
+        (let* ((back (active-window))
+               (chat (car (llm-companion-ensure! src)))
+               (held (chat-input-text chat)))
+          (chat-clear-input! chat)
+          (with-current-buffer chat
+            (lambda ()
+              (buffer-set-local! chat 'editor-context-source (list src pos))
+              (end-of-buffer!)
+              (insert! prompt)
+              (run-command "agent-send")
+              (when (and (string? held) (not (equal? (string-trim held) "")))
+                (end-of-buffer!)
+                (insert! held))))
+          (unless (window-showing chat)
+            (let ((other (get-other-window)))
+              (when (and other (not (equal? other back)))
+                (window-set-buffer! other chat))))
+          (when (window-exists? back)
+            (unless (equal? (active-window) back) (select-window! back))
+            (unless (equal? (window-buffer back) src) (window-set-buffer! back src))))))))
 
 
 
@@ -5546,7 +5571,7 @@ is forgotten and that group falls back to creation order in the switcher."
 (public! 'scene-window "(scene-window ROLE) -> current scene/group window with ROLE, or #f")
 (public! 'group-counts "(group-counts) -> (COUNT NAME ID) for every group, most members first")
 (public! 'group-counts-report "(group-counts-report) -> group-counts as a name-and-count column with a total")
-(public! 'group-chat "(group-chat G) — find or create G's chat buffer; returns its name")
+(public! 'group-chat "(group-chat G) — the own chat of G's main work buffer, made quietly when it has none; else G's newest chat, or #f")
 (public! 'group-chat-show! "(group-chat-show! G) — open/focus G's chat pane; returns its name")
 (public! 'chat-inject-reply!
   "(chat-inject-reply! TEXT) — put TEXT in this chat, or the current group's chat, without sending")

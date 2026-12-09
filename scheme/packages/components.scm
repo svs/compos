@@ -511,47 +511,48 @@
           'children (map (lambda (s) (component 'ui/stat s)) (component--get p 'stats '())))))
 
 (defcomponent 'ui/keys-bar
-  "The keymap a list-mode buffer carries: a card at the window's bottom with the main keys, then the view keys on a line of their own, and `? all N`; expanded, the whole map as a grid per keymap."
-  '((main list required) (view list optional) (grids list optional) (expanded boolean optional))
+  "The keymap a list-mode buffer carries: folded, `? more` and the main keys on at most two lines; expanded, a card with the main keys, then the view keys on a line of their own, and `? all N`; with all, the whole map as a grid per keymap after them, and `? fewer`."
+  '((main list required) (view list optional) (grids list optional) (expanded boolean optional) (all boolean optional))
   '(main (("RET" "visit") ("m" "mark") ("q" "quit"))
     grids (("dired" (("RET" "dired-find-file") ("m" "dired-mark")))))
   (lambda (p)
-    (let* ((expanded (component--get p 'expanded #f))
-           (grids (component--get p 'grids '()))
-           (n (apply + (map (lambda (g) (length (cadr g))) grids)))
+    (let* ((all (component--get p 'all #f))
+           (expanded (or all (component--get p 'expanded #f)))
+           (grids (if all (component--get p 'grids '()) '()))
+           (main (component--get p 'main '()))
            (view (component--get p 'view '()))
            (keys (lambda (ks) (component 'ui/keymap (list 'keys ks 'tag "div" 'class "keys-main"))))
+           (word (cond (all "fewer") (expanded "all") (else "more")))
            ;; a div: a span block draws no click
            (more (list 'tag "div" 'class "keys-more"
                        'click "list-keys-toggle"
-                       'attrs (list (list "title" (if expanded "fewer keys" "every key")))
+                       'attrs (list (list "title" (cond (all "fewer keys") (expanded "every key") (else "more keys"))))
                        'segs (list (list "c-keymap-key c-action-key" "?" "c-action-key")
-                                   (list "keys-more-word"
-                                         (cond (expanded "fewer")
-                                               ((> n 0) (string-append "all " (number->string n)))
-                                               (else "more")))))))
+                                   (list "keys-more-word" word))))
+           (line (lambda (cls kids) (list 'tag "div" 'class cls 'children kids)))
+           (grid (lambda (g)
+                   (list 'tag "c-keys" 'class "c-keys"
+                         'children
+                         (cons (list 'tag "c-keys-head" 'class "c-keys-head"
+                                     'segs (list (list "name" (car g))
+                                                 (list "count" (number->string (length (cadr g))))))
+                               (map (lambda (r)
+                                      (list 'tag "c-binding" 'class "c-binding"
+                                            'segs (list (list "c-keymap-key c-action-key" (key-symbols (car r)) "c-action-key")
+                                                        (list "do" (cadr r)))))
+                                    (cadr g)))))))
       (list 'tag "c-keys-bar"
-            'class (string-append "c-keys-bar" (if expanded " expanded" ""))
+            'class (string-append "c-keys-bar" (cond (all " expanded all") (expanded " expanded") (else " compact")))
             'children
             (append
-              (if (null? view)
-                  (list (list 'tag "div" 'class "keys-line" 'children (list (keys (component--get p 'main '())) more)))
-                  (list (list 'tag "div" 'class "keys-line" 'children (list (keys (component--get p 'main '()))))
-                        (list 'tag "div" 'class "keys-line keys-view" 'children (list (keys view) more))))
-              (if expanded
-                  (map (lambda (g)
-                         (list 'tag "c-keys" 'class "c-keys"
-                               'children
-                               (cons (list 'tag "c-keys-head" 'class "c-keys-head"
-                                           'segs (list (list "name" (car g))
-                                                       (list "count" (number->string (length (cadr g))))))
-                                     (map (lambda (r)
-                                            (list 'tag "c-binding" 'class "c-binding"
-                                                  'segs (list (list "c-keymap-key c-action-key" (key-symbols (car r)) "c-action-key")
-                                                              (list "do" (cadr r)))))
-                                          (cadr g)))))
-                       grids)
-                  '()))))))
+              (cond
+                ;; folded: ? first, so the clamp to two lines never hides it
+                ((not expanded) (list (line "keys-line" (list more (keys main)))))
+                ((null? view) (list (line "keys-line" (list (keys main) more))))
+                (else (list (line "keys-line" (list (keys main)))
+                            (line "keys-line keys-view" (list (keys view) more)))))
+              ;; the whole map: not what to do now, but all that can be done
+              (map grid grids))))))
 
 (defcomponent 'ui/keymap
   "The keys in force and what each one does."

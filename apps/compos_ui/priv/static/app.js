@@ -2990,13 +2990,32 @@
           if (!sink) return;
           sink.addEventListener("compositionstart", () => {
             this._chordComp = performance.now() - (this._chordAt || 0) < 300;
+            this._chordAccent = null;
             this._composing = true;
+          }, { signal });
+          // The chord's first update is the accent macOS shows pending:
+          // "." for dot-below on ABC Extended.
+          sink.addEventListener("compositionupdate", (e) => {
+            if (this._chordComp && this._chordAccent == null) this._chordAccent = e.data || "";
           }, { signal });
           sink.addEventListener("compositionend", (e) => {
             this._composing = false;
-            const text = e.data || sink.value || "";
+            let text = e.data || sink.value || "";
             sink.value = "";
-            if (this._chordComp) { this._chordComp = false; return; }
+            // A chord's composition is the dead accent an Option chord
+            // left pending (M-x on ABC Extended). It ends on the next
+            // key, so it holds that letter too: M-x a gives "ạ". Keep
+            // the letter, drop the accent; a bare accent is nothing. A
+            // letter with no accented form (c) comes as ".c": drop the
+            // pending accent it starts with.
+            if (this._chordComp) {
+              this._chordComp = false;
+              deadAfterChord = false;
+              const accent = this._chordAccent;
+              this._chordAccent = null;
+              if (accent && text.startsWith(accent)) text = text.slice(accent.length);
+              text = text.normalize("NFD").replace(/[\p{M}\p{Sk}]/gu, "");
+            }
             if (text) {
               Telem.push(this, "intent", {
                 win: activeWinId(), type: "insertCompositionText",

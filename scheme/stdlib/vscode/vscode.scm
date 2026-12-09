@@ -57,8 +57,8 @@
 .mb-panel.palette:has(.mb-html) .mb-preview { display: none; }
 .mb-panel.palette:has(.mb-html) .mb-head-legend { display: none; }
 .mb-panel.palette:has(.mb-html) .mb-cand { column-gap: 12px; }
-.vl-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; font-size: .82em; }
-.vl-tab { display: flex; align-items: baseline; gap: 5px; padding: 1px 7px; min-width: 0;
+.vl-tabs { display: flex; flex-wrap: nowrap; align-items: center; gap: 2px 4px; font-size: .82em; min-width: 0; overflow: hidden; }
+.vl-tab { display: flex; align-items: baseline; gap: 5px; padding: 1px 7px; min-width: 0; flex: 0 1 auto;
   border: 1px solid transparent; border-radius: 3px; white-space: nowrap; }
 .vl-on { border-color: var(--accent-fg); background: var(--hl-line-bg); }
 .vl-top { display: contents; }
@@ -66,9 +66,11 @@
 .vl-name { color: var(--dim-fg); }
 .vl-on .vl-name { color: var(--default-fg); }
 .vl-advanced { border: 1px dashed var(--border-bg); }
-.vl-value { color: var(--default-fg); max-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
+.vl-value { color: var(--default-fg); max-width: 10ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vl-value:empty { display: none; }
-.vl-hint { color: var(--dim-fg); margin-left: auto; padding: 0 4px; }
+.vl-hint { color: var(--dim-fg); margin-left: auto; padding: 0 4px; min-width: 0; flex: 0 1000 auto;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vl-advanced { flex: none; }
 ")
 
 (define-command "vscode-windows" "Choose a layout, each one shows as you move to it; or a window of this group"
@@ -293,7 +295,13 @@
     (minibuffer-read* "LLM: " (vscode--llm-rows chat section)
       (list (list 'style "modal")
             ;; reopened after a pick: the highlight stays on the row picked
-            (list 'selected (and (pair? at) (car at)))
+            ;; first opened: the row in use, not the first one
+            (list 'selected (if (pair? at) (car at)
+                                (cond ((equal? section "p") (llm-config-preset-name chat))
+                                      ((equal? section "b") (plist-get now 'connector))
+                                      ((equal? section "m") (plist-get now 'model))
+                                      ((equal? section "e") (plist-get now 'effort))
+                                      (else #f))))
             (list 'html (vscode--llm-head chat section))
             (list 'cancel done!)
             (list 'confirm
@@ -391,6 +399,30 @@
     (chat-prompt-open!)
     (when (minibuffer-active?) (minibuffer-style! "modal"))))
 
+;; Cmd-\ splits right and remembers the pane it made; Cmd-| drops it again
+(define *vscode-split-panes* '())
+
+(define-command "vscode-split-right" "Split the window in two, side by side; Cmd-| drops the new pane again"
+  (lambda ()
+    (let ((before (let ((l (panes-layout))) (if l (panes-pane-ids l) '()))))
+      (run-command "split-window-right")
+      (let* ((l (panes-layout))
+             (new (if l (filter (lambda (id) (not (member id before))) (panes-pane-ids l)) '())))
+        (set! *vscode-split-panes* (append new *vscode-split-panes*))))))
+
+(define-command "vscode-split-right-undo" "Drop the pane the last Cmd-\\ made, with its windows; the rightmost column when there is none"
+  (lambda ()
+    (let* ((l (panes--ensure-layout!))
+           (ids (panes-pane-ids l))
+           (live (filter (lambda (id) (member id ids)) *vscode-split-panes*)))
+      (if (null? live)
+          (begin (set! *vscode-split-panes* '()) (run-command "column-remove"))
+          (let* ((gone (car live))
+                 (pid (or (panes--current-pane l) (panes-focus l)))
+                 (l2 (panes-remove-pane l gone)))
+            (set! *vscode-split-panes* (cdr live))
+            (panes-apply! (if (equal? pid gone) l2 (panes-set-focus l2 pid))))))))
+
 ;; the VSCode chords on macOS: Cmd is s-, Ctrl is C-
 (define vscode--keys
   '(;; the palette
@@ -413,7 +445,8 @@
     ("s-7" "vscode-focus-window-7") ("s-8" "vscode-focus-window-8")
     ("s-9" "vscode-focus-window-9")
     ;; split, close and move windows
-    ("s-\\" "split-window-right")
+    ("s-\\" "vscode-split-right")
+    ("s-|" "vscode-split-right-undo")
     ("s-w" "vscode-close-buffer")
     ;; edit
     ("s-z" "undo")

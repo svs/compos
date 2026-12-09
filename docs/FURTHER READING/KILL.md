@@ -94,17 +94,17 @@ The first choice avoids a duplicate across frames. The final choice creates
 A grouped frame must not replace a killed member with a foreign MRU buffer.
 Group repair (`group-buffer-kill-repair` in `groups.scm`) first chooses the
 member that the window showed before, from its own history. Next it may choose
-hidden group work, then an existing group chat or the group's scratch. A group
+hidden group work, then an existing chat of the group or the group's scratch. A group
 window closes only when its group is dying.
 
 A pinned group uses this final fallback order:
 
 1. A live hidden member of the pinned group.
 2. A live visible member of the pinned group.
-3. The pinned group's primary chat.
+3. A chat of the pinned group: its main buffer's own chat, else its newest.
 
-The group chat is a total scoped fallback. Group repair creates it when every
-other member is dead. A global MRU buffer or `*scratch*` must not remain visible
+A group has no chat of its own, and group repair makes none when every other
+member is dead. A global MRU buffer or `*scratch*` must not remain visible
 in the pinned frame after repair.
 
 A pinned group keeps its `current-group` value throughout the kill.

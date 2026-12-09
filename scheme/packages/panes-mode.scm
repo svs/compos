@@ -190,7 +190,11 @@
   (and (string? b) (buffer-known? b)
        (or (buffer-local-value 'mode-name b)
            (let ((path (buffer-file-name b)))
-             (and (string? path) (auto-mode-for-buffer b path)))
+             (and (string? path)
+                  ;; a sleeping file buffer has no process to ask: its name
+                  ;; still says the mode it opens in
+                  (or (ignore-errors (lambda () (auto-mode-for-buffer b path)))
+                      (auto-mode-for path))))
            "fundamental-mode")))
 
 (define (panes--live-handle? h)
@@ -630,7 +634,15 @@
                    (panes--empty-pane-of win)))
          (l (and pid (panes-layout))))
     (and l (panes-pane l pid)
-         (let* ((made (panes-add-window (panes-drop-buffer l buf) pid buf (panes--buffer-mode buf)))
+         (let* ((mode (panes--buffer-mode buf))
+                (home (panes-mode-window l mode))
+                ;; a window of BUF's mode waiting behind a pane comes to the
+                ;; empty pane with its stack, so the mode keeps one window;
+                ;; one on screen stays there and BUF gets a window of its own
+                (made (if (and home (not (member home (panes-top-windows l))))
+                          (let ((shown (panes-show-buffer l buf mode)))
+                            (list (panes-move-window (car shown) (cadr shown) pid) (cadr shown)))
+                          (panes-add-window (panes-drop-buffer l buf) pid buf mode)))
                 (after (panes--update-pane (panes-set-handle (car made) (cadr made) win) pid
                          (lambda (p) (panes--put p 'blank #f))))
                 ;; the window took the blank window's id: WIN is its key now
@@ -1638,6 +1650,20 @@
 (catalog-meta! 'function "panes-waiting-windows" 'effects '(read))
 (public! 'panes-adopt "(panes-adopt) -> this frame as a layout: one pane per window on screen")
 (catalog-meta! 'function "panes-adopt" 'effects '(read))
+;; panes.scm's layout calls, stamped here: they answer a new layout and touch nothing else
+(for-each (lambda (e) (public! (car e) (cadr e) 'windows) (catalog-meta! 'function (symbol->string (car e)) 'effects '(pure)))
+  '((panes-show "(panes-show LAYOUT KEY BUF) — LAYOUT with BUF at the front of window KEY and KEY at the front of its pane")
+    (panes-pop "(panes-pop LAYOUT KEY) — (LAYOUT NEXT): window KEY's shown buffer leaves it; an emptied window closes")
+    (panes-swap-windows "(panes-swap-windows LAYOUT A B) — LAYOUT with windows A and B in each other's places")
+    (panes-drop-buffer "(panes-drop-buffer LAYOUT BUF) — LAYOUT with BUF out of every window, as for a kill")
+    (panes-consolidate "(panes-consolidate LAYOUT [MODE-OF MODES EXTRA]) — LAYOUT with one window for each mode")
+    (panes-validate "(panes-validate LAYOUT LIVE?) — LAYOUT without the buffers LIVE? rejects")))
+(public! 'panes-set-layout "(panes-set-layout LAYOUT NAME) — LAYOUT fitted to layout NAME's capacity and shares" 'windows)
+(catalog-meta! 'function "panes-set-layout" 'effects '(read))
+(public! 'define-layout! "(define-layout! NAME &rest PROPS) — define or replace layout NAME: 'capacity, 'shares, 'doc" 'windows)
+(catalog-meta! 'function "define-layout!" 'effects '(write))
+(public! 'panes-display-beside! "(panes-display-beside! BUF OWNER) — show BUF in the pane beside OWNER's, never over it; answers the window" 'windows)
+(catalog-meta! 'function "panes-display-beside!" 'effects '(write display))
 
 ;;; --- the pane home and the pane card -------------------------------------
 ;;
@@ -1740,13 +1766,12 @@
             buf))))
   'modes '(pane-card-mode))
 
-(define-command "pane-home-new-chat" "Start a new chat, or set up a model first when none can answer"
+(define-command "pane-home-new-chat" "Start a new chat, or set up a model first when none can answer; from an empty pane or its card the chat opens in that pane"
   (lambda ()
     (run-command (cond ((not (pane-home--inference-ready?)) "setup-inference")
-                       ((pane-card? (current-buffer)) "pane-card-chat-new")
-                       ((and (equal? (current-buffer) panes-empty-buffer)
-                             (member "pane-empty-chat-new" (command-names)))
-                        "pane-empty-chat-new")
+                       ((or (pane-card? (current-buffer))
+                            (equal? (current-buffer) panes-empty-buffer))
+                        "pane-card-chat-new")
                        (else "chat-new")))))
 
 (define (pane-home--next-steps)
@@ -1986,6 +2011,8 @@
 
 (define (pane-card? buf)
   (and (buffer-exists? buf) (equal? (buffer-local-value 'mode-name buf) "pane-card-mode")))
+(public! 'pane-card? "(pane-card? BUF) -> #t when BUF is a live pane card")
+(catalog-meta! 'function "pane-card?" 'effects '(read))
 
 (define (pane-card--buffers)
   "Every pane's card: each pane has its own, so a card shows in the pane it was called from."

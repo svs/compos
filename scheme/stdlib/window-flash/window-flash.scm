@@ -10,9 +10,20 @@
 (effects! '(read))
 
 (define (window-flash--state buf)
-  (let* ((s (buffer-local-value 'chat-goal-status buf))
-         (s (cond ((symbol? s) (symbol->string s)) ((string? s) s) (else "idle"))))
-    (if (buffer-local-value 'chat-turn-active buf) (string-append s " · running") s)))
+  (let* ((st (and (boundp 'chat-state) (chat-state buf)))
+         (turn (and (pair? st) (plist-get st 'state)))
+         (kind (and (pair? st) (plist-get st 'kind)))
+         (g (buffer-local-value 'chat-goal-status buf))
+         (gs (cond ((symbol? g) (symbol->string g)) ((string? g) g) (else #f))))
+    (cond ((and (eq? turn 'blocked) (eq? kind 'permission)) "needs-you · permission")
+          ((eq? turn 'blocked) "needs-you")
+          ((or (eq? turn 'working) (buffer-local-value 'chat-turn-active buf))
+           (if (and gs (not (member gs '("working" "idle"))))
+               (string-append gs " · working")
+               "working"))
+          (gs gs)
+          ((symbol? turn) (symbol->string turn))
+          (else "idle"))))
 
 (define (window-flash-card buf)
   "(TITLE SUMMARY STATE) a window flashes for the chat BUF, or #f for any other buffer."

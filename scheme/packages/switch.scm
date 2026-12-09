@@ -766,6 +766,19 @@
 
 ;; The title picker is deliberately window-local: it offers only the buffers
 ;; in this pane's own previous-buffer stack, not the frame-wide switch pool.
+(define (switch-mode-pane-buffers win)
+  "The buffers the other windows of WIN's pane hold when they are of
+   WIN's mode: what consolidate or a filled empty pane left apart."
+  (let* ((l (panes-layout))
+         (k (and l (panes-key-of-handle l win)))
+         (pid (and k (panes-pane-of l k)))
+         (m (and k (panes-window-mode l k))))
+    (if (and pid m)
+        (apply append (map (lambda (key) (panes-window-buffers l key))
+                           (filter (lambda (key) (and (not (equal? key k)) (equal? (panes-window-mode l key) m)))
+                                   (panes-pane-keys l pid))))
+        '())))
+
 (define (switch-window-buffers &optional mode-only)
   (let* ((win (active-window))
          (here (window-buffer win))
@@ -781,7 +794,12 @@
                        (if mode
                            (buffer-derived-mode? name mode)
                            (not (buffer-local-value 'mode-name name))))))
-            (switch-pane-buffers win))))
+            ;; a mode walk covers the whole pane: consolidate and a filled
+            ;; empty pane can leave one mode's buffers in several windows
+            (let ((own (switch-pane-buffers win)))
+              (if mode-only
+                  (append own (filter (lambda (b) (not (member b own))) (switch-mode-pane-buffers win)))
+                  own)))))
 
 (define (switch-window-buffer-pick! step &optional mode-only)
   "Offer this window's other buffers in the minibuffer. Each row shows in

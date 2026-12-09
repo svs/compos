@@ -30,7 +30,7 @@
 (effects! '(read))
 
 (defcustom 'sidebar-buffers '()
-  "The buffers that show in the sidebar. A string is a regexp on the buffer name, a symbol is a major mode, and a procedure takes the name. sidebar-toggle-type overrides the list for one buffer. Example: '(\"\\\\*chat-list\\\\*\" dired-mode)."
+  "The buffers that show in the sidebar. A string is a regexp on the buffer name, a symbol is a major mode, and a procedure takes the name. sidebar-toggle-type adds or removes one buffer's exact name. Example: '(\"\\\\*chat-list\\\\*\" dired-mode)."
   'group 'windows 'type 'list)
 
 (defcustom 'sidebar-side "left"
@@ -166,12 +166,24 @@
 
 ;; BUF leaves the panes model: a sidebar buffer has no window in a pane, so
 ;; previous-buffer and the pane's window cycle never bring it out of the
-;; sidebar. The pane shows what stood behind it. Answers #t when it was there.
+;; sidebar. The pane shows what stood behind it, or closes when BUF was its
+;; only buffer (the last pane stays). Answers #t when the layout changed.
 (define (sidebar--unpane! buf)
   (let* ((l (and (boundp 'panes-layout) (panes-layout)))
-         (l2 (and l (panes-remove-buffer l buf))))
-    (and l2 (not (equal? l l2))
-         (begin (panes-layout-set! l2) #t))))
+         (had (if l
+                  (map (lambda (p) (plist-get p 'id))
+                       (filter (lambda (p) (pair? (panes-keys p))) (panes-panes l)))
+                  '()))
+         (l2 (and l (panes-remove-buffer l buf)))
+         (l3 (and l2
+                  (fold (lambda (acc pid)
+                          (let ((p (panes-pane acc pid)))
+                            (if (and p (null? (panes-keys p)))
+                                (panes-remove-pane acc pid)
+                                acc)))
+                        l2 had))))
+    (and l3 (not (equal? l l3))
+         (begin (panes-layout-set! l3) #t))))
 
 ;; Show BUF in the sidebar, making the sidebar when there is none. The
 ;; focus stays where it was. Answers the sidebar window.
@@ -197,7 +209,8 @@
   (let ((me (active-window))
         (w (sidebar-window))
         (stale (frame-local 'sidebar-window))
-        (unpaned (sidebar--unpane! buf)))
+        (unpaned (sidebar--unpane! buf))
+        (created #f))
     (when w (sidebar--keys! (window-buffer w) #f))
     (sidebar--keys! buf #t)
     ;; another group's sidebar the draw did not take away goes first
@@ -215,9 +228,9 @@
             (sidebar--placing! (lambda () (window-set-buffer! w buf)))
             (set-frame-local! 'sidebar-window w)
             (set-frame-local! 'sidebar-group (sidebar--group))
-            (sidebar--redraw!))))
+            (set! created #t))))
     (sidebar--remember! buf #t)
-    (when unpaned (sidebar--redraw!))
+    (when (or created unpaned) (sidebar--redraw!))
     (when (and me (window-exists? me) (not (equal? me w))) (select-window! me))
     (window-state-changed!)
     w))
@@ -337,6 +350,15 @@
             (else (set-frame-local! 'sidebar-return (active-window))
                   (select-window! w))))))
 
+;; the choice of sidebar-toggle-type outlives the buffer: it is saved in
+;; sidebar-buffers as the buffer's exact name, so a recreated buffer or a
+;; new session keeps it
+(define (sidebar--name-ref buf) (string-append "^" (regexp-quote buf) "$"))
+(define (sidebar--save-listed! buf on?)
+  (let* ((ref (sidebar--name-ref buf))
+         (rest (filter (lambda (r) (not (equal? r ref))) sidebar-buffers)))
+    (customize-save! 'sidebar-buffers (if on? (append rest (list ref)) rest))))
+
 ;; Put this buffer in the sidebar, or take the sidebar's buffer out: it
 ;; shows in the window you came from and the sidebar closes.
 (define-command "sidebar-toggle-type" "Put this buffer in the sidebar, or make the sidebar's buffer an ordinary one"
@@ -345,12 +367,14 @@
       (if (sidebar-buffer? buf)
           (begin
             (buffer-set-local! buf 'sidebar-status 'raised)
+            (sidebar--save-listed! buf #f)
             (when (equal? (sidebar-buffer) buf)
               (sidebar-close!)
               (switch-to-buffer-here! buf))
             (message (string-append buf " is an ordinary buffer now")))
           (begin
             (buffer-set-local! buf 'sidebar-status 'sidebar)
+            (sidebar--save-listed! buf #t)
             ;; sidebar-show! takes it out of its pane, which shows what
             ;; stood behind it: never another sidebar buffer
             (sidebar-show! buf)

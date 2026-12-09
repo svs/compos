@@ -156,7 +156,7 @@
   "a reply action writes the draft and leaves the conversation unchanged"
   (lambda ()
     (let* ((id (t--group "reply-link"))
-           (chat (group-chat id))
+           (chat (group-chat-new! id))
            (before (chat-turn-count chat)))
       (with-current-buffer chat
         (lambda () (chat-inject-reply! "Yes, use this option.")))
@@ -329,7 +329,7 @@
   "killing the only chat of a group with no other buffer keeps the group"
   (lambda ()
     (let* ((g (t--group "last-chat"))
-           (chat (group-chat g)))
+           (chat (group-chat-new! g)))
       (check-equal! (group-last-buffer-of chat) g "the chat is the last buffer")
       (kill-buffer-confirm! chat #f)
       (check-false! (minibuffer-state) "no question")
@@ -373,16 +373,16 @@
           (check-equal! (list (length (panes-pane-ids (panes-layout))) (length (window-list)))
                         (list panes windows) "no pane and no window added")
           (check-equal! (panes-current-layout) layout "the layout stays")
-          (check-true! (window-showing b) "the window you were in keeps its buffer")
           ;; one window: the chat shows in it
           (delete-other-windows!)
           (switch-to-buffer! a)
           (run-command "chat-companion")
           (check-equal! (list (length (panes-pane-ids (panes-layout))) (length (window-list)))
                         '(1 1) "one window stays one")
-          (check-equal! (current-buffer) chat "and it shows the chat")
+          (check-equal! (current-buffer) (string-append "C: " a) "and it shows that buffer's own chat")
           (let ((g (buffer-group a)))
             (buffer-kill! chat)
+            (when (buffer-known? (string-append "C: " a)) (buffer-kill! (string-append "C: " a)))
             (t--drop! g)))))))
 
 (deftest 'chat-window-select-moves-only-the-focus

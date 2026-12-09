@@ -440,10 +440,10 @@
 ;; group's chat. The cost, the presets and the tool surface all live on
 ;; that buffer, so every card asks this one question.
 (define (dash--here-chat buf)
+  ;; what HERE is: a chat, or a buffer's own chat; a group has no chat of its own
   (if (chat-buffer? buf)
       buf
-      (let ((g (buffer-group buf)))
-        (and g (group-primary-chat g)))))
+      (and (boundp 'llm-mode--companion-existing) (llm-mode--companion-existing buf))))
 
 ;; what HERE cost: the buffer's own chat, or its group's chat
 (define (dash--here-cost buf)
@@ -783,16 +783,12 @@
               (list "dseg-strong" (string-join (cdr parts) ":")))
         (list (list "dseg-strong" model)))))
 
-;; A chat's header names what answers in it: the model, led by the preset
+;; A chat's header names the model that answers in it
 ;; when the chat's setup is a saved one. Any other buffer draws nothing.
 (define (dash--chat-llm-seg buf preset)
-  (and (chat-buffer? buf)
-       (if preset
-           (dash--seg "preset"
-             (list (list "dseg-strong" preset)
-                   (list "f-dim" (string-append " · " (dash--model buf))))
-             'left "dseg-inline")
-           (dash--seg "llm" (dash--model-segs buf) 'left "dseg-inline"))))
+  ;; the preset and model ride the mode line (dash--modeline-facts), so
+  ;; the header line names neither; this answers #f for every buffer
+  #f)
 
 ;; the open jj change of the buffer's repo: jj.scm keeps a cache by root,
 ;; so a chat that lives in the repo shows the line as well as a file does
@@ -837,6 +833,8 @@
 
 ;; The one switcher: a single action at the end of the header line that
 ;; opens a narrow about this buffer. The design keeps one icon, not three.
+;; the panel's switch is the mode line's dot (mode-line-format "dot");
+;; the header line keeps the title and no second way to the same panel
 (define (dash--switcher buf)
   (list 'tag "c-action" 'class "dseg-action" 'text "i"
         'click "modeline-expand"
@@ -866,7 +864,8 @@
     (append
       (list (list "mode" (if icon (string-append icon " " mode-text) mode-text) "glyph" 0))
       (cond ((not llm?) '())
-            (preset (list (list "preset" preset "" 1)))
+            (preset (list (list "preset" preset "" 1)
+                          (list "llm" (dash--model buf) "" 2)))
             (else (list (list "llm" (dash--model buf) "" 1)
                         (list "lane" (dash--lane buf) "ok" 2))))
       (let ((icons (and llm? (dash--preset-icons buf))))
@@ -959,7 +958,7 @@
                   (cons (dash--seg-rule)
                         (cons (car rest) (loop (cdr rest)))))))))
 
-(define *dash-child-states* '("your turn" "starting" "streaming" "idle" "stopped" "done"))
+(define *dash-child-states* '("your turn" "starting" "streaming" "observing" "idle" "stopped" "done"))
 
 ;; a chat's children by state, "2 streaming · 1 your turn · 3 done"; a
 ;; child whose buffer is gone does not count
@@ -1002,15 +1001,15 @@
          ;; every segment carries its name, so a narrow window keeps the
          ;; ones its mode declared and drops the rest
          ;; The header line is identity: the group pin, the title, the open
-         ;; change, and for a chat the preset and model that answer in it.
+         ;; change. A chat's preset and model ride the mode line, so the header
+         ;; stays one row even in a narrow window.
          ;; The mode and the lane are state, and state lives on the mode
          ;; line (dash--modeline-facts). PRESET is read here so one read
          ;; serves both bars.
          (cells
            (append
              (list
-               (list 'group (dash--group-badge buf))
-               (list 'llm (dash--chat-llm-seg buf preset)))
+               (list 'group (dash--group-badge buf)))
              ;; the wide segments wrap to two lines with the key inline. The
              ;; title leads; the open jj change of the repo follows it, kept
              ;; fresh by jj.scm, and steps back when a chat writes a summary.
@@ -1059,7 +1058,8 @@
 ;; How much of an agent transcript to show: three tracked words at the
 ;; end of the header line, the current one in ink with an accent seam.
 ;; Any other buffer has no such switch and draws nothing here.
-(define (dash--verbosity buf)
+(define (dash--verbosity buf &optional narrow?)
+  ;; a narrow window shows each level by its initial: s, i, l
   (and (chat-rich-view? buf)
        (let ((now (or (buffer-local-value 'agent-verbosity buf) "info")))
          (list 'tag "div" 'class "dseg-verbosity"
@@ -1067,7 +1067,7 @@
                (map (lambda (level)
                       (list 'tag "div"
                             'class (string-append "dseg-verb" (if (equal? level now) " on" ""))
-                            'text level
+                            'text (if narrow? (substring level 0 1) level)
                             'click (string-append "agent-verbosity-" level)
                             'attrs (list (list "title" (string-append "show " level)))))
                     '("summary" "info" "log"))))))
@@ -1083,8 +1083,8 @@
 
 (define (dash--assemble-headline top meta narrow? buf)
   (let ((tail (filter (lambda (b) b)
-                      (list (dash--fill) (dash--verbosity buf) (dash--header-blocks buf)
-                            (dash--state-mark buf) (dash--switcher buf)))))
+                      (list (dash--fill) (dash--verbosity buf narrow?) (dash--header-blocks buf)
+                            (dash--state-mark buf)))))
     (if narrow?
         (append
           (dash--ruled (map cadr top))

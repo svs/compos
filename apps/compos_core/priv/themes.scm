@@ -2320,6 +2320,9 @@
     (list 'modeline 'bg "#e5e5e5" 'fg "#333333" 'edge "#bfbfbf")
     (list 'modeline-active 'bg "#bfbfbf" 'fg "#000000" 'hi "#ffffff" 'lo "#7f7f7f")
     (list 'header-line 'bg "#e5e5e5" 'fg "#333333")
+    ;; the header line of the window you are in: a pale steel blue, so
+    ;; focus reads at the top of the window as well as on the mode line
+    (list 'header-line-active 'bg "#d3dff2" 'fg "#000000")
     (list 'cursor 'bg "#000000")
     (list 'region 'bg "#eedc82")              ; lightgoldenrod2
     (list 'select 'bg "#b4eeb4")              ; highlight: darkseagreen2
@@ -2411,6 +2414,7 @@
     (list 'modeline 'bg "#232327" 'fg "#8c8c8c" 'edge "#232327")
     (list 'modeline-active 'bg "#3d3d46" 'fg "#ffffff" 'hi "#3d3d46" 'lo "#3d3d46")
     (list 'header-line 'bg "#232327" 'fg "#bdbdbd")
+    (list 'header-line-active 'bg "#2a3346" 'fg "#ffffff")
     (list 'cursor 'bg "#d4d4d4")
     (list 'region 'bg "#3a3d5c")
     (list 'select 'bg "#33354a")
@@ -2509,13 +2513,23 @@
 .modeline .ml-dot { background: currentColor; }
 .modeline .ml-dot.modified { background: var(--warn-fg); }
 .modeline > .mb-spacer { background: transparent; }
-/* the header line: one quiet grey line, no rule, no accent */
+/* the header line: one quiet grey line over a hairline. The window you
+   are in tints it and darkens the rule, so focus reads at the top too */
 c-headerline, .dash-persistent, .window.active c-headerline.dash-persistent,
 .buffer-header, .dash-top {
   background: var(--header-line-bg); color: var(--header-line-fg);
   border-top: 0; border-bottom: 0; box-shadow: none;
   font-weight: 400; letter-spacing: 0;
   --dash-ink: var(--header-line-fg);
+}
+c-headerline, c-headerline.dash-persistent,
+.window.active c-headerline.dash-persistent {
+  border-bottom: 1px solid var(--border-soft-bg);
+}
+.window.active c-headerline, .window.active c-headerline.dash-persistent {
+  background: var(--header-line-active-bg); color: var(--header-line-active-fg);
+  border-bottom-color: var(--border-bg);
+  --dash-ink: var(--header-line-active-fg);
 }
 /* a list starts at the window edge, as tabulated-list-mode does: no
    inset around the head or the rows */

@@ -1411,7 +1411,7 @@
     ("list-flag-D" "flag to delete") ("list-execute" "do the flagged")
     ("list-cycle-sorting" "next sort") ("list-cycle-grouping" "next grouping")
     ("list-filter" "filter") ("list-filter-pop" "drop last filter")
-    ("list-next" "next row") ("list-keys-toggle" "all keys")
+    ("list-next" "next row") ("list-keys-toggle" "more keys")
     ("list-cycle-view" "table or text")))
 
 ;; the card as blocks: #f when the mode declared no footer
@@ -1419,29 +1419,44 @@
 ;; the key bar draws them on a line of their own, under the row keys
 (define list-view-footer-keys '("<" ">" "TAB" "f" "/"))
 
+(defcustom 'list-keys-bar #t
+  "Show the keys card at the foot of every list: two lines, and ? opens it a little more."
+  'group 'appearance)
+
 (define (list-keys-bar-blocks buf)
   (let ((footer (list-opt buf 'footer)))
-    (and footer
-         (boundp 'component)
+    (cond
+      ((not footer) #f)
+      ((not list-keys-bar) '())
+      (else
+       (and (boundp 'component)
          (let* ((all (filter (lambda (k) (not (equal? (car k) "?"))) (footer buf)))
                 (view? (lambda (k) (member (car k) list-view-footer-keys))))
          (list (component 'ui/keys-bar
                  ;; the bar owns ?: a mode that lists it says it twice
                  (list 'main (filter (lambda (k) (not (view? k))) all)
                        'view (filter view? all)
-                       'grids (list-keys-grids buf)
-                       'expanded (if (buffer-local-value 'list-keys-expanded buf) #t #f))))))))
+                       'expanded (if (buffer-local-value 'list-keys-expanded buf) #t #f)
+                       ;; the whole map only when asked: it costs a walk of the keymaps
+                       'all (eq? (buffer-local-value 'list-keys-expanded buf) 'all)
+                       'grids (if (eq? (buffer-local-value 'list-keys-expanded buf) 'all)
+                                  (list-keys-grids buf)
+                                  '()))))))))))
 
 (define-command "list-keys-toggle"
-  "Grow this list's keys card into the whole keymap, or fold it back"
+  "Cycle this list's keys card: two lines, a little more, the whole map, and back"
   (lambda ()
     (let* ((buf (current-buffer))
-           (now (not (buffer-local-value 'list-keys-expanded buf))))
+           (was (buffer-local-value 'list-keys-expanded buf))
+           ;; a hidden card comes back folded; else folded, more, all
+           (now (cond ((not list-keys-bar) #f) ((not was) #t) ((eq? was 'all) #f) (else 'all))))
+      (unless list-keys-bar (customize-save! 'list-keys-bar #t))
       (desktop-skip! buf 'list-keys-expanded)
       (buffer-set-local! buf 'list-keys-expanded now)
-      (let ((blocks (list-keys-bar-blocks buf)))
-        (when blocks (buffer-set-local! buf 'footer-line-blocks blocks)))
-      (message (if now "all keys — ? folds them" "main keys"))))
+      (buffer-set-local! buf 'footer-line-blocks (or (list-keys-bar-blocks buf) '()))
+      (message (cond ((eq? now 'all) "every key — ? folds them")
+                     (now "more keys — ? for every key")
+                     (else "keys folded")))))
   'modes '(list-mode))
 
 ;; one entry's cells, one list per line of the row
@@ -3096,6 +3111,63 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
                  (and after (not (equal? key (list-key buf after))))))
       (list-preview! buf))))
 
+;; A list that moves its rows on its own flickers: a most-recently-used
+;; list re-sorted on every background refresh, and the row under the
+;; reader jumped. A background draw keeps the order the last draw showed;
+;; only a key pressed in the list itself (g, the sort and section keys,
+;; an open) sorts it again. A long list pays too much to match its rows,
+;; and a long list is a name-sorted one that does not reorder anyway.
+(define list-keep-order-limit 400)
+
+(define (list-keep-order? buf prev rows)
+  (and (pair? prev)
+       (pair? rows)
+       (not (equal? prev rows))
+       (<= (length rows) list-keep-order-limit)
+       (not (and (not (equal? (this-command) ""))
+                 (equal? (current-buffer) buf)))))
+
+;; ROWS in the order of OLD: inside each section the rows OLD showed keep
+;; OLD's order in the slots they hold in ROWS, and a new row keeps its
+;; sorted slot. A row that moved to another section goes with it.
+(define (list-stable-order buf old rows)
+  (let* ((ktext (lambda (e) (let ((k (list-key buf e))) (if (string? k) k (value->string k)))))
+         (sec-fn (list-opt buf 'section?))
+         (sep? (lambda (e) (or (list-separator? buf e) (and sec-fn (sec-fn buf e)))))
+         (keyed (lambda (es)
+                  (let loop ((es es) (i 0) (acc '()))
+                    (cond ((null? es) (sort acc))
+                          ((sep? (car es)) (loop (cdr es) (+ i 1) acc))
+                          (else (loop (cdr es) (+ i 1) (cons (list (ktext (car es)) i) acc)))))))
+         ;; (NEW-POS OLD-POS) of every row both draws hold, by new place
+         (hits (let walk ((a (keyed old)) (b (keyed rows)) (acc '()))
+                 (if (and (pair? a) (pair? b))
+                     (let ((x (car a)) (y (car b)))
+                       (cond ((string<? (car x) (car y)) (walk (cdr a) b acc))
+                             ((string<? (car y) (car x)) (walk a (cdr b) acc))
+                             (else (walk (cdr a) (cdr b) (cons (list (cadr y) (cadr x)) acc)))))
+                     (sort acc)))))
+    ;; tag each row with its old place, or #f for a new row
+    (let tag ((es rows) (j 0) (hs hits) (acc '()))
+      (if (pair? es)
+          (if (and (pair? hs) (= (car (car hs)) j))
+              (tag (cdr es) (+ j 1) (cdr hs) (cons (cons (cadr (car hs)) (car es)) acc))
+              (tag (cdr es) (+ j 1) hs (cons (cons #f (car es)) acc)))
+          (let section ((ts (reverse acc)) (out '()))
+            (cond ((null? ts) (reverse out))
+                  ((sep? (cdr (car ts))) (section (cdr ts) (cons (cdr (car ts)) out)))
+                  (else
+                   (let grab ((xs ts) (seg '()))
+                     (if (or (null? xs) (sep? (cdr (car xs))))
+                         (let* ((seg (reverse seg))
+                                (known (map cadr (sort (map (lambda (p) (list (car p) (cdr p)))
+                                                            (filter car seg))))))
+                           (let fill ((s seg) (kn known) (out out))
+                             (cond ((null? s) (section xs out))
+                                   ((car (car s)) (fill (cdr s) (cdr kn) (cons (car kn) out)))
+                                   (else (fill (cdr s) kn (cons (cdr (car s)) out))))))
+                         (grab (cdr xs) (cons (car xs) seg)))))))))))
+
 (define (list-render-content! buf fetch)
   (when (buffer-exists? buf)
     ;; the layout cache needs no reset here: it names the width it was
@@ -3115,10 +3187,17 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
            (top-key (let ((es (list-entries buf)))
                       (and (list-opt buf 'follow-head) (pair? es) (list-key buf (car es)))))
            (following? (and (list-opt buf 'follow-head) (or (not was) (= was 0))))
+           (prev (list-entries buf))
            (filtered (list-render-rows! buf fetch))
            (order (list-opt buf 'order-filtered))
+           (ordered (if order (order buf filtered) filtered))
+           ;; a list never moves its rows under the reader: only a key
+           ;; pressed in the list itself sorts it again
+           (ordered (if (list-keep-order? buf prev ordered)
+                        (list-stable-order buf prev ordered)
+                        ordered))
            ;; a tree list puts each child under its parent, after the order
-           (nested (list-nest buf (if order (order buf filtered) filtered)))
+           (nested (list-nest buf ordered))
            (rows (car nested))
            (cur? (equal? (current-buffer) buf))
            ;; the buffer's own point: a refresh runs while another buffer
@@ -3447,6 +3526,7 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
 
 (public! 'list-detail-off? "(list-detail-off? BUF) — #t when list BUF's detail does not follow the highlight")
 (public! 'list-view-of "(list-view-of BUF) — the view list BUF draws: rendered, bare or source")
+(public! 'list-bare? "(list-bare? BUF) — #t when list BUF draws its bare text view")
 
 (public! 'list-cycle-view! "(list-cycle-view! BUF) — the next view of list BUF: rendered, bare, source; answers its name")
 (public! 'list-source-text "(list-source-text BUF) — the buffer under list BUF's view, as ComposML text")
@@ -3703,7 +3783,7 @@ mode's own buffer when no other group holds it, else a copy BUF<n>"
 (for-each (lambda (n) (catalog-meta! 'function (symbol->string n) 'effects '(pure)))
   '(list-format-template))
 (for-each (lambda (n) (catalog-meta! 'function (symbol->string n) 'effects '(read)))
-  '(list-source-text list-detail-off? list-view-of list-own-composml list-mode-copies))
+  '(list-source-text list-detail-off? list-view-of list-bare? list-own-composml list-mode-copies))
 (for-each (lambda (n) (catalog-meta! 'function (symbol->string n) 'effects '(write)))
   '(list-cycle-view!))
 
@@ -3717,6 +3797,7 @@ mode's own buffer when no other group holds it, else a copy BUF<n>"
 (effects! '(write))
 (public! 'list-more! "(list-more! BUF) — fetch the next page of list BUF")
 (public! 'list-refresh! "(list-refresh! BUF) — redraw every copy of list BUF")
+(public! 'list-render! "(list-render! BUF FETCH) — draw list BUF once it is shown; FETCH #t reads the rows again, 'cached reuses them, #f redraws only")
 (public! 'list-set-query! "(list-set-query! BUF Q [FETCH]) — set the query of list BUF")
 (public! 'list-sort-set! "(list-sort-set! BUF BY) — set the sort of list BUF")
 (public! 'list-sort-step! "(list-sort-step! BUF SORTS STEP [DEFAULT]) — step the sort of list BUF")

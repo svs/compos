@@ -350,8 +350,13 @@
              ;; the list stays; the saved chat opens beside it
              (listing-preview-dismiss! view)
              (transient-frame-abandon! 'ibuffer)
-             (let ((home (window-showing view)))
-               (when home (select-window! home) (select-window! (get-other-window))))
+             ;; a saved chat has no mode until it loads, so the show cannot
+             ;; find its kin: a window of the listed mode takes it here
+             (let* ((home (window-showing view))
+                    (kin (find (lambda (w) (and (not (equal? w home)) (equal? (window-mode w) mode)))
+                               (map car (window-list)))))
+               (cond (kin (select-window! kin))
+                     (home (select-window! home) (select-window! (get-other-window)))))
              (open-row row))
             (else
              (run-command "ibuffer-visit")
@@ -436,4 +441,5 @@
 (public! 'mode-list-define! "(mode-list-define! MODE SPEC) -- what a mode adds to its list; see mode-list.scm")
 (public! 'mode-list-buffers "(mode-list-buffers MODE) -- the buffers a mode list shows, most recent first")
 (public! 'mode-list-buffer "(mode-list-buffer MODE) -- the list view of MODE for this group")
+(public! 'mode-list-views "(mode-list-views MODE) -- every awake list view of MODE, most recent first")
 (public! 'mode-list-hit "(mode-list-hit MODE NAME) -- the words around the filter's match in NAME's text, or #f")

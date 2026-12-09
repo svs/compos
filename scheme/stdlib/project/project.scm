@@ -790,7 +790,7 @@ with or without --max-columns in project-ripgrep-args." 'group 'project)
 (catalog-meta! 'function "project-search-matches" 'domain 'project 'effects '(read))
 (public! 'grep
   "(grep PATTERN [ROOT]) -> search the project for PATTERN as (PATH:LINE PATH LINE TEXT) matches; ROOT defaults to this buffer's project")
-(catalog-meta! 'function "grep" 'domain 'project 'effects '(read execute))
+(catalog-meta! 'function "grep" 'domain 'project 'effects '(read))
 (public! 'project-open-files
   "(project-open-files ROOT) -> paths of ROOT's open buffers, relative, MRU first")
 (public! 'add-project-grouping-rule!

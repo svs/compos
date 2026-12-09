@@ -191,3 +191,19 @@
       (minibuffer-next!)
       (minibuffer-confirm!)
       (check-equal! got "Clearer & more direct" "moving down selects the first preset"))))
+
+(deftest 'the-letters-after-m-x-type-into-the-prompt
+  "a buffer pinned with with-current-buffer does not take the letters typed after M-x"
+  (lambda ()
+    (cr-test-reset!)
+    (let ((buf (test-buffer! "zz-cr-mx-pinned" "")))
+      (with-current-buffer buf
+        (lambda ()
+          (key-dispatch! "M-x")
+          (check-true! (minibuffer-active?) "M-x put the prompt up")
+          (key-dispatch! "f")
+          (key-dispatch! "o")
+          (check-equal! (minibuffer-input) "fo" "the first letter went to the prompt too")
+          (check-equal! (buffer-text buf) "" "nothing typed into the buffer underneath")
+          (when (minibuffer-active?) (minibuffer-cancel!))))
+      (buffer-kill! buf))))

@@ -279,7 +279,7 @@
               s))
           (lambda () (run-command "chat-companion")))
         (let ((chat (current-buffer)))
-          (check-equal! chat (group-chat-name workspace) "the chat is the workspace's")
+          (check-equal! chat (string-append "C: " task) "the chat is the task buffer's own")
           (check-equal! (buffer-local-value 'workspace-root chat) workspace "and carries its root")
           (check-equal! (buffer-local-value 'workspace-id chat) "a1" "and its id")
           (check-equal! (plist-get (agent-worktree-opts chat "a1" '()) 'cwd) workspace

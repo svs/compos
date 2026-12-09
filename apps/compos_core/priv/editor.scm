@@ -2363,6 +2363,16 @@
   (when (boundp 'pre-command!) (ignore-errors (lambda () (pre-command!)))))
 
 (define (key-loop--self-insert text prefix-arg)
+  ;; while a prompt is up the letter is the prompt's. The frame redirects
+  ;; current-buffer there, but a buffer a caller pinned with
+  ;; with-current-buffer (a tool eval, a test) outranks the redirect, and
+  ;; the first letters after M-x typed into the buffer underneath.
+  (let ((pb (and (minibuffer-active?) (minibuffer-buffer))))
+    (if (and pb (buffer-exists? pb) (not (equal? pb (current-buffer))))
+        (with-current-buffer pb (lambda () (key-loop--self-insert-here text prefix-arg)))
+        (key-loop--self-insert-here text prefix-arg))))
+
+(define (key-loop--self-insert-here text prefix-arg)
   (let* ((count (prefix-numeric-value prefix-arg))
          (inserted (if (> count 0) (string-repeat text count) "")))
     (key-loop--note "self-insert" text)
@@ -5629,6 +5639,11 @@
          (buf (raw-find-file name (not session-only?) (not unread?))))
     (when new
       (buffer-created! buf)
+      ;; a buffer has a mode from the moment it holds the file, shown
+      ;; or not: meta.db, the panes and the lists read it, and the visit
+      ;; that shows it later finds the mode already set
+      (unless unread?
+        (ignore-errors (lambda () (with-current-buffer buf (lambda () (auto-mode name))))))
       ;; find-file is the quiet loading boundary used by agent read/edit
       ;; tools. A real user visit below promotes this canonical buffer.
       (when (boundp (quote buffer-context-only!))

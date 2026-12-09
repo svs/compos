@@ -1084,7 +1084,7 @@
 ;;; chat's tool surface, and turns on llm-mode. `C-c s` opens the buffer's
 ;;; scratch, which inherits the same model and presets: the user chats in the
 ;;; scratch, and the agent edits the source buffer with the editor's own
-;;; tools. `C-c c` opens the group chat over the same surface.
+;;; tools. `C-c c` opens the buffer's own chat over the same surface.
 ;;;
 ;;; Everything the mode changes is saved on enable and restored on disable.
 ;;; The minor-mode local and the workspace locals survive a daemon reload,

@@ -875,6 +875,8 @@
 (public! 'summary-cached "(summary-cached TEXT [STYLE]) — the cached summary of TEXT, or #f; never calls a model")
 (public! 'anchor-scale-page? "(anchor-scale-page? BUF) — #t when BUF zooms by its anchors")
 (public! 'anchor-scale-of "(anchor-scale-of BUF NAME) — the content level of BUF's anchor NAME; 0 is open")
+(effects! '(pure))
+(public! 'content-scale-view-name "(content-scale-view-name BUF) — the name of the companion buffer that shows BUF at a content level")
 (effects! '(write))
 (public! 'define-content-scale!
   "(define-content-scale! MODE LEVELS) — declare MODE's content levels; LEVELS is a list of (N NAME REDUCTION ...), N > 0 reduces and N < 0 expands; a REDUCTION is (fold PARTS [MARK]), (elide PARTS), (summarize-parts PARTS STYLE), (summarize SOURCE STYLE), (aggregate FN) or (expand FN); PARTS is 'paragraphs or a procedure, or its name, (BUF) -> ((START END) ...); MODE \"*\" is every mode without its own")

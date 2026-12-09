@@ -496,7 +496,7 @@
     (if (and b (ignore-errors
                  (lambda ()
                    (agent-wake! b 'todo
-                     (string-append "The user answered your question.\nQuestion: " (plist-get q 'question) "\nAnswer: " text
+                     (string-append "The user answered: " (questions--one-line text) "\nQuestion: " (plist-get q 'question) "\nAnswer: " text
                                     (if (pair? (plist-get q 'todos)) (string-append "\nTasks: " (string-join (plist-get q 'todos) ", ")) "")
                                     "\nAct on it now."))
                    #t)))

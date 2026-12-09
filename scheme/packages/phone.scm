@@ -159,8 +159,11 @@
            (when (and (string? g) (group-resolve-id g) (not (equal? g (frame-group))))
              (switch-to-group! g)))
          (switch-to-buffer-here! name)
+         ;; a chat on show is at its bottom; its summaries lead back
          (when (chat-buffer? name)
-           (with-current-buffer name (lambda () (end-of-buffer!))))
+           (with-current-buffer name (lambda () (end-of-buffer!)))
+           (buffer-set-local! name 'chat-view-nav #f)
+           (chat-follow-again! name))
          name)))
 
 (define (phone-close-detail! buf)

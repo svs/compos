@@ -89,12 +89,13 @@ const Hooks = {
       this.restore();
     },
     // a chat shown again: where the reader left it, else at the bottom
-    restore() {
+    restore(asked) {
       const s = this.el;
       this.stick = s.dataset.stick !== "false";
       if (this.stick) return this.place();
       const go = () => {
-        if (this.stick || this.byHand() || !s.isConnected) return;
+        // a tap that asked for the place (a summary's previous link) is no scroll
+        if (this.stick || (!asked && this.byHand()) || !s.isConnected) return;
         const a = s.dataset.scrollAnchor;
         const saved = a ? s.querySelector(`[data-index="${a}"]`) : null;
         if (saved) s.scrollTop += saved.getBoundingClientRect().top - s.getBoundingClientRect().top - parseInt(s.dataset.scrollOffset || "0", 10);
@@ -124,7 +125,7 @@ const Hooks = {
       // chat-to-bottom asked to follow again, chat-to-top to go to a place
       else if (seq !== this.followSeq) {
         this.stick = this.el.dataset.stick !== "false";
-        if (!this.stick) { this.followSeq = seq; this.el.scrollTop = parseInt(this.el.dataset.scrollTop || "0", 10); return; }
+        if (!this.stick) { this.followSeq = seq; this.pin = null; this.restore(true); return; }
       }
       this.followSeq = seq;
       if (this.stick) this.place();

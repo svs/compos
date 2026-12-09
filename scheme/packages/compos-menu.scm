@@ -188,7 +188,8 @@
       (compos-menu--layouts-submenu)
       (list "sep")
       (compos-menu--cmd-item "command-palette" "Command palette...")
-      (compos-menu--cmd-item "customize" "Settings...")
+      (compos-menu--cmd-item "setup" "Setup...")
+      (compos-menu--cmd-item "help-with-tutorial" "Tutorial")
       (compos-menu--cmd-item "load-theme" "Theme...")
       (compos-menu--cmd-item "help-guide" "Help guide"))))
 
@@ -240,7 +241,8 @@
 ;;; global menus come first, then the menu of the selected buffer's major
 ;;; mode, made from that mode's keymap. The page draws the titles and opens
 ;;; one menu at a time; each menu is the same tree the compos menu uses, and
-;;; compos-menu-act! runs an item. tab-bar-mode is the row of groups as tabs.
+;;; compos-menu-act! runs an item. The group's name, after the logo, opens
+;;; the groups menu.
 
 (domain! 'ui)
 (effects! '(write))
@@ -251,24 +253,12 @@
   'type 'boolean
   'set (lambda (on) (frame-chrome-set! "menu-bar" (if on "1" ""))))
 
-(defcustom 'tab-bar-mode #f
-  "Show the groups as tabs across the top of the frame. Off, the frame bar names the current group, and the Groups menu switches."
-  'group 'ui
-  'type 'boolean
-  'set (lambda (on) (frame-chrome-set! "tab-bar" (if on "1" ""))))
-
 (frame-chrome-set! "menu-bar" (if menu-bar-mode "1" ""))
-(frame-chrome-set! "tab-bar" (if tab-bar-mode "1" ""))
 
 (define-command "menu-bar-mode" "Show or hide the menu bar across the top of the frame"
   (lambda ()
     (customize-save! 'menu-bar-mode (not menu-bar-mode))
     (message (if menu-bar-mode "Menu bar on" "Menu bar off"))))
-
-(define-command "tab-bar-mode" "Show or hide the groups as tabs across the top of the frame"
-  (lambda ()
-    (customize-save! 'tab-bar-mode (not tab-bar-mode))
-    (message (if tab-bar-mode "Group tabs on" "Group tabs off"))))
 
 (effects! '(read))
 
@@ -290,7 +280,7 @@
       (map (lambda (r) (list "item" (string-append "group:" (car r)) (cadr r) "" (if (caddr r) #t #f) ""))
            rows)
       (list (list "sep"))
-      (menu-bar--cmds '(("groups" "All groups...") ("group-new" "New group") "sep" ("tab-bar-mode" "Group tabs"))))))
+      (menu-bar--cmds '(("group-new" "New group") ("groups" "All groups..."))))))
 
 ;; the major mode of BUF, or #f for a buffer in no mode
 (define (menu-bar--mode buf)
@@ -343,7 +333,7 @@
 (define (menu-bar-titles &optional buf)
   (let ((mode (menu-bar--mode buf)))
     (append '(("file" "File") ("edit" "Edit") ("buffers" "Buffers") ("chats" "Chats")
-              ("groups" "Groups") ("layouts" "Layouts") ("tools" "Tools") ("help" "Help"))
+              ("layouts" "Layouts") ("tools" "Tools") ("help" "Help"))
             (if (and mode (pair? (menu-bar--mode-items mode)))
                 (list (list "mode" (menu-bar--mode-title mode)))
                 '()))))
@@ -367,8 +357,9 @@
       ((equal? id "groups") (menu-bar--groups))
       ((equal? id "layouts") (nth 4 (compos-menu--layouts-submenu)))
       ((equal? id "tools")
-       (menu-bar--cmds '(("command-palette" "Command palette...") ("customize" "Settings...")
-                         ("load-theme" "Theme...") "sep" ("menu-bar-mode" "Menu bar") ("tab-bar-mode" "Group tabs"))))
+       (menu-bar--cmds '(("command-palette" "Command palette...") ("setup" "Setup...")
+                         ("help-with-tutorial" "Tutorial") ("load-theme" "Theme...") "sep"
+                         ("menu-bar-mode" "Menu bar"))))
       ((equal? id "help")
        (menu-bar--cmds '(("help-guide" "Help guide") ("describe-key" "Describe key...")
                          ("describe-function" "Describe function...") ("describe-mode" "Describe mode"))))

@@ -1539,6 +1539,15 @@ defmodule Compos.Ui.EditorLive do
         <img id="compos-logo" phx-hook="Logo" src={Compos.Ui.Logo.url(Map.get(@state, :chrome))} width="15" height="15" alt="" />compos
         <svg class="ml-wordmark-caret" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg>
       </c-action>
+      <c-action
+        :if={@tabs.tabs != []}
+        class={"ml-menu-title ml-group-name #{if @app_menu && @menu_open == "groups", do: "open"}"}
+        title="the current group: every group, and a new one"
+        role="button"
+        aria-haspopup="menu"
+        phx-click="menu_bar_open"
+        phx-value-id="groups"
+      >{(Enum.find(@tabs.tabs, & &1.current) || %{label: ""}).label}<svg class="ml-wordmark-caret" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg></c-action>
       <c-text class="ml-divider"></c-text>
       <c-group :if={@menu_titles != []} class="ml-menubar" role="menubar">
         <c-action
@@ -1550,12 +1559,8 @@ defmodule Compos.Ui.EditorLive do
           phx-value-id={id}
         >{label}</c-action>
       </c-group>
-      <c-text
-        :if={chrome(@state, "tab-bar", "") == "" and @tabs.tabs != []}
-        class="ml-group-name"
-        title="the current group (Groups menu, C-x g)"
-      >{(Enum.find(@tabs.tabs, & &1.current) || %{label: ""}).label}</c-text>
-      <c-tabs :if={@tabs.tabs != [] and chrome(@state, "tab-bar", "") != ""} class="ml-tabs" data-walk={chrome(@state, "tabs-walk", "") != ""}>
+      <%!-- the groups as tabs show only while a walk steps through them --%>
+      <c-tabs :if={@tabs.tabs != [] and chrome(@state, "tabs-walk", "") != ""} class="ml-tabs" data-walk={chrome(@state, "tabs-walk", "") != ""}>
         <c-tab
           :for={t <- @tabs.tabs}
           class={"ml-tab #{if t.current, do: "ml-tab-on"}"}

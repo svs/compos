@@ -2612,7 +2612,7 @@
                           'children (map (lambda (c) (list 'tag "span" 'class "lg-cell" 'text (string-append (car c) (list-sort-mark buf c)))) cols))))))))
 
 (define-style! 'list-grid "
-.lg-row { display: grid; column-gap: 1ch; align-items: center; padding: 3px 0; font-family: var(--font-sans); font-size: calc(12.5px * var(--text-scale-factor, 1)); }
+.lg-row { display: grid; column-gap: 1ch; align-items: center; padding: 3px 0; font-family: var(--font-sans); font-size: calc(var(--list-size, 12.5px) * var(--text-scale-factor, 1)); }
 /* a row is also a semantic item: keep the list's own height, not the item's padding */
 .semantic-list > .lg-row { padding: 3px 0; column-gap: 1ch; }
 /* a marked row is tinted whole: a grid has no mark column to show it */

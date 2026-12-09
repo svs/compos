@@ -68,6 +68,13 @@
 
 (define (questions--one-line s) (string-trim (string-replace (format "~a" s) "\n" " ")))
 (define (questions--short s n) (if (> (string-length s) n) (string-append (substring s 0 (- n 1)) "…") s))
+(define (questions--label s)
+  "an answer's button label: its first words, at most 20 characters"
+  (if (<= (string-length s) 20) s
+      (let loop ((ws (cdr (string-split s " "))) (acc (car (string-split s " "))))
+        (if (or (null? ws) (> (+ (string-length acc) 1 (string-length (car ws))) 20))
+            (string-append acc "…")
+            (loop (cdr ws) (string-append acc " " (car ws)))))))
 (define (questions--blank? s) (or (not (string? s)) (equal? (string-trim s) "")))
 
 (define (questions--option s)
@@ -132,6 +139,21 @@
           'client (or (and f (questions--value n "Client")) (questions--group-label (plist-get t 'group)))
           'created (or (plist-get t 'created) ""))))
 
+(define (questions--asked-at b)
+  "when chat B began to wait on the user, as YYYY-MM-DD HH:MM: stamped when it began, else when its log was last written, else its last activity; \"\" when unknown"
+  (let ((t (or (buffer-local-value 'questions-waits-at b)
+               ;; the log is written as the turn that asked ends
+               (let ((p (ignore-errors (lambda () (chat-log-path b))))) (and (string? p) (let ((m (file-mtime p))) (and (> m 0) m))))
+               (let ((a (assoc b *chats-activity*))) (and a (pair? (cdr a)) (cadr a))))))
+    (if (number? t) (format-time t "%Y-%m-%d %H:%M") "")))
+
+(define (questions--when q)
+  "the short time Q was asked: HH:MM today, else MM-DD"
+  (let ((c (or (plist-get q 'created) "")) (today (format-time (current-time) "%Y-%m-%d")))
+    (cond ((< (string-length c) 16) "")
+          ((string-prefix? today c) (substring c 11 16))
+          (else (substring c 5 10)))))
+
 (define (questions--live-record b)
   "the question chat B waits on, from its last turn"
   (let ((id (chat-stable-id! b)))
@@ -141,7 +163,7 @@
           'about (chats-title b) 'suggest #f 'options '() 'facts '() 'files '() 'whatsapp '() 'todos '()
           'due #f 'chat id 'buffer b 'answer #f 'answered #f
           'group (buffer-group b) 'client (questions--group-label (buffer-group b))
-          'created "")))
+          'created (questions--asked-at b))))
 
 (define (questions--waiting-chats)
   "the chats whose last turn ended on a question for the user"
@@ -173,7 +195,7 @@
           'facts '() 'files '() 'whatsapp '() 'todos '()
           'due #f 'chat id 'buffer b 'pos (questions--permission-pos b) 'answer #f 'answered #f
           'group (buffer-group b) 'client (questions--group-label (buffer-group b))
-          'created "")))
+          'created (questions--asked-at b))))
 
 (define (questions--permission-chats)
   "the chats whose agent waits on a permission request"
@@ -260,9 +282,13 @@
     (blocked "Blocked" "■" "error")
     (live "Waiting" "●" "success")))
 (define (questions--sep? q) (eq? (plist-get q 'kind) 'sep))
-(define (questions--text q)
-  "the question cell: the question on one line, or a heading row's title"
-  (if (questions--sep? q) (list (plist-get q 'title) "list-section-name") (questions--one-line (plist-get q 'question))))
+(define (questions--text q &optional buf)
+  "the question cell: the question on one line, or a heading row's title with its count in BUF's tab"
+  (if (questions--sep? q)
+      (list (string-append (plist-get q 'label) " · "
+                           (number->string (if (and buf (not (equal? (list-tab buf "group") "all"))) (plist-get q 'n-group) (plist-get q 'n-all))))
+            "list-section-name")
+      (questions--one-line (plist-get q 'question))))
 (define (questions--icon buf q)
   "the status icon of Q as (GLYPH FACE): its kind, or a tick once answered"
   (cond ((questions--sep? q) "")
@@ -270,21 +296,27 @@
         (else (let ((s (assq (plist-get q 'kind) *questions-statuses*))) (if s (list (caddr s) (cadddr s)) (list "?" "link"))))))
 (define (questions--unique qs)
   (reverse (fold (lambda (seen q) (if (find (lambda (o) (equal? (plist-get o 'id) (plist-get q 'id))) seen) seen (cons q seen))) '() qs)))
+(define (questions--in-group? buf q)
+  "#t when Q belongs to list BUF's group, the group tab's rows; a heading when its section has one"
+  (if (questions--sep? q) (> (plist-get q 'n-group) 0) (equal? (plist-get q 'group) (buffer-group buf))))
+
 (define (questions--rows buf)
-  "the questions in sections by status, each under a heading row"
-  (let ((qs (questions--unique (if (questions--answered-view? buf) (questions-answered) (questions-open)))))
+  "every question in sections by status, each under a heading row that counts its section in both tabs; the tabs filter"
+  (let* ((qs (questions--unique (if (questions--answered-view? buf) (questions-answered) (questions-open))))
+         (g (buffer-group buf)))
     (apply append
       (map (lambda (s)
-             (let ((in (filter (lambda (q) (if (eq? (car s) 'other) (not (assq (plist-get q 'kind) *questions-statuses*)) (eq? (plist-get q 'kind) (car s)))) qs)))
+             (let* ((in (filter (lambda (q) (if (eq? (car s) 'other) (not (assq (plist-get q 'kind) *questions-statuses*)) (eq? (plist-get q 'kind) (car s)))) qs))
+                    (ing (filter (lambda (q) (equal? (plist-get q 'group) g)) in)))
                (if (null? in) '()
-                   (cons (list 'id (string-append "sep:" (cadr s)) 'kind 'sep
-                               'title (string-append (cadr s) " · " (number->string (length in))))
+                   (cons (list 'id (string-append "sep:" (cadr s)) 'kind 'sep 'label (cadr s)
+                               'n-all (length in) 'n-group (length ing))
                          in))))
            (append *questions-statuses*
                    (list (list 'other "Other" "?" "link")))))))
 (define (questions--cells buf q)
-  (if (questions--sep? q) (list "" "" (questions--text q) "")
-  (list (questions--icon buf q) (car (questions--due q)) (questions--text q)
+  (if (questions--sep? q) (list "" "" (questions--text q buf) "" "")
+  (list (questions--icon buf q) (car (questions--due q)) (questions--text q buf) (questions--when q)
         (if (plist-get q 'open) (plist-get q 'client) (questions--one-line (or (plist-get q 'answer) ""))))))
 (define (questions--sidebar-dues? buf)
   "#t when a listed question has a deadline or an answer day: the sidebar then keeps a badge column; worked out once a draw"
@@ -301,6 +333,7 @@
     (list (list "" 1)
           (list (if done? "ANSWERED" "ANSWER BY") 13 'style (lambda (buf q) (list 'badge (cadr (questions--due q)))))
           (list "QUESTION" #f 'left 'end)
+          (list "ASKED" 5 'right 'end 'style 'dim)
           (list (if done? "YOUR ANSWER" "ABOUT") (if done? 34 16) 'style 'dim))))
 (define (questions--listing) (list-mode-group-buffer *questions-mode*))
 (define (questions--list-imenu buf)
@@ -327,27 +360,30 @@
     'before-draw questions--sidebar-dues!
     'key (lambda (buf q) (plist-get q 'id))
     'markable? (lambda (buf q) #f)
+    ;; group, the default, keeps this group's questions; all keeps every one
+    'local-filter #t
+    'tabs (list (list "group" questions--in-group?) (list "all" (lambda (buf q) #t)))
     'columns questions--columns
     'cells questions--cells
     ;; the sidebar: one grid row a question, as the chats list draws it: the
     ;; question takes the width, a deadline badge sits at the right only
     ;; when there is one
     'layouts (list (list 'name 'sidebar 'max-cols (lambda (buf) 52)
-                         'columns (lambda (buf) (append (list (list "" 1) (list "QUESTION" #f 'left 'end))
+                         'columns (lambda (buf) (append (list (list "" 1) (list "QUESTION" #f 'left 'end) (list "" 5 'right 'end 'style 'dim))
                                                       (if (questions--sidebar-dues? buf)
                                                           (list (list "" 9 'right 'end 'style (lambda (buf q) (list 'badge (cadr (questions--due q))))))
                                                           '())))
-                         'cells (lambda (buf q) (append (list (questions--icon buf q) (questions--text q))
+                         'cells (lambda (buf q) (append (list (questions--icon buf q) (questions--text q buf) (if (questions--sep? q) "" (questions--when q)))
                                                       (if (questions--sidebar-dues? buf) (list (if (questions--sep? q) "" (questions--sidebar-due q))) '()))))
                    (list 'name 'narrow 'max-cols (lambda (buf) 70)
-                         'columns (lambda (buf) (let ((c (questions--columns buf))) (list (car c) (cadr c) (caddr c))))
-                         'cells (lambda (buf q) (let ((c (questions--cells buf q))) (list (car c) (cadr c) (caddr c)))))
+                         'columns (lambda (buf) (take-n (questions--columns buf) 4))
+                         'cells (lambda (buf q) (take-n (questions--cells buf q) 4)))
                    (list 'name 'wide 'default #t))
     'preview (lambda (buf q) (unless (questions--sep? q) (questions-show! q)))
     ;; a section a status, as the chats list has them
     'separator? (lambda (buf q) (questions--sep? q))
     'section? (lambda (buf q) (questions--sep? q))
-    'section-label (lambda (buf q) (plist-get q 'title))
+    'section-label (lambda (buf q) (car (questions--text q buf)))
     'total (lambda (buf) (length (filter (lambda (q) (not (questions--sep? q))) (list-entries buf))))
     'title (lambda (buf) (if (questions--answered-view? buf) "Questions you answered" "Questions for you"))
     'noun "question"
@@ -356,7 +392,7 @@
 
 ;;; ------------------------------------------------------------- page
 (define-mode *questions-detail-mode* (lambda () (buffer-set-read-only! (current-buffer) #t)))
-(mode-keys! *questions-detail-mode* (questions--key-table))
+(mode-keys! *questions-detail-mode* (append (questions--key-table) '(("RET" "questions-visit"))))
 (mode-doc! *questions-detail-mode* "One question and all you need to answer it. 1 to 9 take an option, a writes your own answer, o opens the task, c the chat that asked, x drops the question, v shows the answered ones or the open ones in the list, g reads again; C-` walks the pages you opened, M-RET keeps this one.")
 (detail-name! *questions-detail-mode* (lambda (buf) (string-append "*" (or (buffer-local-value 'questions-name buf) buf) "*")))
 (app-detail-keys! *questions-mode* *questions-detail-mode*)
@@ -412,6 +448,12 @@
                   (map (lambda (l) (component 'ui/row (list 'text (questions--short l 400))))
                        (questions--last 5 (filter (lambda (l) (not (string-contains? l " summary turn: "))) (or (plist-get t 'log) '())))))))))
 
+(define (questions--last-reply b)
+  "the text of chat B's newest reply, or #f"
+  (let ((r (find (lambda (t) (equal? (plist-get t 'role) "assistant"))
+                 (or (ignore-errors (lambda () (chat-record b))) '()))))
+    (and r (chat-turn-display r))))
+
 (define (questions--page-blocks q)
   (let ((d (questions--due q)) (opts (if (plist-get q 'open) (plist-get q 'options) '())) (t (plist-get q 'todo)))
     (append
@@ -421,12 +463,12 @@
                                   (if (questions--blank? (plist-get q 'created)) '()
                                       (list '("c-sep" "  ·  ") (list "c-dim" (string-append "asked " (plist-get q 'created)))))
                                   (if (plist-get q 'about) (list '("c-sep" "  ·  ") (list "c-dim" (plist-get q 'about))) '()))))
+            ;; the answers are the page's only buttons; the verbs are in the keys bar, as on a todo's page
             (component 'ui/actions
-              (list 'actions
-                    (append (map (lambda (o n) (list (questions--pick-command n) (car o) (number->string n) "good"))
-                                 (take-n opts 9) (take-n questions--digits (min 9 (length opts))))
-                            (map (lambda (v) (if (pair? (cdddr v)) (list (cadr v) (caddr v) (car v) (cadddr v)) (list (cadr v) (caddr v) (car v))))
-                                 questions-verbs)))))
+              (list 'class "questions-options"
+                    'actions (append (map (lambda (o n) (list (questions--pick-command n) (questions--label (car o)) (number->string n) "good"))
+                                          (take-n opts 9) (take-n questions--digits (min 9 (length opts))))
+                                     (list (list "questions-answer" "Other" "a"))))))
       (if (plist-get q 'open) '()
           (list (questions--group "Your answer" (questions--md (plist-get q 'answer)))))
       (if (plist-get q 'suggest) (list (questions--group "Suggestion" (list (questions--line "c-prose" (plist-get q 'suggest))))) '())
@@ -439,7 +481,7 @@
       (if (pair? (plist-get q 'facts))
           (list (questions--group "What you need to know" (map (lambda (f) (questions--line "c-bullet" f)) (plist-get q 'facts)))) '())
       (if (eq? (plist-get q 'kind) 'live)
-          (list (questions--group "What the chat said" (questions--md (ignore-errors (lambda () (subagent-last-assistant (plist-get q 'buffer)))))))
+          (list (questions--group "What the chat said" (questions--md (questions--last-reply (plist-get q 'buffer)))))
           '())
       (map questions--wa-block (plist-get q 'whatsapp))
       (if (eq? (plist-get q 'kind) 'blocked)
@@ -459,9 +501,12 @@
                (anchor-imenu-rows buf))))
 
 (effects! '(write))
+(define-style! 'questions-page ".questions-options .c-action { padding: 1px 7px; font-size: .78em; gap: 4px; } .questions-options { gap: 5px; padding: 2px 0 10px; }")
+
 (define (questions--render! buf q)
   (buffer-set-read-only! buf #f)
-  (anchor-page! buf (questions--page-blocks q))
+  ;; a padded reading column, as a todo's page
+  (anchor-page! buf (list (component 'ui/page (list 'body (questions--page-blocks q)))))
   (buffer-set-local! buf 'footer-line-blocks
     (list (component 'ui/keys-bar (list 'main (questions--keys-card '(("C-`" "next page") ("M-RET" "keep") ("w" "watch")))))))
   (buffer-set-read-only! buf #t))
@@ -503,26 +548,46 @@
 
 (effects! '(write display external))
 (define (questions-show! q)
-  "(questions-show! QUESTION) -- draw QUESTION's page and show it beside the listing; a question that knows where its chat asked it shows that chat, there"
-  (let ((at (and q (not (questions--live? q)) (plist-get q 'line) (questions--chat-buffer q))))
-    (cond
-     ((not q) #f)
-     ((questions--live? q)
-      (let ((c (questions--chat-buffer q))) (when c (display-buffer-detail! c (questions--listing)) (questions--at-question! q c))))
-     (at (display-buffer-detail! at (questions--listing)) (questions--at-question! q at))
-     (else
-      (let ((buf (questions--page! q)))
-        (questions--claim! buf 'detail)
-        (questions--wa-fetch! q #f)
-        (display-buffer-detail! buf (questions--listing)))))))
+  "(questions-show! QUESTION) -- draw QUESTION's page and show it beside the listing; the focus stays"
+  (let ((at (and q (not (questions--live? q)) (plist-get q 'line) (questions--chat-buffer q)))
+        (here (selected-window)))
+    (questions--show-at! q at)
+    (when (and here (window-exists? here) (not (equal? (selected-window) here))) (select-window! here))))
+
+(define (questions--show-page! buf)
+  "show question page BUF where a question page shows, else in an empty pane, else in the list's detail pane; never a new pane, and the focus stays"
+  (let* ((ws (window-list))
+         (page (find (lambda (w) (string-prefix? "*questions:" (cadr w))) ws))
+         (empty (find (lambda (w) (string-prefix? " *pane*" (cadr w))) ws))
+         (w (or (window-showing buf) (and page (car page)) (and empty (car empty)))))
+    (if w (begin (window-set-buffer! w buf) w)
+        (display-buffer-detail! buf (questions--listing)))))
+
+(define (questions--show-at! q at)
+  ;; the detail is always the question's page; RET opens the chat beside it
+  (when q
+    (let ((buf (questions--page! q)))
+      (questions--claim! buf 'detail)
+      (questions--wa-fetch! q #f)
+      (questions--show-page! buf))))
 
 ;;; ------------------------------------------------------------- ask
 (effects! '(write))
+(define (questions--drop-stale-pages!)
+  "kill the page of each question that is no longer open, unless a window shows it: a hidden page would come back over a chat"
+  (let ((open (map (lambda (q) (questions--page (plist-get q 'id))) (questions-open))))
+    (for-each (lambda (p) (unless (or (member p open) (window-showing p)) (buffer-kill! p)))
+              (filter (lambda (n) (string-prefix? "*questions:" n)) (buffer-list)))))
+
 (define (questions--redraw!)
+  (questions--drop-stale-pages!)
   (for-each (lambda (b) (when (app-watching? b) (list-refresh! b)))
             (filter buffer-exists? (buffer-find (list 'modes (list *questions-mode*)))))
   (when (boundp 'chats-question-index-invalidate!) (chats-question-index-invalidate!))
-  (when (boundp 'agents-restate!) (agents-restate! #t)))
+  ;; a compos whose agents-restate! takes no argument runs this file too (the stable one, hot-patched)
+  (when (boundp 'agents-restate!)
+    (unless (ignore-errors (lambda () (agents-restate! #t) #t))
+      (ignore-errors (lambda () (agents-restate!))))))
 
 ;; a live question and a permission request have no page: their row goes to the chat
 (define (questions--live? q) (and (memq (plist-get q 'kind) '(live permission)) #t))
@@ -595,9 +660,10 @@
 ;;; ------------------------------------------------------------- answer
 (effects! '(write external spend))
 (define (questions--chat-buffer q)
-  "the chat that asked, live or read back from its file, or #f"
-  (or (plist-get q 'buffer)
-      (let ((c (plist-get q 'chat)))
+  "the chat that asked, awake or asleep, or #f; never a name no chat has, which a display would make an empty buffer of"
+  (let ((c (plist-get q 'chat)) (b (plist-get q 'buffer)))
+    (or (and c (chat-buffer c))
+        (and b (buffer-known? b) (chat-buffer? b) b)
         (and c (ignore-errors (lambda () (todo--open-chat c (or (plist-get q 'group) (frame-group)))))))))
 
 (define (questions--tell! q text)
@@ -725,6 +791,7 @@
 
 (define (questions-chat-waits! buf)
   "(questions-chat-waits! BUF) -- chat BUF waits on the user: show its question in the corner, unless it filed one, which shows already"
+  (unless (buffer-local-value 'questions-waits-at buf) (buffer-set-local! buf 'questions-waits-at (current-time)))
   (when (null? (questions-of-chat (chat-stable-id! buf)))
     (questions--notify! (questions--live-record buf)))
   (questions--redraw!))
@@ -735,6 +802,7 @@
 
 (define (questions-chat-resumed! buf)
   "(questions-chat-resumed! BUF) -- chat BUF no longer waits: take its unfiled question away"
+  (buffer-set-local! buf 'questions-waits-at #f)
   (notifications-resolve! (questions--page (string-append *questions-live* (chat-stable-id! buf))))
   (questions--redraw!))
 
@@ -818,14 +886,25 @@
                 (questions--send! q (car (list-ref (plist-get q 'options) (- n 1))))))))))
   questions--digits)
 
-(define-command "questions-visit" "Open this question, and the chat that asked it where it asked"
+(define (questions--show-beside! c page)
+  "show the asking chat C in the pane after the question PAGE's, else the one before; never adds or splits a pane. Answers the window"
+  (let* ((l (panes--ensure-layout!)) (k (panes-find l page)) (from (and k (panes-pane-of l k)))
+         (ids (panes-pane-ids l)) (i (and from (panes--index-of from ids)))
+         (to (cond ((not i) #f) ((< (+ i 1) (length ids)) (list-ref ids (+ i 1))) ((> i 0) (list-ref ids (- i 1))) (else #f))))
+    (and to (panes--show-in-pane! (list l to) c "questions chat beside the page" #t))))
+
+(define-command "questions-visit" "Show this question's page, and the chat that asked it where it asked; the focus stays"
   (lambda ()
-    (let ((q (questions--at)))
-      (cond ((not q) (message "No question here"))
-            ((questions--chat-buffer q) (questions-show! q) (questions--open-chat! q))
-            (else (questions-show! q)
-                  (let ((w (window-showing (questions--page (plist-get q 'id)))))
-                    (when (and w (window-exists? w)) (select-window! w))))))))
+    (let ((q (questions--at)) (here (selected-window)))
+      (if (not q) (message "No question here")
+          (let* ((page (questions--page! q)) (c (questions--chat-buffer q)))
+            (questions--claim! page 'detail)
+            (questions--wa-fetch! q #f)
+            (questions--show-page! page)
+            (when c
+              (unless (window-showing c) (questions--show-beside! c page))
+              (questions--at-question! q c))
+            (when (and here (window-exists? here) (not (equal? (selected-window) here))) (select-window! here)))))))
 
 (define-command "questions-answer" "Write your own answer to this question"
   (lambda () (questions--with (lambda (q) (questions--send! q #f)))))
@@ -857,6 +936,8 @@
                        (questions--close! (plist-get q 'id) "No longer needed"))
                    (notifications-resolve! (questions--page (plist-get q 'id)))
                    (questions--after!)
+                   (let ((page (questions--page (plist-get q 'id))))
+                     (when (buffer-known? page) (buffer-kill! page)))
                    (message "Dropped")))))))))
 (define-command "questions-toggle-answered" "Show the questions you answered, or the open ones"
   (lambda ()
@@ -908,7 +989,7 @@
 (public! 'questions-permission-changed! "(questions-permission-changed! BUF) -- chat BUF's agent asked for a permission, or had its answer: M-x questions reads again")
 (effects! '(read))
 (effects! '(write))
-(public! 'questions-ask! "(questions-ask! QUESTION PROPS) -- file a question for the user in M-x questions; PROPS: by suggest options ((LABEL EFFECT) ...) facts todos files whatsapp (\"JID NAME\") due client group chat; the same QUESTION again replaces its context; answers its id, and your chat is woken with the answer")
+(public! 'questions-ask! "(questions-ask! QUESTION PROPS) -- file a question for the user in M-x questions; PROPS: by suggest options ((LABEL EFFECT) ...) where LABEL is two or three words for a button; facts todos files whatsapp (\"JID NAME\") due client group chat; the same QUESTION again replaces its context; answers its id, and your chat is woken with the answer")
 (effects! '(write external spend))
 (public! 'questions-answer! "(questions-answer! ID TEXT) -- record the user's own answer to question ID and wake the chat that asked; only the user answers")
 (effects! '(write display external))

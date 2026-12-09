@@ -621,8 +621,9 @@
 
   // The sheets take the title's look from the page, not from a copy in
   // the CSS: the theme sets the header line, so only the drawn title
-  // knows its font, its ink and its paper.
-  const FONT = ['fontFamily', 'fontWeight', 'fontSize', 'lineHeight', 'letterSpacing', 'textTransform'];
+  // knows its font, its ink and its paper. The case is not copied: the
+  // stack holds chats and buffers alike, and a name keeps its own case.
+  const FONT = ['fontFamily', 'fontWeight', 'fontSize', 'lineHeight', 'letterSpacing'];
 
   function fontOf(el) {
     if (!el) return null;

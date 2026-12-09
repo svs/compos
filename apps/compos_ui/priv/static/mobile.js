@@ -64,7 +64,15 @@ const Hooks = {
         this.stick = tail;
         clearTimeout(this.report);
         this.report = setTimeout(() => {
-          this.pushEvent("follow_place", { buf: this.el.dataset.buf, stick: this.stick, top: Math.round(s.scrollTop) });
+          // the block at the top and its offset too: a chat shown again
+          // comes back to that block even when its height changed meanwhile
+          const b = this.stick ? null : this.topBlock();
+          const anchor = b ? parseInt(b.el.dataset.index, 10) : null;
+          this.pushEvent("follow_place", {
+            buf: this.el.dataset.buf, stick: this.stick, top: Math.round(s.scrollTop), seq: this.followSeq,
+            anchor: Number.isInteger(anchor) ? anchor : null,
+            offset: b ? Math.round(b.top - s.getBoundingClientRect().top) : 0
+          });
         }, 250);
       };
       this.el.addEventListener("scroll", this.scrollH, { passive: true });
@@ -77,7 +85,24 @@ const Hooks = {
         this.pushEvent("preview_link", { win: parseInt(this.el.dataset.win, 10), href });
       };
       this.el.addEventListener("click", this.linkH);
-      this.place();
+      this.buf = this.el.dataset.buf;
+      this.restore();
+    },
+    // a chat shown again: where the reader left it, else at the bottom
+    restore() {
+      const s = this.el;
+      this.stick = s.dataset.stick !== "false";
+      if (this.stick) return this.place();
+      const go = () => {
+        if (this.stick || this.byHand() || !s.isConnected) return;
+        const a = s.dataset.scrollAnchor;
+        const saved = a ? s.querySelector(`[data-index="${a}"]`) : null;
+        if (saved) s.scrollTop += saved.getBoundingClientRect().top - s.getBoundingClientRect().top - parseInt(s.dataset.scrollOffset || "0", 10);
+        else s.scrollTop = Math.min(parseInt(s.dataset.scrollTop || "0", 10), Math.max(0, s.scrollHeight - s.clientHeight));
+      };
+      // once now, and again when the page has laid the blocks out
+      go();
+      requestAnimationFrame(go);
     },
     // a finger on the glass, or its momentum still running: the page
     // must not move under it (iOS also stops the fling on a scrollTop write)
@@ -95,7 +120,7 @@ const Hooks = {
     beforeUpdate() { this.pin = this.stick ? null : this.topBlock(); },
     updated() {
       const seq = parseInt(this.el.dataset.followSeq || "0", 10);
-      if (this.el.dataset.buf !== this.buf) { this.buf = this.el.dataset.buf; this.stick = true; }
+      if (this.el.dataset.buf !== this.buf) { this.buf = this.el.dataset.buf; this.followSeq = seq; this.pin = null; this.restore(); return; }
       // chat-to-bottom asked to follow again, chat-to-top to go to a place
       else if (seq !== this.followSeq) {
         this.stick = this.el.dataset.stick !== "false";

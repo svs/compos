@@ -90,15 +90,78 @@
 (define (writing--trim-blank-edges lines)
   (reverse (writing--trim-blank-front (reverse (writing--trim-blank-front lines)))))
 
-(define (writing-clean-reply reply)
-  "Strip wrapping code fences and edge blank lines from a model reply."
-  (let* ((lines (writing--trim-blank-edges (string-split (or reply "") "\n")))
+(define (writing--extract-tagged text)
+  "Extract the last <insert>...</insert> or <result>...</result> payload, or #f."
+  (let ((g (re-groups "(?is).*(?:<insert>|<result>)(.*?)(?:</insert>|</result>)" text 0)))
+    (and g
+         (let ((span (nth 1 g)))
+           (and span (substring-bytes text (car span) (cadr span)))))))
+
+(define (writing--unwrap-fence text)
+  (let* ((lines (writing--trim-blank-edges (string-split (or text "") "\n")))
          (n (length lines)))
     (if (and (>= n 2)
              (string-prefix? "```" (string-trim (car lines)))
              (equal? (string-trim (nth (- n 1) lines)) "```"))
         (string-join (writing--trim-blank-edges (take (cdr lines) (- n 2))) "\n")
         (string-join lines "\n"))))
+
+(define (writing--preamble-line? line)
+  (let ((t (string-trim line)))
+    (and (not (equal? t ""))
+         (re-match "(?i)^(here('| i)s|here are|sure[,!.:]?|certainly[,!.:]?|of course[,!.:]?|below is|below are|okay[,!.:]?|alright[,!.:]?|i('ve| have)? (found|fetched|inserted|written|drafted|rewritten|updated|created|put|added))\\b" t)
+         (or (string-suffix? ":" t)
+             (string-suffix? "!" t)
+             (re-match "(?i)^(sure|certainly|of course|okay|alright|here('| i)s|here are|below is|below are|i('ve| have)? (found|fetched|inserted|written|drafted|rewritten|updated|created|put|added))\\b.*\\.$" t)))))
+
+(define (writing--signoff-line? line)
+  (let ((t (string-trim line)))
+    (and (not (equal? t ""))
+         (re-match "(?i)^(let me know|hope (this|that) helps|feel free|would you like|if you('d| would)? (like|want)|i can (also|adjust|change|find|replace)|want me to)\\b" t))))
+
+(define (writing--split-paragraphs text)
+  "Split TEXT into non-empty paragraph strings separated by blank lines."
+  (let loop ((ls (string-split (or text "") "\n")) (cur '()) (out '()))
+    (cond
+      ((null? ls)
+       (let ((out2 (if (pair? cur) (cons (string-join (reverse cur) "\n") out) out)))
+         (reverse out2)))
+      ((equal? (string-trim (car ls)) "")
+       (let ((out2 (if (pair? cur) (cons (string-join (reverse cur) "\n") out) out)))
+         (loop (cdr ls) '() out2)))
+      (else
+       (loop (cdr ls) (cons (car ls) cur) out)))))
+
+(define (writing--strip-chatter text)
+  "Fallback cleanup when a model omits <insert> tags: strip chatty preamble and sign-off."
+  (let* ((paras (writing--split-paragraphs text))
+         ;; Drop leading conversational paragraph if content follows
+         (paras (if (and (>= (length paras) 2)
+                         (writing--preamble-line? (car paras)))
+                    (cdr paras)
+                    paras))
+         ;; Drop trailing conversational sign-off paragraph if content precedes it
+         (paras (if (and (>= (length paras) 2)
+                         (writing--signoff-line? (car (reverse paras))))
+                    (reverse (cdr (reverse paras)))
+                    paras))
+         (joined (string-join paras "\n\n"))
+         ;; Also handle a single-newline preamble like "Here is ...:\nactual text"
+         (lines (string-split joined "\n"))
+         (lines (if (and (>= (length lines) 2)
+                         (string-suffix? ":" (string-trim (car lines)))
+                         (writing--preamble-line? (car lines)))
+                    (writing--trim-blank-front (cdr lines))
+                    lines)))
+    (string-join lines "\n")))
+
+(define (writing-clean-reply reply)
+  "Extract the <insert>...</insert> payload (discarding outside chatter), unwrap fences, and strip fallback conversational preamble/sign-off."
+  (let* ((raw (or reply ""))
+         (tagged (writing--extract-tagged raw)))
+    (if tagged
+        (writing--unwrap-fence tagged)
+        (writing--unwrap-fence (writing--strip-chatter (writing--unwrap-fence raw))))))
 
 (define writing--html-tags
   '("a" "abbr" "b" "br" "code" "del" "em" "hr" "i" "img" "ins" "li" "ol" "p"
@@ -481,11 +544,11 @@ BYTE offsets. Skips [[wikilinks]], [markdown](links), <https://...>, and HTML ta
                    ((equal? sink 'side)
                     "Reply concisely in Markdown. Do not wrap the whole reply in a code fence.")
                    ((equal? sink 'below)
-                    "Reply with ONLY the text to insert below the passage. No commentary, no preface, no code fences.")
+                    "Put ONLY the text to insert below the passage inside <insert>...</insert> tags. Anything outside <insert>...</insert> is discarded.")
                    ((and (= start end) (equal? passage ""))
-                    "Reply with ONLY the exact Markdown or text to insert at the cursor. You may use your tools to search or fetch if needed; for images use standard Markdown image syntax ![alt](url) with a real verified URL or local path. No commentary, no preface, and no wrapping code fences.")
+                    "Put ONLY the exact Markdown or text to insert at the cursor inside <insert>...</insert> tags. Anything outside <insert>...</insert> is discarded. You may use your tools to search or fetch if needed; for images use standard Markdown image syntax ![alt](url) with a real verified URL or local path.")
                    (else
-                    "Reply with ONLY the rewritten passage. No commentary, no quotes, and no code fences. Keep the indentation of every line, and add no heading, preface, or trailing blank line."))))
+                    "Put ONLY the rewritten passage inside <insert>...</insert> tags, preserving indentation and adding no extra heading or trailing blank line. Anything outside <insert>...</insert> is discarded."))))
           (list 'notes #f
                 'prompt
                 (string-append
@@ -1087,15 +1150,21 @@ BYTE offsets. Skips [[wikilinks]], [markdown](links), <https://...>, and HTML ta
               (lambda (feedback)
                 (let* ((fb (string-trim (or feedback "")))
                        (prompt
-                         (if (equal? fb "")
-                             (string-append
-                               "Give a fresh, meaningfully different rewrite of that same passage.\n\n"
-                               "Original passage:\n" orig "\n\n"
-                               "Reply with ONLY the rewritten passage. No commentary, no quotes, no code fences.")
-                             (string-append
-                               "Revise that rewrite according to this feedback: " fb "\n\n"
-                               "Original passage:\n" orig "\n\n"
-                               "Reply with ONLY the rewritten passage. No commentary, no quotes, no code fences.")))
+                         (if (equal? orig "")
+                             (if (equal? fb "")
+                                 "Give a fresh, meaningfully different result for that same insertion request.\n\nPut ONLY the exact text to insert inside <insert>...</insert> tags. Anything outside is discarded."
+                                 (string-append
+                                   "Revise that insertion according to this feedback: " fb "\n\n"
+                                   "Put ONLY the exact text to insert inside <insert>...</insert> tags. Anything outside is discarded."))
+                             (if (equal? fb "")
+                                 (string-append
+                                   "Give a fresh, meaningfully different rewrite of that same passage.\n\n"
+                                   "Original passage:\n" orig "\n\n"
+                                   "Put ONLY the rewritten passage inside <insert>...</insert> tags. Anything outside is discarded.")
+                                 (string-append
+                                   "Revise that rewrite according to this feedback: " fb "\n\n"
+                                   "Original passage:\n" orig "\n\n"
+                                   "Put ONLY the rewritten passage inside <insert>...</insert> tags. Anything outside is discarded."))))
                        (display (string-append "[writing · retry] " (if (equal? fb "") "another try" fb))))
                   (writing--rw-start! buf (car b) (cadr b) orig
                     (if (equal? fb "") (plist-get rw 'directive) fb)
@@ -1136,10 +1205,16 @@ BYTE offsets. Skips [[wikilinks]], [markdown](links), <https://...>, and HTML ta
         (when (buffer-exists? buf)
           (let ((s (buffer-local-value mk-start buf))
                 (e (buffer-local-value mk-end buf)))
-            (when (and notes (number? s))
-              (let ((filled (writing-fill-notes passage notes full)))
-                (when filled
-                  (buffer-insert! buf s filled))))
+            (cond
+              ((and notes (number? s))
+               (let ((filled (writing-fill-notes passage notes full)))
+                 (when filled
+                   (buffer-insert! buf s filled))))
+              ((and (number? s) (number? e))
+               (let ((cleaned (writing-clean-reply full)))
+                 (when (> e s) (buffer-delete-range! buf s (- e s)))
+                 (when (not (equal? cleaned ""))
+                   (buffer-insert! buf s cleaned)))))
             (buffer-set-local! buf mk-start #f)
             (buffer-set-local! buf mk-end #f)
             (when on-complete (on-complete full)))))

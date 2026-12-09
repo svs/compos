@@ -450,3 +450,31 @@
               (check-equal! (writing-rewrite-at buf 8) #f "accepted insertion clears pending record"))))
         (lambda ()
           (when (buffer-exists? buf) (buffer-kill! buf)))))))
+
+(deftest 'writing-clean-reply-discards-llm-chatter
+  "writing-clean-reply extracts <insert> payload and strips fallback preamble/sign-off"
+  (lambda ()
+    (check-equal!
+      (writing-clean-reply
+        "I found a great sunset photo for you:\n\n<insert>\n![Sunset](https://example.com/sunset.jpg)\n</insert>\n\nLet me know if you want another one!")
+      "![Sunset](https://example.com/sunset.jpg)"
+      "extracts <insert> payload and discards surrounding chatter")
+    (check-equal!
+      (writing-clean-reply
+        "First thought <insert>old</insert> actually better:\n<insert>Line 1\nLine 2\nLine 3</insert>\nHope this helps!")
+      "Line 1\nLine 2\nLine 3"
+      "uses the last <insert> block when multiple exist")
+    (check-equal!
+      (writing-clean-reply
+        "Sure! Here are three lines on Shivaji:\n\nChhatrapati Shivaji Maharaj founded the Maratha Empire.\nHe mastered guerrilla warfare across the Sahyadri hills.\nHis administration prized justice and naval strength.\n\nLet me know if you'd like them shorter!")
+      "Chhatrapati Shivaji Maharaj founded the Maratha Empire.\nHe mastered guerrilla warfare across the Sahyadri hills.\nHis administration prized justice and naval strength."
+      "fallback strips conversational preamble and sign-off without tags")
+    (check-equal!
+      (writing-clean-reply
+        "I found an image:\n![Sunset](https://example.com/s.jpg)")
+      "![Sunset](https://example.com/s.jpg)"
+      "fallback strips single-line colon preamble")
+    (check-equal!
+      (writing-clean-reply "Just clean prose without any chatter.")
+      "Just clean prose without any chatter."
+      "preserves plain prose intact")))

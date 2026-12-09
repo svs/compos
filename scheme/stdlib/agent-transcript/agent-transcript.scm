@@ -94,6 +94,13 @@
 
 (define (agent-card-open? buf id) (fold-key? buf 'agent-open-cards id))
 
+(effects! '(read))
+(public! 'agent-open-cards
+  "(agent-open-cards BUF) — the ids of the tool cards open in chat BUF")
+(public! 'agent-card-open?
+  "(agent-card-open? BUF ID) — #t when the tool card ID is open in chat BUF")
+(effects! '(write))
+
 (define (agent-card-set-open! buf id open?)
   (fold-key-set! buf 'agent-open-cards id open?)
   ;; the plain view's fold over the tool body follows, when one exists

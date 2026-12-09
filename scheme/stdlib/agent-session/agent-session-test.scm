@@ -247,3 +247,24 @@
     (check-equal! (agent-own-job-event? "[event] mail\nmail:svs received\n\nhi") #f "mail is outside")
     (check-equal! (agent-own-job-event? "[event] deploy\nrelease hot-deployed\n\nvidura now runs abc") #t "a deploy the chat ran")
     (check-equal! (agent-own-job-event? "[event] one line") #f "no topic line")))
+
+(deftest 'queued-send-clears-input-before-syncing-view
+  "if redrawing a queued row fails, the input still clears so the next blank send does not duplicate it"
+  (lambda ()
+    (let ((buf (t--as-chat! '())))
+      (buffer-set-local! buf 'agent-slug "zz-queue-clear")
+      (with-current-buffer buf
+        (lambda ()
+          (buffer-append! buf "hello?")
+          (end-of-buffer!)
+          (with-stubs
+            (list (list 'agent-status (lambda (slug) 'running))
+                  (list 'agent-buf (lambda (slug) buf))
+                  (list 'agent-send-msg! (lambda (slug text) 'queued))
+                  (list 'chat-view-sync! (lambda (b) (error "zz sync boom"))))
+            (lambda ()
+              (let ((res (try-call (lambda () (run-command "agent-send")))))
+                (check-equal! (car res) 'error "the view error still surfaces")
+                (check-equal! (chat-input-text buf) "" "the input already cleared")
+                (check-equal! (buffer-local-value 'chat-queued buf) '("hello?") "the queue holds the message once"))))))
+      (buffer-kill! buf))))

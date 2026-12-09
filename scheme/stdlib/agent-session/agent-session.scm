@@ -721,11 +721,14 @@
                                  ;; steers the oldest row into the turn that
                                  ;; is running, for when waiting is wrong.
                                  (begin
+                                   ;; Clear the input before echoing and syncing the view.
+                                   ;; If the redraw raises, the text must not stay in the
+                                   ;; input and queue duplicates on the next RET.
+                                   (chat-clear-input! buf raw)
+                                   (end-of-buffer!)
                                    ;; the text the runtime holds, so the
                                    ;; user-msg that delivers it pops this row
                                    (agent-echo-queued! slug sent)
-                                   (chat-clear-input! buf raw)
-                                   (end-of-buffer!)
                                    (message "queued — runs when this turn ends"))
                                  (begin
                                    (chat-clear-input! buf raw)
@@ -981,9 +984,16 @@
   (let ((w (with-frame-windows (lambda () (active-window)))))
     (and w (equal? (window-buffer w) buf))))
 
+;; chat-work-state answers this too, but it asks jj for the chat's changes:
+;; 0.4 to 2.8 s on the UI lane, for a verdict that reads only the buffers
+(define (chat-finish--unsaved? buf)
+  (let ((slug (jj-chat-slug buf)))
+    (and slug (jj-buffer-root buf)
+         (pair? (jj-dirty-by (string-append "agent:" slug))))))
+
 (define (chat-finish--blockers buf slug ok? stop-reason &optional asked?)
   (let ((info (and slug (agent-info slug)))
-        (work (report-errors "chat-finish: read the work state" (lambda () (chat-work-state buf)))))
+        (unsaved? (report-errors "chat-finish: read the unsaved edits" (lambda () (chat-finish--unsaved? buf)))))
     (append
      (if (and ok? (not (equal? stop-reason "cancelled")))
          '()
@@ -991,7 +1001,7 @@
      (if (and (pair? info) (plist-get info 'permission)) (list "a permission request waits") '())
      ;; looking at a chat keeps it open, unless the user dismissed it or the agent said done
      (if (and (not asked?) (chat-user-focused? buf)) (list "the user is on it") '())
-     (if (and (pair? work) (eq? (plist-get work 'verdict) 'unsaved)) (list "it has unsaved edits") '())
+     (if unsaved? (list "it has unsaved edits") '())
      (map (lambda (t) (string-append "todo " (plist-get t 'id) " is " (plist-get t 'state)))
           (chat-finish--open-todos buf)))))
 

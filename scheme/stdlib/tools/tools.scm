@@ -2322,11 +2322,13 @@ a command's stamp is the stamp of the procedure it binds"
 ;; chat, the chat's task, or everywhere. mcp-proxy--grant! writes it.
 
 ;; The open task a chat works: a task rule holds only while it is open.
+;; A todo read error logs and returns #f so it does not break permissions or chat rendering.
 (define (mcp-proxy--chat-task chat)
   "the id of the open task CHAT works, or #f"
   (let ((id (buffer-local-value 'chat-id chat)))
     (and id (boundp (quote todo-list))
-         (let ((ts (todo-list (list 'assignee id))))
+         (let ((ts (report-errors "chat-task: read assigned todos"
+                     (lambda () (todo-list (list 'assignee id))))))
            (and (pair? ts) (plist-get (car ts) 'id))))))
 
 (define (mcp-proxy--grant! slug name args-json raw)

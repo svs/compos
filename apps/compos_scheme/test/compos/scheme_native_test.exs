@@ -234,6 +234,29 @@ defmodule Compos.SchemeNativeTest do
     assert {:ok, 43, _} = Scheme.eval_string(interp, "(kept)")
   end
 
+  @tag :profile
+  test "profile: where a native loop spends its time" do
+    src = """
+    (define (inc x) (+ x 1))
+    (define (calls n) (let loop ((i 0)) (if (= i n) i (loop (inc i)))))
+    (define (strs n) (let loop ((i 0) (acc 0)) (if (= i n) acc (loop (+ i 1) (+ acc (string-length (string-append "a" "bc" "def")))))))
+    """
+
+    Application.put_env(:compos_scheme, :native, :always)
+    {:ok, _, interp} = Scheme.eval_string(Scheme.new(), src)
+    Application.put_env(:compos_scheme, :native, :off)
+
+    Mix.ensure_application!(:runtime_tools)
+    Mix.ensure_application!(:tools)
+
+    for prog <- ["(calls 100000)", "(strs 100000)"] do
+      {:ok, _, _} = Scheme.eval_string(interp, prog)
+      IO.puts("\n=== " <> prog)
+
+      :tprof.profile(fn -> Scheme.eval_string(interp, prog) end, %{type: :call_time, report: :total})
+    end
+  end
+
   @tag :bench
   test "benchmark: native against interpreted" do
     src = """
@@ -241,21 +264,28 @@ defmodule Compos.SchemeNativeTest do
     (define (count n) (let loop ((i 0) (acc 0)) (if (= i n) acc (loop (+ i 1) (+ acc i)))))
     (define (squares xs) (map (lambda (x) (* x x)) xs))
     (define (build n) (let loop ((i 0) (acc '())) (if (= i n) acc (loop (+ i 1) (cons i acc)))))
+    (define (inc x) (+ x 1))
+    (define (calls n) (let loop ((i 0)) (if (= i n) i (loop (inc i)))))
+    (define (strs n) (let loop ((i 0) (acc 0)) (if (= i n) acc (loop (+ i 1) (+ acc (string-length (string-append "a" "bc" "def")))))))
+    (define (glob n) (let loop ((i 0) (acc '())) (if (= i n) (length acc) (loop (+ i 1) (if (= 1 (modulo i 2)) (cons i acc) acc)))))
+    (define (grow n) (let loop ((i 0) (s "")) (if (= i n) (equal? s "") (loop (+ i 1) (string-append s "0123456789")))))
     """
 
-    time = fn mode ->
+    # the editor's globals are in the shared table, a fresh interpreter's are local
+    time = fn mode, shared? ->
       Application.put_env(:compos_scheme, :native, mode)
       {:ok, _, interp} = Scheme.eval_string(Scheme.new(), src)
       Application.put_env(:compos_scheme, :native, :off)
+      interp = if shared?, do: %{interp | store: Compos.Scheme.Env.flush(interp.store)}, else: interp
 
-      for prog <- ["(fib 22)", "(count 300000)", "(length (squares (build 100000)))"] do
+      for prog <- ["(fib 22)", "(count 300000)", "(length (squares (build 100000)))", "(calls 300000)", "(strs 300000)", "(glob 300000)", "(grow 20000)"] do
         {us, {:ok, v, _}} = :timer.tc(fn -> Scheme.eval_string(interp, prog) end)
         {prog, div(us, 1000), v}
       end
     end
 
-    off = time.(:off)
-    on = time.(:always)
-    IO.puts("\nnative bench (ms): " <> inspect(Enum.zip(off, on) |> Enum.map(fn {{p, a, v}, {_, b, v}} -> {p, a, b} end)))
+    rows = Enum.zip([time.(:off, false), time.(:always, false), time.(:always, true)])
+    IO.puts("\nnative bench (ms; interpreted, native, native over shared globals):")
+    for {{p, a, v}, {_, b, v}, {_, c, v}} <- rows, do: IO.puts("bench #{p} #{a} #{b} #{c}")
   end
 end

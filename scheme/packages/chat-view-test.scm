@@ -338,3 +338,15 @@
           (let ((details (car (chat-view-test--children (nth 2 after)))))
             (check-equal! (plist-get details 'open) #t "toggled tool card opens"))))
       (buffer-kill! buf))))
+
+(deftest 'chat-view-permission-card-renders-when-todo-fails
+  "a todo read error omits the task button and still draws the permission card"
+  (lambda ()
+    (let ((buf (chat-view-test--buffer "*zz-chat-view-perm*")))
+      (buffer-set-local! buf 'chat-id "chat:zz-perm-err")
+      (with-stubs (list (list 'todo-list (lambda (opts) (error "zz todo broken"))))
+        (lambda ()
+          (check-false! (mcp-proxy--chat-task buf) "chat-task returns #f instead of raising")
+          (let ((view (chat-view-block buf '(0 10 "permission" "Run tool") '())))
+            (check-equal! (plist-get view 'tag) "c-permission" "the permission card still renders"))))
+      (buffer-kill! buf))))

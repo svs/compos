@@ -590,7 +590,9 @@
         (else (chat-scheme-eval! buf (string-trim src) (and (current-prefix-arg) #t))))))
   'modes '(chat-mode))
 
-(define-key "chat-mode-map" "C-c C-c" "chat-eval-block")
+(define-key "chat-mode-map" "C-c C-e" "chat-eval-block")
+;; C-c C-c stops the reply, as it interrupts a process in comint
+(define-key "chat-mode-map" "C-c C-c" "chat-abort")
 (public! 'client-selection-set! "(client-selection-set! TEXT) — the browser sends what the user highlighted with the key it presses")
 (public! 'client-selection "(client-selection) — the text highlighted in the browser when the current key was pressed, or #f; taken once")
 
@@ -1405,16 +1407,12 @@
       (if (< i 0) out (loop (- i 1) (cons (substring s i (+ i 1)) out))))))
 (define-key "chat-window-map" "RET" "chat-window-leave")
 
-(public! 'chat-window-state? "(chat-window-state? BUF) -- #t when C-g put the chat BUF in the window state, where SPC leads the menu bar")
+(public! 'chat-window-state? "(chat-window-state? BUF) -- #t when C-g or ESC put the chat BUF in the window state, where SPC leads the menu bar")
 
-;; C-g and ESC stop the reply in flight; with none, they put the chat in
-;; the window state
+;; C-g and ESC put the chat in the window state and never stop the reply:
+;; C-c C-c stops it
 (mode-quit! "chat-mode"
-  (lambda (buf)
-    (let ((slug (agent-slug-of buf)))
-      (if (and slug (member (agent-status slug) '(running starting needs_attention)))
-          (begin (run-command "chat-abort") #t)
-          (begin (chat-window-state-on! buf) #t)))))
+  (lambda (buf) (chat-window-state-on! buf) #t))
 
 (mode-keys! "chat-mode"
   '(

@@ -1467,7 +1467,7 @@ the chat."
 ;; it opts into the same native renderer as agent threads, RET sends, and
 ;; a stale "⋯ thinking" from before a restart is swept away.
 (mode-doc! "chat-mode"
-  "A conversation with a model. `RET` sends what you typed and `S-RET` starts a new line. `C-g` stops the answer. `C-c C-k` clears the conversation but keeps the model.")
+  "A conversation with a model. `RET` sends what you typed and `S-RET` starts a new line. `C-c C-c` stops the answer. `C-g` or `ESC` leaves the input, and `SPC` then opens the menu bar; typing goes back to the input. `C-c C-k` clears the conversation but keeps the model.")
 
 (define *chat-restart-message*
   "Continue the work interrupted by the editor restart. Recheck the current workspace state before acting.")
@@ -1761,7 +1761,7 @@ the chat."
 (define (chat-task-init! buf label)
   (chat-surface-init! buf (string-append "chat · " label)
     (string-append
-      "RET sends · C-g aborts · C-RET interrupts · TAB folds tool output · "
+      "RET sends · C-c C-c aborts · C-RET interrupts · TAB folds tool output · "
       "C-c b LLM and tools · C-c m model\n")))
 
 ;; a chat saved as a file IS a revivable conversation: the transcript
@@ -2236,7 +2236,7 @@ the chat."
         ((not (buffer-local-value 'chat-turn-active buf))
          (message "no turn is stuck in this chat"))
         ((and (chat-live-runtime? buf) (not (chat-turn-stale? buf)))
-         (message "this turn is live: C-g cancels it"))
+         (message "this turn is live: C-c C-c cancels it"))
         (else (chat-drop-stale-turn! buf))))))
 
 ;;; --- switching, transparently ---------------------------------------------------

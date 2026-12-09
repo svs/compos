@@ -669,9 +669,11 @@
 (define-command "perf" "Show lane contention: the wait and the work of every lane"
   (lambda ()
     (buffer-create *perf-buffer*)
-    (switch-to-buffer! *perf-buffer*)
+    ;; the mode goes on *perf* itself: the window model shows a buffer
+    ;; without making it current, so a bare set-mode! would hit the old one
     (unless (buffer-derived-mode? *perf-buffer* "perf-mode")
-      (set-mode! "perf-mode"))))
+      (with-current-buffer *perf-buffer* (lambda () (set-mode! "perf-mode"))))
+    (switch-to-buffer! *perf-buffer*)))
 
 (define-command "perf-refresh" "Sample the lanes now"
   (lambda () (perf--refresh! (current-buffer)))

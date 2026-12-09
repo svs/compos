@@ -470,9 +470,12 @@
     (and (string? s) (let ((forms (scheme-read s))) (and (pair? forms) (car forms))))))
 
 (define (release--sh cmd)
-  ;; runs inside release-hot-deploy!'s task; callback form avoids the 30s sync
-  ;; shell timeout when compiling large modules such as editor_live.ex on host
-  (app-await (lambda (k) (shell-command->string cmd (expand-file-name release-checkout) k))))
+  ;; runs inside release-hot-deploy!'s task; 180s timeout avoids cutting off
+  ;; long host compiles such as editor_live.ex
+  (or (app-await
+        (lambda (k) (shell-command->string cmd (expand-file-name release-checkout) k))
+        180)
+      ""))
 
 (define (release--lit x)
   "X as Scheme source: a string, or a list of strings"

@@ -1266,6 +1266,8 @@
                        (list (list (string-byte-length "Chats ") (string-byte-length "⚡")
                                    (if (buffer-local-value 'chats-watch buf) "chat-watch-on" "chat-watch-off"))))
         'noun "chat"
+        ;; two columns, a title and an age: they need no labels
+        'hide-column-labels #t
         ;; a chat row keys by its chat id, never its title: a title
         ;; changes, and a mark stays on the chat it was put on
         'key (lambda (buf b)

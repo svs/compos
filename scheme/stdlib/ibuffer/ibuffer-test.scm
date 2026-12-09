@@ -108,7 +108,7 @@
     (check-equal! (ibuffer-test-names) '("*zz-ib-a*" "*zz-ib-b*" "*zz-ib-c*") "name order")
     (ibuffer-set-sort! 'recent)
     (check-equal! (ibuffer-test-names) '("*zz-ib-b*" "*zz-ib-c*" "*zz-ib-a*") "recent order is MRU")
-    (check-contains! (car (ibuffer-meta "*ibuffer*")) "by mode · recent" "the meta names the order")
+    (check-contains! (car (ibuffer-meta "*ibuffer*")) "by: mode  sort: recent" "the meta names the order")
     (ibuffer-test-reset!)))
 
 (deftest 'ibuffer-toggle-sorting-mode-cycles
@@ -465,7 +465,7 @@
     (run-command "ibuffer")
     (list-set-filters! "*ibuffer*" (list (list "match" "zz-ibuffer-")))
     (let ((text (buffer-text "*ibuffer*")))
-      (check-true! (string-contains? text "by group · name") "sorted by name")
+      (check-true! (string-contains? text "by: group  sort: name") "sorted by name")
       (check-true! (< (string-index text "*zz-ibuffer-a*") (string-index text "*zz-ibuffer-b*")) "a before b"))
     (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) '("*ibuffer*" "*zz-ibuffer-a*" "*zz-ibuffer-b*"))
     (test-one-window!)))

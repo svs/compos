@@ -893,6 +893,7 @@
 ;;;
 ;;; The mark goes on the first line and the lines under it start where it
 ;;; does. A two-line row has no single label row, so the head shows none.
+;;;   'hide-column-labels #t                no row of column labels over the rows
 ;;;   'footer   (buf) -> ((KEY WORD) ...)   the key bar under the rows
 ;;;                                       it renders through the shared ui/keymap
 ;;;                                       component by default
@@ -1275,6 +1276,14 @@
     (list (string-trim-right (string-append "  " (car laid)))
           (list-shift-spans (car (cdr laid)) 2))))
 
+;; the rows of ROWS that are items: a section heading is not one, so
+;; "22 of 38 shown" counts what the mode's own noun counts
+(define (list-item-count buf rows)
+  (let loop ((rs rows) (n 0))
+    (cond ((null? rs) n)
+          ((list-section-start? buf (car rs)) (loop (cdr rs) n))
+          (else (loop (cdr rs) (+ n 1))))))
+
 ;; A narrowed list looks exactly like a short list, and the mode's own
 ;; meta counts the rows it can see — "2 buffers" when the editor holds
 ;; fourteen. So the narrowing says itself here, in the sentence under the
@@ -1286,9 +1295,10 @@
          (own-spans (if (pair? said) (cadr said) #f))
          (meta (if (list-more? buf)
                    (string-append meta (if (equal? meta "") "" " · ")
-                                  (number->string (list-shown-count buf)) " of "
-                                  (number->string (length (list-entries buf)))
-                                  " shown, PgDn draws more")
+                                  (number->string (list-item-count buf (list-head (list-entries buf) (list-shown-count buf))))
+                                  " of "
+                                  (number->string (list-item-count buf (list-entries buf)))
+                                  " shown")
                    meta))
          ;; the title line already names the filters
          (note "")
@@ -1314,7 +1324,8 @@
   (pair? (filter (lambda (c) (not (equal? (car c) ""))) cols)))
 
 (define (list-label-lines buf cols)
-  (if (or (> (list-row-height buf) 1) (not (list-labelled? cols)))
+  (if (or (> (list-row-height buf) 1) (not (list-labelled? cols))
+          (list-opt buf 'hide-column-labels))
       '()
       (list (list-label-line buf cols))))
 
@@ -2547,9 +2558,25 @@
                                (list (list "marked" "true") (list "mark" m)))))
           'children (map (lambda (p) (list-grid-cell buf (car p) (cadr p) row)) shown))))
 
-;; The grid's head: the title with the narrowing chip at the right, the
-;; mode's meta and panel lines, and the column labels on the rows' grid.
-;; Nothing in it wraps; a line too long for the window is cut.
+;; TEXT cut at SPANS ((START LEN FACE) ...), byte offsets in order, into
+;; segs ((CLASS TEXT) ...): a span draws in its face, the gaps plain. A
+;; span that starts inside the one before it is dropped.
+(define (list-spans->segs text spans)
+  (let ((end (string-byte-length text)))
+    (let loop ((pos 0) (ss spans) (out '()))
+      (if (null? ss)
+          (reverse (if (< pos end) (cons (list "" (substring-bytes text pos end)) out) out))
+          (let* ((st (car (car ss))) (stop (min end (+ st (cadr (car ss))))))
+            (if (or (< st pos) (>= st end))
+                (loop pos (cdr ss) out)
+                (loop stop (cdr ss)
+                      (cons (list (string-append "f-" (caddr (car ss))) (substring-bytes text st stop))
+                            (if (> st pos) (cons (list "" (substring-bytes text pos st)) out) out)))))))))
+
+;; The grid's head: the narrowing chip, the mode's meta and panel lines,
+;; and the column labels on the rows' grid. The list's title is not in
+;; it: the header line already names the buffer. Nothing in it wraps; a
+;; line too long for the window is cut.
 (define (list-grid-head buf head)
   (if (list-opt buf 'header)
       (map (lambda (ln) (list 'tag "div" 'class "lg-head-line" 'text (car ln))) head)
@@ -2561,18 +2588,21 @@
                                    (cons (and (pair? fs) (car fs)) out))))))
              (cols (filter (lambda (c) (not (list-col-hidden? c))) all))
              (chip (list-chip buf))
-             (meta (car (list-meta-line buf)))
+             (meta-line (list-meta-line buf))
+             (meta (car meta-line))
              (line (lambda (cls text) (list 'tag "div" 'class cls 'text text))))
         (append
           (map (lambda (ln) (line "lg-head-line" (car ln))) (list-panel-lines buf))
-          (list (list 'tag "div" 'class "lg-head-title"
-                      'children (append (list (list 'tag "span" 'text (list-say buf 'title)))
-                                        (if (equal? chip "") '()
-                                            (list (list 'tag "span" 'class "f-warn" 'text chip))))))
-          (if (equal? meta "") '() (list (line "lg-head-line f-dim" meta)))
-          (list (list 'tag "div" 'class "lg-row lg-head"
-                      'attrs (list (list "style" (list-grid-template cols flex)))
-                      'children (map (lambda (c) (list 'tag "span" 'class "lg-cell" 'text (string-append (car c) (list-sort-mark buf c)))) cols)))))))
+          (if (equal? chip "") '()
+              (list (list 'tag "div" 'class "lg-head-title"
+                          'children (list (list 'tag "span" 'class "f-warn" 'text chip)))))
+          (if (equal? meta "") '()
+              (list (list 'tag "div" 'class "lg-head-line f-dim"
+                          'segs (list-spans->segs meta (cadr meta-line)))))
+          (if (list-opt buf 'hide-column-labels) '()
+              (list (list 'tag "div" 'class "lg-row lg-head"
+                          'attrs (list (list "style" (list-grid-template cols flex)))
+                          'children (map (lambda (c) (list 'tag "span" 'class "lg-cell" 'text (string-append (car c) (list-sort-mark buf c)))) cols))))))))
 
 (define-style! 'list-grid "
 .lg-row { display: grid; column-gap: 1ch; align-items: center; padding: 3px 0; font-family: var(--font-sans); font-size: calc(12.5px * var(--text-scale-factor, 1)); }

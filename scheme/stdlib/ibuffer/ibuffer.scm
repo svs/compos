@@ -564,19 +564,24 @@
   (ibuffer-refresh! buf)
   (ibuffer-goto-first-row! buf))
 
-;; the tabs as ui/tabs in the window's header line; a click is the same
-;; move as the arrow
+;; the tabs as ui/tabs in the window's header line, between the two
+;; arrow keys that step them; a click on a tab or an arrow is the same
+;; move as the key
+(define (ibuffer-tab-arrow key cmd title)
+  (list 'tag "c-action-key" 'class "ibuffer-tab-key" 'text key 'click cmd
+        'attrs (list (list "title" title))))
+
 (define (ibuffer-tab-blocks buf)
   (let ((tab (ibuffer-tab buf)))
     (and tab
-         (list (component 'ui/tabs
+         (list (ibuffer-tab-arrow "←" "ibuffer-tab-prev" "previous tab")
+               (component 'ui/tabs
                  (list 'class "ibuffer-tabs"
                        'tabs (map (lambda (t)
                                     (list (string-append "ibuffer-tab-" (symbol->string (car t)))
                                           (cadr t) (equal? (car t) tab)))
                                   *ibuffer-tabs*)))
-               (list 'tag "span" 'text "← → switch tabs"
-                     'attrs '(("style" "font-family:var(--font-mono);font-size:.85em;color:var(--dim-fg,#8a857a)")))))))
+               (ibuffer-tab-arrow "→" "ibuffer-tab-next" "next tab")))))
 
 (add-hook! (list 'block-click 'ibuffer-tabs)
   (lambda (buf id)
@@ -1541,12 +1546,17 @@
             (ibuffer-chips "SORT" (map symbol->string *ibuffer-sorts*)
                            (symbol->string (ibuffer-sort buf))))))
 
+;; the current grouping and order, each a badge after its key word
+(defface! 'list-badge 'fg "var(--default-fg)" 'bg "var(--hl-line-bg)")
+(define-style! 'list-badge ".f-list-badge { padding: 0 .6ch; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--border-bg); }")
+
 (define (ibuffer-compact-meta-line buf n dirty bytes)
   (ibuffer-join-parts
     (append (ibuffer-counts-parts buf n dirty bytes)
-            (list (list (string-append " · by " (symbol->string (ibuffer-grouping buf))
-                                       " · " (symbol->string (ibuffer-sort buf)))
-                        "dim")))))
+            (list (list " · by: " "dim")
+                  (list (symbol->string (ibuffer-grouping buf)) "list-badge")
+                  (list "  sort: " "dim")
+                  (list (symbol->string (ibuffer-sort buf)) "list-badge")))))
 
 (define (ibuffer-meta-with buf line)
   ;; The header counts rows. It does not weigh them: a size is a question

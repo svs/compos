@@ -170,6 +170,10 @@
              min-width: 0; overflow: auto hidden; scrollbar-width: none; }
 .dseg-tabs > * { flex: none; }
 .dseg-tabs .c-tabs { flex-wrap: nowrap; margin: 0; padding: 0; border-bottom: 0; }
+/* the tabs and their arrow keys are a step smaller than the buffer name
+   beside them; em keeps that step at every text scale and in every theme */
+.dseg-tabs { font-size: .82em; }
+.dseg-tabs .c-tab { font-size: 1em; padding: .1em .7em; }
 .dseg-meta { order: 2; flex: 0 1 100%; display: flex; align-items: baseline;
              gap: 16px; min-width: 0; }
 .dash-persistent .dseg,

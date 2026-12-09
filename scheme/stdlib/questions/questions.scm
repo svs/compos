@@ -143,11 +143,10 @@
 
 (define (questions--waiting-chats)
   "the chats whose last turn ended on a question for the user"
-  (filter (lambda (b) (and (chat-buffer? b)
-                           (eq? (buffer-local-value 'chat-goal-status b) 'needs-you)
+  (filter (lambda (b) (and (eq? (buffer-local-value 'chat-goal-status b) 'needs-you)
                            (not (buffer-local-value 'chat-turn-active b))
                            (string? (buffer-local-value 'chat-id b))))
-          (buffer-list)))
+          (buffer-find '(modes ("chat-mode") awake #t))))
 
 (define (questions--todo-questions)
   (let* ((ts (todo-list))

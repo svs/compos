@@ -553,7 +553,7 @@
   (let ((n (find buffer-exists? (buffer-children buf 'inline))))
     (or n
         (find (lambda (c) (equal? (buffer-relation c 'companion) buf))
-              (filter chat-buffer? (buffer-list))))))
+              (buffer-find '(modes ("chat-mode") awake #t))))))
 
 ;;; A chat kept for a thing. KEY names the thing: a page's chat-key, a task
 ;;; id. The group's chats/companions.scm maps KEY to the chat's .chat file,
@@ -573,7 +573,8 @@
   (and (buffer-exists? chat) (buffer-local-value 'chat-log-id chat) (chat-log-path chat)))
 
 (define (chat-for--live path)
-  (find (lambda (b) (equal? (chat-for--path b) path)) (buffer-list)))
+  (find (lambda (b) (equal? (chat-for--path b) path))
+        (buffer-find '(modes ("chat-mode") awake #t))))
 
 (define (chat-for-key chat &optional group)
   (let* ((g (or group (buffer-group chat))) (path (and g (chat-for--path chat))))
@@ -593,7 +594,7 @@
     ;; the chat KEY had before is no longer its chat
     (for-each (lambda (b) (when (and (equal? (buffer-local-value 'chat-for-key b) key) (not (equal? b chat)))
                             (buffer-set-local! b 'chat-for-key #f)))
-              (buffer-list))
+              (buffer-find '(modes ("chat-mode") awake #t)))
     (buffer-set-local! chat 'chat-for-key key)
     chat))
 
@@ -626,8 +627,8 @@
                           (ignore-errors (lambda () (cadr (memq 'header (chat-log-read path)))))))
              (slug (and header (plist-get header 'slug)))
              (live (and (string? slug)
-                        (find (lambda (b) (and (chat-buffer? b) (equal? (buffer-local-value 'agent-slug b) slug)))
-                              (buffer-list))))
+                        (find (lambda (b) (equal? (buffer-local-value 'agent-slug b) slug))
+                              (buffer-find '(modes ("chat-mode") awake #t)))))
              ;; a chat written before headers has none, and is still the chat;
              ;; read without showing it, so M-o puts it in the chat window as a chat
              (c (or live (and (file-exists? path) (visit-quietly path g)))))
@@ -641,7 +642,8 @@
                ;; own right, also when an agent's visit read it back
                (buffer-promote!
                  (or (chat-for--live path)
-                     (find (lambda (b) (equal? (buffer-local-value 'chat-for-key b) key)) (buffer-list))
+                     (find (lambda (b) (equal? (buffer-local-value 'chat-for-key b) key))
+                           (buffer-find '(modes ("chat-mode") awake #t)))
                      c)))))))
 
 (define (chat-for key &optional group)
@@ -1974,7 +1976,7 @@ the chat."
         ;; what was keyed on that id (listeners, todos) finds it again
         (when (and (string? slug) (string-prefix? "chat-" slug) (not (buffer-local-value 'chat-id buf)))
           (let ((id (string-append "chat:" (string-join (cdr (string-split slug "-")) ":"))))
-            (unless (find (lambda (b) (equal? (buffer-local-value 'chat-id b) id)) (buffer-list))
+            (unless (pair? (buffer-find (list 'chat-ids (list id) 'awake #t)))
               (buffer-set-local! buf 'chat-id id))))
         (when (and (string? slug) (boundp 'subagent-cache-rebuild!))
           (subagent-cache-rebuild! slug)))

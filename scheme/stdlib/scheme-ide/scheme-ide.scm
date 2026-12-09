@@ -88,9 +88,7 @@
 ;; where a name can be defined, in answer order: what is open wins,
 ;; then the editor's own source, then the user's config
 (define (scheme-ide--sources)
-  (let ((open (filter (lambda (b)
-                        (equal? (buffer-local-value 'mode-name b) "scheme-mode"))
-                      (buffer-list))))
+  (let ((open (buffer-find '(modes ("scheme-mode") awake #t))))
     (append
       (map (lambda (b) (list 'buffer b)) open)
       (map (lambda (f) (list 'file f))

@@ -275,10 +275,9 @@
   (let ((id (group-resolve-id g)) (n 0))
     (when id
       (for-each (lambda (buf)
-                  (when (and (equal? id (group-resolve-id (buffer-group buf)))
-                             (group-cwd-apply! buf))
+                  (when (group-cwd-apply! buf)
                     (set! n (+ n 1))))
-                (buffer-list)))
+                (buffer-find (list 'groups (list id) 'awake #t))))
     n))
 
 ;; Write it into the group's file, and hand it to every buffer already in
@@ -343,10 +342,9 @@
                 (n 0))
             (for-each
               (lambda (buf)
-                (when (and (equal? id (group-resolve-id (buffer-group buf)))
-                           (group-config-apply! buf))
+                (when (group-config-apply! buf)
                   (set! n (+ n 1))))
-              (buffer-list))
+              (buffer-find (list 'groups (list id) 'awake #t)))
             (message
               (string-append
                 (group-name id) ": "

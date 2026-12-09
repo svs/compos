@@ -73,4 +73,46 @@ defmodule Compos.Core.MetaDbTest do
     Compos.Core.Recent.bury(a)
     assert {2, [[^b], [^a]]} = MetaDb.query(q)
   end
+
+  test "query filters by paths, has-path, modified, ungrouped, and exclude-groups" do
+    MetaDb.ensure_started()
+    n = System.unique_integer([:positive])
+    file_path = "/tmp/zz-mdb-file-#{n}.txt"
+    File.write!(file_path, "hello\n")
+
+    on_exit(fn -> File.rm(file_path) end)
+
+    {:ok, file_buf} = Compos.Core.open_file(file_path)
+    plain_buf = "zz-mdb-plain-#{n}"
+    grouped_buf = "zz-mdb-grouped-#{n}"
+    names = [file_buf, plain_buf, grouped_buf]
+
+    Buffer.insert(file_buf, "edit")
+    Compos.Core.create_buffer(plain_buf)
+    Compos.Core.create_buffer(grouped_buf)
+    Buffer.set_local(grouped_buf, "group-id", "grp-a-#{n}")
+
+    assert {1, [[^file_buf]]} =
+             MetaDb.query(%{"names" => names, "paths" => [file_path]})
+
+    assert {1, [[^file_buf]]} =
+             MetaDb.query(%{"names" => names, "has-path" => true})
+
+    assert {1, [[^file_buf]]} =
+             MetaDb.query(%{"names" => names, "has-path" => true, "modified" => true})
+
+    assert {2, ungrouped} =
+             MetaDb.query(%{"names" => names, "ungrouped" => true, "sort" => "name"})
+
+    assert Enum.sort(Enum.map(ungrouped, &hd/1)) == Enum.sort([file_buf, plain_buf])
+
+    assert {2, excluded} =
+             MetaDb.query(%{
+               "names" => names,
+               "exclude-groups" => ["grp-a-#{n}"],
+               "sort" => "name"
+             })
+
+    assert Enum.sort(Enum.map(excluded, &hd/1)) == Enum.sort([file_buf, plain_buf])
+  end
 end

@@ -36,7 +36,7 @@
 
 (define (llm-presets--names) (map llm-bundle-name *llm-bundles*))
 
-(define (llm-presets--chats) (filter chat-buffer? (buffer-list)))
+(define (llm-presets--chats) (buffer-find '(modes ("chat-mode") awake #t)))
 
 (define (llm-presets--chat-preset chat)
   "the saved preset CHAT runs now, or #f when it runs its own setup"

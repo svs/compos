@@ -49,7 +49,8 @@
   help-chat--origin)
 
 (define (help-chat--live)
-  (find (lambda (b) (equal? (buffer-local-value 'chat-for-key b) help-chat-key)) (buffer-list)))
+  (find (lambda (b) (equal? (buffer-local-value 'chat-for-key b) help-chat-key))
+        (buffer-find '(modes ("chat-mode") awake #t))))
 
 (effects! '(write))
 

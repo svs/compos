@@ -721,7 +721,9 @@
   (let ((mine (find (lambda (b) (and (dired-buffer? b)
                                      (equal? (dired-dir b) dir)
                                      (equal? (buffer-group b) group)))
-                    (buffer-list))))
+                    (buffer-find (if group
+                                     (list 'modes '("Dired") 'groups (list group) 'awake #t)
+                                     '(modes ("Dired") ungrouped #t awake #t))))))
     (cond (mine mine)
           ((or (not group) (not (buffer-known? dir)) (not (buffer-group dir))) dir)
           (else (let loop ((n 2))

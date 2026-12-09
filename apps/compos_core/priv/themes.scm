@@ -2325,7 +2325,7 @@
     (list 'select 'bg "#b4eeb4")              ; highlight: darkseagreen2
     ;; Emacs draws no current line by default; compos always does, so
     ;; it is a faint grey and not the darkseagreen2 of hl-line-mode
-    (list 'hl-line 'bg "#f2f2f2")
+    (list 'hl-line 'bg "#e8e8e8")
     (list 'linenum 'fg "#b3b3b3")
     (list 'accent 'fg "#0000cd")              ; minibuffer-prompt
     (list 'minibuffer-prompt 'fg "#0000cd")
@@ -2409,12 +2409,12 @@
     (list 'border-soft 'bg "#2c2c31")
     ;; a flat mode line: the box edges take the ground of the line
     (list 'modeline 'bg "#232327" 'fg "#8c8c8c" 'edge "#232327")
-    (list 'modeline-active 'bg "#303036" 'fg "#e6e6e6" 'hi "#303036" 'lo "#303036")
+    (list 'modeline-active 'bg "#3d3d46" 'fg "#ffffff" 'hi "#3d3d46" 'lo "#3d3d46")
     (list 'header-line 'bg "#232327" 'fg "#bdbdbd")
     (list 'cursor 'bg "#d4d4d4")
     (list 'region 'bg "#3a3d5c")
     (list 'select 'bg "#33354a")
-    (list 'hl-line 'bg "#222226")
+    (list 'hl-line 'bg "#2c2c33")
     (list 'linenum 'fg "#55555c")
     (list 'accent 'fg "#87cefa")              ; LightSkyBlue
     (list 'minibuffer-prompt 'fg "#87cefa")

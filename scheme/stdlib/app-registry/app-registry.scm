@@ -117,7 +117,9 @@
 
 (define (app-registry--open-buffers row)
   (let ((modes (plist-get row 'modes)))
-    (filter (lambda (b) (member (buffer-local-value 'mode-name b) modes)) (buffer-list))))
+    (if (pair? modes)
+        (buffer-find (list 'modes modes 'awake #t))
+        '())))
 
 (define (app-registry--rows buf)
   (let ((apps (app-registry-apps)))

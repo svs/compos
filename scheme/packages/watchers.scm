@@ -88,7 +88,9 @@
 
 (define (watchers--chat-buffer row)
   (let ((id (plist-get row 'chat)))
-    (and id (find (lambda (b) (equal? (buffer-local-value 'chat-id b) id)) (buffer-list)))))
+    (and id
+         (let ((hits (buffer-find (list 'chat-ids (list id) 'awake #t))))
+           (and (pair? hits) (car hits))))))
 
 (define (watchers--task-title row)
   (if (plist-get row 'task-read)
@@ -122,8 +124,9 @@
   (if (equal? (watchers--grouping buf) "none")
       rows
       (let* ((chats (if (member (watchers--grouping buf) '("chat" "group"))
-                        (filter (lambda (p) p) (map (lambda (b) (let ((id (buffer-local-value 'chat-id b))) (and id (list id b))))
-                                                         (buffer-list)))
+                        (filter (lambda (p) p)
+                                (map (lambda (r) (and (cadr r) (buffer-exists? (car r)) (list (cadr r) (car r))))
+                                     (cadr (buffer-rows '(modes ("chat-mode") hidden #t context-only #t fields (chat-id))))))
                         '()))
              (tagged (map (lambda (r) (cons (watchers--section-of buf r chats) r)) rows))
              (seen (fold (lambda (acc p) (if (member (car p) acc) acc (cons (car p) acc))) '() tagged))

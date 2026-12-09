@@ -193,10 +193,8 @@
 
 (define (jj-dirty-by author)
   (filter (lambda (b)
-            (and (buffer-path b)
-                 (buffer-modified? b)
-                 (equal? (jj-last-author b) author)))
-          (buffer-list)))
+            (equal? (jj-last-author b) author))
+          (buffer-find '(has-path #t modified #t awake #t))))
 
 (define (jj-flush-author! author)
   (when jj-autosave (for-each jj-save! (jj-dirty-by author))))

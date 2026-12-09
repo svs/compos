@@ -168,7 +168,7 @@
   (for-each (lambda (b)
               (when (and (buffer-path b) (auto-revert-follows? b))
                 (auto-revert-follow! b)))
-            (buffer-list)))
+            (buffer-find '(has-path #t awake #t))))
 
 ;;; --- following the file -------------------------------------------------------
 
@@ -383,7 +383,7 @@
 
 ;; One pass over every file buffer under the root that changed.
 (define (auto-revert-fs-change root)
-  (let loop ((bs (buffer-list)) (n 0))
+  (let loop ((bs (buffer-find '(has-path #t awake #t))) (n 0))
     (if (null? bs)
         ;; Each buffer logged itself on the way past. One checkout can move
         ;; several at once, and only the last of those lines stays in the

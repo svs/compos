@@ -518,9 +518,7 @@
 ;; every REPL, the one used last first. buffer-read-many, so a sleeping REPL
 ;; stays asleep to answer.
 (define (scheme-repl-buffers)
-  (map car
-       (filter (lambda (row) (equal? (cadr row) "scheme-repl-mode"))
-               (buffer-read-many (buffer-list-mru) '() '(mode-name)))))
+  (buffer-find '(modes ("scheme-repl-mode") sort recent)))
 
 (define (repl--fresh-name)
   (if (not (buffer-known? *scheme-repl-buffer*))

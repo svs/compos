@@ -265,8 +265,7 @@
 
 (define (mode-list-views mode)
   (let ((lm (mode-list-mode-name mode)))
-    (map car (filter (lambda (r) (equal? (cadr r) lm))
-                     (buffer-read-many (buffer-list-mru) '() '("mode-name"))))))
+    (buffer-find (list 'modes (list lm) 'sort 'recent 'awake #t))))
 
 (define (mode-list-buffer mode)
   ;; the list of this group: the one on screen, else the group's own
@@ -322,7 +321,8 @@
   (let* ((here (buffer-local-value 'mode-name (current-buffer)))
          (modes (dedupe-names
                   (filter (lambda (m) (and (string? m) (not (string-suffix? "-list-mode" m))))
-                          (map cadr (buffer-read-many (buffer-list-mru) '() '("mode-name")))))))
+                          (map cadr (filter (lambda (r) (buffer-exists? (car r)))
+                                            (cadr (buffer-rows '(sort recent fields (mode))))))))))
     (if (and (string? here) (member here modes))
         (cons here (remove (lambda (m) (equal? m here)) modes))
         modes)))
@@ -379,12 +379,8 @@
 (effects! '(destroy))
 
 (define (mode-kill-rows)
-  ;; (NAME MODE) for every buffer: the live ones as they are now, the asleep
-  ;; ones from the index, which may not have a buffer made a moment ago
-  (let ((live (buffer-read-many (buffer-list-mru) '() '("mode-name"))))
-    (append live
-            (filter (lambda (r) (not (assoc (car r) live)))
-                    (cadr (buffer-rows (list 'fields '(mode))))))))
+  ;; (NAME MODE) for every buffer, live and asleep, from meta.db
+  (cadr (buffer-rows '(sort recent fields (mode)))))
 
 (define (mode-kill-modes)
   ;; every major mode that has a buffer, live or asleep, the current buffer's first

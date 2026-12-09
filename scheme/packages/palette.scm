@@ -672,9 +672,11 @@
 ;; before, else a new one. Asked from a chat, the words still go here, not
 ;; to the chat you were in: that one runs on its own model for its own work.
 (define (command-palette--driver-chat g)
-  (or (find (lambda (b) (and (buffer-local-value 'palette-chat b)
-                             (equal? (buffer-group b) (group-resolve-id g))))
-            (filter chat-buffer? (buffer-list)))
+  (or (find (lambda (b) (buffer-local-value 'palette-chat b))
+            (let ((gid (group-resolve-id g)))
+              (if gid
+                  (buffer-find (list 'modes '("chat-mode") 'groups (list gid) 'awake #t))
+                  (buffer-find '(modes ("chat-mode") ungrouped #t awake #t)))))
       (let ((chat (group-chat-new! g)))
         (when chat
           (buffer-set-local! chat 'palette-chat #t)

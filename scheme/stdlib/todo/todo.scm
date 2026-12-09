@@ -1187,7 +1187,7 @@
 
 (define (todo--buffers)
   "every live todo list; a group keeps its own"
-  (filter (lambda (b) (equal? (buffer-local-value 'list-mode b) "todo-mode")) (buffer-list-mru)))
+  (buffer-find '(modes ("todo-mode") sort recent awake #t)))
 
 (define (todo--list-buffer)
   "the todo list a command acts on: this one, else the one used last"
@@ -1206,8 +1206,10 @@
 
 (define (todo--group-buffer mode base group)
   "the MODE buffer GROUP keeps, like chat-menu and ibuffer; made from BASE when it has none"
-  (let ((buf (or (find (lambda (b) (and (equal? (buffer-local-value 'mode-name b) mode) (equal? (buffer-group b) group)))
-                       (buffer-list-mru))
+  (let ((buf (or (let ((hits (buffer-find (if group
+                                              (list 'modes (list mode) 'groups (list group) 'sort 'recent 'awake #t)
+                                              (list 'modes (list mode) 'ungrouped #t 'sort 'recent 'awake #t)))))
+                   (and (pair? hits) (car hits)))
                  (let loop ((n 1))
                    (let ((name (if (= n 1) base (string-append base "<" (number->string n) ">"))))
                      (if (buffer-known? name)
@@ -1817,7 +1819,7 @@
                    (let ((slug (buffer-local-value 'agent-slug b)))
                      (or (< (- (current-time) at) 30)
                          (and slug (memq (agent-status slug) '(running starting))))))))
-          (buffer-list)))
+          (buffer-find '(modes ("chat-mode") awake #t))))
 
 (define (todo-agents-full?)
   (and (integer? todo-agent-max) (> todo-agent-max 0)
@@ -1944,14 +1946,18 @@
   (let ((now (monotonic-ms)))
     (if (and *todo-chat-index* (< (- now (car *todo-chat-index*)) 1000))
         (cdr *todo-chat-index*)
-        (let ((ix (reverse (fold (lambda (acc b)
-                                   ;; a chat read back from its file keeps only its slug
-                                   (let* ((slug (buffer-local-value 'agent-slug b))
-                                          (id (or (buffer-local-value 'chat-id b)
+        (let ((ix (reverse (fold (lambda (acc row)
+                                   (let* ((b (car row))
+                                          (cid (cadr row))
+                                          (slug (caddr row))
+                                          (id (or (and (string? cid) cid)
                                                   (and (string? slug) (string-prefix? "chat-" slug)
                                                        (string-append "chat:" (string-join (cdr (string-split slug "-")) ":"))))))
-                                     (if (string? id) (cons (list id b) acc) acc)))
-                                 '() (buffer-list)))))
+                                     (if (and (string? id) (buffer-exists? b))
+                                         (cons (list id b) acc)
+                                         acc)))
+                                 '()
+                                 (cadr (buffer-rows '(modes ("chat-mode") hidden #t context-only #t fields (chat-id agent))))))))
           (set! *todo-chat-index* (cons now ix))
           (set! *todo-chat-misses* '())
           ix))))
@@ -2184,10 +2190,9 @@
      (todo--task-chats t))
     (for-each
      (lambda (b)
-       (when (and (equal? (buffer-local-value 'mode-name b) "todo-detail-mode")
-                  (equal? (buffer-local-value 'todo-id b) id))
+       (when (equal? (buffer-local-value 'todo-id b) id)
          (buffer-kill! b)))
-     (buffer-list))
+     (buffer-find '(modes ("todo-detail-mode") awake #t)))
     (reverse closed)))
 
 (public! 'todo-dismiss! "(todo-dismiss! ID [WHO]) — close the task's page and archive its chats, except a chat another open task names; answer the closed chats")

@@ -98,8 +98,9 @@ defmodule Compos.Core.MetaDb do
   @doc """
   `{TOTAL, ROWS}` for OPTS, a map with string keys:
 
-    * `names`, `ids`, `modes`, `groups`, `chat-ids` - only these
-    * `exclude-names` - leave these out
+    * `names`, `ids`, `paths`, `modes`, `groups`, `chat-ids` - only these
+    * `exclude-names`, `exclude-modes`, `exclude-groups` - leave these out
+    * `modified`, `has-path`, `ungrouped` - boolean row filters
     * `match` - space-separated terms; each is a case-blind substring of
       the name, title, path, mode, group label, project or workspace
     * `hidden`, `context-only` - keep those buffers too
@@ -404,12 +405,17 @@ defmodule Compos.Core.MetaDb do
       [
         in_clause("b.name", opts["names"]),
         in_clause("b.id", opts["ids"]),
+        in_clause("b.path", opts["paths"]),
         modes_clause(opts["modes"], opts["agents"] == true),
         in_clause("coalesce(b.mode, '')", opts["exclude-modes"], "NOT IN"),
         in_clause("b.group_id", opts["groups"]),
+        in_clause("coalesce(b.group_id, '')", opts["exclude-groups"], "NOT IN"),
         in_clause("b.chat_id", opts["chat-ids"]),
         in_clause("b.name", opts["exclude-names"], "NOT IN"),
         dirs_clause(opts["dirs"]),
+        if(opts["modified"] == true, do: {"coalesce(b.modified, 0) = 1", []}, else: nil),
+        if(opts["has-path"] == true, do: {"b.path IS NOT NULL AND b.path <> ''", []}, else: nil),
+        if(opts["ungrouped"] == true, do: {"(b.group_id IS NULL OR b.group_id = '')", []}, else: nil),
         if(opts["hidden"] == true, do: nil, else: {"substr(b.name, 1, 1) <> ' '", []}),
         if(opts["context-only"] == true, do: nil, else: {"coalesce(b.context_only, 0) = 0", []})
         | match_clauses(opts["match"])

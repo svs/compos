@@ -222,12 +222,11 @@
             (for-each
               (lambda (b)
                 (when (and (not (equal? b session))
-                           (chat-buffer? b)
                            (let ((cur (llm-config--current b)))
                              (llm-config--same? cur (llm-config--fill old cur))))
                   (llm-bundle-apply! b new)
                   (set! moved (+ moved 1))))
-              (buffer-list)))))
+              (buffer-find '(modes ("chat-mode") awake #t))))))
       follow)
     (set-frame-local! 'llm-config-follow '())
     moved))

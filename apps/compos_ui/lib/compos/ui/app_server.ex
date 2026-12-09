@@ -222,7 +222,20 @@ defmodule Compos.Ui.AppServer do
   end
 
   defp buffer_visiting(path) do
-    Enum.find(Compos.Core.list_buffers(), fn b -> buffer_path(b) == path end)
+    if Process.whereis(Compos.Core.MetaDb) do
+      {_total, rows} =
+        Compos.Core.MetaDb.query(%{
+          "paths" => [path],
+          "hidden" => true,
+          "context-only" => true
+        })
+
+      Enum.find_value(rows, fn [name | _] -> if Buffer.exists?(name), do: name end)
+    else
+      Enum.find(Compos.Core.list_buffers(), fn b -> buffer_path(b) == path end)
+    end
+  catch
+    :exit, _ -> nil
   end
 
   defp buffer_path(buffer) do

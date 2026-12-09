@@ -828,7 +828,7 @@
 
 (define (video-edit--edits)
   "the open edits, the last used first"
-  (filter (lambda (b) (equal? (buffer-local-value 'mode-name b) "video-edit-mode")) (buffer-list)))
+  (buffer-find '(modes ("video-edit-mode") sort recent awake #t)))
 
 (define-command "video-edit-import" "Add a video or a Cap recording to the end of this edit"
   (lambda ()

@@ -934,7 +934,11 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; waits for the next show after the move
 (define (group--display-on-refresh! b keys)
   (when (memq 'group-display keys)
-    (buffer-group-display-refresh! b)))
+    ;; a pending 'dashboard renders this buffer in the same refresh, group
+    ;; segment and all; a second full render here would repeat it
+    (if (memq 'dashboard keys)
+        (buffer-modeline-group-refresh! b)
+        (buffer-group-display-refresh! b))))
 
 (add-hook! 'buffer-refresh-hook 'group--display-on-refresh!)
 
@@ -1009,9 +1013,10 @@ is forgotten and that group falls back to creation order in the switcher."
           ;; how a new chat gets its group, never how a live one travels.
           ((chat-buffer? b)
            (if (chat-group-id b) #f (chat-set-group! b id)))
-          ;; already a member: nothing moves, the label still refreshes
+          ;; already a member: nothing moves, so the dashboard still names this
+          ;; group; only the cheap label cache is checked, no rebuild is queued
           ((buffer-in-group? b id)
-           (buffer-group-display-refresh! b)
+           (buffer-modeline-group-refresh! b)
            id)
           ;; ONE group at a time. Joining is leaving: a buffer that lived
           ;; somewhere else moves here rather than answering two questions
@@ -1095,9 +1100,9 @@ is forgotten and that group falls back to creation order in the switcher."
 (define (chat-buffer who)
   (cond ((not (string? who)) #f)
         ((string-prefix? "chat:" who)
-         (or (find (lambda (b) (equal? (buffer-local-value 'chat-id b) who)) (buffer-list))
-             (let ((hit (chat-list (list 'chat-ids (list who)))))
-               (and (pair? hit) (car hit)))))
+         (let ((hits (buffer-find (list 'chat-ids (list who)))))
+           (or (find buffer-exists? hits)
+               (and (pair? hits) (car hits)))))
         ((buffer-known? who) who)
         (else #f)))
 
@@ -1106,15 +1111,8 @@ is forgotten and that group falls back to creation order in the switcher."
          (record (and id (group-record-by-id id)))
          (primary (and record (group-record-primary-chat-id record))))
     (and primary
-         (let loop ((buffers (buffer-list)))
-           (cond ((null? buffers) #f)
-                 ((and (equal? (group-resolve-id
-                                 (buffer-local-value 'group-id (car buffers)))
-                               id)
-                       (equal? (buffer-local-value 'chat-id (car buffers))
-                               primary))
-                  (car buffers))
-                 (else (loop (cdr buffers))))))))
+         (let ((hits (buffer-find (list 'groups (list id) 'chat-ids (list primary) 'awake #t))))
+           (and (pair? hits) (car hits))))))
 
 (define (group-meta g)
   (let ((record (and (group-resolve-id g)
@@ -2191,11 +2189,13 @@ is forgotten and that group falls back to creation order in the switcher."
 (define (active-groups)
   ;; a group is active while a WORK buffer of it is open: its chat alone
   ;; does not keep it active
-  (let ((open (fold (lambda (out b)
-                      (let ((id (and (buffer-known? b) (not (chat-buffer? b)) (buffer-group b))))
-                        (if (or (not id) (member id out)) out (cons id out))))
+  (let ((open (fold (lambda (out row)
+                      (let ((b (car row)) (id (cadr row)))
+                        (if (or (not (string? id)) (not (buffer-exists? b)) (member id out))
+                            out
+                            (cons id out))))
                     '()
-                    (buffer-list))))
+                    (cadr (buffer-rows '(exclude-modes ("chat-mode") hidden #t context-only #t fields (group)))))))
     (filter (lambda (id) (member id open)) (group-ids-mru))))
 
 (public! 'active-groups
@@ -4636,7 +4636,7 @@ is forgotten and that group falls back to creation order in the switcher."
                         (not (buffer-group x))
                         (equal? (group--project-root-of x) root))
                (buffer-add-group! x id)))
-           (buffer-list))
+           (buffer-find '(ungrouped #t awake #t)))
          (switch-buffer-to-group! buf id)))
       ((not id)
        (group-read-new-name "Start a group with this buffer: "
@@ -4975,7 +4975,7 @@ is forgotten and that group falls back to creation order in the switcher."
                       (and (group-membership-buffer? buf)
                            (not (group-scratch-buffer? buf))
                            (not (buffer-in-group? buf here))))
-                    (buffer-list))))
+                    (buffer-find (list 'exclude-groups (list here) 'awake #t)))))
 
 (define-command "pull-buffer-here" "Pull a buffer from wherever it is into this group, and show it here"
   (lambda ()

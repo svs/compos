@@ -668,7 +668,7 @@
   (let* ((spec (or spec '()))
          (rows (map car (cadr (buffer-rows (append (list 'hidden #t 'context-only #t) spec))))))
     (if (plist-get spec 'awake)
-        (let ((live (buffer-list))) (filter (lambda (n) (member n live)) rows))
+        (filter buffer-exists? rows)
         rows)))
 
 (define (chat-list &optional spec)
@@ -6093,7 +6093,7 @@
                             (when (and (not (buffer-group x))
                                        (equal? (buffer-project-root x) root))
                               (buffer-set-local! x 'group root)))
-                          (buffer-list))
+                          (buffer-find '(ungrouped #t awake #t)))
                 (switch-to-group! root)
                 (focus))))))))
 

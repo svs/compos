@@ -507,7 +507,7 @@ with or without --max-columns in project-ripgrep-args." 'group 'project)
                   (when (and (not (buffer-group buf))
                              (equal? (buffer-project-root buf) root))
                     (buffer-add-group! buf id)))
-                (buffer-list))
+                (buffer-find '(ungrouped #t awake #t)))
       (switch-to-group! id))
     id))
 
@@ -697,8 +697,8 @@ with or without --max-columns in project-ripgrep-args." 'group 'project)
           (buffer-list)))
 
 (define (project-dirty-buffers root)
-  (filter (lambda (b) (and (buffer-path b) (buffer-modified? b)))
-          (project-buffers root)))
+  (filter (lambda (b) (and (not (string-prefix? " " b)) (project-buffer? root b)))
+          (buffer-find '(has-path #t modified #t awake #t))))
 
 ;; One question per modified file, asked in turn: y saves it, n leaves it
 ;; alone and the buffer joins KEPT. The questions are a chain, not a

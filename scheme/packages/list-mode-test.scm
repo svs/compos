@@ -208,3 +208,30 @@
       (check-equal! (car (list-lay-out (list "a" "1" "k" "n" "w")
                                        (list-fit-columns cols 30)))
                     "a           n" "a hidden column takes no room"))))
+
+(define (t--lm-record-ids blocks)
+  (let walk ((bs blocks) (out '()))
+    (cond ((null? bs) out)
+          ((not (pair? bs)) out)
+          (else
+           (let* ((b (car bs))
+                  (attrs (if (pair? b) (or (plist-get b 'attrs) '()) '()))
+                  (id (let ((a (assoc "record-id" attrs))) (and a (cadr a))))
+                  (out (walk (if (pair? b) (or (plist-get b 'children) '()) '())
+                             (if id (append out (list id)) out))))
+             (walk (cdr bs) out))))))
+
+(deftest 'every-drawn-row-carries-its-key
+  "a list's drawn rows name their row's key in record-id, in the rows' order, so the page can tell a row that moved (row-motion.js) from one that changed"
+  (lambda ()
+    (t--lm-with
+      (lambda ()
+        (t--lm-open!)
+        (let ((ids (t--lm-record-ids (or (buffer-local-value 'render-blocks t--lm-buf) '())))
+              (recs (or (buffer-local-value 'render-records t--lm-buf) '())))
+          (check-true! (or (pair? ids) (pair? recs)) "the list draws its rows as records")
+          (when (pair? ids)
+            (check-equal! ids t--lm-rows "each drawn row names its key, in order"))
+          (when (pair? recs)
+            (check-equal! (t--lm-record-ids (map caddr recs)) t--lm-rows
+                          "each text record names its key, in order")))))))

@@ -60,7 +60,7 @@ defmodule Compos.Ui.Endpoint do
   plug(Plug.Static,
     at: "/",
     from: :compos_ui,
-    only: ~w(manifest.webmanifest icons images composml.css editor.css app.js keys strip-slide.js window-motion.js rope.js rope.wasm predict.js fullscreen.js media-stop.js appearance.js ghostty.js mobile.css mobile.js)
+    only: ~w(manifest.webmanifest icons images composml.css editor.css app.js keys strip-slide.js window-motion.js row-motion.js rope.js rope.wasm predict.js fullscreen.js media-stop.js appearance.js ghostty.js mobile.css mobile.js)
   )
 
   if code_reloading? do

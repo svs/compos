@@ -3914,15 +3914,18 @@
     // a second for the first minute, then every 2 s.
     reconnectAfterMs: (tries) => (tries <= 240 ? 250 : 2000),
     // strip-slide.js copies the old panes before a strip scroll replaces
-    // them; window-motion.js measures them before a tree change moves them
+    // them; window-motion.js measures them before a tree change moves them;
+    // row-motion.js notes the order of list rows and slides the moved ones
     dom: {
       onBeforeElUpdated: (from, to) => {
         if (window.stripSlide) window.stripSlide.before(from, to);
         if (window.windowMotion) window.windowMotion.before(from, to);
+        if (window.rowMotion) window.rowMotion.before();
       },
       onPatchEnd: () => {
         if (window.stripSlide) window.stripSlide.after();
         if (window.windowMotion) window.windowMotion.after();
+        if (window.rowMotion) window.rowMotion.after();
         // a patch puts the daemon's rows back; paint the pending ops again
         composPredict.afterPatch();
       }

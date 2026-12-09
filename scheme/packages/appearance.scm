@@ -168,8 +168,15 @@
   'set (lambda (on)
          (set-face-attribute! 'chrome 'motion-buffer (if on "1" "0"))))
 
+(defcustom 'list-motion-duration 160
+  "Milliseconds a list row takes to slide to its new place when the list's order changes. 0 turns it off."
+  'group 'appearance 'type 'integer
+  'set (lambda (ms)
+         (set-face-attribute! 'chrome 'motion-list (motion-css ms))))
+
 (define (appearance--motion-apply!)
   (set-face-attribute! 'chrome 'motion (motion-css window-motion-duration))
+  (set-face-attribute! 'chrome 'motion-list (motion-css list-motion-duration))
   (set-face-attribute! 'chrome 'motion-buffer (if window-motion-buffer-switch "1" "0")))
 (add-hook! 'theme-change-hook 'appearance--motion-apply!)
 (appearance--motion-apply!)

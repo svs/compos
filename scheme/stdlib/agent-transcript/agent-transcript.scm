@@ -987,6 +987,22 @@
 
 ;; the view of one transcript block, or #f for a block the rich view does
 ;; not draw (the waiting line: the activity row says it)
+;; a person's ask that opened a new topic wears the topic as a heading
+;; above it; 'chat-topics is ((BYTE TOPIC TIME) ...), set by chat-topic-land!
+(define (chat-view--with-topic buf s view)
+  (let ((t (and view (assoc s (or (buffer-local-value 'chat-topics buf) '())))))
+    (if t
+        (list 'tag "c-group" 'class "ag-topic-group"
+              'children (list (list 'tag "h2" 'class "ag-topic" 'attrs '(("kind" "topic")) 'text (cadr t))
+                              view))
+        view)))
+
+;; draw BUF's rich view again from nothing: for a change no block shows,
+;; such as a topic heading landing above an old ask
+(define (chat-view-redraw! buf)
+  (set! *chat-view-memo* (filter (lambda (x) (not (equal? (car x) buf))) *chat-view-memo*))
+  (chat-view-sync! buf))
+
 (define (chat-view-block buf b open-cards)
   (let ((s (nth 0 b)) (e (nth 1 b)) (kind (nth 2 b)))
     (cond
@@ -995,7 +1011,7 @@
          (cond ((chat-view--subagent-notice? text) (chat-view--subagent-notice text))
                ((chat-view--event-notice? text) (chat-view--event-notice text))
                ((chat-view--agent-notice? text) (chat-view--agent-notice text))
-               (else (chat-view--user "user" "ag-user" text)))))
+               (else (chat-view--with-topic buf s (chat-view--user "user" "ag-user" text))))))
       ((equal? kind "queued")
        (let ((text (chat-view--user-text buf b)))
          (cond ((chat-view--subagent-notice? text) (chat-view--subagent-notice text))
@@ -1423,6 +1439,28 @@
                   (if hit (cadr hit) (chat-view-block buf b open))))
               raw))))))
 
+(define (chat-view--filed-question q)
+  "the card of a question this chat filed, Q being (ID QUESTION SUGGEST LABELS):
+one button per option, Answer… for your own words, Open for its page"
+  (let ((id (nth 0 q)) (labels (nth 3 q)))
+    (list 'tag "c-question" 'class "ag-question ag-filed-question" 'attrs '(("kind" "filed-question"))
+          'children
+          (append
+            (list (chat-view--text "c-headline" "ag-question-title" (nth 1 q)))
+            (if (equal? (nth 2 q) "") '()
+                (list (chat-view--text "c-text" "ag-question-suggest" (string-append "Suggestion: " (nth 2 q)))))
+            (list (list 'tag "c-answers" 'class "ag-question-answers"
+                        'children
+                        (append
+                          (map (lambda (i)
+                                 (chat-view--button "ag-btn answer"
+                                   (string-append "chat-question:" (number->string i) ":" id) (nth i labels)))
+                               (iota (length labels)))
+                          (list (chat-view--button "ag-btn answer" (string-append "chat-question:answer:" id) "Answer…")
+                                (chat-view--button "ag-btn session" (string-append "chat-question:open:" id) "Open"))))
+                  (chat-view--text "c-hint" "ag-question-hint"
+                                   "Asked in M-x questions too: an answer here answers it there."))))))
+
 (define (chat-view-tree buf children verbosity queued activity hidden)
   (append
     (list (chat-surface-transcript children
@@ -1439,6 +1477,9 @@
                                  (chat-view--button "ag-queued-now" (string-append "chat-queued-now:" q) "Send now")
                                  (list 'tag "c-group" 'class "ag-user-text" 'text q))))
          queued)
+    ;; the open questions this chat filed with questions-ask!: questions.scm
+    ;; keeps 'chat-questions, and a click answers there as in M-x questions
+    (map chat-view--filed-question (or (buffer-local-value 'chat-questions buf) '()))
     ;; the row is always there, blank when idle: it hides during a tool
     ;; call and comes back for thinking, and a row that comes and goes
     ;; moves the input up and down under the reader
@@ -1467,6 +1508,8 @@
     (list (chat-surface-prompt
             (list 'label (chat-view--label "YOU")
                   ;; the keys live on M-x chat-help, behind a small ?
+                  ;; while a turn runs, the empty input says how to stop it
+                  'hint (if (buffer-local-value 'chat-turn-active buf) "C-c C-c cancels" "")
                   'after (list (chat-view--button "ag-help" "chat-cmd:chat-help" "?")))))))
 
 (effects! '(write))
@@ -1515,8 +1558,10 @@
            (activity (chat-activity-live buf))
            (sig (list verbosity queued activity
                       (buffer-local-value 'chat-pending-images buf)
+                      (buffer-local-value 'chat-questions buf)
                       (buffer-local-value 'chat-view-reveal buf)
                       (buffer-local-value 'chat-view-nav buf)
+                      (and (buffer-local-value 'chat-turn-active buf) #t)
                       chat-view-window-bytes))
            (m (chat-view--memo buf)))
       (unless (and m (equal? (nth 0 m) raw)
@@ -1566,6 +1611,7 @@
     "- `/NAME args` runs a skill.\n\n"
     "## While the agent works\n\n"
     "A message you send while the agent works waits in a queue. It shows muted above the input and runs when the turn ends, in order.\n\n"
+    "- `C-c C-c` cancels the turn and drops the queued messages. The empty input says so while a turn runs.\n"
     "- `C-RET` sends the input as the next message, ahead of the queue. With an empty input, it interrupts the turn.\n"
     "- **Steering:** `RET` on an empty input pushes the oldest queued message into the turn that runs now, so the agent reads it without waiting for the end. Not every backend can steer.\n"
     "- `C-c C-d` takes the newest queued message back into the input.\n\n"
@@ -1581,8 +1627,7 @@
     "- `C-c m` sets the model, `C-c b` the LLM and tools.\n"
     "- `C-c C-t` gives the chat a title, `C-c t` shows its task.\n"
     "- `C-c $` shows what the chat has cost.\n"
-    "- `C-c C-k` resets the chat: the transcript clears and it starts fresh.\n"
-    "- `C-c C-c` evaluates the Scheme block at point.\n"))
+    "- `C-c C-k` resets the chat: the transcript clears and it starts fresh.\n"))
 
 (define-command "chat-help" "How to talk to an agent chat: sending, the queue, steering and the keys"
   (lambda () (help-doc! "Agent chats" chat-help--text)))

@@ -97,7 +97,8 @@
               (many "File" (plist-get props 'files))
               (one "Due" (plist-get props 'due))
               (one "Client" (plist-get props 'client))
-              (one "Chat" (plist-get props 'chat)))
+              (one "Chat" (plist-get props 'chat))
+              (one "Line" (plist-get props 'line)))
       "\n")))
 
 (effects! '(read))
@@ -122,6 +123,7 @@
           'whatsapp (if f (questions--values n "WhatsApp") '())
           'todos (if f (questions--values n "Todo") '())
           'due (and f (questions--value n "Due"))
+          'line (let ((v (and f (questions--value n "Line")))) (and v (string->number v)))
           'chat (or (and f (questions--value n "Chat"))
                     (and (string? a) (string-prefix? "chat:" a) a))
           'answer (and (not open?) (or (questions--value n "Answer") status))
@@ -414,16 +416,18 @@
 
 (effects! '(write display external))
 (define (questions-show! q)
-  "(questions-show! QUESTION) -- draw QUESTION's page and show it beside the listing"
-  (cond
-   ((not q) #f)
-   ((questions--live? q)
-    (let ((c (questions--chat-buffer q))) (when c (display-buffer-detail! c (questions--listing)))))
-   (else
-    (let ((buf (questions--page! q)))
-      (questions--claim! buf 'detail)
-      (questions--wa-fetch! q #f)
-      (display-buffer-detail! buf (questions--listing))))))
+  "(questions-show! QUESTION) -- draw QUESTION's page and show it beside the listing; a question that knows where its chat asked it shows that chat, there"
+  (let ((at (and q (not (questions--live? q)) (plist-get q 'line) (questions--chat-buffer q))))
+    (cond
+     ((not q) #f)
+     ((questions--live? q)
+      (let ((c (questions--chat-buffer q))) (when c (display-buffer-detail! c (questions--listing)))))
+     (at (display-buffer-detail! at (questions--listing)) (questions--at-question! q at))
+     (else
+      (let ((buf (questions--page! q)))
+        (questions--claim! buf 'detail)
+        (questions--wa-fetch! q #f)
+        (display-buffer-detail! buf (questions--listing)))))))
 
 ;;; ------------------------------------------------------------- ask
 (effects! '(write))
@@ -437,10 +441,16 @@
   "the options a notice has buttons for; the page has them all"
   (let ((o (plist-get q 'options))) (if (> (length o) 4) (take-n o 4) o)))
 
+(define (questions--at-question! q b)
+  "put chat B's point on the line where Q was asked; B when Q knows its line"
+  (let ((line (plist-get q 'line)))
+    (when line (buffer-goto-line! b line) (buffer-windows-follow-point! b))
+    b))
+
 (define (questions--open-chat! q)
-  "go to the chat that asked Q"
+  "go to the chat that asked Q, where it asked"
   (let ((b (questions--chat-buffer q)))
-    (if b (todo--show-chat! b) (message "No chat for this question"))))
+    (if b (begin (todo--show-chat! b) (questions--at-question! q b)) (message "No chat for this question"))))
 
 (define (questions--notify! q)
   "the corner shows Q until you open it or answer it"
@@ -468,7 +478,9 @@
          (group (or (plist-get props 'group) (buffer-group here)))
          (by (or (plist-get props 'by) chat "agent"))
          (title (questions--one-line question))
-         (notes (questions--notes (plist-put props 'chat chat)))
+         (line (and (chat-buffer? here) (equal? chat (chat-stable-id! here))
+                    (number->string (length (string-split (buffer-text here) "\n")))))
+         (notes (questions--notes (plist-put (plist-put props 'chat chat) 'line line)))
          (same (find (lambda (q) (and (eq? (plist-get q 'kind) 'filed) (equal? (plist-get q 'question) title)
                                       (equal? (plist-get q 'chat) chat)))
                      (questions--todo-questions)))
@@ -478,6 +490,7 @@
                    (todo-create title (list 'group group 'state "blocked" 'tags '("question") 'notes notes 'by by))
                    title))))
     (unless same (questions--notify! (questions--record (todo-get id))))
+    (questions-chat-sync! chat)
     (questions--redraw!)
     id))
 
@@ -536,12 +549,35 @@
                                title)))
                    (questions--close! new text))))
           (notifications-resolve! (questions--page id))
+          (questions-chat-sync! (plist-get q 'chat))
           (let ((r (questions--tell! q text))) (questions--redraw!) r)))))
 
 ;;; ------------------------------------------------------------- notices
 ;; What agents-goal-notify! asks: a chat came to wait on the user, or no
 ;; longer does.
 (effects! '(write display))
+(effects! '(pure))
+(define (questions--card q)
+  "Q as its chat's card: (ID QUESTION SUGGEST OPTION-LABELS)"
+  (list (plist-get q 'id) (plist-get q 'question) (or (plist-get q 'suggest) "") (map car (plist-get q 'options))))
+
+(effects! '(write))
+(define (questions--chat-show! b chat-id)
+  (let ((cards (map questions--card (questions-of-chat chat-id))))
+    (unless (equal? cards (or (buffer-local-value 'chat-questions b) '()))
+      (buffer-set-local! b 'chat-questions cards)
+      (when (boundp 'chat-view-sync!) (chat-view-sync! b)))))
+
+(define (questions-chat-sync! chat-id)
+  "(questions-chat-sync! CHAT-ID) -- the live chat CHAT-ID shows the open questions it asked, answerable there"
+  (let ((b (and (string? chat-id) (chat-buffer chat-id))))
+    (when (and b (buffer-exists? b)) (questions--chat-show! b chat-id))))
+
+(define (questions--chat-mode-hook!)
+  (let* ((b (current-buffer)) (id (buffer-local-value 'chat-id b)))
+    (when (string? id) (ignore-errors (lambda () (questions--chat-show! b id))))))
+(add-hook! 'chat-mode-hook 'questions--chat-mode-hook!)
+
 (define (questions-chat-waits! buf)
   "(questions-chat-waits! BUF) -- chat BUF waits on the user: show its question in the corner, unless it filed one, which shows already"
   (when (null? (questions-of-chat (chat-stable-id! buf)))
@@ -557,6 +593,8 @@
   "a task stopped on a question shows it; one that moved on takes it away"
   (cond ((and (questions--blocked? new) (not (questions--filed? new))) (questions--notify! (questions--record new)))
         ((equal? (plist-get old 'state) "blocked") (notifications-resolve! (questions--page (plist-get new 'id)))))
+  (when (or (questions--filed? new) (questions--blocked? new) (equal? (plist-get old 'state) "blocked"))
+    (questions-chat-sync! (plist-get (questions--record new) 'chat)))
   (questions--redraw!))
 (add-hook! 'todo-state-functions 'questions--todo-moved!)
 
@@ -589,6 +627,25 @@
             (unless stay (questions--after!))
             (message (string-append "Answered: " r)))))
     'initial (or initial "")))
+
+(define (questions--chat-click buf click)
+  "a button on a question card in a chat: chat-question:N:ID sends option N, answer: asks for your words, open: shows its page"
+  (and (string-prefix? "chat-question:" click)
+       (let* ((parts (string-split (substring click 14 (string-length click)) ":"))
+              (n (car parts)) (id (string-join (cdr parts) ":"))
+              (q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open))))
+         (cond ((not q)
+                (message "That question is closed")
+                (questions--chat-show! buf (chat-stable-id! buf)))
+               ((equal? n "open") (questions-visit! id))
+               ((equal? n "answer") (questions--send! q #f #t))
+               (else
+                (let ((o (plist-get q 'options)) (i (string->number n)))
+                  (when (and i (< i (length o)))
+                    (message (string-append "Answered " (car (list-ref o i)) ": "
+                                            (questions-answer! id (car (list-ref o i)))))))))
+         #t)))
+(add-hook! (list 'block-click 'questions-chat) questions--chat-click)
 
 (define (questions-notice-act! id n)
   "(questions-notice-act! ID N) -- button N (from 0) on question ID's notice: an option button sends that option as the answer, the last button opens an empty answer prompt; no window changes"
@@ -623,8 +680,7 @@
             (else (message "No task for this question; c opens its chat"))))))
 (define-command "questions-chat" "Go to the chat that asked"
   (lambda ()
-    (let* ((q (questions--at)) (b (and q (questions--chat-buffer q))))
-      (if b (todo--show-chat! b) (message "No chat for this question")))))
+    (let ((q (questions--at))) (if q (questions--open-chat! q) (message "No chat for this question")))))
 (define-command "questions-drop" "Drop this question: it no longer needs an answer"
   (lambda ()
     (questions--with
@@ -684,6 +740,9 @@
 (public! 'questions-answered "(questions-answered) -- every question that was answered or dropped, the newest first; read it before you ask something again")
 (public! 'questions-get "(questions-get ID) -- the question ID, open or answered, or #f")
 (public! 'questions-of-chat "(questions-of-chat CHAT-ID) -- the open questions that chat filed")
+(effects! '(write))
+(public! 'questions-chat-sync! "(questions-chat-sync! CHAT-ID) -- the live chat CHAT-ID shows the open questions it asked, answerable there")
+(effects! '(read))
 (effects! '(write))
 (public! 'questions-ask! "(questions-ask! QUESTION PROPS) -- file a question for the user in M-x questions; PROPS: by suggest options ((LABEL EFFECT) ...) facts todos files whatsapp (\"JID NAME\") due client group chat; the same QUESTION again replaces its context; answers its id, and your chat is woken with the answer")
 (effects! '(write external spend))

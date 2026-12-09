@@ -15,10 +15,16 @@
 ;;; A display into the sidebar keeps the focus where it is. sidebar-select
 ;;; goes into the sidebar and back. sidebar-toggle closes it and opens it
 ;;; again on the buffer it showed last.
+;;;
+;;; The sidebar holds every buffer shown in it as a window holds its stack:
+;;; in the sidebar, Cmd-[ ] and Cmd-Shift-[ ] both walk all of them, and
+;;; sidebar-next-buffer / sidebar-previous-buffer walk them from any window.
+;;; The one walked to is the one it opens on again.
 
 (require 'groups)
 (require 'window)
 (require 'popper)
+(require 'switch)
 
 (domain! 'windows)
 (effects! '(read))
@@ -158,12 +164,22 @@
     (message (string-append "Sidebar " (number->string (inexact->exact (round (* 100 w)))) "% wide"))
     w))
 
+;; BUF leaves the panes model: a sidebar buffer has no window in a pane, so
+;; previous-buffer and the pane's window cycle never bring it out of the
+;; sidebar. The pane shows what stood behind it. Answers #t when it was there.
+(define (sidebar--unpane! buf)
+  (let* ((l (and (boundp 'panes-layout) (panes-layout)))
+         (l2 (and l (panes-remove-buffer l buf))))
+    (and l2 (not (equal? l l2))
+         (begin (panes-layout-set! l2) #t))))
+
 ;; Show BUF in the sidebar, making the sidebar when there is none. The
 ;; focus stays where it was. Answers the sidebar window.
 (define (sidebar-show! buf)
   (let ((me (active-window))
         (w (sidebar-window))
-        (stale (frame-local 'sidebar-window)))
+        (stale (frame-local 'sidebar-window))
+        (unpaned (sidebar--unpane! buf)))
     (when w (sidebar--keys! (window-buffer w) #f))
     (sidebar--keys! buf #t)
     ;; another group's sidebar the draw did not take away goes first
@@ -182,6 +198,7 @@
             (set-frame-local! 'sidebar-group (sidebar--group))
             (sidebar--redraw!))))
     (sidebar--remember! buf #t)
+    (when unpaned (sidebar--redraw!))
     (when (and me (window-exists? me) (not (equal? me w))) (select-window! me))
     (window-state-changed!)
     w))
@@ -249,6 +266,35 @@
   (set! window-work-buffer?
     (lambda (buf) (and (prior buf) (not (sidebar-buffer? buf))))))
 
+;; A walk in the sidebar (Cmd-[ ], Cmd-Shift-[ ]) goes through every buffer
+;; it held, whatever its mode: the one it lands on is the sidebar's buffer, with its keys, and
+;; the one sidebar-toggle opens on again. The original is kept for a reload.
+(define sidebar--walk-prior
+  (if (boundp 'sidebar--walk-prior) sidebar--walk-prior window-walk!))
+
+(set! window-walk!
+  (lambda (step mode-only)
+    (let ((w (sidebar-window)))
+      (if (and w (equal? (active-window) w))
+          (let ((from (window-buffer w)))
+            (sidebar--walk-prior step #f)
+            (let ((to (window-buffer w)))
+              (unless (equal? from to)
+                (sidebar--keys! from #f)
+                (sidebar--keys! to #t)
+                (sidebar--remember! to #t))))
+          (sidebar--walk-prior step mode-only)))))
+
+;; Walk the sidebar's buffers by STEP from any window; the focus stays.
+(define (sidebar-walk! step)
+  (let ((w (sidebar-window)) (me (active-window)))
+    (if (not w)
+        (message "No sidebar")
+        (begin
+          (unless (equal? me w) (select-window! w))
+          (window-walk! step #f)
+          (when (and me (window-exists? me) (not (equal? me w))) (select-window! me))))))
+
 ;;; --- commands ----------------------------------------------------------------------
 
 (define-command "sidebar-toggle" "Close the sidebar, or open it again on the buffer it showed last"
@@ -256,6 +302,11 @@
     (cond ((sidebar-window) (sidebar-close!))
           ((sidebar--latest) (sidebar-show! (sidebar--latest)))
           (else (message "No sidebar buffer: sidebar-toggle-type puts this buffer there")))))
+
+(define-command "sidebar-next-buffer" "Show the next buffer the sidebar holds; in the sidebar, Cmd-] does it"
+  (lambda () (sidebar-walk! 1)))
+(define-command "sidebar-previous-buffer" "Show the previous buffer the sidebar holds; in the sidebar, Cmd-[ does it"
+  (lambda () (sidebar-walk! -1)))
 
 (define-command "sidebar-select" "Go into the sidebar, or back to the window you came from"
   (lambda ()
@@ -281,8 +332,8 @@
             (message (string-append buf " is an ordinary buffer now")))
           (begin
             (buffer-set-local! buf 'sidebar-status 'sidebar)
-            (when (equal? (window-buffer (active-window)) buf)
-              (run-command "previous-buffer"))
+            ;; sidebar-show! takes it out of its pane, which shows what
+            ;; stood behind it: never another sidebar buffer
             (sidebar-show! buf)
             (message (string-append buf " is in the sidebar now")))))))
 
@@ -292,13 +343,13 @@
 (define-command "sidebar-narrower" "Make the sidebar narrower"
   (lambda () (sidebar-resize! -0.02)))
 
-(command-public! '("sidebar-toggle" "sidebar-select" "sidebar-toggle-type" "sidebar-wider" "sidebar-narrower"))
+(command-public! '("sidebar-toggle" "sidebar-select" "sidebar-toggle-type" "sidebar-wider" "sidebar-narrower" "sidebar-next-buffer" "sidebar-previous-buffer"))
 
 (global-set-key "M-s-b" "sidebar-toggle")
 (global-set-key "M-s-0" "sidebar-select")
 
 (for-each (lambda (c) (catalog-meta! 'command c 'domain 'windows 'effects '(write display)))
-          '("sidebar-toggle" "sidebar-select" "sidebar-toggle-type" "sidebar-wider" "sidebar-narrower"))
+          '("sidebar-toggle" "sidebar-select" "sidebar-toggle-type" "sidebar-wider" "sidebar-narrower" "sidebar-next-buffer" "sidebar-previous-buffer"))
 
 (public! 'sidebar-buffer?
   "(sidebar-buffer? NAME) — #t when NAME shows in the sidebar: its own status, else sidebar-buffers")

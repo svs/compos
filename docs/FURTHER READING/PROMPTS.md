@@ -169,8 +169,8 @@ session immediately and defers a busy ACP reconnect until the next turn.
 
 ## Quiet editor policy
 
-`priv/prompts/identity.md` owns the default visible-state policy, under its
-`## Quiet editor` heading. Agents work on named buffers without displaying or selecting
+`priv/prompts/quiet-editor.md` owns the default visible-state policy, as its own
+section right after identity. Agents work on named buffers without displaying or selecting
 them. Display is only for an explicit presentation request.
 
 ## Inspection

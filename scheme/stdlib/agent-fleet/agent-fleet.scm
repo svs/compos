@@ -55,8 +55,12 @@
 ;; first's answer instead of paying its cost again.
 (define *chat-row-status-memo* (list #f #f))
 
-;; a list reads every chat's agent in one snapshot
+;; a list reads every chat's metadata locals in one snapshot
 (ibuffer-prefetch-local! 'agent-slug)
+(ibuffer-prefetch-local! 'subagent-parent)
+(ibuffer-prefetch-local! 'chat-id)
+(ibuffer-prefetch-local! 'chat-log-size)
+(ibuffer-prefetch-local! 'chat-log-id)
 
 (define (chat-row-status b)
   (if (equal? (car *chat-row-status-memo*) b)
@@ -258,10 +262,10 @@
   ;; every draw of every buffer table, to learn a size the save already
   ;; knew. The stat stays as the answer for a chat written before this
   ;; local existed, and for one whose log another process changed.
-  (or (buffer-local-value 'chat-log-size b)
+  (or (ibuffer-row-local b 'chat-log-size)
       ;; the id the chat already carries, never a fresh one: drawing a row
       ;; must not name a file the chat has not asked for
-      (let ((id (buffer-local-value 'chat-log-id b)))
+      (let ((id (ibuffer-row-local b 'chat-log-id)))
         (and (string? id)
              (let ((p (string-append (chat-log-dir-for b) "/" id ".chat")))
                (and (file-exists? p) (file-size p)))))))
@@ -321,7 +325,7 @@
           idx))))
 
 (define (chats-todo-icon b)
-  (let* ((id (buffer-local-value 'chat-id b))
+  (let* ((id (ibuffer-row-local b 'chat-id))
          (hit (and id (assoc id (chats-todo-index)))))
     (cond ((not hit) (buffer-icon b))
           ((cdr hit) "◇")
@@ -387,7 +391,7 @@
         'activity (lambda (b) (chats-activity-at b))
         ;; a spawned chat sits under the chat that spawned it
         'parent (lambda (b)
-                  (let ((p (buffer-local-value 'subagent-parent b)))
+                  (let ((p (ibuffer-row-local b 'subagent-parent)))
                     (and p (subagent-live-buffer p))))))
 
 ;; a saved conversation is a file no buffer holds

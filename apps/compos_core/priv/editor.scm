@@ -8414,7 +8414,7 @@
     cron-scheduled cron-zone compos-config-dir compos-home
     compos-project-dir compos-socket-path daemon-name daemon-registry-path
     daemon-source-root daemon-workspace-root editor-url system-name system-type
-    ssh-command socket-listeners vm-fds vm-ports telemetry-snapshot
+    ssh-command socket-listeners vm-fds vm-ports telemetry-snapshot telemetry-slow-keys
     client-memory-samples primitive-doc primitive-docs symbol-value
     job-local wait-until profile-stop))
 (domain! 'syntax)

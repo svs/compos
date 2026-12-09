@@ -116,7 +116,7 @@ defmodule Compos.Ui.EditorLive do
         # chat or a preview has no region for it
         case p["sel"] do
           sel when is_binary(sel) and sel != "" ->
-            Compos.Core.Session.call_named("client-selection-set!", [sel])
+            Compos.Core.Session.call_named("client-selection-set!", [sel], nil, 30_000, :ui, priority: :high)
 
           _ ->
             :ok
@@ -164,7 +164,7 @@ defmodule Compos.Ui.EditorLive do
         if p["extend"] == true and is_integer(p["mark"]) and p["mark"] >= 0 do
           Compos.Core.Buffer.set_mark(buf, p["mark"])
         end
-        Compos.Core.Session.call_named("visual-edge-move!", [dir, p["extend"] == true, count])
+        Compos.Core.Session.call_named("visual-edge-move!", [dir, p["extend"] == true, count], nil, 30_000, :ui, priority: :high)
       end
     end)
     {:noreply, socket |> drain() |> refresh()}

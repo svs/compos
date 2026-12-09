@@ -298,9 +298,12 @@ defmodule Compos.Core.Session do
   source text — the safe call for Elixir callers holding strings (paths,
   buffer names) that must not be interpolated into Scheme.
   """
-  def call_named(fun, args, fid \\ nil, timeout \\ 30_000, lane \\ nil) when is_binary(fun) do
+  def call_named(fun, args, fid \\ nil, timeout \\ 30_000, lane \\ nil, opts \\ [])
+      when is_binary(fun) do
     fid = fid(fid)
-    Lane.run(lane || :ui, fn _from -> exec_call_named(fun, args, fid) end, timeout, "call #{fun}")
+    label = Keyword.get(opts, :label, "call #{fun}")
+    lane_opts = Keyword.take(opts, [:priority])
+    Lane.run(lane || :ui, fn _from -> exec_call_named(fun, args, fid) end, timeout, label, lane_opts)
   end
 
   # A slow eval holds its lane, and the lane log names the job. "eval"
@@ -865,13 +868,13 @@ defmodule Compos.Core.Session do
   @impl true
   def handle_info({:scheme_debounce, key, generation}, state) do
     case Roots.get(key) do
-      {^generation, _timer, _callback, _arg, _fid} ->
-        # Keep the generation rooted while waiting for the UI lane. A new
+      {^generation, _timer, _callback, _arg, ctx} ->
+        # Keep the generation rooted while waiting for its lane. A new
         # keystroke may cancel/replace it after the timer fires but before
         # the lane is free to run this callback.
         # the label names the key, so a slow callback shows in telemetry by name
         {:debounce, name} = key
-        Lane.cast(:ui, fn _from -> exec_debounce(key, generation) end, "debounce " <> name)
+        Lane.cast(debounce_lane(ctx), fn _from -> exec_debounce(key, generation) end, "debounce " <> name)
 
       _ ->
         :ok
@@ -933,10 +936,24 @@ defmodule Compos.Core.Session do
     end
   end
 
-  # a debounce stores the frame and buffer that asked; one stored before that
-  # holds only the frame
+  # a debounce stores the frame, buffer, and lane that asked; earlier shapes
+  # omit lane or buffer and fall back to :ui
+  defp debounce_ctx({:ctx, fid, buffer, _lane}), do: {fid, buffer}
   defp debounce_ctx({:ctx, fid, buffer}), do: {fid, buffer}
   defp debounce_ctx(fid), do: {fid, nil}
+
+  defp debounce_lane({:ctx, _fid, _buffer, lane}), do: lane || :ui
+  defp debounce_lane(_), do: :ui
+
+  defp debounce_target_lane do
+    case Lane.current() do
+      {:named, _} = l -> l
+      {:buffer, _} = l -> l
+      {:watch, _} = l -> l
+      {:agent, _} = l -> l
+      _ -> :ui
+    end
+  end
 
   # every place a live closure can be held outside the store: the commands
   # table, escaped fun-wrapped handlers, and buffer-local values. A prompt's
@@ -2231,9 +2248,13 @@ defmodule Compos.Core.Session do
               trunc(ms)
             )
 
-          # the frame and buffer that asked, so the callback runs for them and not
-          # for whatever buffer the UI shows when the timer fires
-          Roots.put(key, {generation, timer, callback, arg, {:ctx, Frame.current(), Frame.buffer_context()}})
+          # the frame, buffer, and lane that asked, so a buffer or background
+          # lane debounce stays off :ui and runs for the buffer that scheduled it
+          Roots.put(
+            key,
+            {generation, timer, callback, arg,
+             {:ctx, Frame.current(), Frame.buffer_context(), debounce_target_lane()}}
+          )
           :void
         end,
       {"debounce-cancel!",

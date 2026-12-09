@@ -232,6 +232,32 @@
       (check-equal! (plist-get a 'nodes) 8000 "the nodes are the last sample")
       (check-equal! (plist-get b 'mb-per-hour) 0 "one sample has no growth"))))
 
+(deftest 'telemetry-slow-counts-lane-queue-time
+  "a lane job whose wait plus run reaches the slow threshold is slow; browser rows use duration alone"
+  (lambda ()
+    (let* ((queued-key (list 'kind "lane" 'layer "scheme" 'time-ms 1000
+                             'duration-ms 6 'queue-ms 260 'backlog 3
+                             'owner ":ui" 'label "key RET" 'status "ok"))
+           (fast-browser (list 'kind "push" 'layer "browser" 'time-ms 1001
+                               'duration-ms 180 'queue-ms 100 'backlog 0
+                               'owner "frame f-1" 'label "key a" 'status "ok"))
+           (cells (telemetry--cells "*unused*" queued-key)))
+      (check-true! (telemetry--slow? queued-key) "queued lane key is slow")
+      (check-true! (not (telemetry--slow? fast-browser)) "browser wait is inside duration")
+      (check-equal! (nth 4 cells) (list "▇▇▇▇▇▇" "warn") "bar reflects total lane latency")
+      (check-equal! (nth 6 cells) (list "260" "warn") "lane queue wait wears warn face"))))
+
+(deftest 'telemetry-merge-slow-keys-keeps-rolled-off-rows-without-duplicates
+  "retained slow keys appear after recent events and are not duplicated"
+  (lambda ()
+    (let* ((recent (list 'kind "lane" 'layer "scheme" 'time-ms 2000
+                         'duration-ms 10 'queue-ms 260 'owner ":ui" 'label "key C-x" 'tid #f))
+           (older (list 'kind "lane" 'layer "scheme" 'time-ms 1000
+                        'duration-ms 12 'queue-ms 280 'owner ":ui" 'label "key g" 'tid #f))
+           (merged (telemetry--merge-slow-keys (list recent) (list recent older))))
+      (check-equal! (length merged) 2 "one recent plus one rolled-off slow key")
+      (check-equal! (plist-get (cadr merged) 'label) "key g" "rolled-off slow key is appended"))))
+
 (deftest 'client-memory-summary-reads-a-missing-heap-as-zero
   "a browser with no JS heap measure gives a heap of zero, not an error"
   (lambda ()

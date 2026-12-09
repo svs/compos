@@ -44,6 +44,9 @@ defmodule Compos.Core.Telemetry do
   ]
   @handler {__MODULE__, :collector}
   @max_events 2_000
+  # Slow key/intent rows survive long after the 2000-row main stream rolls over.
+  @max_slow_keys 500
+  @slow_key_ms 250
   # one day of browser memory samples per frame, at one a minute
   @max_memory_samples 1_440
   # rows arrive in bursts; Scheme hears about them at most this often
@@ -72,6 +75,11 @@ defmodule Compos.Core.Telemetry do
   @doc "Return at most LIMIT events, newest first."
   def events(limit \\ 200) when is_integer(limit) and limit >= 0 do
     GenServer.call(__MODULE__, {:events, min(limit, @max_events)})
+  end
+
+  @doc "Return at most LIMIT retained slow key events (>= 250ms), newest first."
+  def slow_keys(limit \\ 200) when is_integer(limit) and limit >= 0 do
+    GenServer.call(__MODULE__, {:slow_keys, min(limit, @max_slow_keys)})
   end
 
   @doc "Discard all retained events."
@@ -186,7 +194,7 @@ defmodule Compos.Core.Telemetry do
   @impl true
   def init(_opts) do
     :ok = attach()
-    {:ok, %{events: :queue.new(), size: 0, notify: nil}}
+    {:ok, %{events: :queue.new(), size: 0, slow_keys: :queue.new(), slow_keys_size: 0, notify: nil}}
   end
 
   defp attach do
@@ -225,8 +233,28 @@ defmodule Compos.Core.Telemetry do
     {:reply, memory, state}
   end
 
+  def handle_call({:slow_keys, limit}, _from, state) do
+    ensure_attached()
+
+    rows =
+      state
+      |> Map.get(:slow_keys, :queue.new())
+      |> :queue.to_list()
+      |> Enum.reverse()
+      |> Enum.take(limit)
+
+    {:reply, rows, state}
+  end
+
   def handle_call(:clear, _from, state) do
-    {:reply, :ok, %{state | events: :queue.new(), size: 0}}
+    state =
+      state
+      |> Map.put(:events, :queue.new())
+      |> Map.put(:size, 0)
+      |> Map.put(:slow_keys, :queue.new())
+      |> Map.put(:slow_keys_size, 0)
+
+    {:reply, :ok, state}
   end
 
   def handle_call(:reattach, _from, state) do
@@ -298,8 +326,53 @@ defmodule Compos.Core.Telemetry do
         {events, size}
       end
 
-    %{state | events: events, size: size}
+    state = %{state | events: events, size: size}
+    if slow_key_row?(row), do: put_slow_key(state, row), else: state
   end
+
+  # Map.get and Map.put: a hot swap keeps the state of the running
+  # process, and a state from before these keys has none
+  defp put_slow_key(state, row) do
+    slow_keys = :queue.in(row, Map.get(state, :slow_keys, :queue.new()))
+    size = Map.get(state, :slow_keys_size, 0) + 1
+
+    {slow_keys, size} =
+      if size > @max_slow_keys do
+        {{:value, _oldest}, slow_keys} = :queue.out(slow_keys)
+        {slow_keys, @max_slow_keys}
+      else
+        {slow_keys, size}
+      end
+
+    state
+    |> Map.put(:slow_keys, slow_keys)
+    |> Map.put(:slow_keys_size, size)
+  end
+
+  # Retain slow key and intent rows across all three layers. On a lane,
+  # queue_ms and duration_ms are disjoint; on LiveView and browser rows,
+  # duration_ms already includes queue wait or round trip.
+  defp slow_key_row?(%{kind: "lane", label: label, duration_ms: d, queue_ms: q}) do
+    key_lane_label?(label) and d + q >= @slow_key_ms
+  end
+
+  defp slow_key_row?(%{layer: "live", kind: "event", label: label, duration_ms: d}) do
+    (String.starts_with?(label, "event key ") or String.starts_with?(label, "event intent ")) and
+      d >= @slow_key_ms
+  end
+
+  defp slow_key_row?(%{layer: "browser", label: label, duration_ms: d}) do
+    (String.starts_with?(label, "key ") or String.starts_with?(label, "intent ") or
+       label in ["paint keydown", "paint keyup"]) and d >= @slow_key_ms
+  end
+
+  defp slow_key_row?(_), do: false
+
+  defp key_lane_label?("call key-dispatch!"), do: true
+  defp key_lane_label?("call input-intent!"), do: true
+  defp key_lane_label?("key " <> _), do: true
+  defp key_lane_label?("intent " <> _), do: true
+  defp key_lane_label?(_), do: false
 
   @impl true
   def terminate(_reason, _state) do

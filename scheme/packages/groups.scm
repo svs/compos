@@ -2699,9 +2699,10 @@ is forgotten and that group falls back to creation order in the switcher."
         (panes-look! layout g)
         (set! *group-current-inhibit* standing)
         (set! *group-preview-last* (list g (map cadr (window-list))))
-        (let ((woken (filter buffer-exists? asleep)))
-          (for-each restore-buffer-runtime! woken)
-          woken))))
+        ;; Core.wake already queued async restore_runtime_later on each buffer's
+        ;; own lane; running restore-buffer-runtime! synchronously here froze :ui
+        ;; while walking up and down the group switcher.
+        (filter buffer-exists? asleep))))
 
 ;; In the groups board a verb acts on the row; anywhere else it prompts.
 (define (in-groups-board?)

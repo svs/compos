@@ -755,7 +755,13 @@
 ;; Nesting is list-mode's ('parent in *ibuffer-opts*): a row whose parent
 ;; is listed follows it, indented. The parent is the kind's 'parent, else
 ;; the buffer's dismissal parent.
-(define (ibuffer-buffer-parent b) (and (buffer-known? b) (buffer-parent b)))
+(ibuffer-prefetch-local! 'relations)
+(define (ibuffer-buffer-parent b)
+  (and (buffer-known? b)
+       (let* ((rels (or (ibuffer-row-local b 'relations) '()))
+              (entry (assoc 'owner rels))
+              (p (and entry (cadr entry))))
+         (and (string? p) (buffer-known? p) p))))
 (define (ibuffer-row-parent b) (ibuffer-ask b 'parent ibuffer-buffer-parent))
 ;; the activity order keeps every row in its own place: a child is not
 ;; pulled under its parent, it only wears the nesting mark
@@ -2048,6 +2054,10 @@
          (_b (buffer-set-local! buf 'ibuffer-scope scope))
          ;; Typed narrowing is temporary. Keep any mode-specific filters.
          (_c (list-clear-query! buf))
+         ;; Drop any queued hidden redraw before displaying the buffer: the
+         ;; refresh below draws it once, so showing it must not draw it twice.
+         (_cl (begin (buffer-clear-dirty! buf 'list)
+                     (buffer-set-local! buf 'list-render-fetch #f)))
          (t1 (monotonic-ms))
          ;; the window form is a transient frame mode: it takes the window
          ;; it was invoked in and gives the whole arrangement back on the

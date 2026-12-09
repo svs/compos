@@ -291,7 +291,10 @@
       (cond ((<= size goto-address-small-bytes) (goto-address-paint! buf))
             ((<= size goto-address-first-paint-bytes)
              (debounce! (string-append "goto-address:" buf) 50
-                        (lambda (b) (goto-address-paint! b)) buf))
+                        (lambda (b)
+                          (run-on-lane! (string-append "goto-address:" b)
+                            (lambda () (goto-address-paint! b))))
+                        buf))
             (else #f)))))
 
 (define (goto-address-unwatch! buf)

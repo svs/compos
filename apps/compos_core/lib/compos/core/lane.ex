@@ -41,8 +41,9 @@ defmodule Compos.Core.Lane do
   times out logs the worker's current stack under the label, so a stuck
   lane names the job that holds it.
   """
-  def run(key, fun, timeout \\ 30_000, label \\ "") do
+  def run(key, fun, timeout \\ 30_000, label \\ "", opts \\ []) do
     logical_key = key
+    priority = normalize_priority(Keyword.get(opts, :priority, :normal))
 
     if current() == key do
       {:reply, value} = fun.(nil)
@@ -52,6 +53,7 @@ defmodule Compos.Core.Lane do
         whereis(key),
         key,
         logical_key,
+        priority,
         make_ref(),
         fun,
         label,
@@ -62,9 +64,12 @@ defmodule Compos.Core.Lane do
     end
   end
 
-  defp call_worker(pid, key, owner, job_id, fun, label, enqueued_at, timeout, retries) do
+  defp normalize_priority(:high), do: :high
+  defp normalize_priority(_), do: :normal
+
+  defp call_worker(pid, key, owner, priority, job_id, fun, label, enqueued_at, timeout, retries) do
     try do
-      GenServer.call(pid, {:run, job_id, fun, label, owner, enqueued_at}, timeout)
+      GenServer.call(pid, {:run, priority, job_id, fun, label, owner, enqueued_at}, timeout)
     catch
       # The worker idled out between lookup and call: take a fresh one. The
       # replacement call keeps the same job identity and cancellation path.
@@ -77,6 +82,7 @@ defmodule Compos.Core.Lane do
           whereis(key),
           key,
           owner,
+          priority,
           job_id,
           fun,
           label,
@@ -196,54 +202,267 @@ defmodule Compos.Core.Lane do
       Process.flag(:trap_exit, true)
       SchemeHeap.apply_to_self()
       Process.put(:compos_scheme_lane, key)
-      {:ok, key, @idle}
+      {:ok, new_state(key), @idle}
     end
+
+    defp new_state(key) do
+      %{
+        key: key,
+        active: nil,
+        high: :queue.new(),
+        normal: :queue.new(),
+        deferred: Process.get(:compos_lane_deferred, [])
+      }
+    end
+
+    # Hot-reload guard: an older running worker holds bare `key` as its state.
+    defp ensure_state(%{key: _} = s), do: s
+    defp ensure_state(key), do: new_state(key)
 
     # one slow job is one frozen lane: report every job's duration as
     # telemetry, and put the slow ones in the log by name
     @slow_ms 250
 
     # A queued job whose caller is already gone is skipped. A running job lives
-    # in its own process so this serial worker can observe caller death or a
-    # timeout cancellation and kill only that job, preserving later callers.
+    # in its own process so this serial worker can accept priority work, observe
+    # caller death or timeout cancellation, and dispatch :high jobs before
+    # queued :normal work.
     @impl true
     def handle_call(
-          {:run, job_id, fun, label, owner, enqueued_at},
-          {caller, _} = from,
-          key
+          {:run, priority, job_id, fun, label, owner, enqueued_at},
+          from,
+          raw_state
         ) do
+      raw_state
+      |> ensure_state()
+      |> enqueue(priority, {:call, from, job_id, fun, label, owner, enqueued_at})
+      |> drain_incoming()
+      |> maybe_dispatch()
+      |> reply_state()
+    end
+
+    def handle_call({:run, job_id, fun, label, owner, enqueued_at}, from, raw_state) do
+      handle_call({:run, :normal, job_id, fun, label, owner, enqueued_at}, from, raw_state)
+    end
+
+    @impl true
+    def handle_cast({:run, fun, label, owner, enqueued_at}, raw_state) do
+      raw_state
+      |> ensure_state()
+      |> enqueue(:normal, {:cast, fun, label, owner, enqueued_at})
+      |> drain_incoming()
+      |> maybe_dispatch()
+      |> reply_state()
+    end
+
+    @impl true
+    def handle_info({:lane_job_result, job_id, result}, raw_state) do
+      s = ensure_state(raw_state)
+
+      case s.active do
+        %{kind: :call, job_id: ^job_id} = active ->
+          Process.demonitor(active.caller_monitor, [:flush])
+          Process.demonitor(active.job_monitor, [:flush])
+          flush_exit(active.job)
+
+          s =
+            case result do
+              {:reply, value} ->
+                GenServer.reply(active.from, value)
+                s
+
+              # The fun claimed the reply slot (eval-defer!): it answers later
+              # through GenServer.reply — this worker moves on at once.
+              :noreply ->
+                deferred = [active.from | Enum.filter(s.deferred, &pending?/1)]
+                Process.put(:compos_lane_deferred, deferred)
+                Map.put(s, :deferred, deferred)
+            end
+
+          s
+          |> Map.put(:active, nil)
+          |> drain_incoming()
+          |> dispatch_next()
+          |> reply_state()
+
+        _ ->
+          reply_state(s)
+      end
+    end
+
+    def handle_info({:cancel_job, job_id, caller}, raw_state) do
+      s = ensure_state(raw_state)
+
+      case s.active do
+        %{kind: :call, job_id: ^job_id, caller: ^caller} = active ->
+          cancel_active_call(s.key, active)
+
+          s
+          |> Map.put(:active, nil)
+          |> drain_incoming()
+          |> dispatch_next()
+          |> reply_state()
+
+        _ ->
+          s
+          |> cancel_queued_call(job_id, caller)
+          |> reply_state()
+      end
+    end
+
+    def handle_info({:DOWN, ref, :process, pid, reason}, raw_state) do
+      s = ensure_state(raw_state)
+
+      case s.active do
+        %{kind: :call, caller_monitor: ^ref, caller: ^pid} = active ->
+          cancel_active_call(s.key, active)
+
+          s
+          |> Map.put(:active, nil)
+          |> drain_incoming()
+          |> dispatch_next()
+          |> reply_state()
+
+        %{kind: :call, job_monitor: ^ref, job: ^pid} = active ->
+          Process.demonitor(active.caller_monitor, [:flush])
+          flush_exit(pid)
+          :ets.delete(Compos.Core.Lane.jobs_table(), self())
+
+          GenServer.reply(
+            active.from,
+            {:error, job_exit_message(s.key, active.owner, active.label, reason)}
+          )
+
+          s
+          |> Map.put(:active, nil)
+          |> drain_incoming()
+          |> dispatch_next()
+          |> reply_state()
+
+        %{kind: :cast, job_monitor: ^ref, job: ^pid} = active ->
+          flush_exit(pid)
+
+          if reason != :normal do
+            :ets.delete(Compos.Core.Lane.jobs_table(), self())
+            job_exit_message(s.key, active.owner, active.label, reason)
+          end
+
+          s
+          |> Map.put(:active, nil)
+          |> drain_incoming()
+          |> dispatch_next()
+          |> reply_state()
+
+        _ ->
+          reply_state(s)
+      end
+    end
+
+    # A deferred caller still waits in GenServer.call, which monitors this
+    # worker: retiring now would fail it with :normal. Stay while any reply
+    # this worker handed to eval-resolve! is pending and its caller lives.
+    def handle_info(:timeout, raw_state) do
+      s = ensure_state(raw_state)
+
+      cond do
+        s.active != nil ->
+          {:noreply, s}
+
+        not :queue.is_empty(s.high) or not :queue.is_empty(s.normal) ->
+          s |> drain_incoming() |> dispatch_next() |> reply_state()
+
+        true ->
+          case Enum.filter(s.deferred, &pending?/1) do
+            [] ->
+              {:stop, :normal, s}
+
+            waiting ->
+              Process.put(:compos_lane_deferred, waiting)
+              {:noreply, Map.put(s, :deferred, waiting), @idle}
+          end
+      end
+    end
+
+    def handle_info(_msg, raw_state), do: raw_state |> ensure_state() |> reply_state()
+
+    defp reply_state(%{active: nil} = s), do: {:noreply, s, @idle}
+    defp reply_state(s), do: {:noreply, s}
+
+    defp enqueue(s, :high, entry), do: Map.put(s, :high, :queue.in(entry, s.high))
+    defp enqueue(s, _priority, entry), do: Map.put(s, :normal, :queue.in(entry, s.normal))
+
+    # Pull any already-queued lane runs into the priority queues before picking
+    # the next job, preserving FIFO order within each priority.
+    defp drain_incoming(s) do
+      receive do
+        {:"$gen_call", from, {:run, priority, job_id, fun, label, owner, enqueued_at}} ->
+          s
+          |> enqueue(priority, {:call, from, job_id, fun, label, owner, enqueued_at})
+          |> drain_incoming()
+
+        {:"$gen_call", from, {:run, job_id, fun, label, owner, enqueued_at}} ->
+          s
+          |> enqueue(:normal, {:call, from, job_id, fun, label, owner, enqueued_at})
+          |> drain_incoming()
+
+        {:"$gen_cast", {:run, fun, label, owner, enqueued_at}} ->
+          s
+          |> enqueue(:normal, {:cast, fun, label, owner, enqueued_at})
+          |> drain_incoming()
+      after
+        0 -> s
+      end
+    end
+
+    defp maybe_dispatch(%{active: nil} = s), do: dispatch_next(s)
+    defp maybe_dispatch(s), do: s
+
+    defp dispatch_next(s) do
+      case pop_next(s) do
+        :empty -> s
+        {entry, s} -> start_entry(s, entry)
+      end
+    end
+
+    defp pop_next(s) do
+      case :queue.out(s.high) do
+        {{:value, entry}, high} ->
+          {entry, Map.put(s, :high, high)}
+
+        {:empty, _} ->
+          case :queue.out(s.normal) do
+            {{:value, entry}, normal} -> {entry, Map.put(s, :normal, normal)}
+            {:empty, _} -> :empty
+          end
+      end
+    end
+
+    defp start_entry(s, {:call, {caller, _} = from, job_id, fun, label, owner, enqueued_at}) do
       if Process.alive?(caller) do
-        case run_call_job(key, job_id, caller, from, fun, label, owner, enqueued_at) do
-          {:done, {:reply, value}} -> {:reply, value, key, @idle}
-          # The fun claimed the reply slot (eval-defer!): it answers later
-          # through GenServer.reply — this worker moves on at once.
-          {:done, :noreply} ->
-            Process.put(:compos_lane_deferred, [from | Enum.filter(deferred(), &pending?/1)])
-            {:noreply, key, @idle}
-          :cancelled -> {:noreply, key, @idle}
-        end
+        backlog = :queue.len(s.high) + :queue.len(s.normal)
+        active = start_call_job(s.key, job_id, caller, from, fun, label, owner, enqueued_at, backlog)
+        Map.put(s, :active, active)
       else
         :telemetry.execute(
           [:compos, :lane, :skipped],
           %{queue_time: max(System.monotonic_time(:millisecond) - enqueued_at, 0)},
-          %{lane: key, owner: owner, label: label}
+          %{lane: s.key, owner: owner, label: label}
         )
 
-        {:noreply, key, @idle}
+        dispatch_next(s)
       end
     end
 
-    @impl true
-    def handle_cast({:run, fun, label, owner, enqueued_at}, key) do
-      {:message_queue_len, backlog} = Process.info(self(), :message_queue_len)
-      run_cast_job(key, fun, label, owner, enqueued_at, backlog)
-      {:noreply, key, @idle}
+    defp start_entry(s, {:cast, fun, label, owner, enqueued_at}) do
+      backlog = :queue.len(s.high) + :queue.len(s.normal)
+      active = start_cast_job(s.key, fun, label, owner, enqueued_at, backlog)
+      Map.put(s, :active, active)
     end
 
     # A cast job runs in its own heap-bounded process, as a call job does.
     # The bound then kills the job, not this worker; a worker death exits
     # every caller that waits on the lane at that moment.
-    defp run_cast_job(key, fun, label, owner, enqueued_at, backlog) do
+    defp start_cast_job(key, fun, label, owner, enqueued_at, backlog) do
       worker = self()
 
       {job, job_monitor} =
@@ -255,20 +474,12 @@ defmodule Compos.Core.Lane do
           [:link, :monitor | SchemeHeap.spawn_opts()]
         )
 
-      receive do
-        {:DOWN, ^job_monitor, :process, ^job, :normal} ->
-          :ok
-
-        {:DOWN, ^job_monitor, :process, ^job, reason} ->
-          :ets.delete(Compos.Core.Lane.jobs_table(), worker)
-          job_exit_message(key, owner, label, reason)
-      end
+      %{kind: :cast, job: job, job_monitor: job_monitor, owner: owner, label: label}
     end
 
-    defp run_call_job(key, job_id, caller, from, fun, label, owner, enqueued_at) do
+    defp start_call_job(key, job_id, caller, from, fun, label, owner, enqueued_at, backlog) do
       worker = self()
       caller_monitor = Process.monitor(caller)
-      {:message_queue_len, backlog} = Process.info(worker, :message_queue_len)
 
       {job, job_monitor} =
         :erlang.spawn_opt(
@@ -285,33 +496,23 @@ defmodule Compos.Core.Lane do
           [:link, :monitor | SchemeHeap.spawn_opts()]
         )
 
-      await_call_job(job_id, caller, caller_monitor, job, job_monitor, key, owner, label)
-    end
-
-    defp await_call_job(job_id, caller, caller_monitor, job, job_monitor, key, owner, label) do
-      receive do
-        {:lane_job_result, ^job_id, result} ->
-          Process.demonitor(caller_monitor, [:flush])
-          Process.demonitor(job_monitor, [:flush])
-          {:done, result}
-
-        {:cancel_job, ^job_id, ^caller} ->
-          cancel_call_job(job_id, caller_monitor, job, job_monitor, key, owner, label)
-
-        {:DOWN, ^caller_monitor, :process, ^caller, _reason} ->
-          cancel_call_job(job_id, caller_monitor, job, job_monitor, key, owner, label)
-
-        {:DOWN, ^job_monitor, :process, ^job, reason} ->
-          Process.demonitor(caller_monitor, [:flush])
-          :ets.delete(Compos.Core.Lane.jobs_table(), self())
-          {:done, {:reply, {:error, job_exit_message(key, owner, label, reason)}}}
-      end
+      %{
+        kind: :call,
+        job_id: job_id,
+        caller: caller,
+        caller_monitor: caller_monitor,
+        from: from,
+        job: job,
+        job_monitor: job_monitor,
+        owner: owner,
+        label: label
+      }
     end
 
     # The heap bound kills the job process outright, so the reason is bare
     # `:killed`. Name the limit: a caller that reads "lane job exited" cannot
     # tell a runaway from a crash. This worker cancels its own job through
-    # cancel_call_job/6, so a kill that arrives here came from the bound.
+    # cancel_active_call/2, so a kill that arrives here came from the bound.
     defp job_exit_message(key, owner, label, :killed) do
       message = SchemeHeap.exceeded_message(label)
       Logger.warning("lane #{inspect(key)} owner #{inspect(owner)}: #{message}")
@@ -321,18 +522,21 @@ defmodule Compos.Core.Lane do
     defp job_exit_message(_key, _owner, _label, reason),
       do: "lane job exited: #{inspect(reason)}"
 
-    defp cancel_call_job(job_id, caller_monitor, job, job_monitor, key, owner, label) do
-      Process.exit(job, :kill)
+    defp cancel_active_call(key, active) do
+      Process.exit(active.job, :kill)
 
       receive do
-        {:DOWN, ^job_monitor, :process, ^job, _reason} -> :ok
+        {:DOWN, ref, :process, pid, _reason}
+        when ref == active.job_monitor and pid == active.job ->
+          :ok
       end
 
-      Process.demonitor(caller_monitor, [:flush])
+      flush_exit(active.job)
+      Process.demonitor(active.caller_monitor, [:flush])
       :ets.delete(Compos.Core.Lane.jobs_table(), self())
 
       receive do
-        {:lane_job_result, ^job_id, _result} -> :ok
+        {:lane_job_result, id, _result} when id == active.job_id -> :ok
       after
         0 -> :ok
       end
@@ -340,10 +544,48 @@ defmodule Compos.Core.Lane do
       :telemetry.execute(
         [:compos, :lane, :cancelled],
         %{},
-        %{lane: key, owner: owner, label: label}
+        %{lane: key, owner: active.owner, label: active.label}
       )
 
-      :cancelled
+      :ok
+    end
+
+    defp cancel_queued_call(s, job_id, caller) do
+      {high, removed_high} = drop_queued_call(s.high, job_id, caller)
+      {normal, removed_normal} = drop_queued_call(s.normal, job_id, caller)
+
+      for {:call, _from, _job_id, _fun, label, owner, enqueued_at} <-
+            removed_high ++ removed_normal do
+        :telemetry.execute(
+          [:compos, :lane, :skipped],
+          %{queue_time: max(System.monotonic_time(:millisecond) - enqueued_at, 0)},
+          %{lane: s.key, owner: owner, label: label}
+        )
+      end
+
+      s
+      |> Map.put(:high, high)
+      |> Map.put(:normal, normal)
+    end
+
+    defp drop_queued_call(queue, job_id, caller) do
+      {removed, kept} =
+        queue
+        |> :queue.to_list()
+        |> Enum.split_with(fn
+          {:call, {^caller, _}, ^job_id, _fun, _label, _owner, _enqueued_at} -> true
+          _ -> false
+        end)
+
+      {:queue.from_list(kept), removed}
+    end
+
+    defp flush_exit(pid) do
+      receive do
+        {:EXIT, ^pid, _reason} -> :ok
+      after
+        0 -> :ok
+      end
     end
 
     # A job that raises outside the Session's own safe() wrapper must fail its
@@ -382,25 +624,6 @@ defmodule Compos.Core.Lane do
         end
       end
     end
-
-    @impl true
-    # A deferred caller still waits in GenServer.call, which monitors this
-    # worker: retiring now would fail it with :normal. Stay while any reply
-    # this worker handed to eval-resolve! is pending and its caller lives.
-    def handle_info(:timeout, key) do
-      case Enum.filter(deferred(), &pending?/1) do
-        [] ->
-          {:stop, :normal, key}
-
-        waiting ->
-          Process.put(:compos_lane_deferred, waiting)
-          {:noreply, key, @idle}
-      end
-    end
-
-    def handle_info(_msg, key), do: {:noreply, key, @idle}
-
-    defp deferred, do: Process.get(:compos_lane_deferred, [])
 
     defp pending?({caller, _} = from) do
       table = Compos.Core.Roots.table()

@@ -40,8 +40,24 @@
        (let ((l (or (plist-get row 'label) "")))
          (or (string-prefix? "refresh" l) (string-prefix? "render" l)))))
 
+(define (telemetry--row-id row)
+  (list (or (plist-get row 'time-ms) 0)
+        (or (plist-get row 'layer) "")
+        (or (plist-get row 'owner) "")
+        (or (plist-get row 'label) "")
+        (or (plist-get row 'tid) #f)))
+
+;; Append retained slow key rows that rolled off the main event ring.
+(define (telemetry--merge-slow-keys rows slow)
+  (if (null? slow)
+      rows
+      (let* ((seen (map telemetry--row-id rows))
+             (extra (filter (lambda (r) (not (member (telemetry--row-id r) seen))) slow)))
+        (if (null? extra) rows (append rows extra)))))
+
 (define (telemetry--rows buf)
-  (let ((rows (telemetry-events)))
+  (let* ((slow (if (boundp 'telemetry-slow-keys) (telemetry-slow-keys) '()))
+         (rows (telemetry--merge-slow-keys (telemetry-events) slow)))
     (if (buffer-local-value 'telemetry-all buf)
         rows
         (filter (lambda (r) (not (telemetry--noise? r))) rows))))
@@ -58,8 +74,17 @@
 (define (telemetry--backlog row)
   (number->string (plist-get row 'backlog)))
 
+;; On a lane, queue time precedes run time; on LiveView and browser rows,
+;; duration already includes the wait.
+(define (telemetry--total-ms row)
+  (let ((ms (or (plist-get row 'duration-ms) 0))
+        (q (or (plist-get row 'queue-ms) 0)))
+    (if (equal? (plist-get row 'kind) "lane")
+        (+ ms q)
+        ms)))
+
 (define (telemetry--slow? row)
-  (>= (plist-get row 'duration-ms) telemetry-slow-ms))
+  (>= (telemetry--total-ms row) telemetry-slow-ms))
 
 (define (telemetry--owner row)
   (if (equal? (plist-get row 'kind) "task")
@@ -147,11 +172,13 @@
       (list layer (telemetry--layer-face layer))
       (telemetry--owner row)
       (telemetry--job row)
-      (list (telemetry--bar (telemetry--ms row)) (if slow? "warn" "telemetry-bar"))
+      (list (telemetry--bar (telemetry--total-ms row)) (if slow? "warn" "telemetry-bar"))
       (if slow?
           (list (telemetry--duration row) "warn")
           (telemetry--duration row))
-      (telemetry--queue row)
+      (if (and slow? (equal? (plist-get row 'kind) "lane") (> (or (plist-get row 'queue-ms) 0) 0))
+          (list (telemetry--queue row) "warn")
+          (telemetry--queue row))
       (list (telemetry--trace row) "dim"))))
 
 ;; Two views. A side window is narrow: it shows the time, the layer, the

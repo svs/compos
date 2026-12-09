@@ -225,6 +225,61 @@ defmodule Compos.Core.TelemetryTest do
     assert is_integer(paint.time_ms)
   end
 
+  test "retains slow key rows across main ring rollover and excludes fast or non-key rows" do
+    # 1. Slow lane key via queue + duration >= 250ms
+    :telemetry.execute(
+      [:compos, :lane, :job],
+      %{duration: 8, queue_time: 260, backlog: 3},
+      %{lane: :ui, owner: :ui, label: "key C-x"}
+    )
+
+    # 2. Fast lane key (should not be retained)
+    :telemetry.execute(
+      [:compos, :lane, :job],
+      %{duration: 5, queue_time: 10, backlog: 0},
+      %{lane: :ui, owner: :ui, label: "key a"}
+    )
+
+    # 3. Slow non-key lane job (should not be retained in slow_keys)
+    :telemetry.execute(
+      [:compos, :lane, :job],
+      %{duration: 400, queue_time: 0, backlog: 0},
+      %{lane: :ui, owner: :ui, label: "eval apropos"}
+    )
+
+    # 4. Slow LiveView key event
+    meta = %{socket: socket("f-1"), event: "key", params: %{"k" => "g", "tid" => "k:1"}}
+    :telemetry.execute([:phoenix, :live_view, :handle_event, :start], %{}, meta)
+    :telemetry.execute([:phoenix, :live_view, :handle_event, :stop], %{duration: native(310)}, meta)
+
+    # 5. Slow browser key push
+    :ok =
+      Telemetry.browser(
+        [%{"k" => "push", "l" => "key RET", "ms" => 280, "wait" => 260, "tid" => "k:2"}],
+        "f-1"
+      )
+
+    # Roll the 2000-row main ring completely over with fast non-key tasks
+    for i <- 1..2_100 do
+      :telemetry.execute([:compos, :scheme, :task], %{duration: 1}, %{task: i, status: :ok})
+    end
+
+    main_labels = Telemetry.events(2_000) |> Enum.map(& &1.label)
+    refute "key C-x" in main_labels
+    refute "event key g" in main_labels
+    refute "key RET" in main_labels
+
+    slow = Telemetry.slow_keys(20)
+    assert Enum.map(slow, & &1.label) == ["key RET", "event key g", "key C-x"]
+    assert Enum.at(slow, 2).queue_ms == 260
+
+    assert {:ok, slow_scheme} = Session.eval("(map (lambda (r) (plist-get r 'label)) (telemetry-slow-keys 10))")
+    assert slow_scheme == ~s[("key RET" "event key g" "key C-x")]
+
+    :ok = Telemetry.clear()
+    assert Telemetry.slow_keys(20) == []
+  end
+
   test "reattach keeps collecting" do
     assert :ok = Telemetry.reattach()
 

@@ -1330,7 +1330,13 @@
 (define chat-view-input-commands
   '("self-insert-command" "chat-delete-backward" "chat-delete-forward"
     "chat-surface-delete-backward" "chat-surface-delete-forward"
-    "delete-backward-char" "delete-char"))
+    "delete-backward-char" "delete-char"
+    "backward-kill-word" "kill-word" "kill-line" "kill-region"
+    "kill-whole-line" "yank" "yank-pop" "newline" "chat-newline"
+    "forward-char" "backward-char" "forward-word" "backward-word"
+    "beginning-of-line" "end-of-line" "move-beginning-of-line" "move-end-of-line"
+    "chat-beginning-of-line" "chat-end-of-line"
+    "next-line" "previous-line" "set-mark-command" "transpose-chars"))
 
 (define (chat-input-post-command!)
   (chat-snap-to-input!)

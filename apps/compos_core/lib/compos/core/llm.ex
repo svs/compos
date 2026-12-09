@@ -787,7 +787,7 @@ defmodule Compos.Core.LLM do
   # the key, the address and the prompt cache, in one lane call. A plan
   # with an error fails the call before it sends anything.
   defp request_plan(model) do
-    case Session.call_named("llm-request-plan", [model]) do
+    case Session.call_named("llm-request-plan", [model], nil, 30_000, {:llm, self()}) do
       {:ok, plist} when is_list(plist) ->
         plan = for [{:sym, k}, v] <- Enum.chunk_every(plist, 2), into: %{}, do: {k, v}
         if is_binary(plan["error"]), do: {:error, plan["error"]}, else: {:ok, plan}

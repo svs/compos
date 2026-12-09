@@ -34,7 +34,10 @@ defmodule Compos.Core.KeyDispatch do
   end
 
   def handle_key(key) do
-    case Session.call_named("key-dispatch!", [key], Frame.current(), 30_000, :ui) do
+    case Session.call_named("key-dispatch!", [key], Frame.current(), 30_000, :ui,
+           priority: :high,
+           label: "key #{key}"
+         ) do
       {:error, msg} -> Logger.warning("key dispatch failed: " <> inspect(msg))
       _ -> :ok
     end
@@ -120,7 +123,10 @@ defmodule Compos.Core.KeyDispatch do
     buffer = Editor.current_buffer()
     if Buffer.exists?(buffer), do: Buffer.break_undo_chain(buffer)
 
-    case Session.call_named("input-intent!", [type, from, to, text]) do
+    case Session.call_named("input-intent!", [type, from, to, text], Frame.current(), 30_000, :ui,
+           priority: :high,
+           label: "intent #{type}"
+         ) do
       {:ok, _} ->
         Editor.finish_command("input-intent", false)
 

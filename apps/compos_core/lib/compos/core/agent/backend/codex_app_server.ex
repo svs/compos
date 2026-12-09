@@ -473,12 +473,15 @@ defmodule Compos.Core.Agent.Backend.CodexAppServer do
   # model list, not one per model: a session that lists a hundred models still
   # pays a single crossing, and the rule itself lives with the catalog rules.
   defp emit_model_state(state) do
+    lane = if slug = Map.get(state.config, "slug"), do: Compos.Core.Agent.lane(slug), else: nil
+
     available =
       case Compos.Core.Session.call_named(
              "model-codex-entries",
              [Jason.encode!(state.models)],
              nil,
-             10_000
+             10_000,
+             lane
            ) do
         {:ok, rows} when is_list(rows) -> rows
         _ -> []

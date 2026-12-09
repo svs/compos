@@ -334,6 +334,159 @@ defmodule Compos.LaneTest do
     assert Compos.Core.Agent.lane(slug) == {:buffer, "*chat*"}
   end
 
+  test "debounce! scheduled from a buffer lane fires on that lane while :ui is blocked" do
+    buf = "zz-deb-buf-#{System.unique_integer([:positive])}"
+    me = self()
+
+    ui_holder =
+      spawn(fn ->
+        Lane.run(
+          :ui,
+          fn _ ->
+            send(me, {:ui_held, self()})
+            receive do: (:release -> {:reply, :ok})
+          end,
+          5_000,
+          "hold ui"
+        )
+      end)
+
+    on_exit(fn -> if Process.alive?(ui_holder), do: Process.exit(ui_holder, :kill) end)
+    assert_receive {:ui_held, ui_job}, 1_000
+
+    assert {:ok, _} =
+             Session.eval(
+               ~s{(begin (define *zz-buf-deb* #f) (debounce! "zz-buf-deb-#{buf}" 10 (lambda (v) (set! *zz-buf-deb* v)) "ran"))},
+               nil,
+               5_000,
+               {:buffer, buf}
+             )
+
+    Enum.reduce_while(1..40, nil, fn _, _ ->
+      if Session.eval("*zz-buf-deb*", nil, 1_000, {:buffer, buf}) == {:ok, ~s{"ran"}},
+        do: {:halt, :ok},
+        else: (Process.sleep(15); {:cont, nil})
+    end)
+
+    assert Session.eval("*zz-buf-deb*", nil, 1_000, {:buffer, buf}) == {:ok, ~s{"ran"}}
+    send(ui_job, :release)
+  end
+
+  test "high priority jobs run ahead of queued normal calls and casts" do
+    lane = {:lane_test, System.unique_integer([:positive])}
+    me = self()
+
+    holder =
+      spawn(fn ->
+        Lane.run(
+          lane,
+          fn _ ->
+            send(me, {:held, self()})
+            receive do: (:release -> {:reply, :held})
+          end,
+          5_000,
+          "hold"
+        )
+      end)
+
+    on_exit(fn -> if Process.alive?(holder), do: Process.exit(holder, :kill) end)
+    assert_receive {:held, job}, 1_000
+
+    spawn(fn -> Lane.run(lane, fn _ -> send(me, {:ran, :normal_1}) && {:reply, :ok} end, 5_000, "n1") end)
+    Process.sleep(15)
+    spawn(fn -> Lane.run(lane, fn _ -> send(me, {:ran, :normal_2}) && {:reply, :ok} end, 5_000, "n2") end)
+    Process.sleep(15)
+    Lane.cast(lane, fn _ -> send(me, {:ran, :cast_1}) && {:reply, :ok} end, "c1")
+    Process.sleep(15)
+
+    spawn(fn ->
+      Lane.run(lane, fn _ -> send(me, {:ran, :high_1}) && {:reply, :ok} end, 5_000, "h1", priority: :high)
+    end)
+
+    Process.sleep(15)
+
+    spawn(fn ->
+      Lane.run(lane, fn _ -> send(me, {:ran, :high_2}) && {:reply, :ok} end, 5_000, "h2", priority: :high)
+    end)
+
+    Process.sleep(15)
+    send(job, :release)
+
+    order =
+      for _ <- 1..5 do
+        assert_receive {:ran, tag}, 2_000
+        tag
+      end
+
+    assert order == [:high_1, :high_2, :normal_1, :normal_2, :cast_1]
+  end
+
+  test "KeyDispatch.handle_key preempts queued normal work on :ui and labels the key" do
+    me = self()
+    cmd = "lane-priority-key-#{System.unique_integer([:positive])}"
+    handler = "lane-key-label-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:compos, :lane, :job],
+      fn _event, _measure, meta, _ ->
+        if meta.lane == :ui and meta.label == "key <f9>", do: send(me, {:key_telemetry, meta.label})
+      end,
+      nil
+    )
+
+    {:ok, _} =
+      Session.eval("""
+      (begin
+        (define-command "#{cmd}" "test" (lambda () (set! *lane-priority-trace* (cons 'key *lane-priority-trace*))))
+        (define *lane-priority-trace* '())
+        (global-set-key "<f9>" "#{cmd}"))
+      """)
+
+    on_exit(fn ->
+      :telemetry.detach(handler)
+      Session.eval("(global-unset-key \"<f9>\")")
+    end)
+
+    holder =
+      spawn(fn ->
+        Lane.run(
+          :ui,
+          fn _ ->
+            send(me, {:ui_held, self()})
+            receive do: (:release -> {:reply, :ok})
+          end,
+          5_000,
+          "hold ui"
+        )
+      end)
+
+    on_exit(fn -> if Process.alive?(holder), do: Process.exit(holder, :kill) end)
+    assert_receive {:ui_held, ui_job}, 1_000
+
+    spawn(fn ->
+      Session.eval("(set! *lane-priority-trace* (cons 'normal *lane-priority-trace*))", nil, 5_000, :ui)
+      send(me, :normal_done)
+    end)
+
+    Process.sleep(20)
+
+    spawn(fn ->
+      Compos.Core.KeyDispatch.handle_key("<f9>")
+      send(me, :key_done)
+    end)
+
+    Process.sleep(20)
+    send(ui_job, :release)
+
+    assert_receive :key_done, 2_000
+    assert_receive :normal_done, 2_000
+    assert_receive {:key_telemetry, "key <f9>"}, 2_000
+
+    # Newest is at the head (cons), so '(normal key) means 'key ran first.
+    assert {:ok, "(normal key)"} = Session.eval("*lane-priority-trace*")
+  end
+
   defp wait_registered(lane) do
     case Registry.lookup(Compos.Core.LaneRegistry, lane) do
       [] -> Process.sleep(5) && wait_registered(lane)

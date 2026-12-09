@@ -978,7 +978,9 @@
           format pairs)))
 
 (define (display-memory--arm! ms)
-  (debounce! "display-memory" ms display-memory--tick #f))
+  (debounce! "display-memory" ms
+    (lambda (_) (run-on-lane! 'display-memory (lambda () (display-memory--tick #f))))
+    #f))
 
 (define (display-memory--tick _)
   (if display-memory-mode

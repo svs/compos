@@ -326,7 +326,7 @@ defmodule Compos.Core.Watch do
     with handler when handler != nil <- Roots.get({:fs_handler}),
          {:ok, pid} <-
            Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
-             Session.apply_callback(handler, [root])
+             Session.apply_callback(handler, [root], nil, {:watch, root})
            end) do
       %{entry | running: Process.monitor(pid)}
     else

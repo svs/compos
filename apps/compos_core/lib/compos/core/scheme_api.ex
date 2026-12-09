@@ -454,6 +454,12 @@ defmodule Compos.Core.SchemeAPI do
           [] -> telemetry_events(200)
           [limit] -> telemetry_events(trunc(limit))
         end,
+      {"telemetry-slow-keys",
+       "(telemetry-slow-keys [LIMIT]) — return retained slow key events (>= 250ms), newest first."} =>
+        fn
+          [] -> telemetry_slow_keys(200)
+          [limit] -> telemetry_slow_keys(trunc(limit))
+        end,
       {"client-memory-samples",
        "(client-memory-samples) — the memory samples of every browser frame, oldest first: plists of owner, time-ms, heap-mb, total-mb, limit-mb, nodes, iframes, canvases."} =>
         fn [] ->
@@ -715,34 +721,39 @@ defmodule Compos.Core.SchemeAPI do
 
   defp telemetry_events(limit) do
     limit = max(0, min(limit, 1_000))
+    Enum.map(Compos.Core.Telemetry.events(limit), &telemetry_row_plist/1)
+  end
 
-    Compos.Core.Telemetry.events(limit)
-    |> Enum.map(fn event ->
-      [
-        {:sym, "kind"},
-        event.kind,
-        {:sym, "time-ms"},
-        event.time_ms,
-        {:sym, "duration-ms"},
-        event.duration_ms,
-        {:sym, "queue-ms"},
-        event.queue_ms,
-        {:sym, "backlog"},
-        event.backlog,
-        {:sym, "owner"},
-        event.owner,
-        {:sym, "label"},
-        event.label,
-        {:sym, "status"},
-        event.status,
-        {:sym, "layer"},
-        Map.get(event, :layer, "scheme"),
-        {:sym, "tid"},
-        Map.get(event, :tid) || false,
-        {:sym, "detail"},
-        Map.get(event, :detail, "")
-      ]
-    end)
+  defp telemetry_slow_keys(limit) do
+    limit = max(0, min(limit, 500))
+    Enum.map(Compos.Core.Telemetry.slow_keys(limit), &telemetry_row_plist/1)
+  end
+
+  defp telemetry_row_plist(event) do
+    [
+      {:sym, "kind"},
+      event.kind,
+      {:sym, "time-ms"},
+      event.time_ms,
+      {:sym, "duration-ms"},
+      event.duration_ms,
+      {:sym, "queue-ms"},
+      event.queue_ms,
+      {:sym, "backlog"},
+      event.backlog,
+      {:sym, "owner"},
+      event.owner,
+      {:sym, "label"},
+      event.label,
+      {:sym, "status"},
+      event.status,
+      {:sym, "layer"},
+      Map.get(event, :layer, "scheme"),
+      {:sym, "tid"},
+      Map.get(event, :tid) || false,
+      {:sym, "detail"},
+      Map.get(event, :detail, "")
+    ]
   end
 
   defp buffer_primitives do

@@ -270,6 +270,24 @@ defmodule Compos.Ui.MobileLiveTest do
     assert has_element?(view, "c-echo", "show ph-after")
   end
 
+  test "a chat at work or asking shows its state in color", %{conn: conn} do
+    {:ok, _} =
+      Compos.Core.Session.eval(~S"""
+      (define (phone-chats q cur)
+        (list (list "g" '(("ph-chat-1" "One" "g · streaming" #f "streaming" "working")
+                          ("ph-chat-2" "Two" "g · your turn" #f "your turn" "asking")
+                          ("ph-chat-3" "Three" "g · idle" #f "idle" "")))))
+      """)
+
+    {:ok, view, _html} = live(conn, "/m")
+    hook(view, "nav", %{"to" => "chats"})
+    assert has_element?(view, "c-item[phx-value-id='ph-chat-1'] .hh-row-state[data-activity='working']", "streaming")
+    assert has_element?(view, "c-item[phx-value-id='ph-chat-2'] .hh-row-state[data-activity='asking']", "your turn")
+    assert has_element?(view, "c-item[phx-value-id='ph-chat-1'] c-hint", "g · streaming")
+    refute has_element?(view, "c-item[phx-value-id='ph-chat-3'] .hh-row-state")
+    assert has_element?(view, "c-item[phx-value-id='ph-chat-3'] c-hint", "g · idle")
+  end
+
   test "a chat's row has an x that closes the chat and leaves the list open", %{conn: conn} do
     {:ok, _} =
       Compos.Core.Session.eval(~S"""

@@ -49,10 +49,19 @@
           (and chat (string-append (if preset (string-append preset " · ") "") (dash--model buf)))
           (phone--list-of buf))))
 
+(define (phone--chat-activity chat state)
+  "\"asking\" while CHAT waits on you, \"working\" while it works, else \"\""
+  (let ((s (ignore-errors (lambda () (chat-row-status chat)))))
+    (cond ((eq? s 'needs_attention) "asking")
+          ((memq s '(running starting)) "working")
+          ((equal? state "streaming") "working")
+          (else ""))))
+
 (define (phone-chats q cur)
-  "((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's
+  "((SECTION ((NAME TITLE SUB CURRENT? STATE ACTIVITY) ...)) ...): every chat, this group's
    first, then the others, each part the starred chats first and then the most
-   recent. A starred chat's TITLE opens with a star. SUB is the chat's group and its state. Q narrows
+   recent. A starred chat's TITLE opens with a star. SUB is the chat's group and its state; STATE is the state alone and
+   ACTIVITY \"working\", \"asking\" or \"\". Q narrows
    by words."
   (let* ((terms (phone--terms q))
          (here (frame-group))
@@ -73,7 +82,9 @@
                         (cond ((equal? state "") g)
                               ((equal? g "") state)
                               (else (string-append g " · " state)))
-                        (equal? name cur)))))
+                        (equal? name cur)
+                        state
+                        (phone--chat-activity name state)))))
          (keep (lambda (rs) (filter (lambda (x) (phone--match? terms (cadr x) (caddr x))) (map row rs)))))
     (filter (lambda (s) (pair? (cadr s)))
             (list (list (if here (phone--group-label here) "chats") (keep (filter here? all)))
@@ -268,7 +279,7 @@
        (chat-send-queued-now! chat)))
 
 (public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED? LLM LIST): what the phone's header shows for BUF")
-(public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's first, then the others, most recent first, narrowed by the words of Q")
+(public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT? STATE ACTIVITY) ...)) ...): every chat, this group's first, then the others, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
 (public! 'phone-groups "(phone-groups Q) -> ((ID LABEL SUB CURRENT?) ...): the groups, most recent first")
 (public! 'phone-apps "(phone-apps Q) -> ((GROUP ((ENTRY NAME DOC CURRENT?) ...))): the apps open in this group, narrowed by the words of Q")

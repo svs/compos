@@ -361,8 +361,20 @@ defmodule Compos.Ui.MobileLive do
   end
 
   defp rows(answer) do
-    for [id, label, sub, cur] <- ok_list(answer) do
-      %{id: str(id), label: str(label), sub: str(sub), current: cur == true}
+    for [id, label, sub, cur | more] <- ok_list(answer) do
+      {state, activity} =
+        case more do
+          [state, activity | _] -> {str(state), str(activity)}
+          _ -> {"", ""}
+        end
+
+      # a chat at work or asking keeps its state apart, to color it
+      {sub, state} =
+        if activity != "" and state != "" and String.ends_with?(str(sub), state),
+          do: {String.replace_suffix(str(sub), state, ""), state},
+          else: {str(sub), ""}
+
+      %{id: str(id), label: str(label), sub: sub, current: cur == true, state: state, activity: activity}
     end
   end
 
@@ -527,7 +539,7 @@ defmodule Compos.Ui.MobileLive do
             <c-headline :if={s.title != "" and s.rows != []} class="hh-section">{s.title}</c-headline>
             <c-item :for={r <- s.rows} class={"hh-row #{if r.current, do: "on"}"} current={to_string(r.current)} phx-click="pick" phx-value-id={r.id}>
               <c-label class="hh-row-label">{r.label}</c-label>
-              <c-hint :if={r.sub != ""} class="hh-row-sub">{r.sub}</c-hint>
+              <c-hint :if={r.sub != "" or r.state != ""} class="hh-row-sub">{r.sub}<c-text :if={r.state != ""} class="hh-row-state" data-activity={r.activity}>{r.state}</c-text></c-hint>
               <c-action :if={@sheet == "chats"} class="hh-row-close" role="button" aria-label={"Close " <> r.label} phx-click="chat_close" phx-value-id={r.id}>
                 <svg class="hh-close-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
               </c-action>

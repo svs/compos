@@ -65,7 +65,11 @@ defmodule Compos.Core.Agent.Backend.ACP do
       # session/load replays the whole conversation as session/update
       # notifications before it answers; the transcript already shows that
       # text, so every update is dropped until the reply lands
-      loading: false
+      loading: false,
+      # an adapter that steers by a second session/prompt on the running
+      # session (agy): the older prompt answers at once and the new one owns
+      # the turn from then on
+      steer_prompt: Map.get(config, "steer-mode") == "prompt"
     }
 
     # a connector that declares 'share runs its chats as sessions of one
@@ -98,6 +102,30 @@ defmodule Compos.Core.Agent.Backend.ACP do
        "sessionId" => state.session_id,
        "prompt" => [%{"type" => "text", "text" => text} | image_blocks(images)]
      })}
+  end
+
+  # prompt steering: a second session/prompt joins the running turn. With no
+  # turn running it would start one behind the chat's back, so the row stays
+  # queued for the next ordinary prompt.
+  def handle_call(
+        {:steer, token, text, epoch},
+        _from,
+        %{session_id: sid, steer_prompt: true} = state
+      )
+      when is_binary(sid) do
+    state =
+      if "session/prompt" in Map.values(state.pending_rpc) do
+        request(
+          state,
+          "session/prompt",
+          %{"sessionId" => sid, "prompt" => [%{"type" => "text", "text" => text}]},
+          {:steer_prompt, token, epoch}
+        )
+      else
+        emit(state, type: :"steering-fallback", token: token, epoch: epoch)
+      end
+
+    {:reply, :ok, state}
   end
 
   def handle_call({:steer, token, text, epoch}, _from, %{session_id: sid} = state)
@@ -273,7 +301,7 @@ defmodule Compos.Core.Agent.Backend.ACP do
     case {method, frame} do
       {"initialize", %{"result" => result}} ->
         state =
-          if get_in(result, ["_meta", "steering", "supported"]) == true,
+          if get_in(result, ["_meta", "steering", "supported"]) == true or state.steer_prompt,
             do: emit(state, type: :"steering-ready"),
             else: state
 
@@ -347,7 +375,12 @@ defmodule Compos.Core.Agent.Backend.ACP do
 
       {"session/new", %{"result" => %{"sessionId" => sid} = result}} ->
         %{state | session_id: sid}
-        |> emit(type: :session, id: sid, resumed: false, loadable: Map.get(state, :can_load, false))
+        |> emit(
+          type: :session,
+          id: sid,
+          resumed: false,
+          loadable: Map.get(state, :can_load, false)
+        )
         |> session_ready(result)
 
       {{:set_model, model_id}, %{"result" => _}} ->
@@ -376,12 +409,39 @@ defmodule Compos.Core.Agent.Backend.ACP do
         )
 
       {"session/prompt", %{"result" => result}} ->
-        stop = Map.get(result, "stopReason", "end_turn")
+        case next_steer_prompt(state) do
+          # prompt steering: the older prompt yielded, and the steering
+          # prompt owns the turn. Its answer ends it.
+          {steer_id, {:steer_prompt, token, epoch}} ->
+            state
+            |> put_in([:pending_rpc, steer_id], "session/prompt")
+            |> emit(type: :"steering-accepted", token: token, epoch: epoch)
+
+          nil ->
+            turn_end(state, result)
+        end
+
+      # the steering prompt answered before the prompt it joined: it was
+      # accepted and ended the turn, so the older answer, when it comes, says
+      # nothing new
+      {{:steer_prompt, token, epoch}, %{"result" => result}} ->
+        state =
+          case Enum.find(state.pending_rpc, fn {_, m} -> m == "session/prompt" end) do
+            {old_id, _} -> put_in(state, [:pending_rpc, old_id], :superseded_prompt)
+            nil -> state
+          end
 
         state
-        |> emit_usage(Map.get(result, "usage"))
-        |> report_usage(Map.get(result, "usage"), if(stop == "cancelled", do: "cancelled", else: "done"))
-        |> emit(type: :"turn-end", "stop-reason": stop)
+        |> emit(type: :"steering-accepted", token: token, epoch: epoch)
+        |> turn_end(result)
+
+      # the adapter refused to join the turn (a permission or a question is
+      # open): the turn runs on and the row waits for the next prompt
+      {{:steer_prompt, token, epoch}, %{"error" => _}} ->
+        emit(state, type: :"steering-fallback", token: token, epoch: epoch)
+
+      {:superseded_prompt, _} ->
+        state
 
       {{:steer, token, epoch}, %{"result" => %{"outcome" => "promptRequired"}}} ->
         emit(state, type: :"steering-fallback", token: token, epoch: epoch)
@@ -468,42 +528,61 @@ defmodule Compos.Core.Agent.Backend.ACP do
 
   defp handle_frame(state, _frame), do: state
 
+  # the turn's answer: its usage, then turn-end
+  defp turn_end(state, result) do
+    stop = Map.get(result, "stopReason", "end_turn")
+
+    state
+    |> emit_usage(Map.get(result, "usage"))
+    |> report_usage(
+      Map.get(result, "usage"),
+      if(stop == "cancelled", do: "cancelled", else: "done")
+    )
+    |> emit(type: :"turn-end", "stop-reason": stop)
+  end
+
+  # the oldest steering prompt still waiting to own the turn
+  defp next_steer_prompt(state) do
+    state.pending_rpc
+    |> Enum.filter(&match?({_, {:steer_prompt, _, _}}, &1))
+    |> Enum.min_by(&elem(&1, 0), fn -> nil end)
+  end
+
   # what a session answers with, new or loaded: the model it runs, the
   # modes and config options it offers, then the thread goes idle
   defp session_ready(state, result) do
-        # the adapter reports which model the session ACTUALLY runs (and
-        # the pickable list) — the truth the modeline shows
-        state =
-          case result do
-            %{"models" => %{"currentModelId" => cur} = ms} ->
-              state
-              |> Map.put(:current_model, cur)
-              |> emit(
-                type: :"model-state",
-                current: cur,
-                available:
-                  for m <- Map.get(ms, "availableModels", []) do
-                    [Map.get(m, "modelId"), Map.get(m, "name", "")]
-                  end
-              )
+    # the adapter reports which model the session ACTUALLY runs (and
+    # the pickable list) — the truth the modeline shows
+    state =
+      case result do
+        %{"models" => %{"currentModelId" => cur} = ms} ->
+          state
+          |> Map.put(:current_model, cur)
+          |> emit(
+            type: :"model-state",
+            current: cur,
+            available:
+              for m <- Map.get(ms, "availableModels", []) do
+                [Map.get(m, "modelId"), Map.get(m, "name", "")]
+              end
+          )
 
-            _ ->
-              state
-          end
+        _ ->
+          state
+      end
 
-        # ...and which permission modes it offers, in the SAME payload. We
-        # used to drop this: it is how `auto` stops the agent asking at all.
-        state = emit_mode_state(state, Map.get(result, "modes"))
+    # ...and which permission modes it offers, in the SAME payload. We
+    # used to drop this: it is how `auto` stops the agent asking at all.
+    state = emit_mode_state(state, Map.get(result, "modes"))
 
-        # a config-options agent (opencode) reports model and mode as
-        # session config options instead of the two keys above
-        state = ingest_config_options(state, Map.get(result, "configOptions"))
-        state = push_pinned_model(state)
-        state = push_pinned_effort(state)
-        state = push_pinned_mode(state)
+    # a config-options agent (opencode) reports model and mode as
+    # session config options instead of the two keys above
+    state = ingest_config_options(state, Map.get(result, "configOptions"))
+    state = push_pinned_model(state)
+    state = push_pinned_effort(state)
+    state = push_pinned_mode(state)
 
-        emit(state, type: :ready)
-
+    emit(state, type: :ready)
   end
 
   # a tool call as one searchable string; an adapter may put anything in
@@ -867,7 +946,10 @@ defmodule Compos.Core.Agent.Backend.ACP do
         if running?,
           do:
             state
-            |> emit(type: :error, text: "the shared agent adapter exited (#{inspect(status)}); this turn was lost")
+            |> emit(
+              type: :error,
+              text: "the shared agent adapter exited (#{inspect(status)}); this turn was lost"
+            )
             |> emit(type: :"turn-failed"),
           else: state
 

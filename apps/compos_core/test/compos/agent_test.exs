@@ -15,6 +15,7 @@ defmodule Compos.AgentTest do
     [s, e] = ~r/-?\d+/ |> Regex.scan(region) |> List.flatten() |> Enum.map(&String.to_integer/1)
     binary_part(Buffer.text(buf), s, e - s)
   end
+
   defp evict(name) do
     :ok = Buffer.checkpoint_now(name)
     [{pid, _}] = Registry.lookup(Compos.Core.BufferRegistry, name)
@@ -28,6 +29,7 @@ defmodule Compos.AgentTest do
     Compos.Core.Session.eval(
       "(begin (set-frame-local! 'current-group #f) (set-frame-local! 'previous-group #f))"
     )
+
     Compos.Test.FakeTransport.own!()
     Application.put_env(:compos_core, :acp_transport, Compos.Test.FakeTransport)
 
@@ -464,7 +466,14 @@ defmodule Compos.AgentTest do
     GenServer.cast(
       backend,
       {:turn_event,
-       [type: :"tool-call", id: "t1", name: "eval-scheme", input: "{}", kind: "tool", status: "pending"]}
+       [
+         type: :"tool-call",
+         id: "t1",
+         name: "eval-scheme",
+         input: "{}",
+         kind: "tool",
+         status: "pending"
+       ]}
     )
 
     assert_receive {:backend_event, call}, 1_000
@@ -760,7 +769,10 @@ defmodule Compos.AgentTest do
       "rawInput" => %{"path" => "foo.ex"}
     })
 
-    assert eventually(fn -> Buffer.get_local(buf, "chat-activity") == "tool · Read foo.ex: foo.ex" end)
+    assert eventually(fn ->
+             Buffer.get_local(buf, "chat-activity") == "tool · Read foo.ex: foo.ex"
+           end)
+
     ml = Buffer.get_local(buf, "modeline-info")
     refute ml && ml =~ "tool ·"
   end
@@ -939,6 +951,192 @@ defmodule Compos.AgentTest do
 
     assert eventually(fn -> Agent.info(slug).status == :idle end)
     refute_receive {:frame, %{"method" => "session/prompt"}}, 100
+  end
+
+  test "prompt-steering ACP joins the running turn with a second session/prompt" do
+    {:ok, _} =
+      Session.eval(~s{(define-connector! "steer-conn" '(cmd "fake-acp" steer-mode "prompt"))})
+
+    {:ok, _} = Session.eval(~s{(execute* "" '(connector "steer-conn" permission-mode ask))})
+    assert_receive {:transport_open, agent}, 1_000
+    assert_receive {:frame, %{"method" => "initialize", "id" => iid}}, 1_000
+    inject(agent, %{"jsonrpc" => "2.0", "id" => iid, "result" => %{"protocolVersion" => 1}})
+
+    assert_receive {:frame, %{"method" => "session/new", "id" => nid}}, 1_000
+    inject(agent, %{"jsonrpc" => "2.0", "id" => nid, "result" => %{"sessionId" => "sess-p"}})
+
+    slug = slug_of("*chat:a1*")
+    buf = "*chat:a1*"
+    assert eventually(fn -> Agent.info(slug).steering end)
+    focus(buf)
+
+    type("start")
+    press(["RET"])
+    assert_receive {:frame, %{"method" => "session/prompt", "id" => prompt_id}}, 1_000
+    assert eventually(fn -> input_text(buf) == "" end)
+
+    type("change direction")
+    press(["RET"])
+    press(["RET"])
+
+    assert_receive {:frame,
+                    %{
+                      "method" => "session/prompt",
+                      "id" => steer_id,
+                      "params" => %{
+                        "sessionId" => "sess-p",
+                        "prompt" => [%{"text" => "change direction"}]
+                      }
+                    }},
+                   1_000
+
+    # the older prompt yields: the steer is delivered and the turn runs on
+    inject(agent, %{
+      "jsonrpc" => "2.0",
+      "id" => prompt_id,
+      "result" => %{"stopReason" => "end_turn"}
+    })
+
+    assert eventually(fn -> Agent.info(slug).queued == 0 end)
+    assert eventually(fn -> Buffer.text(buf) =~ ">>> you: change direction" end)
+    refute Agent.info(slug).status == :idle
+
+    # the steering prompt owns the turn: its answer ends it
+    inject(agent, %{
+      "jsonrpc" => "2.0",
+      "id" => steer_id,
+      "result" => %{"stopReason" => "end_turn"}
+    })
+
+    assert eventually(fn -> Agent.info(slug).status == :idle end)
+    refute_receive {:frame, %{"method" => "session/prompt"}}, 100
+  end
+
+  test "prompt-steering ACP keeps the row queued when the adapter refuses to join" do
+    {:ok, _} =
+      Session.eval(~s{(define-connector! "steer-conn" '(cmd "fake-acp" steer-mode "prompt"))})
+
+    {:ok, _} = Session.eval(~s{(execute* "" '(connector "steer-conn" permission-mode ask))})
+    assert_receive {:transport_open, agent}, 1_000
+    assert_receive {:frame, %{"method" => "initialize", "id" => iid}}, 1_000
+    inject(agent, %{"jsonrpc" => "2.0", "id" => iid, "result" => %{"protocolVersion" => 1}})
+
+    assert_receive {:frame, %{"method" => "session/new", "id" => nid}}, 1_000
+    inject(agent, %{"jsonrpc" => "2.0", "id" => nid, "result" => %{"sessionId" => "sess-p"}})
+
+    slug = slug_of("*chat:a1*")
+    buf = "*chat:a1*"
+    assert eventually(fn -> Agent.info(slug).steering end)
+    focus(buf)
+
+    type("start")
+    press(["RET"])
+    assert_receive {:frame, %{"method" => "session/prompt", "id" => prompt_id}}, 1_000
+    assert eventually(fn -> input_text(buf) == "" end)
+
+    type("change direction")
+    press(["RET"])
+    press(["RET"])
+
+    assert_receive {:frame,
+                    %{
+                      "method" => "session/prompt",
+                      "id" => steer_id,
+                      "params" => %{
+                        "sessionId" => "sess-p",
+                        "prompt" => [%{"text" => "change direction"}]
+                      }
+                    }},
+                   1_000
+
+    inject(agent, %{
+      "jsonrpc" => "2.0",
+      "id" => steer_id,
+      "error" => %{"code" => -32603, "message" => "a permission is pending"}
+    })
+
+    assert eventually(fn -> Agent.info(slug).queued == 1 end)
+    refute Buffer.text(buf) =~ ">>> you: change direction"
+
+    inject(agent, %{
+      "jsonrpc" => "2.0",
+      "id" => prompt_id,
+      "result" => %{"stopReason" => "end_turn"}
+    })
+
+    assert_receive {:frame,
+                    %{
+                      "method" => "session/prompt",
+                      "id" => fallback_id,
+                      "params" => %{"prompt" => [%{"text" => "change direction"}]}
+                    }},
+                   1_000
+
+    inject(agent, %{
+      "jsonrpc" => "2.0",
+      "id" => fallback_id,
+      "result" => %{"stopReason" => "end_turn"}
+    })
+
+    assert eventually(fn -> Agent.info(slug).status == :idle end)
+    assert Agent.info(slug).queued == 0
+  end
+
+  test "prompt-steering ACP ends a cancelled turn on the steering prompt's answer" do
+    {:ok, _} =
+      Session.eval(~s{(define-connector! "steer-conn" '(cmd "fake-acp" steer-mode "prompt"))})
+
+    {:ok, _} = Session.eval(~s{(execute* "" '(connector "steer-conn" permission-mode ask))})
+    assert_receive {:transport_open, agent}, 1_000
+    assert_receive {:frame, %{"method" => "initialize", "id" => iid}}, 1_000
+    inject(agent, %{"jsonrpc" => "2.0", "id" => iid, "result" => %{"protocolVersion" => 1}})
+
+    assert_receive {:frame, %{"method" => "session/new", "id" => nid}}, 1_000
+    inject(agent, %{"jsonrpc" => "2.0", "id" => nid, "result" => %{"sessionId" => "sess-p"}})
+
+    slug = slug_of("*chat:a1*")
+    buf = "*chat:a1*"
+    assert eventually(fn -> Agent.info(slug).steering end)
+    focus(buf)
+
+    type("start")
+    press(["RET"])
+    assert_receive {:frame, %{"method" => "session/prompt", "id" => prompt_id}}, 1_000
+    assert eventually(fn -> input_text(buf) == "" end)
+
+    type("change direction")
+    press(["RET"])
+    press(["RET"])
+
+    assert_receive {:frame,
+                    %{
+                      "method" => "session/prompt",
+                      "id" => steer_id,
+                      "params" => %{
+                        "sessionId" => "sess-p",
+                        "prompt" => [%{"text" => "change direction"}]
+                      }
+                    }},
+                   1_000
+
+    inject(agent, %{
+      "jsonrpc" => "2.0",
+      "id" => prompt_id,
+      "result" => %{"stopReason" => "end_turn"}
+    })
+
+    assert eventually(fn -> Agent.info(slug).queued == 0 end)
+
+    press(["C-c", "C-c"])
+    assert_receive {:frame, %{"method" => "session/cancel"}}, 1_000
+
+    inject(agent, %{
+      "jsonrpc" => "2.0",
+      "id" => steer_id,
+      "result" => %{"stopReason" => "cancelled"}
+    })
+
+    assert eventually(fn -> Agent.info(slug).status == :idle end)
   end
 
   test "Claude ACP preserves the queued row when steering requires a new prompt" do
@@ -1570,6 +1768,7 @@ defmodule Compos.AgentTest do
     assert eventually(fn -> length(reports_of(slug)) == 1 end)
     [r] = reports_of(slug)
     assert r["usage"] == @acp_usage
+
     assert {r["kind"], r["backend"], r["connector"], r["model"], r["end"]} ==
              {"turn", "acp", "claude-code", "claude-sonnet-5", "done"}
 
@@ -1599,7 +1798,13 @@ defmodule Compos.AgentTest do
 
     :ok = Backend.ACP.prompt(backend, "two", %{})
     assert_receive {:frame, %{"method" => "session/prompt", "id" => p2}}, 1_000
-    inject(backend, %{"jsonrpc" => "2.0", "id" => p2, "error" => %{"code" => -32603, "message" => "boom"}})
+
+    inject(backend, %{
+      "jsonrpc" => "2.0",
+      "id" => p2,
+      "error" => %{"code" => -32603, "message" => "boom"}
+    })
+
     assert eventually(fn -> length(reports_of("rep-exits")) == 2 end)
 
     :ok = Backend.ACP.prompt(backend, "three", %{})
@@ -1679,10 +1884,21 @@ defmodule Compos.AgentTest do
       }
     end
 
-    first = %{"inputTokens" => 900, "cachedInputTokens" => 600, "outputTokens" => 40,
-              "reasoningOutputTokens" => 10, "totalTokens" => 940}
-    second = %{"inputTokens" => 1100, "cachedInputTokens" => 800, "outputTokens" => 60,
-               "reasoningOutputTokens" => 0, "totalTokens" => 1160}
+    first = %{
+      "inputTokens" => 900,
+      "cachedInputTokens" => 600,
+      "outputTokens" => 40,
+      "reasoningOutputTokens" => 10,
+      "totalTokens" => 940
+    }
+
+    second = %{
+      "inputTokens" => 1100,
+      "cachedInputTokens" => 800,
+      "outputTokens" => 60,
+      "reasoningOutputTokens" => 0,
+      "totalTokens" => 1160
+    }
 
     inject(backend, %{"method" => "thread/tokenUsage/updated", "params" => note.(first)})
     inject(backend, %{"method" => "thread/tokenUsage/updated", "params" => note.(second)})
@@ -1815,7 +2031,9 @@ defmodule Compos.AgentTest do
     assert conf =~ "NO-META"
 
     # agent-resolve-config puts the tags around the sections, once
-    {:ok, tagged} = Session.eval(~s{(agent-config-wrap-system '(system "Edit through the buffers."))})
+    {:ok, tagged} =
+      Session.eval(~s{(agent-config-wrap-system '(system "Edit through the buffers."))})
+
     assert tagged =~ ~s{<system>\\nEdit through the buffers.\\n</system>\\n\\n}
 
     {:ok, backend} =
@@ -1837,6 +2055,7 @@ defmodule Compos.AgentTest do
 
     :ok = Backend.ACP.prompt(backend, "first", %{})
     assert_receive {:frame, %{"method" => "session/prompt", "params" => p1}}, 1_000
+
     assert p1["prompt"] == [
              %{
                "type" => "text",
@@ -2034,7 +2253,10 @@ defmodule Compos.AgentTest do
     press(["RET"])
     assert eventually(fn -> Agent.info(slug).queued == 1 end)
 
-    {:ok, _} = Compos.Core.Session.eval(~s{(with-current-buffer "#{buf}" (lambda () (run-command "chat-abort")))})
+    {:ok, _} =
+      Compos.Core.Session.eval(
+        ~s{(with-current-buffer "#{buf}" (lambda () (run-command "chat-abort")))}
+      )
 
     assert_receive {:frame,
                     %{"method" => "session/cancel", "params" => %{"sessionId" => "sess-1"}}},
@@ -2076,7 +2298,9 @@ defmodule Compos.AgentTest do
                    1_000
 
     assert {:ok, ~s["test-conn"]} =
-             Session.eval(~s[(buffer-local (agent-buf "#{slug_of("*chat:a1*")}") 'agent-connector)])
+             Session.eval(
+               ~s[(buffer-local (agent-buf "#{slug_of("*chat:a1*")}") 'agent-connector)]
+             )
 
     # model choice is scoped to what the agent reports, and to the family
     # the connector declares
@@ -2160,7 +2384,11 @@ defmodule Compos.AgentTest do
     assert Buffer.hidden(buf) == hidden
     # the overlays land as the restored mode sets up, after restore_now
     # answers; a set, not a list: the local keeps them newest first
-    as_list = fn t when is_tuple(t) -> Tuple.to_list(t); l -> l end
+    as_list = fn
+      t when is_tuple(t) -> Tuple.to_list(t)
+      l -> l
+    end
+
     authored = (Buffer.get_local(buf, "agent-overlays") || []) |> Enum.map(as_list) |> Enum.sort()
     assert authored != []
 
@@ -2175,7 +2403,8 @@ defmodule Compos.AgentTest do
     assert_receive {:transport_open, _fresh}, 1_000
   end
 
-  @tag skip: "Not yet sorted: Scheme behavior or a real failure. Check, then fix or port to the matching Scheme suite"
+  @tag skip:
+         "Not yet sorted: Scheme behavior or a real failure. Check, then fix or port to the matching Scheme suite"
   test "desktop restore reconnects and continues a turn interrupted by restart" do
     {slug, buf, agent} = boot("")
 
@@ -2491,7 +2720,9 @@ defmodule Compos.AgentTest do
       }
     })
 
-    assert eventually(fn -> match?(%{status: :needs_attention}, Agent.info(slug_of("*chat:a2*"))) end)
+    assert eventually(fn ->
+             match?(%{status: :needs_attention}, Agent.info(slug_of("*chat:a2*")))
+           end)
 
     open_chat_list(["*chat:a1*", "*chat:a2*"])
     text = Buffer.text("*chat-list*")
@@ -2509,7 +2740,10 @@ defmodule Compos.AgentTest do
 
     # attention clears once answered (a1 still runs, so the modeline is
     # not empty: ask the thread that asked)
-    assert eventually(fn -> not match?(%{status: :needs_attention}, Agent.info(slug_of("*chat:a2*"))) end)
+    assert eventually(fn ->
+             not match?(%{status: :needs_attention}, Agent.info(slug_of("*chat:a2*")))
+           end)
+
     _ = agent1
   end
 
@@ -2587,7 +2821,12 @@ defmodule Compos.AgentTest do
     # rows take lines too, so find the line, not an index into the entries
     text = Buffer.text("*chat-list*")
     slug = slug_of(buf)
-    i = text |> String.split("\n") |> Enum.find_index(&(String.contains?(&1, buf) or String.contains?(&1, slug)))
+
+    i =
+      text
+      |> String.split("\n")
+      |> Enum.find_index(&(String.contains?(&1, buf) or String.contains?(&1, slug)))
+
     assert i, "chat " <> buf <> " not listed in:\n" <> text
 
     {:ok, _} =
@@ -2881,23 +3120,34 @@ defmodule Compos.AgentTest do
     {:ok, _} = Session.eval(~s[(run-command "agent-set-mode")])
     type("auto")
     press("RET")
-    assert_receive {:frame, %{"method" => "session/set_mode", "params" => %{"modeId" => "auto"}}}, 1_000
+
+    assert_receive {:frame, %{"method" => "session/set_mode", "params" => %{"modeId" => "auto"}}},
+                   1_000
+
     update(agent, "sess-auto", %{
       "sessionUpdate" => "current_mode_update",
       "currentModeId" => "auto"
     })
+
     assert eventually(fn -> Buffer.get_local(buf, "agent-mode") == "auto" end)
     refute_receive {:frame, %{"method" => "session/set_mode"}}, 100
 
     # Some adapters repeat the available modes with configuration updates.
     update(agent, "sess-auto", %{
       "sessionUpdate" => "config_option_update",
-      "configOptions" => [%{
-        "id" => "mode", "type" => "select", "currentValue" => "auto",
-        "options" => [%{"value" => "auto", "name" => "Auto"},
-                      %{"value" => "dontAsk", "name" => "Don't Ask"}]
-      }]
+      "configOptions" => [
+        %{
+          "id" => "mode",
+          "type" => "select",
+          "currentValue" => "auto",
+          "options" => [
+            %{"value" => "auto", "name" => "Auto"},
+            %{"value" => "dontAsk", "name" => "Don't Ask"}
+          ]
+        }
+      ]
     })
+
     assert Buffer.get_local(buf, "agent-mode") == "auto"
     refute_receive {:frame, %{"method" => "session/set_mode"}}, 100
   end

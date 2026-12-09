@@ -215,6 +215,9 @@ nonstandard install out of the built-in connector catalog."
     ;; whether agy reads _meta.systemPrompt is unknown: our sections ride
     ;; the first turn
     system-in-prompt #t
+    ;; agy steers a running turn by a second session/prompt on the same
+    ;; session: the older prompt answers at once, the new one owns the turn
+    steer-mode "prompt"
     ;; agy hands Gemini a numeric enum as empty strings (Fireflies'
     ;; expiryDays: 7, 14, 30) and Gemini refuses the whole request, so this
     ;; lane holds the editor's server alone; the rest stay one mcp-find away

@@ -215,6 +215,8 @@
      (compos-menu--switch-buffer! (substring id 4 (string-length id))))
     ((string-prefix? "chat:" id)
      (compos-menu--switch-buffer! (substring id 5 (string-length id))))
+    ((string-prefix? "group:" id)
+     (when (boundp 'frame-tab!) (frame-tab! (substring id 6 (string-length id))) #t))
     ((string-prefix? "layout:" id)
      (let ((name (substring id 7 (string-length id))))
        (when (and (> (string-length name) 0) (boundp 'panes-choose-layout!))
@@ -232,3 +234,148 @@
   "(compos-menu-act! ID) -- execute one action item from the compos dropdown menu")
 
 (provide 'compos-menu)
+
+;;; --- the menu bar ------------------------------------------------------------
+;;; Emacs's menu-bar-mode: a row of menus across the top of the frame. The
+;;; global menus come first, then the menu of the selected buffer's major
+;;; mode, made from that mode's keymap. The page draws the titles and opens
+;;; one menu at a time; each menu is the same tree the compos menu uses, and
+;;; compos-menu-act! runs an item. tab-bar-mode is the row of groups as tabs.
+
+(domain! 'ui)
+(effects! '(write))
+
+(defcustom 'menu-bar-mode #t
+  "Show the menu bar across the top of the frame: the global menus and the menu of the selected buffer's mode."
+  'group 'ui
+  'type 'boolean
+  'set (lambda (on) (frame-chrome-set! "menu-bar" (if on "1" ""))))
+
+(defcustom 'tab-bar-mode #f
+  "Show the groups as tabs across the top of the frame. Off, the frame bar names the current group, and the Groups menu switches."
+  'group 'ui
+  'type 'boolean
+  'set (lambda (on) (frame-chrome-set! "tab-bar" (if on "1" ""))))
+
+(frame-chrome-set! "menu-bar" (if menu-bar-mode "1" ""))
+(frame-chrome-set! "tab-bar" (if tab-bar-mode "1" ""))
+
+(define-command "menu-bar-mode" "Show or hide the menu bar across the top of the frame"
+  (lambda ()
+    (customize-save! 'menu-bar-mode (not menu-bar-mode))
+    (message (if menu-bar-mode "Menu bar on" "Menu bar off"))))
+
+(define-command "tab-bar-mode" "Show or hide the groups as tabs across the top of the frame"
+  (lambda ()
+    (customize-save! 'tab-bar-mode (not tab-bar-mode))
+    (message (if tab-bar-mode "Group tabs on" "Group tabs off"))))
+
+(effects! '(read))
+
+;; ITEMS without the command items whose command does not exist
+(define (menu-bar--live items)
+  (filter (lambda (it)
+            (not (and (pair? it) (equal? (car it) "item")
+                      (string-prefix? "cmd:" (cadr it))
+                      (not (command-doc (substring (cadr it) 4 (string-length (cadr it))))))))
+          items))
+
+(define (menu-bar--cmds pairs)
+  (menu-bar--live (map (lambda (p) (if (equal? p "sep") (list "sep") (compos-menu--cmd-item (car p) (cadr p)))) pairs)))
+
+(define (menu-bar--groups)
+  (let* ((tabs (and (boundp 'frame-tabs) (ignore-errors (lambda () (frame-tabs)))))
+         (rows (if (pair? tabs) (car tabs) '())))
+    (append
+      (map (lambda (r) (list "item" (string-append "group:" (car r)) (cadr r) "" (if (caddr r) #t #f) ""))
+           rows)
+      (list (list "sep"))
+      (menu-bar--cmds '(("groups" "All groups...") ("group-new" "New group") "sep" ("tab-bar-mode" "Group tabs"))))))
+
+;; the major mode of BUF, or #f for a buffer in no mode
+(define (menu-bar--mode buf)
+  (let ((m (and (string? buf) (buffer-known? buf) (buffer-local-value 'mode-name buf))))
+    (and (string? m) (not (equal? m "")) m)))
+
+;; "chat-list-mode" reads "Chat-list", as Emacs titles a mode's menu
+(define (menu-bar--mode-title mode)
+  (let* ((base (if (string-suffix? "-mode" mode) (substring mode 0 (- (string-length mode) 5)) mode)))
+    (if (equal? base "") mode
+        (string-append (string-upcase (substring base 0 1)) (substring base 1 (string-length base))))))
+
+;; the editing commands a mode binds for its input line: not menu items
+(define menu-bar--plain-commands
+  '("newline" "self-insert-command" "delete-char" "delete-backward-char"
+    "backward-delete-char" "indent-for-tab-command" "keyboard-quit"))
+
+;; a menu label for CMD: its command-label, else its name without the
+;; mode's own prefix, in words: chat-toggle-view in chat-mode is "Toggle view"
+(define (menu-bar--label cmd mode)
+  (or (let ((l (and (boundp 'command-label) (command-label cmd))))
+        (and (string? l) (not (equal? l cmd)) l))
+      (let* ((base (if (string-suffix? "-mode" mode) (substring mode 0 (- (string-length mode) 5)) mode))
+             (pre (string-append base "-"))
+             (name (if (and (string-prefix? pre cmd) (> (string-length cmd) (string-length pre)))
+                       (substring cmd (string-length pre) (string-length cmd))
+                       cmd))
+             (words (string-join (string-split name "-") " ")))
+        (string-append (string-upcase (substring words 0 1)) (substring words 1 (string-length words))))))
+
+;; the commands the mode's own keymap binds, each once, with its first key
+(define (menu-bar--mode-items mode)
+  (let ((map (and (boundp 'mode-keymap) (mode-keymap mode))))
+    (let loop ((bs (if map (or (ignore-errors (lambda () (keymap-bindings map))) '()) '()))
+               (seen '()) (out '()))
+      (cond ((or (null? bs) (>= (length out) 30)) (reverse out))
+            (else
+             (let ((keys (car (car bs))) (cmd (cadr (car bs))))
+               (if (or (not (string? cmd)) (string-prefix? "keymap:" cmd) (member cmd seen)
+                       (member cmd menu-bar--plain-commands) (not (command-doc cmd)))
+                   (loop (cdr bs) seen out)
+                   (loop (cdr bs) (cons cmd seen)
+                         (cons (list "item" (string-append "cmd:" cmd)
+                                     (menu-bar--label cmd mode)
+                                     (compos-menu--format-key keys) #f "")
+                               out)))))))))
+
+;; the titles across the bar, ((ID LABEL) ...): the global menus, then the
+;; mode's menu when BUF's mode binds commands of its own
+(define (menu-bar-titles &optional buf)
+  (let ((mode (menu-bar--mode buf)))
+    (append '(("file" "File") ("edit" "Edit") ("buffers" "Buffers") ("chats" "Chats")
+              ("groups" "Groups") ("layouts" "Layouts") ("tools" "Tools") ("help" "Help"))
+            (if (and mode (pair? (menu-bar--mode-items mode)))
+                (list (list "mode" (menu-bar--mode-title mode)))
+                '()))))
+
+;; the items of the menu ID, in the tree the compos menu uses
+(define (menu-bar-menu id &optional buf)
+  (let* ((mru (compos-menu--group-mru))
+         (active (ignore-errors (lambda () (window-buffer (active-window)))))
+         (visible (if (boundp 'get-visible-buffers)
+                      (or (ignore-errors (lambda () (get-visible-buffers))) '())
+                      '())))
+    (cond
+      ((equal? id "file")
+       (menu-bar--cmds '(("find-file" "Open file...") ("save-buffer" "Save") ("write-file" "Save as...")
+                         ("revert-buffer" "Revert") "sep" ("kill-buffer" "Close buffer"))))
+      ((equal? id "edit")
+       (menu-bar--cmds '(("undo" "Undo") ("redo" "Redo") "sep" ("kill-region" "Cut") ("kill-ring-save" "Copy")
+                         ("yank" "Paste") "sep" ("mark-whole-buffer" "Select all") ("isearch-forward" "Search..."))))
+      ((equal? id "buffers") (nth 4 (compos-menu--buffers-submenu mru active visible)))
+      ((equal? id "chats") (nth 4 (compos-menu--chats-submenu mru active visible)))
+      ((equal? id "groups") (menu-bar--groups))
+      ((equal? id "layouts") (nth 4 (compos-menu--layouts-submenu)))
+      ((equal? id "tools")
+       (menu-bar--cmds '(("command-palette" "Command palette...") ("customize" "Settings...")
+                         ("load-theme" "Theme...") "sep" ("menu-bar-mode" "Menu bar") ("tab-bar-mode" "Group tabs"))))
+      ((equal? id "help")
+       (menu-bar--cmds '(("help-guide" "Help guide") ("describe-key" "Describe key...")
+                         ("describe-function" "Describe function...") ("describe-mode" "Describe mode"))))
+      ((equal? id "mode")
+       (let ((mode (menu-bar--mode (or buf active))))
+         (if mode (menu-bar--mode-items mode) '())))
+      (else '()))))
+
+(public! 'menu-bar-titles "(menu-bar-titles [BUF]) -- the menu bar's ((ID LABEL) ...): the global menus, then the menu of BUF's mode")
+(public! 'menu-bar-menu "(menu-bar-menu ID [BUF]) -- the items of the menu-bar menu ID, in the tree compos-menu-items uses")

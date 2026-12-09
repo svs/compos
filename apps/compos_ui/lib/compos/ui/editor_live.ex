@@ -320,14 +320,25 @@ defmodule Compos.Ui.EditorLive do
   # top-left compos icon menu: Scheme builds the tree on open and handles clicks
   def handle_event("app_menu_toggle", _params, socket) do
     if Map.get(socket.assigns, :app_menu) do
-      {:noreply, assign(socket, app_menu: nil)}
+      {:noreply, assign(socket, app_menu: nil, menu_open: nil)}
     else
-      {:noreply, assign(socket, app_menu: fetch_app_menu(socket.assigns[:frame]))}
+      {:noreply, assign(socket, app_menu: fetch_app_menu(socket.assigns[:frame]), menu_open: nil)}
+    end
+  end
+
+  # a menu-bar title (menu-bar-mode): the same dropdown, under the title.
+  # A second click on the open title closes it.
+  def handle_event("menu_bar_open", %{"id" => id}, socket) when is_binary(id) do
+    if Map.get(socket.assigns, :app_menu) && Map.get(socket.assigns, :menu_open) == id do
+      {:noreply, assign(socket, app_menu: nil, menu_open: nil)}
+    else
+      menu = fetch_menu_bar_menu(socket.assigns[:frame], id, active_buffer(socket.assigns[:state]))
+      {:noreply, assign(socket, app_menu: menu, menu_open: id)}
     end
   end
 
   def handle_event("app_menu_close", _params, socket) do
-    {:noreply, assign(socket, app_menu: nil)}
+    {:noreply, assign(socket, app_menu: nil, menu_open: nil)}
   end
 
   def handle_event("app_menu_act", %{"id" => id}, socket) when is_binary(id) do
@@ -335,7 +346,7 @@ defmodule Compos.Ui.EditorLive do
       Compos.Core.Session.call_named("compos-menu-act!", [id])
     end)
 
-    {:noreply, socket |> assign(app_menu: nil) |> drain() |> refresh()}
+    {:noreply, socket |> assign(app_menu: nil, menu_open: nil) |> drain() |> refresh()}
   end
 
   def handle_event("notice_click", %{"seq" => seq}, socket) when is_binary(seq) do
@@ -884,6 +895,7 @@ defmodule Compos.Ui.EditorLive do
       end
 
     {tabs, tabs_key} = frame_tabs(socket, state)
+    {menu_titles, menu_titles_key} = frame_menu_titles(socket, state)
 
     socket =
       assign(socket,
@@ -891,7 +903,9 @@ defmodule Compos.Ui.EditorLive do
         subscribed: subscribed,
         line_cache: line_cache,
         tabs: tabs,
-        tabs_key: tabs_key
+        tabs_key: tabs_key,
+        menu_titles: menu_titles,
+        menu_titles_key: menu_titles_key
       )
 
     # a command left text for this client's OS clipboard (copy-buffer-link)
@@ -1311,7 +1325,7 @@ defmodule Compos.Ui.EditorLive do
         <c-text class="workspace-bar-root">{@state.workspace.root}</c-text>
         <c-text class="workspace-bar-help">{chrome(@state, "workspace-help", "")}</c-text>
       </c-group>
-      <.frame_header_line state={@state} tabs={@tabs} app_menu={assigns[:app_menu]} />
+      <.frame_header_line state={@state} tabs={@tabs} app_menu={assigns[:app_menu]} menu_titles={assigns[:menu_titles] || []} menu_open={assigns[:menu_open]} />
       <.frame_echo state={@state} />
       <.frame_notices state={@state} />
       <.frame_keycast state={@state} />
@@ -1515,7 +1529,7 @@ defmodule Compos.Ui.EditorLive do
     ~M"""
     <c-statusbar class="echo-bar">
       <c-action
-        class={"ml-wordmark #{if assigns[:app_menu], do: "open"}"}
+        class={"ml-wordmark #{if assigns[:app_menu] && !assigns[:menu_open], do: "open"}"}
         title="compos menu"
         role="button"
         aria-haspopup="menu"
@@ -1526,7 +1540,22 @@ defmodule Compos.Ui.EditorLive do
         <svg class="ml-wordmark-caret" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg>
       </c-action>
       <c-text class="ml-divider"></c-text>
-      <c-tabs :if={@tabs.tabs != []} class="ml-tabs" data-walk={chrome(@state, "tabs-walk", "") != ""}>
+      <c-group :if={@menu_titles != []} class="ml-menubar" role="menubar">
+        <c-action
+          :for={{id, label} <- @menu_titles}
+          class={"ml-menu-title #{if @app_menu && @menu_open == id, do: "open"}"}
+          role="menuitem"
+          aria-haspopup="menu"
+          phx-click="menu_bar_open"
+          phx-value-id={id}
+        >{label}</c-action>
+      </c-group>
+      <c-text
+        :if={chrome(@state, "tab-bar", "") == "" and @tabs.tabs != []}
+        class="ml-group-name"
+        title="the current group (Groups menu, C-x g)"
+      >{(Enum.find(@tabs.tabs, & &1.current) || %{label: ""}).label}</c-text>
+      <c-tabs :if={@tabs.tabs != [] and chrome(@state, "tab-bar", "") != ""} class="ml-tabs" data-walk={chrome(@state, "tabs-walk", "") != ""}>
         <c-tab
           :for={t <- @tabs.tabs}
           class={"ml-tab #{if t.current, do: "ml-tab-on"}"}
@@ -1776,6 +1805,55 @@ defmodule Compos.Ui.EditorLive do
     end
   rescue
     _ -> @no_tabs
+  end
+
+  # The buffer of the selected window: the menu bar's last menu is its mode's.
+  defp active_buffer(%{tree: tree, active: active}) do
+    case Enum.find(leaves(tree), &(&1.id == active)) do
+      %{buffer: buf} when is_binary(buf) -> buf
+      _ -> nil
+    end
+  end
+
+  defp active_buffer(_), do: nil
+
+  # The menu bar's titles, asked again only when the selected buffer or the
+  # menu-bar setting changed: nothing per keystroke.
+  defp frame_menu_titles(socket, state) do
+    on = chrome(state, "menu-bar", "")
+    buf = active_buffer(state)
+    key = {on, buf}
+
+    cond do
+      on == "" -> {[], key}
+      key == socket.assigns[:menu_titles_key] -> {socket.assigns[:menu_titles] || [], key}
+      true -> {fetch_menu_titles(socket.assigns[:frame], buf), key}
+    end
+  end
+
+  defp fetch_menu_titles(nil, _buf), do: []
+
+  defp fetch_menu_titles(fid, buf) do
+    case Input.run(fid, fn -> Compos.Core.Session.call_named("menu-bar-titles", [buf]) end) do
+      {:ok, rows} when is_list(rows) ->
+        for [id, label] <- rows, do: {to_string(id), to_string(label)}
+
+      _ ->
+        []
+    end
+  rescue
+    _ -> []
+  end
+
+  defp fetch_menu_bar_menu(nil, _id, _buf), do: nil
+
+  defp fetch_menu_bar_menu(fid, id, buf) do
+    case Input.run(fid, fn -> Compos.Core.Session.call_named("menu-bar-menu", [id, buf]) end) do
+      {:ok, rows} when is_list(rows) -> parse_menu_items(rows)
+      _ -> nil
+    end
+  rescue
+    _ -> nil
   end
 
   defp fetch_app_menu(nil), do: nil

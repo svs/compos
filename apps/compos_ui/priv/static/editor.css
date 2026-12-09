@@ -1510,6 +1510,24 @@ body.unfocused .window.active .cursor {
   font-family: var(--font-mono); font-size: var(--fs-meta);
   color: var(--text-faint);
 }
+/* menu-bar-mode: the menus across the bar, Emacs's menu bar. A title is
+   plain text; the open one and the one under the pointer take the
+   selection ground. */
+.ml-menubar { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.ml-menu-title {
+  padding: 0 .6em; white-space: nowrap; cursor: default;
+  font-weight: 500; letter-spacing: .01em;
+  color: var(--text-body); border-radius: var(--r-none);
+}
+/* the dropdowns read at the bar's size, one compact row per item */
+nav.app-menu, nav.app-menu .app-submenu { font-size: var(--fs-meta); line-height: 1.3; }
+.app-menu .app-menu-item, .app-menu .app-menu-parent { padding-top: var(--s2); padding-bottom: var(--s2); }
+.ml-menu-title:hover, .ml-menu-title.open { background: var(--surface-select); color: var(--text-strong); }
+/* with the group tabs off, the bar names the current group once */
+.ml-group-name {
+  flex: none; padding: 0 .6em; white-space: nowrap;
+  color: var(--buffer-group-color, var(--accent-fg)); font-weight: 600;
+}
 /* the wordmark leads the bar: the emblem at cap height, the name
    tracked wide, both at full strength */
 .ml-wordmark {

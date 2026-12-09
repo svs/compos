@@ -934,6 +934,14 @@
           }
         };
         window.addEventListener("keydown", this._onKey, true);
+        // while a menu-bar menu is open, pointing at another title opens its menu
+        this._onBarOver = (e) => {
+          const t = e.target.closest(".echo-bar .ml-menu-title");
+          if (!t || t.classList.contains("open")) return;
+          if (!document.querySelector(".echo-bar .ml-menu-title.open")) return;
+          this.pushEvent("menu_bar_open", { id: t.getAttribute("phx-value-id") });
+        };
+        document.addEventListener("mouseover", this._onBarOver);
         this._onClick = (e) => {
           const btn = e.target.closest(".app-menu-parent");
           if (!btn || !this.el.contains(btn)) return;
@@ -962,12 +970,19 @@
       updated() { this.place(); },
       destroyed() {
         if (this._onKey) window.removeEventListener("keydown", this._onKey, true);
+        if (this._onBarOver) document.removeEventListener("mouseover", this._onBarOver);
         if (this._onClick) this.el.removeEventListener("click", this._onClick);
         if (this._onOver) this.el.removeEventListener("mouseover", this._onOver);
       },
       place() {
-        const trigger = document.querySelector(".echo-bar .ml-wordmark");
+        // under the open menu-bar title, else under the compos wordmark
+        const title = document.querySelector(".echo-bar .ml-menu-title.open");
+        const trigger = title || document.querySelector(".echo-bar .ml-wordmark");
         if (!trigger) return;
+        // a menu-bar menu leaves the bar clickable: the backdrop starts under
+        // it, so one click on another title opens that menu
+        const backdrop = document.querySelector(".app-menu-backdrop");
+        if (backdrop) backdrop.style.top = title ? Math.round(trigger.getBoundingClientRect().bottom) + "px" : "";
         const r = trigger.getBoundingClientRect();
         this.el.style.top = Math.round(r.bottom) + "px";
         this.el.style.left = Math.max(0, Math.round(r.left)) + "px";

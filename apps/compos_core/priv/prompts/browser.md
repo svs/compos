@@ -8,7 +8,7 @@ In code-mode the browser category is off. Verify editor UI there through compos 
 
 `(browse URL)` reads a page as text into its own buffer, `*browse:host/path*`, and gives the buffer name. From an agent it shows nothing.
 
-- The fetch runs in the background, so the buffer is empty at first. Read it with `(buffer-text NAME)` on a later call, not in the same call. A page with too little text stays empty.
+- The fetch runs in the background, so the buffer is empty at first. Read it on a later call, not in the same call: its outline gives the page's anchors. A page with too little text stays empty.
 - `(buffer-local-value 'browse-html NAME)` gives the page source that the buffer holds.
 - Use `(browse-other-window URL)` only when the user asks to see the page.
 - For the raw body, use `(http-text URL)`. For status, headers and body, use `(http-get URL [OPTS])`.

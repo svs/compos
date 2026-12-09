@@ -6,7 +6,7 @@ section: each Markdown prompt file, each generated part (`catalog`,
 
 `C-c b` (`llm-configure`), then `+` (more fields), then `i` opens the
 sections as switches, in prompt order. The default files are
-`identity`, `scope`, `chat-context`, `scheme`, `discovery`,
+`identity`, `chat-context`, `scheme`, `discovery`,
 `reading`, `repository` and `browser`.
 
 Toggle any number, then press `x` once to apply them. `a` selects all, `n`

@@ -6146,13 +6146,14 @@
        (null? (filter (lambda (b) (not (or (equal? b name) (string-prefix? " " b))))
                       (buffer-list)))))
 
-(define (buffer-kill! name)
-  (if (and (equal? name "*scratch*") (scratch--last-kill? name))
-      #t
-      (begin
-        (when (and (scratch--last-kill? name) (not (buffer-exists? "*scratch*")))
-          (raw-buffer-create "*scratch*"))
-        (buffer-kill--now! name))))
+(define (buffer-kill! buf)
+  (let ((name (buffer-ref-name buf)))
+    (cond ((not name) #f)
+          ((and (equal? name "*scratch*") (scratch--last-kill? name)) #t)
+          (else
+           (when (and (scratch--last-kill? name) (not (buffer-exists? "*scratch*")))
+             (raw-buffer-create "*scratch*"))
+           (buffer-kill--now! name)))))
 
 (define (buffer-kill--now! name)
   (let* ((repair (buffer-kill-repair name))
@@ -7664,6 +7665,7 @@
 (public! 'buffer-list-mru "Buffer names, most recently used first")
 (public! 'buffer-exists? "(buffer-exists? NAME) -> bool")
 (public! 'buffer-ref "(buffer-ref BUF) — immutable handle for buffer-local reads and writes across renames, or #f if unknown")
+(public! 'buffer-ref-name "(buffer-ref-name BUF) — the current name of BUF, a buffer ref or a name; #f for a ref no buffer has")
 (public! 'buffer-ids->names "(buffer-ids->names IDS) — the name of each buffer id, live or dormant, in order; #f for an unknown id. A rename keeps the id")
 (public! 'buffer-known? "(buffer-known? NAME) -> bool: live OR dormant. A list shows dormant buffers, so a verb asks this one")
 (catalog-meta! 'function "buffer-known?" 'domain 'buffers 'effects '(read))

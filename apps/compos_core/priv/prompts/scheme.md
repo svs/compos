@@ -2,7 +2,7 @@
 
 This is compos Scheme, not Emacs Lisp. Names such as `get-buffer`, `set-buffer`, `goto-char`, `point-max`, `insert` and `save-excursion` do not exist unless apropos lists them.
 
-- Core calls: `(buffer-text NAME)`, `(buffer-append! NAME TEXT)`, `(buffer-create NAME)`, `(buffer-replace! NAME OLD NEW)`.
+- Core calls: `(buffer-append! NAME TEXT)`, `(buffer-create NAME)`, `(buffer-replace! NAME OLD NEW)`.
 - `(find-file PATH)` loads a file without displaying it. File buffers use full paths.
 - `(with-current-buffer NAME THUNK)` runs THUNK when an operation needs `current-buffer`.
 - `(message TEXT)` gives a short echo.

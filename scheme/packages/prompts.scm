@@ -19,7 +19,7 @@
 ;; The default files keep this order, so the prompt bytes stay stable and the
 ;; identity leads. Any other file follows, by name.
 (define *prompt-file-order*
-  '("identity" "scope" "chat-context" "scheme" "discovery"
+  '("identity" "chat-context" "scheme" "discovery"
     "reading" "repository" "browser"))
 
 (define (prompt--rank name)

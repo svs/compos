@@ -2527,7 +2527,7 @@ the chat."
 ;; mail): its preset section is the short driver prompt (the driver preset,
 ;; mcp.scm) and its prompt-disabled list turns off the coding primer.
 (define *llm-driver-prompt-cuts*
-  '("identity" "scope" "chat-context"
+  '("identity" "chat-context"
     "scheme" "discovery" "reading" "repository"
     "browser" "components" "catalog" "recipes"
     "skills" "code" "code-agent"))

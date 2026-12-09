@@ -23,7 +23,7 @@
           (acp (compos-acp-prompt-parts)))
       (check-equal! direct acp "the lane guidance is identical")
       (check-equal! (map car direct)
-                    '("identity" "scope" "chat-context"
+                    '("identity" "chat-context"
                       "scheme" "discovery" "reading" "repository"
                       "browser" "components" "catalog")
                     "the checked-in fragment order is explicit")
@@ -330,7 +330,6 @@
            (parts (chat-prompt-source-parts chat))
            (reading (cadr (assoc "reading" parts)))
            (code (cadr (assoc "repository" parts))))
-      (check-true! (and (assoc "scope" parts) #t) "scope is its own section")
       (check-contains! reading "(block-list BUF)"
                        "reading discovers generic fenced blocks")
       (check-contains! reading "(block-at-line BUF LINE)"

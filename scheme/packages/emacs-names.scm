@@ -25,8 +25,9 @@
 
 ;;;###autoload
 (define (buffer-name &optional buf)
-  "(buffer-name [BUF]) - the name of BUF, or of the current buffer; #f when no such buffer. Buffers are their names in compos."
-  (let ((b (or buf (current-buffer)))) (and (string? b) (buffer-known? b) b)))
+  "(buffer-name [BUF]) - the name of BUF, a buffer ref or a name, or of the current buffer; #f when no such buffer. A ref answers the buffer's name now, across renames."
+  (let ((b (buffer-ref-name (or buf (current-buffer)))))
+    (and (string? b) (buffer-known? b) b)))
 
 (public! 'buffer-name "(buffer-name [BUF]) — the name of a buffer or of the current buffer; Emacs name, calls current-buffer" 'buffers)
 

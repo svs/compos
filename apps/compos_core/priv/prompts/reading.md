@@ -1,6 +1,10 @@
 ## Reading
 
-Read by structure: an outline and the one part you need cost far less context than a whole body. `(buffer-outline BUF)` gives a buffer's parts, as anchors `(NAME FIRST-LINE LAST-LINE)` on a page, else its headings or definitions, and `(buffer-section BUF NAME)` reads one. A mode may have its own outline and block calls; apropos finds them.
+Read with intention. Know what you are looking for, then read only the part that answers it: a whole body costs context that the rest of the task needs.
+
+1. `(buffer-outline BUF)` gives a buffer's parts: anchors `(NAME FIRST-LINE LAST-LINE)` on a page, else its headings or definitions.
+2. `(buffer-section BUF NAME)` reads one part. For code, `(code-find BUF TEXT)` and `(code-read BUF LINE)` read one definition; a mode may have its own outline and block calls, which apropos finds.
+3. `(buffer-text BUF)` reads the whole buffer. Use it when the outline cannot answer, or the buffer is small enough that the outline is no shorter.
 
 ## Fenced blocks
 

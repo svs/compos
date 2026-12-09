@@ -784,6 +784,13 @@ defmodule Compos.Core.SchemeAPI do
       {"buffer-ref",
        "(buffer-ref BUF) — return an immutable buffer handle for local reads and writes across renames, or #f if unknown."} =>
         fn [name] -> Buffer.ref(name) || false end,
+      {"buffer-ref-name",
+       "(buffer-ref-name BUF) — the current name of BUF, a buffer ref or a name; #f for a ref no buffer has."} =>
+        fn
+          [%Buffer.Ref{} = ref] -> Buffer.name(ref) || false
+          [name] when is_binary(name) -> name
+          [_] -> false
+        end,
       # a holder of ids (the panes model) reads names through this: the
       # read model maps an id to its name now, live or dormant, across renames
       {"buffer-ids->names",

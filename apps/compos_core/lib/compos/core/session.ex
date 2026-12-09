@@ -1856,7 +1856,12 @@ defmodule Compos.Core.Session do
       {"with-current-buffer",
        "(with-current-buffer BUF THUNK) — run THUNK with BUF current without displaying it or changing any window."} =>
         fn [buffer, thunk], store ->
-          buffer = to_string(buffer)
+          # a buffer ref names the buffer by id, across renames
+          buffer =
+            case buffer do
+              %Compos.Core.Buffer.Ref{} = ref -> Compos.Core.Buffer.name(ref) || ""
+              other -> to_string(other)
+            end
 
           unless Compos.Core.Buffer.exists?(buffer) do
             raise Compos.Scheme.Eval.Error, message: "no such buffer: #{buffer}"

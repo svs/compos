@@ -20,7 +20,13 @@
 (effects! '(write))
 
 (define *ai-buffer* "*ai*")
-(define *ai-tabs* '("chat" "group" "global" "presets" "prompts" "connectors" "models"))
+(define *ai-tabs* '("chat" "group" "all"))
+;; each top tab is a scope, and its sub tabs are what that scope sets up;
+;; imenu and M-<left> M-<right> reach them
+(define *ai-subs*
+  '(("chat" "setup" "presets" "prompts")
+    ("group" "default" "presets")
+    ("all" "default" "presets" "connectors" "models")))
 
 (defcustom 'ai-suggested-models
   '(("qwen3:8b" "Qwen 3, 8B: a strong all-round model for a laptop")
@@ -46,6 +52,12 @@
         (else s)))
 
 (define (ai--sep? r) (equal? (plist-get r 'kind) "sep"))
+(define (ai--put r k v)
+  (let loop ((xs r) (acc '()))
+    (cond ((null? xs) (append (reverse acc) (list k v)))
+          ((eq? (car xs) k) (append (reverse acc) (list k v) (cddr xs)))
+          (else (loop (cddr xs) (cons (cadr xs) (cons (car xs) acc)))))))
+(define (ai--stamp tab sub rows) (map (lambda (r) (ai--put (ai--put r 'tab tab) 'sub sub)) rows))
 (define (ai--sep tab title) (list 'kind "sep" 'tab tab 'id (string-append "sep:" tab ":" title) 'title title))
 
 (define (ai--first-prose text)
@@ -145,8 +157,35 @@
                     (map (lambda (s) (list 'kind "suggest" 'tab "models" 'id (car s) 'name (car s) 'about (cadr s) 'host local))
                          offer)))))))
 
+(define (ai--sub-rows tab sub)
+  (cond ((equal? sub "setup") (ai--chat-rows))
+        ((and (equal? sub "default") (equal? tab "group")) (ai--group-rows))
+        ((equal? sub "default") (ai--global-rows))
+        ((equal? sub "presets") (ai--preset-rows))
+        ((equal? sub "prompts") (ai--prompt-rows))
+        ((equal? sub "connectors") (ai--connector-rows))
+        ((equal? sub "models") (ai--model-rows))
+        (else '())))
+
 (define (ai--rows buf)
-  (append (ai--chat-rows) (ai--group-rows) (ai--global-rows) (ai--preset-rows) (ai--prompt-rows) (ai--connector-rows) (ai--model-rows)))
+  (apply append
+    (map (lambda (t) (apply append (map (lambda (s) (ai--stamp (car t) s (ai--sub-rows (car t) s))) (cdr t))))
+         *ai-subs*)))
+
+(define (ai--sub buf tab)
+  "the sub tab TAB shows in BUF, its first until one is chosen"
+  (let ((a (assoc tab (or (buffer-local-value 'ai-subs buf) '()))))
+    (if a (cdr a) (cadr (assoc tab *ai-subs*)))))
+
+(define (ai--here? buf r)
+  "#t when ROW is on the tab and sub tab BUF shows"
+  (let ((tab (car (or (list-tab-current buf) (list "chat")))))
+    (and (equal? (plist-get r 'tab) tab) (equal? (plist-get r 'sub) (ai--sub buf tab)))))
+
+(define (ai--sub-bar buf)
+  (let* ((tab (car (or (list-tab-current buf) (list "chat"))))
+         (now (ai--sub buf tab)))
+    (string-join (map (lambda (s) (if (equal? s now) (string-append "▸" s) s)) (cdr (assoc tab *ai-subs*))) "  ")))
 
 (define (ai--cells buf r)
   (let* ((kind (plist-get r 'kind))
@@ -626,7 +665,10 @@
       (cond ((equal? kind "chat") (ai--dialog! "p"))
             ((equal? kind "group-default") (run-command "ai-pick-default"))
             ((equal? kind "global-default") (run-command "ai-pick-default"))
-            ((equal? kind "preset") (run-command "ai-apply"))
+            ((equal? kind "preset")
+             (run-command (cond ((equal? (plist-get r 'tab) "group") "ai-group-default")
+                                ((equal? (plist-get r 'tab) "all") "ai-global-default")
+                                (else "ai-apply"))))
             ((equal? kind "prompt") (run-command "ai-toggle"))
             ((equal? kind "connector") (run-command "ai-test"))
             ((equal? kind "model") (run-command "ai-load"))
@@ -846,16 +888,21 @@
     ("s" "ai-save") ("U" "ai-update-preset") ("G" "ai-group-default") ("A" "ai-global-default") ("a" "ai-apply") ("o" "ai-toggle") ("v" "ai-visit") ("t" "ai-test")
     ("i" "ai-install") ("l" "ai-sign-in") ("k" "ai-key") ("d" "ai-default") ("P" "ai-page")
     ("p" "ai-pick-default") ("c" "ai-clear-default")
-    ("x" "ai-load") ("D" "ai-uninstall") ("g" "ai-refresh") ("q" "quit-window")))
+    ("x" "ai-load") ("D" "ai-uninstall") ("g" "ai-refresh") ("q" "quit-window")
+    ("M-<right>" "ai-sub-next") ("M-<left>" "ai-sub-prev") ("]" "ai-sub-next") ("[" "ai-sub-prev")))
 
 (define *ai-doc*
   (string-append
-    "The LLM setup in one place, in tabs; <left> and <right> step them. Moving the point shows the row's page beside the list, "
-    "and every key works the same on the list and on the page. chat: the chat the app was opened from. group: this group's own default, if it has one. "
-    "global: the Compos default, where a group names none. Each of the three works the same: b the backend, m the model, e the effort, u turns a tool or MCP server on or off, "
-    "p applies a saved preset wholesale. On the chat tab, s also saves the setup as a new preset and U writes it into the preset it runs; G makes it this group's default and A the Compos default. "
-    "On the group tab, c clears its own default and goes back to following the Compos default. presets: every saved preset, a applies it to the chat, G and A make it a default. "
-    "prompts: every prompt section, o turns it on or off in the chat, v edits its file. "
+    "The LLM setup in one place. Three tabs say whose setup it is: chat, the chat the app was opened from; group, this group's own default; "
+    "all, the Compos default where a group names none, and what every chat shares. <left> and <right> step them. "
+    "Each tab has sub tabs: chat has setup, presets and prompts; group has default and presets; all has default, presets, connectors and models. "
+    "M-<left> and M-<right> (or [ and ]) step the sub tabs, and imenu reaches any sub tab or row of any tab. "
+    "Moving the point shows the row's page beside the list, and every key works the same on the list and on the page. "
+    "On a setup or default row: b the backend, m the model, e the effort, u turns a tool or MCP server on or off, p applies a saved preset wholesale. "
+    "On the chat's setup, s saves it as a new preset and U writes it into the preset it runs; G makes it this group's default and A the Compos default. "
+    "On the group default, c goes back to following the Compos default. "
+    "presets: RET applies the preset to the chat on the chat tab, makes it the group default on the group tab and the Compos default on all; a, G and A do each anywhere. "
+    "prompts: o turns a section on or off in the chat, v edits its file. "
     "connectors: t tests one and times the reply, i installs its agent program, l signs in, k adds an API key, "
     "d makes it the default for new chats, P shows it in the connectors app. models: what each model host holds, "
     "and models to install on this machine: x loads one, i installs, D uninstalls. g reads everything again, / narrows, q quits."))
@@ -866,10 +913,12 @@
     'buffer *ai-buffer*
     'transient #f
     'rows ai--rows
-    'key (lambda (buf r) (string-append (plist-get r 'kind) ":" (plist-get r 'id)))
-    'tabs (map (lambda (t) (list t (lambda (buf r) (equal? (plist-get r 'tab) t)))) *ai-tabs*)
-    'separator? (lambda (buf r) (ai--sep? r))
-    'section? (lambda (buf r) (ai--sep? r))
+    'key (lambda (buf r) (ai--row-key r))
+    'tabs (map (lambda (t) (list t (lambda (buf r) (and (equal? (plist-get r 'tab) t) (equal? (plist-get r 'sub) (ai--sub buf t))))))
+               *ai-tabs*)
+    ;; a heading of another tab or sub tab is a plain row the tab drops
+    'separator? (lambda (buf r) (and (ai--sep? r) (ai--here? buf r)))
+    'section? (lambda (buf r) (and (ai--sep? r) (ai--here? buf r)))
     'section-label (lambda (buf r) (plist-get r 'title))
     'markable? (lambda (buf r) #f)
     'columns (lambda (buf) (list (list "name" 30) (list "state" 16) (list "about" #f)))
@@ -882,7 +931,8 @@
     'title (lambda (buf) "AI")
     'meta (lambda (buf)
             (let ((chat (ai--chat)))
-              (string-append (if chat (string-append "setting up " chat) "no chat")
+              (string-append (ai--sub-bar buf) "   ·   "
+                             (if chat (string-append "setting up " chat) "no chat")
                              " · new chats use " *default-connector*)))
     'total (lambda (buf) (length (filter (lambda (r) (not (ai--sep? r))) (list-entries buf))))
     'noun "row"
@@ -890,7 +940,7 @@
     'local-filter #t
     'footer (lambda (buf)
               (append (ai--keys-of (list-current buf))
-                      '(("←/→" "tab") ("/" "filter") ("g" "refresh") ("q" "quit"))))
+                      '(("←/→" "tab") ("M-←/→" "sub tab") ("/" "filter") ("g" "refresh") ("q" "quit"))))
     'keys *ai-keys*))
 
 (define-command "ai-scroll-line-down" "Scroll the page three lines down"
@@ -902,7 +952,7 @@
 
 ;; --- imenu: every row of every tab, under its section -----------------
 
-(define (ai--row-key r) (string-append (plist-get r 'kind) ":" (plist-get r 'id)))
+(define (ai--row-key r) (string-append (plist-get r 'tab) ":" (plist-get r 'sub) ":" (plist-get r 'kind) ":" (plist-get r 'id)))
 
 (define (ai--row-label r)
   (let ((kind (plist-get r 'kind)))
@@ -912,10 +962,17 @@
           ((equal? kind "global-default") "Compos default")
           (else (plist-get r 'name)))))
 
+(define (ai--show-sub! buf tab sub)
+  "show TAB of BUF on its sub tab SUB"
+  (let ((subs (filter (lambda (p) (not (equal? (car p) tab))) (or (buffer-local-value 'ai-subs buf) '()))))
+    (buffer-set-local! buf 'ai-subs (cons (cons tab sub) subs)))
+  (list-tab-go! buf tab))
+
 (define (ai--goto! buf r)
-  "show ROW's tab in BUF, put point on its line and its page beside the list"
-  (unless (equal? (car (list-tab-current buf)) (plist-get r 'tab))
-    (list-tab-go! buf (plist-get r 'tab)))
+  "show ROW's tab and sub tab in BUF, put point on its line and its page beside the list"
+  (unless (and (equal? (car (or (list-tab-current buf) (list #f))) (plist-get r 'tab))
+               (equal? (ai--sub buf (plist-get r 'tab)) (plist-get r 'sub)))
+    (ai--show-sub! buf (plist-get r 'tab) (plist-get r 'sub)))
   (let loop ((os (list-offsets buf)) (es (list-entries buf)))
     (cond ((or (null? os) (null? es)) #f)
           ((and (not (ai--sep? (car es))) (equal? (ai--row-key (car es)) (ai--row-key r)))
@@ -924,39 +981,66 @@
           (else (loop (cdr os) (cdr es)))))
   (ai-show-detail! r))
 
+(define (ai--sub-first buf tab sub)
+  (find (lambda (x) (not (or (ai--sep? x) (equal? (plist-get x 'kind) "note"))))
+        (ai--stamp tab sub (ai--sub-rows tab sub))))
+
+(define (ai--open-sub! buf tab sub)
+  (let ((first (ai--sub-first buf tab sub)))
+    (if first (ai--goto! buf first) (ai--show-sub! buf tab sub))))
+
+(define (ai--sub-step! step)
+  (let* ((buf (ai--list))
+         (tab (car (or (list-tab-current buf) (list "chat"))))
+         (subs (cdr (assoc tab *ai-subs*)))
+         (now (ai--sub buf tab))
+         (i (let loop ((ss subs) (n 0)) (cond ((null? ss) 0) ((equal? (car ss) now) n) (else (loop (cdr ss) (+ n 1)))))))
+    (ai--open-sub! buf tab (list-ref subs (modulo (+ i step) (length subs))))))
+
+(define-command "ai-sub-next" "Show the next sub tab of this tab: chat setup, presets, prompts; all its default, presets, connectors, models"
+  (lambda () (ai--sub-step! 1))
+  'modes '(ai-mode ai-detail-mode))
+
+(define-command "ai-sub-prev" "Show the previous sub tab of this tab"
+  (lambda () (ai--sub-step! -1))
+  'modes '(ai-mode ai-detail-mode))
+
 ;; The target of an imenu row, made here and not inside the loop of
 ;; ai--imenu-rows. A lambda keeps every local it can see. Inside the loop
 ;; it kept the list of the rows before it, and each of those rows holds
 ;; a lambda that kept its own list: the daemon reads such a value in
 ;; time that doubles with each row, and Cmd-i stopped the editor.
 (define (ai--imenu-target buf row) (lambda () (ai--goto! buf row)))
+(define (ai--imenu-sub-target buf tab sub) (lambda () (ai--open-sub! buf tab sub)))
 
 (define (ai--imenu-rows buf)
-  ;; (LINE KIND NAME DOC TARGET WHERE): the kind is the tab, so the prompt
-  ;; has a tab for each; a section heads its rows, which fold under it
-  (let loop ((rs (ai--rows buf)) (sec #f) (acc '()))
-    (if (null? rs) (reverse acc)
-        (let ((r (car rs)))
-          (cond ((ai--sep? r)
-                 (let ((first (find (lambda (x) (not (ai--sep? x))) (cdr rs))))
-                   (loop (cdr rs) (plist-get r 'title)
-                         (if (and first (equal? (plist-get first 'tab) (plist-get r 'tab)) (not (equal? (plist-get first 'kind) "note")))
-                             (cons (list 1 (plist-get r 'tab) (plist-get r 'title) "" (ai--imenu-target buf first) "list") acc)
-                             acc))))
-                ((equal? (plist-get r 'kind) "note") (loop (cdr rs) sec acc))
-                (else
-                 (let ((cells (ai--cells buf r)))
-                   (loop (cdr rs) sec
-                         (cons (list 1 (plist-get r 'tab) (string-append "   " (ai--row-label r))
-                                     (let ((s (cadr cells))) (if (pair? s) (car s) s))
-                                     (ai--imenu-target buf r) (or sec "list"))
-                               acc)))))))))
+  ;; (LINE KIND NAME DOC TARGET WHERE): the kind is the top tab, so the
+  ;; prompt has a tab for each of chat, group and all; each sub tab heads
+  ;; its rows, which fold under it
+  (apply append
+    (map (lambda (t)
+           (apply append
+             (map (lambda (sub)
+                    (let ((rows (filter (lambda (r) (not (or (ai--sep? r) (equal? (plist-get r 'kind) "note"))))
+                                        (ai--stamp (car t) sub (ai--sub-rows (car t) sub)))))
+                      (cons (list 1 (car t) sub "" (ai--imenu-sub-target buf (car t) sub) "list")
+                            (map (lambda (r)
+                                   (let ((cells (ai--cells buf r)))
+                                     (list 1 (car t) (string-append "   " (ai--row-label r))
+                                           (let ((s (cadr cells))) (if (pair? s) (car s) s))
+                                           (ai--imenu-target buf r) sub)))
+                                 rows))))
+                  (cdr t))))
+         *ai-subs*)))
 
 (define (ai--imenu-snapshot buf)
-  ;; a preview moves the tab and point: C-g puts both back
-  (let ((tab (car (list-tab-current buf))) (pt (with-current-buffer buf (lambda () (point)))))
+  ;; a preview moves the tab, the sub tab and point: C-g puts all back
+  (let ((tab (car (list-tab-current buf)))
+        (subs (buffer-local-value 'ai-subs buf))
+        (pt (with-current-buffer buf (lambda () (point)))))
     (lambda ()
-      (unless (equal? (car (list-tab-current buf)) tab) (list-tab-go! buf tab))
+      (buffer-set-local! buf 'ai-subs subs)
+      (if (equal? (car (list-tab-current buf)) tab) (list-refresh! buf) (list-tab-go! buf tab))
       (with-current-buffer buf (lambda () (goto-char! pt)))
       (let ((r (list-current buf))) (when (and r (not (ai--sep? r))) (ai-show-detail! r))))))
 

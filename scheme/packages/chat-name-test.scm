@@ -52,50 +52,30 @@
         (check-equal! (group-chat-name id) "*chat:notes.md*"
                       "a path label reads as the file, not the path")))))
 
-(deftest 'renaming-a-group-renames-its-chat
-  "the chat is named for the group, so it follows the group"
+(deftest 'a-buffers-own-chat-is-named-c-and-the-buffer
+  "a group has no chat of its own: the chat is its main buffer's, and keeps its name"
   (lambda ()
-    (let* ((id (group-record-create! "zzname-before"))
+    (let* ((doc (test-buffer! "*zz-doc-own*" "text\n"))
+           (id (group-record-create! "*zz-doc-own*"))
+           (_ (buffer-add-group! doc id))
            (chat (group-chat id)))
-      (check-equal! chat "*chat:zzname-before*" "the chat is born named for its group")
-
-      (group-rename! id "zzname-after")
-      (check-true! (buffer-known? "*chat:zzname-after*") "the chat took the new name")
-      (check-false! (buffer-known? "*chat:zzname-before*") "and left the old one")
-
+      (check-equal! chat "C: *zz-doc-own*" "the group's chat is the buffer's own")
+      (check-true! (buffer-local-value 'inhibit-retitle chat) "and keeps its name")
+      (check-false! (chat-title chat "Something else") "the titler cannot rename it")
+      (when (buffer-local-value 'agent-slug chat)
+        (llm-session-close! (buffer-local-value 'agent-slug chat)))
       (t--rn-drop! id)
-      (t--rn-kill! "*chat:zzname-before*" "*chat:zzname-after*"))))
+      (t--rn-kill! chat "*zz-doc-own*"))))
 
-(deftest 'renaming-the-buffer-a-group-is-named-for-moves-the-group-and-the-chat
-  "the reported case: the work is renamed and the chat beside it follows"
+(deftest 'a-group-with-no-work-makes-no-chat
+  "nothing is created for a group that has no buffer to accompany"
   (lambda ()
-    (let* ((doc (test-buffer! "*zz-doc-before*" "text\n"))
-           (id (group-record-create! "*zz-doc-before*"))
-           (chat (group-chat id)))
-      (check-equal! chat "*chat:*zz-doc-before**" "the chat is named for the buffer")
+    (let ((id (group-record-create! "zzname-empty")))
+      (check-false! (group-chat id) "no chat")
+      (check-false! (buffer-known? "*chat:zzname-empty*") "and no group-named one")
+      (t--rn-drop! id))))
 
-      (rename-buffer! doc "*zz-doc-after*")
 
-      (check-equal! (group-name id) "*zz-doc-after*" "the group followed the buffer")
-      (check-true! (buffer-known? "*chat:*zz-doc-after**") "and the chat followed the group")
-
-      (t--rn-drop! id)
-      (t--rn-kill! "*zz-doc-before*" "*zz-doc-after*"
-                   "*chat:*zz-doc-before**" "*chat:*zz-doc-after**"))))
-
-(deftest 'a-name-the-person-typed-sticks
-  "a manual rename is not the derived name, so no re-derive replaces it"
-  (lambda ()
-    (let* ((id (group-record-create! "zzname-manual"))
-           (chat (group-chat id)))
-      (rename-buffer! chat "*my own name*")
-      (check-equal! (group-chat-rederive! id) "*my own name*"
-                    "the re-derive leaves it alone")
-      (check-true! (buffer-known? "*my own name*") "the typed name is still there")
-      (check-false! (buffer-known? "*chat:zzname-manual*") "and the derived one is not back")
-
-      (t--rn-drop! id)
-      (t--rn-kill! "*chat:zzname-manual*" "*my own name*"))))
 
 (deftest 'a-chat-the-old-namer-titled-goes-back-to-its-groups-name
   "no memory of a derived name means the name predates the rule"

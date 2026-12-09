@@ -2306,8 +2306,8 @@ defmodule Compos.Core.Session do
       # rows out, and INDEX says which one wears the highlight. A row is
       # (LABEL HINT . REST); REST is the prompt's own and never travels.
       {"minibuffer-rail!",
-       "(minibuffer-rail! ROWS INDEX FOCUSED) — set the palette's right-hand list. ROWS is ((LABEL HINT ...) ...), INDEX the row on, FOCUSED whether the arrows are in it; '() clears it."} =>
-        fn [rows, index, focused] ->
+       "(minibuffer-rail! ROWS INDEX FOCUSED [TITLE]) — set the palette's right-hand list. ROWS is ((LABEL HINT ...) ...), INDEX the row on, FOCUSED whether the arrows are in it, TITLE its heading; '() clears it."} =>
+        fn [rows, index, focused | rest] ->
           rail =
             case rows do
               [_ | _] ->
@@ -2315,6 +2315,11 @@ defmodule Compos.Core.Session do
 
                 %{
                   focused: focused not in [false, nil],
+                  title:
+                    case rest do
+                      [t | _] when is_binary(t) -> t
+                      _ -> nil
+                    end,
                   rows:
                     rows
                     |> Enum.with_index()

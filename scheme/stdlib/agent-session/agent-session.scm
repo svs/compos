@@ -226,6 +226,9 @@
 (define (agent-send-msg! slug raw)
   (agent-note-turn-source! (agent-buf slug) slug raw)
   (let* ((buf (agent-buf slug))
+         (_ (when (and buf (not (agent-wake-source raw))
+                       (not (buffer-local-value 'chat-auto-continuing buf)))
+              (buffer-set-local! buf 'chat-auto-continue-count 0)))
          ;; a one-shot note - a skill body a mode pushed - rides the next
          ;; message exactly once, then clears
          (once (or (buffer-local-value 'chat-note-once buf) ""))
@@ -1046,8 +1049,9 @@
 (define (chat-finish-turn-end! slug stop-reason ok?)
   (let ((buf (agent-buf slug)))
     (when (and (string? buf) (buffer-exists? buf))
-      ;; only a plain turn end arms auto-close; finish and dismiss settle it
+      ;; only a plain turn end arms auto-close and auto-continue; finish and dismiss settle it
       (buffer-set-local! buf 'chat-auto-close-armed #f)
+      (buffer-set-local! buf 'chat-auto-continue-armed #f)
       ;; a turn the reaper did not start makes a kept chat one it may ask again
       (when (and (buffer-local-value 'chat-reaped buf) (not (buffer-local-value 'chat-dismiss-pending buf)))
         (buffer-set-local! buf 'chat-reaped #f))
@@ -1060,7 +1064,9 @@
                    (buffer-set-local! buf 'chat-finish-asked #t)
                    (agent-send-msg! slug (chat-dismiss--ask)))
                  (chat-finish--settle! buf slug ok? stop-reason)))
-            (else (chat-auto-close--turn-end! buf slug ok? stop-reason))))))
+            (else
+              (chat-auto-close--turn-end! buf slug ok? stop-reason)
+              (chat-auto-continue--turn-end! buf ok? stop-reason))))))
 
 (define (chat-finish! outcome summary &optional buf0)
   (let* ((buf (or buf0 (current-buffer)))
@@ -1178,6 +1184,54 @@
         (message (string-append "Done: " title))))))
 
 (add-hook! 'chat-status-hook 'chat-auto-close--status!)
+
+;; a turn judged still working keeps going on its own, up to chat-auto-continue-max
+;; times in a row before stopping to wait for the user
+(defcustom 'chat-auto-continue #t
+  "Keep a chat going on its own while its turn summary judges the goal still working, instead of waiting for Continue."
+  'group 'chat 'type 'boolean)
+
+(defcustom 'chat-auto-continue-max 2
+  "Maximum consecutive auto-continues before stopping and waiting for the user."
+  'group 'chat 'type 'integer)
+
+(define (chat-auto-continue--turn-end! buf ok? stop-reason)
+  (buffer-set-local! buf 'chat-auto-continue-armed
+    (and ok? (not (equal? stop-reason "cancelled")))))
+
+(define (chat-auto-continue--status! buf status why)
+  (cond
+    ((not (and (string? buf) (buffer-exists? buf))) #f)
+    ((not (eq? status 'working))
+     (buffer-set-local! buf 'chat-auto-continue-count 0)
+     (buffer-set-local! buf 'chat-auto-continue-armed #f))
+    (else
+     (let* ((slug (agent-slug-of buf))
+            (count (or (buffer-local-value 'chat-auto-continue-count buf) 0))
+            (info (and slug (agent-info slug))))
+       ;; never over the user's draft, never into a running/cancelled/failed turn,
+       ;; never past the cap, and never when waiting on a listener, permission, or question
+       (when (and chat-auto-continue
+                  slug
+                  (boundp 'chat-continue!)
+                  (buffer-local-value 'chat-auto-continue-armed buf)
+                  (< count (or chat-auto-continue-max 0))
+                  (equal? (agent-status slug) 'idle)
+                  (not (buffer-local-value 'chat-turn-active buf))
+                  (equal? (string-trim (or (chat-input-text buf) "")) "")
+                  (not (and (pair? info) (plist-get info 'permission)))
+                  (not (and (boundp 'agent-listeners) (pair? (agent-listeners buf))))
+                  (not (and (boundp 'questions-of-chat) (pair? (questions-of-chat (chat-stable-id! buf))))))
+         (buffer-set-local! buf 'chat-auto-continue-armed #f)
+         (buffer-set-local! buf 'chat-auto-continue-count (+ count 1))
+         (buffer-set-local! buf 'chat-auto-continuing #t)
+         (unwind-protect
+           (lambda () (report-errors "chat-auto-continue" (lambda () (chat-continue! buf))))
+           (lambda ()
+             (when (buffer-exists? buf)
+               (buffer-set-local! buf 'chat-auto-continuing #f)))))))))
+
+(add-hook! 'chat-status-hook 'chat-auto-continue--status!)
 
 (when (boundp 'cron-define!)
   (cron-define! "chat-reap" "*/5 * * * *" 'call 'chat-reap! 'save #f))

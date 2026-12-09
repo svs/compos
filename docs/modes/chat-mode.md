@@ -4,10 +4,10 @@
 
 ## Open
 
-- `C-c c` or `C-c w` (`chat-companion`): open or toggle the current group's chat.
+- `C-c c` or `M-o` (`llm-companion-open`): open or toggle the current buffer's own chat, `C: <buffer>`.
 - `C-c n` (`chat-new`): start a new chat in the current group.
-- `C-c RET` (`chat-companion-ask`): ask the group chat a question without leaving your current buffer.
-- `C-c r` (`chat-send-region`): insert the selected region into the group chat's input box.
+- `C-c RET` (`chat-companion-ask`): ask the current buffer's own chat a question without leaving it.
+- `C-c r` (`chat-send-region`): insert the selected region into the current buffer's own chat.
 - `M-o` (`llm-companion-open`): open a context-aware chat tailored to the current buffer or page.
 - `C-c a n` (`agent-open`): spawn a separate agent thread for an independent task.
 

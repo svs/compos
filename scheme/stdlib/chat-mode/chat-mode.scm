@@ -543,7 +543,9 @@
 ;;; wire from its own text, gptel style, and the reply renders into the
 ;;; document through the inline path while the chat records it.
 
-(define (llm-mode--companion-name buf) (string-append "*chat:" buf "*"))
+;; a buffer's own chat is named for it, C: and the buffer's name, and keeps
+;; that name: the auto-titler never renames it
+(define (llm-mode--companion-name buf) (string-append "C: " buf))
 
 ;; the document's chat, made and attached when it is missing or its
 ;; session is gone (a restart brings the buffer back, not the session)
@@ -711,11 +713,17 @@
             (let ((pm (buffer-local-value 'chat-permission-mode buf)))
               (when pm (buffer-set-local! name 'chat-permission-mode pm)))))
       (buffer-relate! name 'companion buf)
+      (buffer-set-local! name 'chat-title name)
+      (buffer-set-local! name 'inhibit-retitle #t)
       (chat-task-init! name buf))
     ;; the chat is in its document's group, not the frame's, set before the
     ;; agent attaches so nothing starts a group of its own for it
     (when (and g (not (equal? (buffer-group name) g)))
       (chat-set-group! name g))
+    ;; a chat in a worktree's group works in that worktree
+    (when (and g (boundp 'workspace-chat-inherit!)
+               (not (buffer-local-value 'workspace-root name)))
+      (workspace-chat-inherit! name (group-name g)))
     (llm-mode--companion-remember! buf name g)
     (let ((slug (buffer-local-value 'agent-slug name)))
       (unless (and slug (member slug (agent-list))
@@ -891,7 +899,14 @@
                (made (llm-mode--companion! buf (buffer-llm-model buf) group))
                ;; a mode that names its chats names this one before it speaks, so no title is guessed from the opening
                (title (and new? (chat-mode-title buf)))
-               (chat (or (and title (chat-title made title) (llm-mode--companion-existing buf)) made)))
+               ;; the companion keeps its name against the auto-titler, not against its mode
+               (chat (or (and title
+                              (begin (buffer-set-local! made 'inhibit-retitle #f)
+                                     (let ((t (chat-title made title)))
+                                       (buffer-set-local! (or t made) 'inhibit-retitle #t)
+                                       t))
+                              (llm-mode--companion-existing buf))
+                         made)))
           (list chat new?)))))
 
 (define (llm-companion-open! buf &optional bundle)
@@ -1459,7 +1474,11 @@ the chat."
     (let ((buf (current-buffer))
           (text (region-text)))
       (if (chat-buffer? buf)
-          (message "Already in a chat")
+          ;; from a buffer's own chat, back to the buffer
+          (let ((src (buffer-relation buf 'companion)))
+            (cond ((not (and (string? src) (buffer-known? src))) (message "Already in a chat"))
+                  ((window-showing src) (select-window! (window-showing src)))
+                  (else (switch-to-buffer! src))))
           (let ((chat (llm-companion-open! buf)))
             (unless (equal? text "")
               (with-current-buffer chat
@@ -2165,7 +2184,9 @@ the chat."
     ;; tool calls that closed with no input in this turn (agent.scm)
     agent-orphan-tools
     ;; turn summary generation, last error, notice guard and summary failure
-    chat-summary-gen agent-turn-error chat-goal-noted chat-summary-error))
+    chat-summary-gen agent-turn-error chat-goal-noted chat-summary-error
+    ;; auto-close and auto-continue turn guards
+    chat-auto-close-armed chat-auto-continue-armed chat-auto-continue-count chat-auto-continuing))
 
 (define (chat-clear-locals! buf keys)
   ;; One write for the set: each buffer-set-local! is a broadcast, a frame
@@ -3162,7 +3183,8 @@ input start, and a region worked out again would cut the wrong bytes."
 (global-set-key "C-c r" "chat-send-region")
 (global-set-key "C-c q" "llm-ask")
 ;; C-c c goes to the companion, C-c C to the chat window you used last
-(global-set-key "C-c c" "chat-companion")
+;; the group's chat is deprecated: C-c c opens this buffer's own chat, as M-o does
+(global-set-key "C-c c" "llm-companion-open")
 (global-set-key "C-c C" "chat-window-select")
 
 (global-set-key "C-c RET" "chat-companion-ask")

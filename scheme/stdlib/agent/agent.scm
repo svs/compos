@@ -164,6 +164,7 @@
 
       ((equal? type 'user-msg)
        (buffer-set-local! buf 'chat-turn-active #t)
+       (buffer-set-local! buf 'agent-turn-error #f)
        ;; the turn's clock: turn-end writes the timing line from it
        (buffer-set-local! buf 'agent-turn-t0 (monotonic-ms))
        ;; the conversation of record is the truth on EVERY backend: the api
@@ -448,8 +449,9 @@
        (when (boundp (quote code-agent-apply-pending!))
          (code-agent-apply-pending! buf))
        ;; chat.scm listens too: a finished turn says what the agent just
-       ;; did, one line, from the on-device card writer
-       (when (boundp (quote chat-summary-turn!))
+       ;; did, one line, and judges its goal; a user-cancelled turn is skipped
+       (when (and (boundp (quote chat-summary-turn!))
+                  (not (member (plist-get e 'stop-reason) '("cancelled" "canceled" "aborted"))))
          (chat-summary-turn! buf))
        ;; the chat log: every completed turn writes the conversation to
        ;; <compos-home>/chats (chat.scm loads after this file)
@@ -463,6 +465,7 @@
       ((equal? type 'error)
        (chat-activity! buf #f)
        (buffer-set-local! buf 'chat-turn-active #f)
+       (buffer-set-local! buf 'agent-turn-error (plist-get e 'text))
        (agent-finalize-running-tools! buf "failed")
        (let ((start (agent-render! slug
                       (string-append "\n[error: " (plist-get e 'text) "]\n")

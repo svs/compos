@@ -1077,7 +1077,11 @@
       ((equal? kind "status")
        (list 'tag "c-summary" 'class "ag-status" 'attrs '(("kind" "status"))
              'children (list (chat-view--label "SUMMARY")
-                             (list 'tag "c-group" 'class "ag-status-text" 'range (list s e)))))
+                             (list 'tag "c-group" 'class "ag-status-text" 'range (list s e))
+                             ;; the chat stays at the bottom: the way back is this link
+                             (chat-view--button "ag-status-prev"
+                                                (string-append "chat-summary-prev:" (number->string s))
+                                                "‹ previous"))))
       ((equal? kind "image")
        (let ((path (nth 3 b)))
          (list 'tag "c-user" 'class "ag-user ag-image"
@@ -1440,32 +1444,94 @@
                   (if hit (cadr hit) (chat-view-block buf b open))))
               raw))))))
 
-(define (chat-view--waits-card buf)
-  "() or the one card saying what chat BUF waits on you for, from its turn summary;
-a blocked chat's card ends with Unblock, so the last thing on screen is the way on"
-  (let ((why (buffer-local-value 'chat-goal-why buf))
-        (goal (buffer-local-value 'chat-goal-status buf)))
+(define (chat-view--has-open-question? buf)
+  (or (pair? (or (buffer-local-value 'chat-questions buf) '()))
+      (and (find (lambda (blk)
+                   (or (member (nth 2 blk) '("question" "permission"))
+                       (and (equal? (nth 2 blk) "filed-question")
+                            (not (string? (nth 6 blk))))))
+                 (agent-blocks buf))
+           #t)))
+
+(define (chat-view--status-block buf)
+  "the status block for chat BUF's current goal verdict and next step, or #f while a turn runs"
+  (let* ((goal (buffer-local-value 'chat-goal-status buf))
+         (why (let ((w (buffer-local-value 'chat-goal-why buf)))
+                (if (and (string? w) (not (equal? (string-trim w) ""))) (string-trim w) #f)))
+         ;; a chat whose work is done and that waits to see it hold
+         ;; (agent-fleet's chat-observe!) shows that over its verdict
+         (obs (and (boundp 'chat-observing) (chat-observing buf))))
     (cond
-      ((or (buffer-local-value 'chat-turn-active buf)
-           (pair? (or (buffer-local-value 'chat-questions buf) '())))
-       '())
-      ((and (eq? goal 'needs-you) (string? why) (not (equal? (string-trim why) "")))
-       (list (list 'tag "c-question" 'class "ag-question ag-filed-question" 'attrs '(("kind" "waits"))
-                   'children
-                   (list (chat-view--text "c-headline" "ag-question-title" (string-append "Waits on you: " why))
-                         (chat-view--text "c-hint" "ag-question-hint" "Type your answer below.")))))
-      ((eq? goal 'blocked)
-       (list (list 'tag "c-question" 'class "ag-question ag-filed-question" 'attrs '(("kind" "blocked"))
-                   'children
-                   (list (chat-view--text "c-headline" "ag-question-title"
-                           (if (and (string? why) (not (equal? (string-trim why) "")))
-                               (string-append "Blocked: " why)
-                               "Blocked"))
-                         (list 'tag "c-answers" 'class "ag-question-answers"
-                               'children (list (chat-view--button "ag-btn answer" "chat-unblock" "Unblock")))
-                         (chat-view--text "c-hint" "ag-question-hint"
-                           "Unblock sends what you typed below, or tells it to carry on.")))))
-      (else '()))))
+      ((buffer-local-value 'chat-turn-active buf) #f)
+      ((and (not obs)
+            (or (not (symbol? goal))
+                (and (eq? goal 'needs-you) (chat-view--has-open-question? buf))))
+       #f)
+      (else
+       (let* ((spec (cond
+                      (obs
+                       (list "observing" "OBSERVING"
+                             (let ((w (plist-get obs 'what))) (if (and (string? w) (not (equal? w ""))) w "Waiting to see the change hold."))
+                             (list (chat-view--button "ag-btn ag-status-btn" "chat-observe-worked" "Worked")
+                                   (chat-view--button "ag-btn ag-status-btn" "chat-observe-failed" "Didn't work"))
+                             "Next: Worked marks it success; Didn't work sends your draft and puts it back to work."))
+                      ((eq? goal 'needs-you)
+                       (list "needs-you" "NEEDS YOU" (or why "Waiting for your reply.")
+                             '() "Next: type your answer below."))
+                      ((eq? goal 'blocked)
+                       (list "blocked" "BLOCKED" (or why "Blocked.")
+                             (list (chat-view--button "ag-btn ag-status-btn" "chat-unblock" "Unblock"))
+                             "Next: click Unblock to send your draft, or tell it to carry on."))
+                      ((eq? goal 'working)
+                       (list "working" "WORKING" (or why "Goal not reached yet.")
+                             (list (chat-view--button "ag-btn ag-status-btn" "chat-continue" "Continue"))
+                             "Next: click Continue or type your next instruction below."))
+                      ((eq? goal 'success)
+                       (list "success" "SUCCESS" (or why "Goal reached.")
+                             (list (chat-view--button "ag-btn ag-status-btn" "chat-archive" "Archive"))
+                             "Next: archive this chat or type a follow-up below."))
+                      (else
+                       (list "idle" "IDLE" (or why "No goal yet.")
+                             '() "Next: tell this chat what to work on below."))))
+              (tone (nth 0 spec)) (badge (nth 1 spec)) (headline (nth 2 spec))
+              (buttons (nth 3 spec)) (hint (nth 4 spec)))
+         (list 'tag "c-question"
+               'class (string-append "ag-question ag-status-card ag-status-tone-" tone)
+               'attrs (list (list "kind" "status") (list "status" tone))
+               'children
+               (append
+                 (list (list 'tag "c-headline" 'class "ag-status-card-head"
+                             'children (list (chat-view--text "c-badge" "ag-status-badge" badge)
+                                             (chat-view--text "c-text" "ag-question-title" headline))))
+                 (if (pair? buttons)
+                     (list (list 'tag "c-answers" 'class "ag-question-answers" 'children buttons))
+                     '())
+                 (list (chat-view--text "c-hint" "ag-question-hint" hint)))))))))
+
+(define (chat-view--summary-node? v)
+  (and (pair? v) (equal? (plist-get v 'tag) "c-summary")))
+
+(define (chat-view--with-child node child)
+  (let loop ((xs node) (acc '()))
+    (cond ((null? xs) (reverse acc))
+          ((and (eq? (car xs) 'children) (pair? (cdr xs)))
+           (append (reverse acc) (list 'children (append (cadr xs) (list child))) (cddr xs)))
+          (else (loop (cdr xs) (cons (car xs) acc))))))
+
+(define (chat-view--attach-last-status children card)
+  "attach CARD to the last c-summary block in oldest-first CHILDREN; answers (CHILDREN ATTACHED?)"
+  (if (not card)
+      (list children #f)
+      (let loop ((rs (reverse children)) (acc '()) (done? #f))
+        (cond ((null? rs) (list acc done?))
+              ((and (not done?) (chat-view--summary-node? (car rs)))
+               (loop (cdr rs) (cons (chat-view--with-child (car rs) card) acc) #t))
+              (else (loop (cdr rs) (cons (car rs) acc) done?))))))
+
+(define (chat-view--waits-card buf)
+  "() or the status card for chat BUF when no summary block in the transcript carries it"
+  (let ((card (chat-view--status-block buf)))
+    (if card (list card) '())))
 
 (define (chat-view--filed-question b)
   "a question this chat filed with questions-ask!, B being (S E \"filed-question\" ID QUESTION LABELS ANSWER):
@@ -1486,8 +1552,12 @@ open, one button per option and Other…; answered, the answer under it"
                             (list (chat-view--button "ag-btn answer" (string-append "chat-question:answer:" id) "Other…")))))))))
 
 (define (chat-view-tree buf children verbosity queued activity hidden)
+  (let* ((status-card (chat-view--status-block buf))
+         (placed (chat-view--attach-last-status children status-card))
+         (tx-children (car placed))
+         (attached? (cadr placed)))
   (append
-    (list (chat-surface-transcript children
+    (list (chat-surface-transcript tx-children
             (list 'class (string-append "ag-verbosity-" verbosity)
                   'attrs (list (list "verbosity" verbosity) (list "buffer" buf))
                   ;; the first drawn block keeps its index in the whole
@@ -1501,9 +1571,9 @@ open, one button per option and Other…; answered, the answer under it"
                                  (chat-view--button "ag-queued-now" (string-append "chat-queued-now:" q) "Send now")
                                  (list 'tag "c-group" 'class "ag-user-text" 'text q))))
          queued)
-    ;; a chat whose turn ended waiting on you and that filed nothing: what it
-    ;; waits for sits here, over the input, so it is never up the transcript
-    (chat-view--waits-card buf)
+    ;; when the transcript has a last summary block, the status block sits
+    ;; inside it; otherwise fall back to showing it above the input
+    (if (and status-card (not attached?)) (list status-card) '())
     ;; the row is always there, blank when idle: it hides during a tool
     ;; call and comes back for thinking, and a row that comes and goes
     ;; moves the input up and down under the reader
@@ -1534,7 +1604,7 @@ open, one button per option and Other…; answered, the answer under it"
                   ;; the keys live on M-x chat-help, behind a small ?
                   ;; while a turn runs, the empty input says how to stop it
                   'hint (if (buffer-local-value 'chat-turn-active buf) "C-c C-c cancels" "")
-                  'after (list (chat-view--button "ag-help" "chat-cmd:chat-help" "?")))))))
+                  'after (list (chat-view--button "ag-help" "chat-cmd:chat-help" "?"))))))))
 
 (effects! '(write))
 
@@ -1585,6 +1655,8 @@ open, one button per option and Other…; answered, the answer under it"
                       (buffer-local-value 'chat-view-reveal buf)
                       (buffer-local-value 'chat-view-nav buf)
                       (and (buffer-local-value 'chat-turn-active buf) #t)
+                      (buffer-local-value 'chat-goal-status buf)
+                      (buffer-local-value 'chat-goal-why buf)
                       chat-view-window-bytes))
            (m (chat-view--memo buf)))
       (unless (and m (equal? (nth 0 m) raw)
@@ -1669,6 +1741,52 @@ open, one button per option and Other…; answered, the answer under it"
     buf))
 (public! 'chat-unblock! "(chat-unblock! BUF) -- chat BUF leaves Blocked and is sent the draft in its input, else a word to carry on")
 
+(define (chat-continue! buf)
+  "send the draft in chat BUF's input, else Continue., to keep working toward its goal"
+  (let ((draft (string-trim (or (chat-input-text buf) ""))))
+    (with-current-buffer buf
+      (lambda ()
+        (when (equal? draft "") (chat-replace-input! buf "Continue."))
+        (run-command "agent-send")))
+    (chat-view-sync! buf)
+    buf))
+(public! 'chat-continue! "(chat-continue! BUF) -- send the draft in chat BUF's input, else Continue.")
+
+(define-style! 'chat-status-card "
+.ag-status .ag-status-card { grid-column: 1 / -1; margin: 6px 0 0; }
+.ag-status-card {
+  border-color: var(--status-tone, var(--accent-fg, #26356b));
+  background: color-mix(in srgb, var(--status-tone, var(--accent-fg, #26356b)) 7%, var(--window-bg, var(--paper, #ffffff)));
+}
+.ag-status-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.ag-status-card .ag-question-title {
+  color: var(--default-fg, var(--ink, inherit));
+  font-weight: 600;
+}
+.ag-status-badge {
+  display: inline-block; padding: 1px 6px; font-size: calc(var(--ag-base, 14px) * 0.68);
+  font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
+  background: var(--window-bg, var(--paper, #ffffff));
+  color: var(--status-tone, var(--default-fg, #111111));
+  border: 1px solid var(--status-tone, var(--default-fg, #111111));
+}
+.ag-status-card .ag-btn.ag-status-btn {
+  background: var(--window-bg, var(--paper, #ffffff));
+  color: var(--default-fg, var(--ink, #111111));
+  border: 1.5px solid var(--status-tone, var(--default-fg, #111111));
+  font-weight: 600;
+}
+.ag-status-card .ag-btn.ag-status-btn:hover {
+  background: var(--status-tone, var(--default-fg, #111111));
+  color: var(--window-bg, var(--paper, #ffffff));
+}
+.ag-status-tone-success { --status-tone: var(--ok-fg, #2e6b45); }
+.ag-status-tone-working { --status-tone: var(--accent-fg, #26356b); }
+.ag-status-tone-needs-you { --status-tone: color-mix(in srgb, var(--warn-fg, #8a5300) 75%, var(--default-fg, #000000)); }
+.ag-status-tone-blocked { --status-tone: var(--alert-fg, var(--error-fg, #9b2c2c)); }
+.ag-status-tone-idle { --status-tone: var(--agent-meta-fg, #555555); }
+")
+
 (add-hook! (list 'block-click 'chat)
   (lambda (buf id)
     (cond
@@ -1689,11 +1807,29 @@ open, one button per option and Other…; answered, the answer under it"
        (run-command (substring-bytes id 9 (string-byte-length id)))
        (chat-view-sync! buf)
        #t)
+      ((string-prefix? "chat-summary-prev:" id)
+       (chat-view-show-previous-summary! buf (string->number (substring-bytes id 18 (string-byte-length id))))
+       #t)
       ((string-prefix? "chat-queued-now:" id)
        (chat-send-queued-now! buf (substring-bytes id 16 (string-byte-length id)))
        #t)
       ((equal? id "chat-unblock")
        (chat-unblock! buf)
+       #t)
+      ((equal? id "chat-observe-worked")
+       (chat-observe-worked! buf)
+       #t)
+      ((equal? id "chat-observe-failed")
+       (chat-observe-failed! buf)
+       #t)
+      ((equal? id "chat-continue")
+       (chat-continue! buf)
+       #t)
+      ((equal? id "chat-archive")
+       (when (boundp 'agents-archive!)
+         (agents-archive! buf)
+         (when (boundp 'agents-relist!) (agents-relist!))
+         (message (string-append "archived " buf)))
        #t)
       ((string-prefix? "chat-image-drop:" id)
        (chat-image-drop! buf (string->number (substring-bytes id 16 (string-byte-length id))))
@@ -1733,6 +1869,29 @@ open, one button per option and Other…; answered, the answer under it"
          (row? (and (pair? kids) (equal? (plist-get (car kids) 'class) "ag-earlier")))
          (hidden (if row? (+ 1 (or (plist-get root 'index-base) 0)) 0)))
     (list hidden (+ hidden (length kids) (if row? -1 0)))))
+
+(define (chat-view-show-previous-summary! buf start)
+  "put the summary before the one that starts at START at the top of the chat BUF; the first one goes to the top of the chat"
+  (let* ((raw (agent-blocks buf))
+         (m (chat-view--memo buf))
+         (skipped (or (and m (list? (nth 2 m)) (nth 2 m)) '()))
+         ;; the raw index of the nearest summary above START
+         (k (let loop ((bs raw) (i 0) (best #f) (at -1))
+              (cond ((null? bs) best)
+                    ((and (equal? (nth 2 (car bs)) "status") (integer? start)
+                          (< (nth 0 (car bs)) start) (> (nth 0 (car bs)) at))
+                     (loop (cdr bs) (+ i 1) i (nth 0 (car bs))))
+                    (else (loop (cdr bs) (+ i 1) best at)))))
+         ;; its place among the drawn blocks, oldest first, as chat-view-step! counts
+         (shown (and k (not (member k skipped))
+                     (- k (length (filter (lambda (j) (< j k)) skipped)))))
+         (drawn (- (length raw) (length skipped)))
+         (newest-first? (and (pair? raw) (pair? (cdr raw))
+                             (> (nth 0 (car raw)) (nth 0 (car (last-pair raw))))))
+         (idx (cond ((not shown) 0)
+                    (newest-first? (- drawn 1 shown))
+                    (else shown))))
+    (chat--show-block! buf idx)))
 
 (define (chat-view-step! buf delta)
   (when (chat-rich-view? buf)

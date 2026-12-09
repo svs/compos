@@ -987,7 +987,7 @@
       (if (equal? text "")
           (message "No region")
           (begin
-            (unless (chat-buffer? (current-buffer)) (run-command "chat-companion"))
+            (unless (chat-buffer? (current-buffer)) (run-command "llm-companion-open"))
             (insert! (string-append "```\n" text "\n```\n"))
             (message "Region added to chat"))))))
 
@@ -1041,6 +1041,7 @@
     (if (and (string? t) (not (equal? t "")))
         t
         (chat-title--first-summary buf))))
+(catalog-meta! 'function "chat-title-of" 'domain 'chat 'effects '(read))
 
 (define-command "chat-title" "Set the current chat's title"
   (interactive
@@ -1430,6 +1431,27 @@
                          (substring-bytes head 0 sp)
                          head)))))
 
+;; Keep both the opening and the closing of a long reply: clipping only the
+;; head dropped closing questions and conclusions, which made the turn judge
+;; think the reply cut off mid-answer and mark the chat working.
+(define (chat-summary--clip-middle s n)
+  (if (<= (string-byte-length s) n)
+      s
+      (let* ((sep "\n[...]\n")
+             (budget (- n (string-byte-length sep))))
+        (if (< budget 20)
+            (chat-summary--clip s n)
+            (let* ((head-n (quotient budget 2))
+                   (tail-n (- budget head-n))
+                   (head (chat-summary--clip s head-n))
+                   (len (string-byte-length s))
+                   (tail-raw (substring-bytes s (- len tail-n) len))
+                   (sp (string-index tail-raw " "))
+                   (tail (string-trim (if (and sp (< sp (quotient tail-n 2)))
+                                          (substring-bytes tail-raw (+ sp 1) (string-byte-length tail-raw))
+                                          tail-raw))))
+              (string-append head sep tail))))))
+
 ;; Words that cannot end a label. The clip below is a hard cut at a word
 ;; count, and a hard cut is what left this chat wearing "A user requests a
 ;; correction to": a title hanging on its preposition.
@@ -1512,8 +1534,10 @@
 (define (chat-summary--brief buf)
   ;; the record is newest-first; a passage reads in the order it was said
   (let* ((turns (reverse (chat-record-turns (chat-model-record buf))))
-         (asks (map (lambda (p) (car (cdr p)))
-                    (filter (lambda (p) (equal? (car p) "user")) turns))))
+         (all-asks (map (lambda (p) (car (cdr p)))
+                        (filter (lambda (p) (equal? (car p) "user")) turns)))
+         (real-asks (filter (lambda (a) (not (equal? (string-trim a) "Continue."))) all-asks))
+         (asks (if (null? real-asks) all-asks real-asks)))
     (if (null? asks)
         (chat-summary--tail buf)
         (let* ((recent (chat-summary--recent-asks asks *chat-summary-brief-bytes*))
@@ -1556,13 +1580,13 @@
 
 ;; The prompt for one log entry. The log is read top to bottom as the
 ;; story of the chat, so each entry says what was done and what came of it.
-(define (chat-summary--turn-prompt passage &optional goal)
+(define (chat-summary--turn-prompt passage &optional goal topic)
   (string-append
     "You write one entry of a work log for a chat between a person and a"
     " coding agent, and you judge where the chat stands against its goal."
     " Below is the chat's goal, then the person's latest request and the"
     " agent's work on it.\n"
-    "Answer with exactly three lines and nothing else.\n"
+    "Answer with exactly four lines and nothing else.\n"
     "TITLE: three to six words naming the subject (files, features, people).\n"
     "DESC: what the agent did and what came of it, in past tense, as one or"
     " two short sentences: the action first, then the result. Name the"
@@ -1570,18 +1594,27 @@
     " give the answer. If it asks the person something or is waiting, say"
     " what for. Do not start with The agent, The assistant or The user;"
     " start with the verb, e.g. Added X to Y; the picker now shows Z.\n"
-    "STATUS: one word, a dash, and a reason of at most ten words. Judge the"
-    " goal, not only the latest request. The word is one of:\n"
-    "  working: the goal is not met and the agent goes on by itself.\n"
-    "  success: the goal is met; the agent finished it or answered it.\n"
-    "  blocked: the agent cannot go on: an error or a failure it cannot fix.\n"
+    "STATUS: one word, a dash, and a reason of at most ten words. Judge"
+    " whether the chat reached its goal, not whether a turn is running."
+    " The word is one of:\n"
+    "  working: the goal is not reached yet; more work remains, not blocked"
+    " and not waiting on the person.\n"
+    "  success: the goal is reached; the agent finished it or answered it.\n"
+    "  blocked: the goal cannot move forward because of an error, failure,"
+    " or missing access the agent cannot fix.\n"
     "  needs-you: the agent's last message asks the person a question, or for"
-    " a choice, an approval or a review, and it stops until the person"
-    " answers. Work it finished and only reports is success, even when it"
-    " offers more.\n"
-    "  idle: the chat has no goal yet, only talk.\n"
+    " a choice, an approval or a review, and waits for their answer. Work"
+    " it finished and reports is success, even when it offers optional next"
+    " steps.\n"
+    "  idle: the chat has no concrete goal yet, only greetings or small talk.\n"
+    "TOPIC: SAME when the latest request goes on with the current topic;"
+    " otherwise three to six words naming the new subject, as a section"
+    " heading would. A new topic is a different subject, not the next step"
+    " of the same work: a fix, a test or a follow-up on the same feature is"
+    " SAME. With no current topic, name the topic.\n"
     "Plain text only: no markdown, no emoji. Write in the passage's language."
     "\n\nGOAL:\n" (if (and (string? goal) (not (equal? goal ""))) goal "(unknown)")
+    "\n\nCURRENT TOPIC:\n" (if (and (string? topic) (not (equal? topic ""))) topic "(none yet)")
     "\n\nPASSAGE:\n" passage))
 
 (define (chat-summary--first-ask buf)
@@ -1604,31 +1637,100 @@
     (if t
         (chat-summary--clip
           (string-append (plist-get t 'title)
+            (let ((g (plist-get t 'goal)))
+              (if (and (string? g) (not (equal? (string-trim g) "")))
+                  (string-append "\nGoal: " (string-trim g))
+                  ""))
             (let ((n (plist-get t 'notes)))
               (if (and (string? n) (not (equal? (string-trim n) "")))
                   (string-append "\n" n)
                   "")))
           1200)
-        (let ((ask (chat-summary--first-ask buf)))
-          (and ask (chat-summary--clip ask 600))))))
+        (let* ((brief (chat-summary--brief buf))
+               (ask (if (and (string? brief) (not (equal? (string-trim brief) "")))
+                        brief
+                        (chat-summary--first-ask buf))))
+          (and ask (chat-summary--clip ask 800))))))
 
 (define chat-goal-statuses '(working success blocked needs-you idle))
 
 ;; STATUS: WORD - REASON, from the card writer's answer. A word outside
 ;; the five is no status: the turn keeps its line and judges nothing.
+(define (chat-summary--strip-md s)
+  (string-trim (re-replace "^[*_`#\\s-]+" (string-trim s) "")))
+
 (define (chat-summary--parse-status raw)
   (let loop ((lines (string-split raw "\n")))
     (if (null? lines)
         #f
-        (let ((line (string-trim (car lines))))
+        (let ((line (chat-summary--strip-md (car lines))))
           (if (string-prefix? "STATUS:" (string-upcase line))
-              (let* ((rest (string-trim (substring line 7 (string-length line))))
-                     (m (re-match "^([A-Za-z-]+)[\\s]*[-:–—,]*[\\s]*(.*)$" rest))
-                     (word (and m (string-downcase (cadr m))))
+              (let* ((rest (string-trim (re-replace "^[*_`\\s]+" (substring line 7 (string-length line)) "")))
+                     (m (re-match "^([A-Za-z_-]+)[*_`\\s]*[-:–—,]*[\\s]*(.*)$" rest))
+                     (raw-word (and m (string-downcase (cadr m))))
+                     (word (if (equal? raw-word "needs_you") "needs-you" raw-word))
                      (sym (and word (string->symbol word))))
                 (and (memq sym chat-goal-statuses)
                      (list sym (chat-summary--one-line (or (caddr m) "") 120))))
               (loop (cdr lines)))))))
+
+;; TOPIC: SAME, or the words that name a new subject. A topic the chat is
+;; already on is no change; neither is an empty or missing line.
+(define (chat-summary--parse-topic raw current)
+  (let loop ((lines (string-split raw "\n")))
+    (if (null? lines)
+        #f
+        (let ((line (chat-summary--strip-md (car lines))))
+          (if (string-prefix? "TOPIC:" (string-upcase line))
+              (let ((t (string-trim (re-replace "[.]+$" (string-trim (re-replace "^[*_`\\s]+" (substring line 6 (string-length line)) "")) ""))))
+                (and (not (equal? t ""))
+                     (not (equal? (string-upcase t) "SAME"))
+                     (not (and (string? current) (equal? (string-downcase t) (string-downcase current))))
+                     (chat-summary--one-line t 80)))
+              (loop (cdr lines)))))))
+
+;; Topic headings. The per-turn judge says when the talk moved to a new
+;; subject; the rich view draws the heading above the ask that opened it,
+;; so the transcript's bytes and every block range stay as they were.
+;; 'chat-topics is ((BYTE TOPIC TIME) ...), oldest first, a conversation
+;; local: it survives a restart, a reset drops it. The record keeps
+;; each topic as a status line, so the .chat file and the chat finder
+;; have it too.
+(define chat-topic-prefix "Topic: ")
+
+(define (chat-topic-current buf)
+  (or (buffer-local-value 'chat-topic buf)
+      (let ((ts (buffer-local-value 'chat-topics buf)))
+        (and (pair? ts) (cadr (list-ref ts (- (length ts) 1)))))))
+(public! 'chat-topic-current "(chat-topic-current BUF) -> the topic the chat BUF is on now, or #f")
+(catalog-meta! 'function "chat-topic-current" 'effects '(read))
+
+(define (chat-topic--turn-start buf)
+  ;; the ask that opened this turn: the oldest user block since the newest
+  ;; summary, a person's words before a hook's or an event's
+  (let loop ((bs (or (buffer-local-value 'agent-blocks buf) '())) (any #f) (person #f))
+    (cond ((or (null? bs) (equal? (nth 2 (car bs)) "status")) (or person any))
+          ((equal? (nth 2 (car bs)) "user")
+           (let ((said (and (> (length (car bs)) 3) (nth 3 (car bs)))))
+             (loop (cdr bs) (car (car bs))
+                   (if (and (string? said) (string-prefix? "[" (string-trim said))) person (car (car bs))))))
+          (else (loop (cdr bs) any person)))))
+
+(define (chat-topic-land! buf topic)
+  (let ((pos (chat-topic--turn-start buf)))
+    (buffer-set-local! buf 'chat-topic topic)
+    (when pos
+      (buffer-set-local! buf 'chat-topics
+        (append (filter (lambda (t) (not (= (car t) pos)))
+                        (or (buffer-local-value 'chat-topics buf) '()))
+                (list (list pos topic (current-time)))))
+      ;; the rich view draws the heading above that ask (chat-view--with-topic)
+      (when (boundp 'chat-view-redraw!) (chat-view-redraw! buf)))
+    (chat-record-push! buf "status" (list (list "text" (string-append chat-topic-prefix topic))) #f)))
+
+(define-style! "chat-topic"
+  ".ag-topic { display: block; font-weight: 600; font-size: 1.15em;
+     margin: 1.2em 0 0.4em; padding-bottom: 0.2em; border-bottom: 1px solid var(--border, rgba(127,127,127,.35)); }")
 
 ;; the newest turn of work: every turn back to the ask that started it,
 ;; put back in the order it happened
@@ -1667,16 +1769,23 @@
                     (lambda (a b) (string-append a (car (cdr b)) "\n")) "")))
          (tools (chat-summary--uniq
                   (chat-summary--blocks-fold work "tool-use"
-                    (lambda (a b) (append a (list (nth 2 b)))) '()))))
+                    (lambda (a b) (append a (list (nth 2 b)))) '())))
+         (err (buffer-local-value 'agent-turn-error buf)))
     (string-trim
       (string-append
         (if (equal? ask "")
             ""
             (string-append "The person asked: " (chat-summary--clip ask 400) "\n\n"))
-        (chat-summary--clip prose chat-summary-turn-bytes)
+        ;; Tools ran before the final reply; placing them first stops the judge
+        ;; from reading a completed tool call as still pending after the reply.
         (if (null? tools)
             ""
-            (string-append "\n\nThe assistant ran " (string-join tools ", ") "."))))))
+            (string-append "The assistant ran " (string-join tools ", ")
+                           (if (equal? prose "") "." ", then replied:\n\n")))
+        (chat-summary--clip-middle prose chat-summary-turn-bytes)
+        (if (and (string? err) (not (equal? (string-trim err) "")))
+            (string-append "\n\nThe turn ended with an error: " (chat-summary--clip (string-trim err) 300))
+            "")))))
 
 (define (chat-title--card-ready?)
   (and (boundp 'title-card) (title-ready?)))
@@ -1740,36 +1849,78 @@
 
 (public! 'chat-summary-turn!
   "(chat-summary-turn! BUF) -- land a one-line summary of the turn that just finished")
+(define (chat-summary-bump! buf)
+  ;; monotonic turn generation: a slower judge reply from an earlier turn
+  ;; never overwrites a newer turn's status or active work
+  (when (buffer-known? buf)
+    (let ((g (+ 1 (or (buffer-local-value 'chat-summary-gen buf) 0))))
+      (buffer-set-local! buf 'chat-summary-gen g)
+      g)))
+
+(add-hook! 'chat-turn-start-hook 'chat-summary-bump!)
+
 (define (chat-summary-turn! buf)
   ;; the judge is the hosted model, so it does not wait on the on-device
   ;; card writer
   (and (buffer-known? buf)
        (let ((passage (chat-summary--turn-passage buf)))
+         (buffer-set-local! buf 'agent-turn-error #f)
          (and (not (equal? passage ""))
-              (begin
-                (llm-with-model (chat-summary--turn-prompt passage (chat-summary--goal buf))
+              (let* ((cid (and (boundp 'chat-stable-id!) (chat-stable-id! buf)))
+                     (gen (chat-summary-bump! buf))
+                     (resolve (lambda ()
+                                (or (and (string? cid) (boundp 'chat-buffer) (chat-buffer cid))
+                                    (and (buffer-known? buf) buf)))))
+                (llm-with-model (chat-summary--turn-prompt passage (chat-summary--goal buf) (chat-topic-current buf))
                                 chat-summary-model
                   (lambda (raw)
-                   (let ((card (and (string? raw) (not (equal? raw "")) (title--parse raw)))
-                         (status (and (string? raw) (chat-summary--parse-status raw))))
-                    (when (and (pair? card) (buffer-known? buf))
-                      (let* ((desc (and (pair? (cdr card)) (car (cdr card))))
-                             (text (if (and (string? desc)
-                                            (not (equal? (string-trim desc) "")))
-                                       desc
-                                       (car card)))
+                    (let ((target (resolve)))
+                      (when (and target (= gen (or (buffer-local-value 'chat-summary-gen target) 0)))
+                        (let* ((card-raw (and (string? raw)
+                                              (string-join
+                                                (filter (lambda (l)
+                                                          (let ((u (string-upcase (chat-summary--strip-md l))))
+                                                            (not (or (string-prefix? "STATUS:" u)
+                                                                     (string-prefix? "TOPIC:" u)))))
+                                                        (string-split raw "\n"))
+                                                "\n")))
+                               (card (and (string? card-raw) (not (equal? (string-trim card-raw) "")) (title--parse card-raw)))
+                               (status (and (string? raw) (chat-summary--parse-status raw)))
+                               (topic (and (string? raw) (chat-summary--parse-topic raw (chat-topic-current target))))
+                               (desc (and (pair? card) (pair? (cdr card)) (car (cdr card))))
+                               (text (cond ((and (string? desc) (not (equal? (string-trim desc) ""))) desc)
+                                           ((and (pair? card) (string? (car card)) (not (equal? (string-trim (car card)) ""))) (car card))
+                                           (else #f))))
+                          ;; the heading goes in before this turn's summary: the
+                          ;; turn's first ask is the oldest one since the last summary
+                          (when topic
+                            (chat-topic-land! target topic))
+                          (cond
+                            (text
                              ;; an untitled chat takes its name here, and the
                              ;; buffer wears it: a title only in the local
                              ;; leaves the switcher showing *chat:N*
-                             (name (and (not (string? (buffer-local-value 'chat-title buf)))
-                                        (chat-title--short
-                                          (chat-summary--clip
-                                            (chat-summary--flatten (car card))
-                                            chat-title-max-bytes))))
-                             (b (if (and name (chat-title buf name)) name buf)))
-                        (chat-summary-land! b
-                          (chat-summary--one-line text chat-summary-turn-max-bytes)
-                          (and status (car status)) (and status (cadr status))))))))
+                             (let* ((title (and (pair? card) (string? (car card)) (car card)))
+                                    (name (and title
+                                               (not (equal? (string-trim title) ""))
+                                               (not (string? (buffer-local-value 'chat-title target)))
+                                               (chat-title--short
+                                                 (chat-summary--clip
+                                                   (chat-summary--flatten title)
+                                                   chat-title-max-bytes))))
+                                    (b (if (and name (chat-title target name)) name target)))
+                               (chat-summary-land! b
+                                 (chat-summary--one-line text chat-summary-turn-max-bytes)
+                                 (and status (car status)) (and status (cadr status)))))
+                            (status
+                             (buffer-set-local! target 'chat-goal-status (car status))
+                             (buffer-set-local! target 'chat-goal-why (or (cadr status) ""))
+                             (unless (buffer-local-value 'chat-turn-active target)
+                               (chat-log-save! target))
+                             (run-hook-with-args 'chat-status-hook target (car status) (or (cadr status) ""))))))))
+                  (lambda (err)
+                    (let ((target (resolve)))
+                      (when target (chat-summary--failed! target err)))))
                 #t)))))
 
 ;; A summary that cannot be written says so, once per distinct error, at
@@ -1787,14 +1938,15 @@
 
 (define (chat-summary-refresh! buf &optional force?)
   (when (buffer-known? buf)
-    (let* ((titled (string? (buffer-local-value 'chat-title buf)))
-           ;; the name is a label: one clipped line, and only for a chat
-           ;; that has none -- unless the user asked for a fresh one
+    (let* (;; the name is a label: one clipped line, and only for a chat
+           ;; that has none -- unless the user asked for a fresh one;
+           ;; re-check chat-title when the async call lands so a late
+           ;; reply cannot overwrite a title that arrived first
            (retitle
              (lambda (b t)
                (let ((name (and (string? t)
                                 (not (equal? (string-trim t) ""))
-                                (or force? (not titled))
+                                (or force? (not (string? (buffer-local-value 'chat-title b))))
                                 (chat-title--short
                                   (chat-summary--clip
                                     (chat-summary--flatten t)

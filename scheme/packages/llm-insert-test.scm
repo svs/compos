@@ -268,7 +268,7 @@
       (buffer-set-local! doc 'llm-connector "api")
       (buffer-set-local! doc 'llm-companion-opts '(backend "stub" script ()))
       (let ((c (llm-mode--companion! doc)))
-        (check-equal! c "*chat:zz-doc-companion.md*" "named after the document")
+        (check-equal! c "C: zz-doc-companion.md" "named after the document")
         (check-true! (buffer-exists? c) "it exists")
         (check-false! (window-showing c) "and stays hidden")
         (check-equal! (buffer-local-value 'mode-name c) "chat-mode" "it is a chat")
@@ -375,7 +375,7 @@
       (buffer-set-local! doc 'llm-companion-opts
         '(backend "stub" script (((type chunk text "hi there.")))))
       (let ((c (with-frame-windows (lambda () (llm-send-in-chat! doc)))))
-        (check-equal! c "*chat:zz-doc-chat-target.md*" "the send made the document's chat")
+        (check-equal! c "C: zz-doc-chat-target.md" "the send made the document's chat")
         (check-true! (and (with-frame-windows (lambda () (window-showing c))) #t)
                      "the chat is shown")
         (wait-until (lambda () (string-contains? (buffer-text c) "hi there.")) 5000)
@@ -393,6 +393,9 @@
       (buffer-set-local! doc 'llm-connector "api")
       (buffer-set-local! doc 'llm-companion-opts
         '(backend "stub" script (((type chunk text "hi there.")))))
+      ;; the frame's windows come back as they were: a test run in a live
+      ;; editor leaves no pane behind
+      (with-frame-windows (lambda () (window-configuration-to-register! "zz-llm-insert-windows")))
       (let ((new (with-frame-windows (lambda () (llm-send-in-new-document! doc)))))
         (check-equal! new "*llm:zz-doc-new-target.md*" "named after the source document")
         (check-true! (string-contains? (buffer-text new) "Say hi.") "it carries the prompt")
@@ -404,8 +407,9 @@
         (check-equal! (buffer-text doc) "Say hi.\n" "the source document is untouched")
         (check-true! (null? (buffer-children doc 'inline)) "and has no chat of its own from this")
         (let ((c (car (buffer-children new 'inline))))
-          (check-equal! c "*chat:*llm:zz-doc-new-target.md**" "the new document has its own chat")
+          (check-equal! c "C: *llm:zz-doc-new-target.md*" "the new document has its own chat")
           (llm-session-close! (buffer-local-value 'agent-slug c))
           (buffer-kill! c))
         (buffer-kill! new)
-        (buffer-kill! doc)))))
+        (buffer-kill! doc)
+        (with-frame-windows (lambda () (jump-to-register! "zz-llm-insert-windows")))))))

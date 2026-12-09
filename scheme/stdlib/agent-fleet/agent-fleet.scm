@@ -229,9 +229,12 @@
 (define (chats-row-label b)
   (let ((s (chat-row-status b))
         (g (chats-goal-label b)))
-    (if (and g (not (memq s '(running starting needs_attention))))
-        g
-        (chats-state-label s))))
+    (cond ((memq s '(running starting needs_attention)) (chats-state-label s))
+          ((and (eq? s 'api) (buffer-local-value 'chat-turn-active b)) "streaming")
+          ;; done, and waiting to see it hold: that, over the goal verdict
+          ((and (boundp 'chat-observing) (chat-observing b)) "observing")
+          (g g)
+          (else (chats-state-label s)))))
 
 ;; The colours a chat's state wears. They are this package's defaults,
 ;; so a theme can say otherwise, and they are the ones the design names:
@@ -350,15 +353,48 @@
 (define (chats-match-text b)
   (string-append (chats-metadata-text b) " " (or (chat-list-hit b) "")))
 
+;; The open questions by chat: the list shows a ? on a chat that waits on
+;; you, and its question in the state column. One read a second at most.
+(define *chats-question-index* (list #f '() #f))
+(define (chats-question-index-invalidate!)
+  (set! *chats-question-index* (list #f '() #f)))
+(define (chats-question-index)
+  ;; only filed and blocked todo questions belong here: runtime permissions
+  ;; and live needs-you judgements are read directly from live state
+  (let ((now (monotonic-ms)) (memo *chats-question-index*))
+    (if (and (car memo) (< (- now (car memo)) 1000))
+        (cadr memo)
+        (let* ((stamp (and (boundp 'todo-ready?) (todo-ready?) (todo-stamp)))
+               (idx (cond ((not (or (boundp 'questions--todo-questions) (boundp 'questions-open))) '())
+                          ((and stamp (pair? (cddr memo)) (equal? stamp (caddr memo))) (cadr memo))
+                          (else (let ((qs (if (boundp 'questions--todo-questions)
+                                              (questions--todo-questions)
+                                              (filter (lambda (q) (memq (plist-get q 'kind) '(filed blocked)))
+                                                      (questions-open)))))
+                                  (filter car (map (lambda (q) (cons (plist-get q 'chat) (plist-get q 'question))) qs)))))))
+          (set! *chats-question-index* (list now idx stamp))
+          idx))))
+(define (chats-question-of b)
+  (let* ((id (ibuffer-row-local b 'chat-id))
+         (hit (and id (assoc id (chats-question-index)))))
+    (and hit (cdr hit))))
+
 (ibuffer-kind! 'chat
   (list 'mode "chat-mode"
         'when? (lambda (b) (and (buffer-known? b) (chat-buffer? b)))
         ;; a round dot, lit by what the chat is doing: the eye reads a
         ;; colour before it reads a word, and the live one pulses
+        ;; ? is a question this chat waits on you for
         'dot (lambda (b)
-               (let ((s (chat-row-status b)))
-                 (list (if (equal? s 'needs_attention) "!" "●")
-                       (chats-state-face s))))
+               (let* ((st (chat-state b))
+                      (s (plist-get st 'state))
+                      (k (plist-get st 'kind)))
+                 (cond ((and (eq? s 'blocked) (eq? k 'permission)) (list "!" "alert"))
+                       ((eq? s 'blocked) (list "?" "alert"))
+                       ((eq? s 'working) (list "●" "chat-live"))
+                       ((eq? s 'observing) (list "◎" "accent"))
+                       ((equal? (chat-row-status b) 'dead) (list "●" "chat-stopped"))
+                       (else (list "●" "chat-idle")))))
         'icon (lambda (b) (chats-todo-icon b))
         'name (lambda (b) (list "" (chats-alert-name b)))
         ;; a starred chat leads its group
@@ -377,7 +413,18 @@
                  (let ((hit (chat-list-hit b)))
                    (if hit
                        (chat-prompt-clip hit)
-                       (chats-row-label b))))
+                       (let* ((st (chat-state b))
+                              (s (plist-get st 'state))
+                              (k (plist-get st 'kind))
+                              (msg (plist-get st 'msg)))
+                         (cond ((and (eq? s 'blocked) (eq? k 'permission))
+                                (if (and (string? msg) (not (equal? msg "")))
+                                    (string-append "! " (chat-prompt-clip msg))
+                                    "your turn"))
+                               ((and (eq? s 'blocked) (eq? k 'question)
+                                     (string? msg) (not (equal? msg "")))
+                                (string-append "? " (chat-prompt-clip msg)))
+                               (else (chats-row-label b)))))))
         'last (lambda (b)
                 (let ((t (chats-activity-at b)))
                   (if t (chats-age-label t) (ibuffer-last-label b))))
@@ -385,7 +432,7 @@
         ;; this form runs, and a captured procedure would stay the old one
         'match (lambda (b) (chats-metadata-text b))
         'face (lambda (b)
-                (if (equal? (chat-row-status b) 'needs_attention) "alert" "accent"))
+                (if (eq? (plist-get (chat-state b) 'state) 'blocked) "alert" "accent"))
         'modified? (lambda (b) #f)
         ;; the watch puts the chat that did something last at the top
         'activity (lambda (b) (chats-activity-at b))
@@ -442,11 +489,20 @@
          (begin (set! *agents-state-last* (alist-put *agents-state-last* slug now))
                 #t))))
 
-(define (agents-restate!)
-  ;; Reload each visible view once after a burst. Hidden views wait for show.
+(define *agents-restate-fetch* (if (boundp '*agents-restate-fetch*) *agents-restate-fetch* '()))
+
+(define (agents-restate! &optional fetch)
+  ;; Redraw each visible view once after a burst. Hidden views wait for show.
+  ;; A pending fetch never downgrades to a redraw when a second restate lands
+  ;; inside the same coalesce window.
   (for-each (lambda (b)
+              (when fetch
+                (set! *agents-restate-fetch* (alist-put *agents-restate-fetch* b #t)))
               (buffer-request-refresh! b 'list
-                (lambda () (list-refresh! b))))
+                (lambda ()
+                  (let ((need-fetch (alist-get *agents-restate-fetch* b)))
+                    (set! *agents-restate-fetch* (alist-delete *agents-restate-fetch* b))
+                    (if need-fetch (list-refresh! b) (list-redraw! b))))))
             (mode-list-views "chat-mode")))
 
 ;; A chat that closes leaves every chat list. The kill seam asks each
@@ -455,7 +511,7 @@
 ;; the keyed ones (panes, groups), so a winner never stops it
 (define (agents-chat-killed! name)
   (when (chat-list-buf? name)
-    (task-run! (lambda () #t) (lambda (ok? v) (agents-restate!))))
+    (task-run! (lambda () #t) (lambda (ok? v) (agents-restate! #t))))
   #f)
 
 (add-hook! 'buffer-kill-repair 'agents-chat-killed!)
@@ -469,6 +525,23 @@
       (for-each (lambda (b) (when (buffer-known? b) (list-refresh! b)))
                 (mode-list-views "chat-mode")))))
 
+(define *chats-needs-last* '())         ; (KEY . SECTION) as last drawn
+
+(define (chats-needs-key b)
+  (or (and (string? b) (buffer-known? b) (buffer-local-value 'chat-id b)) b))
+
+(define (chats-needs-moved? buf-or-slug)
+  "#t when BUF-OR-SLUG's chat-list section (chats-needs-of) differs from the last one seen"
+  (let* ((b (if (and (string? buf-or-slug) (buffer-known? buf-or-slug))
+                buf-or-slug
+                (and (string? buf-or-slug) (agent-buf buf-or-slug))))
+         (k (and (string? b) (chats-needs-key b)))
+         (now (and (string? b) (chats-needs-of b)))
+         (was (and k (alist-get *chats-needs-last* k))))
+    (and k (not (equal? now was))
+         (begin (set! *chats-needs-last* (alist-put *chats-needs-last* k now))
+                #t))))
+
 ;; the fleet's surfaces after an event batch: the modeline answers every
 ;; batch, and the list answers the state changes inside it.
 (define (agents-note-event! &optional slug)
@@ -478,9 +551,14 @@
   (when slug (chats-note-activity! (agent-buf slug)))
   ;; a status that moved is news for more than this list: the event log
   ;; publishes it on the chat's topic
-  (when (and slug (agents-state-moved? slug))
-    (run-hook-with-args 'agent-status-hook slug)
-    (agents-restate!))
+  (let ((state-moved (and slug (agents-state-moved? slug)))
+        (needs-moved (and slug (chats-needs-moved? slug))))
+    (when state-moved
+      (run-hook-with-args 'agent-status-hook slug))
+    (when (or state-moved needs-moved)
+      ;; a redraw keeps the rows where they were drawn, sections and all;
+      ;; a chat that moved to another section needs the rows read again
+      (agents-restate! needs-moved)))
   (agents-modeline-refresh!))
 
 (define (agents-current-buf)
@@ -742,16 +820,6 @@
       (chat-view-sync! buf))
     (length spans)))
 
-(define (agent-release-windows! buf)
-  (let* ((others (filter (lambda (b) (and (not (equal? b buf))
-                                          (not (string-prefix? "*agent" b))))
-                         (buffer-list-mru)))
-         (repl (if (null? others) "*scratch*" (car others))))
-    (for-each
-      (lambda (w)
-        (when (equal? (car (cdr w)) buf)
-          (window-set-buffer! (car w) repl)))
-      (window-list-all))))
 
 (define (agents-kill-runtime! b)
   (let ((slug (agents-runtime-slug b)))
@@ -766,7 +834,6 @@
 (define (agents-archive! b)
   (let ((here (active-window)))
     (agents-kill-runtime! b)
-    (agent-release-windows! b)
     (buffer-kill! b)
     (when (window-exists? here) (select-window! here))))
 
@@ -897,11 +964,15 @@
 ;; it). A derived *chat:group* name is not a title, so the chat's own
 ;; title -- the first label its running summary wrote -- stands in.
 ;; The whole title: a broad list shows it in full.
+(effects! '(read))
+(public! 'chat-prompt-full-label
+  "(chat-prompt-full-label BUF) — chat BUF's title, or its buffer name when it has none")
 (define (chat-prompt-full-label b)
   (if (not (string-prefix? "*" b))
       b
       (let ((s (chat-title-of b)))
         (if (and (string? s) (not (equal? s ""))) s b))))
+(effects! '(write))
 
 ;; the narrow form: one candidate line beside an annotation, so it clips
 (define (chat-prompt-label b) (chat-prompt-clip (chat-prompt-full-label b)))
@@ -1060,7 +1131,7 @@
           (loop (cdr ts)
                 (if (and (not (member slug acc))
                          (string? b) (buffer-exists? b)
-                         (equal? (agent-status slug) 'idle)
+                         (not (memq (agent-status slug) '(running starting needs_attention)))
                          (memq (buffer-local-value 'chat-goal-status b) '(needs-you blocked)))
                     (cons slug acc)
                     acc))))))
@@ -1070,6 +1141,7 @@
 (define (agents-goal-notify! buf status why)
   "a notice only when a question waits for the user in the chat: the turn is over and the agent asked"
   (let ((waits? (and (eq? status 'needs-you) (not (buffer-local-value 'chat-turn-active buf)))))
+    (when (boundp 'chat-view-sync!) (ignore-errors (lambda () (chat-view-sync! buf))))
     ;; no question waits any more: its notice has nothing left to ask
     (unless waits?
       (buffer-set-local! buf 'chat-goal-noted #f)
@@ -1085,13 +1157,29 @@
 (add-hook! 'chat-status-hook 'agents-goal-notify!)
 
 (define (agents-goal-restate! buf status why)
-  ;; a row's label is the goal a turn's summary judged (working, needs
-  ;; you); the summary lands after the status event that last drew the
-  ;; list, so the list draws again when it does
+  ;; a row's label and section follow the goal verdict: moving to or from
+  ;; needs-you moves the row between Question and Done
   (set! *chat-row-status-memo* (list #f #f))
-  (agents-restate!))
+  (agents-restate! (chats-needs-moved? buf)))
 
 (add-hook! 'chat-status-hook 'agents-goal-restate!)
+
+(define (agents-turn-start! buf)
+  ;; the user sent a message: clear any waiting notice and stale needs-you
+  ;; or blocked verdict so the chat leaves Question at once and cannot bounce
+  ;; back to an answered question if this turn is cancelled
+  (when (buffer-known? buf)
+    (buffer-set-local! buf 'chat-goal-noted #f)
+    (notifications-resolve! buf)
+    (when (boundp 'questions-chat-resumed!) (questions-chat-resumed! buf))
+    (when (memq (buffer-local-value 'chat-goal-status buf) '(needs-you blocked))
+      (buffer-set-local! buf 'chat-goal-status 'working)
+      (buffer-set-local! buf 'chat-goal-why "")
+      (when (boundp 'chat-view-sync!) (ignore-errors (lambda () (chat-view-sync! buf)))))
+    (set! *chat-row-status-memo* (list #f #f))
+    (agents-restate! (chats-needs-moved? buf))))
+
+(add-hook! 'chat-turn-start-hook 'agents-turn-start!)
 
 (define-command "agent-goto-attention" "Jump to the first thread needing attention: a permission or question first, then a chat that waits on you or is blocked"
   (lambda ()
@@ -1133,6 +1221,8 @@
 (effects! '(read))
 (public! 'chats-live-log-paths
   "(chats-live-log-paths) — the transcript path of every open chat, each in its group's chats folder")
+(public! 'chat-list-bufs
+  "(chat-list-bufs) — every chat buffer, most recently used first")
 (public! 'agents-attention
   "(agents-attention) — the slug of every chat whose runtime needs the user's attention")
 
@@ -1186,7 +1276,7 @@
 (define (chats-live-note members)
   (let ((live (length (filter (lambda (b)
                                 (and (buffer-known? b)
-                                     (member (chat-row-status b) '(running starting))))
+                                     (eq? (plist-get (chat-state b) 'state) 'working)))
                               (filter string? members)))))
     (if (> live 0) (string-append (number->string live) " live") "")))
 
@@ -1218,6 +1308,171 @@
 (list-define-filter! "chat-list-mode" "is:"
   (lambda (buf e) (or (chats-row-status-label e) "")) "status")
 
+;; Grouped by what each chat needs from you: the ones waiting on you lead.
+;; (KEY LABEL FACE), in the order the sections show.
+(define *chats-needs-sections*
+  '((question "Question" "alert")
+    (permission "Permission" "alert")
+    (working "In progress" "accent")
+    (observing "Observing" "accent")
+    (done "Done" "faint")
+    (idle "Idle" "faint")))
+
+;; A chat's turn status, in a terminal program's words (OSC 7501,
+;; comint.scm term-status). It is the turn, not the goal: the goal judge's
+;; verdict (chat-goal-status) is a label on the row and a card in the chat,
+;; and only its needs-you counts here, as a question waiting on you.
+;;   blocked/permission  a tool call waits on approval
+;;   blocked/question    a live question, a filed one, or the judge's needs-you
+;;   working             a turn is in progress
+;;   done                a turn ended
+;;   idle                no turn yet
+(define (chat-has-turns? b)
+  ;; a dormant or restarted chat may not hold chat-wire-turns in memory,
+  ;; yet its summary, goal verdict or saved log size proves it ran turns
+  (or (pair? (buffer-local-value 'chat-wire-turns b))
+      (symbol? (buffer-local-value 'chat-goal-status b))
+      (let ((s (buffer-local-value 'chat-summary b)))
+        (and (string? s) (not (equal? s ""))))
+      (let ((sz (ibuffer-row-local b 'chat-log-size)))
+        (and (number? sz) (> sz 0)))))
+
+(define (chat-state b)
+  (if (not (and (string? b) (buffer-known? b) (or (not (string-prefix? "/" b)) (buffer-local-value 'chat-id b))))
+      (list 'state 'idle 'kind #f 'msg "")
+      (let* ((status (chat-row-status b))
+             (running? (or (memq status '(running starting))
+                           (and (eq? status 'api) (buffer-local-value 'chat-turn-active b))))
+             (slug (ibuffer-row-local b 'agent-slug))
+             (info (and slug (equal? status 'needs_attention)
+                        (ignore-errors (lambda () (agent-info slug)))))
+             (perm (and (pair? info) (plist-get info 'permission)))
+             (ask (and (pair? info) (plist-get info 'question))))
+        (cond (perm
+               (list 'state 'blocked 'kind 'permission
+                     'msg (or (and (pair? perm) (plist-get perm 'title)) "")))
+              ((equal? status 'needs_attention)
+               (list 'state 'blocked 'kind 'question
+                     'msg (or (and (pair? ask) (plist-get ask 'question)) "")))
+              (running?
+               (list 'state 'working 'kind #f 'msg ""))
+              (else
+               (let ((q (chats-question-of b))
+                     (goal (buffer-local-value 'chat-goal-status b))
+                     (why (or (buffer-local-value 'chat-goal-why b) "")))
+                 (cond ((string? q)
+                        (list 'state 'blocked 'kind 'question 'msg q))
+                       ((eq? goal 'needs-you)
+                        (list 'state 'blocked 'kind 'question 'msg why))
+                       ;; its work is done and it waits to see it hold
+                       ((chat-observing b)
+                        (list 'state 'observing 'kind #f
+                              'msg (or (plist-get (chat-observing b) 'what) "")))
+                       ((chat-has-turns? b)
+                        (list 'state 'done 'kind #f 'msg ""))
+                       (else
+                        (list 'state 'idle 'kind #f 'msg "")))))))))
+
+(public! 'chat-state
+  "(chat-state BUF) -- chat BUF's turn status in the OSC 7501 states of a terminal program: a plist of state (working, blocked, observing, done or idle), kind (permission or question when blocked, else #f) and msg. The goal judge's verdict stays apart, in chat-goal-status")
+(catalog-meta! 'function "chat-state" 'domain 'chat 'effects '(read))
+
+(define (chats-needs-of b)
+  "the chat-list section of row B, from its turn status: question, permission, working (In progress), done or idle"
+  (let ((s (chat-state b)))
+    (cond ((not (eq? (plist-get s 'state) 'blocked)) (plist-get s 'state))
+          ((eq? (plist-get s 'kind) 'permission) 'permission)
+          (else 'question))))
+(public! 'chats-needs-of
+  "(chats-needs-of BUF) -- the chat-list section of chat BUF from its turn status: question, permission, working, observing, done or idle")
+(catalog-meta! 'function "chats-needs-of" 'domain 'chat 'effects '(read))
+
+;;; Observing: a chat whose work is done waits to see it hold in real use
+;;; (the next question lands in Question, the deploy stays up). It sits in
+;;; its own section with a card at its foot saying what it watches for.
+;;; Two ways out: it worked, and the chat moves to success for the user to
+;;; archive; it did not, and the
+;;; chat goes back to work with what was seen. The chat decides itself when
+;;; the event it listens for (agent-listen!) arrives; the card's buttons let
+;;; the user decide sooner.
+
+(define (chat-observing buf)
+  "the observation chat BUF waits on, a plist of what and since, or #f"
+  (let ((o (and (string? buf) (buffer-known? buf) (buffer-local-value 'chat-observing buf))))
+    (cond ((pair? o) o)
+          ;; read back from a .chat header, which keeps only the words
+          ((and (string? o) (not (equal? o ""))) (list 'what o 'since #f))
+          (else #f))))
+
+(define (chats--observe-redraw! buf)
+  (set! *chat-row-status-memo* (list #f #f))
+  ;; the .chat header keeps it, so a chat that sleeps still observes
+  (unless (buffer-local-value 'chat-turn-active buf)
+    (when (boundp 'chat-log-save!) (ignore-errors (lambda () (chat-log-save! buf)))))
+  (when (boundp 'chat-view-sync!) (ignore-errors (lambda () (chat-view-sync! buf))))
+  (agents-restate! #t))
+
+(define (chat-observe! buf what)
+  "mark chat BUF observing: its work is done and it waits to see WHAT hold"
+  (buffer-set-local! buf 'chat-observing (list 'what what 'since (current-time)))
+  (chats--observe-redraw! buf)
+  buf)
+
+(define (chat-observe-worked! buf &optional summary)
+  "the observation held: chat BUF stops observing and moves to success so the user can archive it"
+  (let* ((o (chat-observing buf))
+         (why (or summary (string-append "Verified: " (or (and o (plist-get o 'what)) "it held")))))
+    (buffer-set-local! buf 'chat-observing #f)
+    (buffer-set-local! buf 'chat-auto-close-armed #f)
+    (buffer-set-local! buf 'chat-goal-status 'success)
+    (buffer-set-local! buf 'chat-goal-why why)
+    (chats--observe-redraw! buf)
+    (run-hook-with-args 'chat-status-hook buf 'success why)
+    buf))
+
+(define (chat-observe-failed! buf &optional seen)
+  "the observation failed: chat BUF stops observing and goes back to work, sent SEEN, else the draft in its input"
+  (let* ((o (chat-observing buf))
+         (draft (string-trim (or (and (boundp 'chat-input-text) (chat-input-text buf)) "")))
+         (what (or (and o (plist-get o 'what)) "the change"))
+         (text (cond ((and (string? seen) (not (equal? (string-trim seen) ""))) seen)
+                     ((not (equal? draft "")) draft)
+                     (else (string-append "It didn't work: " what ". Look again.")))))
+    (buffer-set-local! buf 'chat-observing #f)
+    (with-current-buffer buf
+      (lambda ()
+        (chat-replace-input! buf text)
+        (run-command "agent-send")))
+    (chats--observe-redraw! buf)
+    buf))
+
+(public! 'chat-observing "(chat-observing BUF) -- the observation chat BUF waits on, a plist of what and since, or #f")
+(public! 'chat-observe! "(chat-observe! BUF WHAT) -- chat BUF's work is done and it waits to see WHAT hold: the Observing section, and a card with Worked and Didn't work. Pair it with agent-listen! on the event that proves it")
+(public! 'chat-observe-worked! "(chat-observe-worked! BUF [SUMMARY]) -- the observation held: chat BUF stops observing and moves to success; the user archives it")
+(public! 'chat-observe-failed! "(chat-observe-failed! BUF [SEEN]) -- the observation failed: chat BUF goes back to work, sent SEEN or the draft in its input")
+(catalog-meta! 'function "chat-observing" 'domain 'chat 'effects '(read))
+(catalog-meta! 'function "chat-observe!" 'domain 'chat 'effects '(write))
+(catalog-meta! 'function "chat-observe-worked!" 'domain 'chat 'effects '(write))
+(catalog-meta! 'function "chat-observe-failed!" 'domain 'chat 'effects '(write external))
+
+(define (chats-needs-sections buf rows)
+  "the chat list's rows under what each chat needs from you"
+  (let ((keyed (map (lambda (r)
+                      (let ((sec (chats-needs-of r)))
+                        (when (and (string? r) (buffer-known? r))
+                          (set! *chats-needs-last*
+                            (alist-put *chats-needs-last* (chats-needs-key r) sec)))
+                        (cons sec r)))
+                    rows)))
+    (apply append
+      (map (lambda (s)
+             (ibuffer-section buf (nth 1 s) (string-append "needs:" (symbol->string (car s)))
+               (map cdr (filter (lambda (k) (eq? (car k) (car s))) keyed))
+               (nth 2 s)))
+           *chats-needs-sections*))))
+
+(ibuffer-define-grouping! "chat-list-mode" 'needs chats-needs-sections #t)
+
 (mode-list-define! "chat-mode"
   (list
     ;; an agent is listed with the chats even where its buffer is no chat
@@ -1225,7 +1480,7 @@
     ;; a new chat list previews only when chat-list-preview says so
     'locals (lambda () (list 'listing-preview-disabled (not chat-list-preview)))
     'member? (lambda (row) (or (equal? (cadr row) "chat-mode") (and (list-ref row 2) #t)))
-    'defaults '(sort recent grouping group)
+    'defaults '(sort recent grouping needs)
     ;; a subject runs through every group: < puts the chats under their subjects
     'groupings (list (list 'subject (lambda (b) (or (chat-subject b) "no subject")) "no subject"))
     ;; a chat you archived is still a chat you switch to: the saved
@@ -1341,15 +1596,309 @@
     (minibuffer-read "Chat where: " '()
       (lambda (words) (chat-list-open! (string-trim words))))))
 
+;; chat-finder: a modal that greps every transcript, live and archived, in
+;; every group. Each word you type must appear in the chat (any case, as
+;; written); ripgrep answers in a task, so typing never waits on it.
+(define chat-finder-limit 60)
+(define chat-finder-lines 100)   ; the matching lines read from each chat, at most
+(define *chat-finder-rows* '())   ; ((LABEL HINT KIND TARGET-KIND TARGET) ...)
+(define *chat-finder-gen* 0)
+
+(define (chat-finder--dirs)
+  (let loop ((xs (map (lambda (p) (re-replace "/[^/]*$" p "")) (chat-log-files))) (acc '()))
+    (cond ((null? xs) (reverse acc))
+          ((member (car xs) acc) (loop (cdr xs) acc))
+          (else (loop (cdr xs) (cons (car xs) acc))))))
+
+(define (chat-finder--live-paths)
+  ;; ((PATH BUF) ...) for every open chat
+  (let ((known (group-ids)))
+    (let loop ((rows (buffer-read-many (chat-list-bufs) '() '(chat-log-id group-id mode-name))) (acc '()))
+      (if (null? rows)
+          acc
+          (let* ((row (car rows)) (id (nth 1 row)) (gid (nth 2 row)))
+            (loop (cdr rows)
+                  (if (string? id)
+                      (let ((dir (if (and (equal? (nth 3 row) "chat-mode") (string? gid) (member gid known))
+                                     (string-append (group-home-dir gid) "/chats")
+                                     (chat-log-dir-for (car row)))))
+                        (cons (list (string-append dir "/" id ".chat") (car row)) acc))
+                      acc)))))))
+
+(define (chat-finder--cmd words dirs)
+  ;; A chat file is its transcript as prose, the You, Assistant and Status
+  ;; sections, and one chat-record line that repeats it with every tool call
+  ;; and result. Only the prose is searched: a line that starts with the
+  ;; record's mark never matches, so a word only a tool said finds nothing.
+  ;; One rg per word narrows the files; the last prints the lines of the
+  ;; longest word.
+  (let* ((said (lambda (w) (let ((q (chat-finder--regex-quote w)))
+                             (string-append " -e " (sh-quote (string-append "^[^\\x23].*" q))
+                                            " -e " (sh-quote (string-append "^\\x23[^+].*" q))))))
+         (rg (lambda (flags w) (string-append (sh-quote project-ripgrep-program) " -i " flags (said w))))
+         (longest (chat-finder--longest words))
+         (first (string-append (rg "-l -0 -g '*.chat'" (car words)) " "
+                               (string-join (map sh-quote dirs) " "))))
+    (string-append
+      (fold (lambda (cmd w) (string-append cmd " | xargs -0 -r " (rg "-l -0" w))) first (cdr words))
+      " | xargs -0 -r " (rg (string-append "-H --no-heading -m " (number->string chat-finder-lines)) longest)
+      " 2>/dev/null")))
+
+(define (chat-finder--regex-quote w)
+  (apply string-append
+         (map (lambda (c) (let ((s (list->string (list c)))) (if (string-search s "[].^$|?*+(){}\\") (string-append "\\" s) s)))
+              (string->list w))))
+
+(define (chat-finder--snippet text word)
+  ;; a match inside a record line is JSON: its escapes read as what they say
+  (let* ((t (string-replace (string-replace (string-replace (string-replace (string-replace text "\\\\" "\\") "\\\\" "\\") "\\n" " ") "\\t" " ") "\\\"" "\""))
+         (t (string-trim (re-replace "[[:space:]]+" t " ")))
+         (i (or (string-search (string-downcase word) (string-downcase t)) 0))
+         (from (max 0 (- i 40)))
+         (to (min (string-length t) (+ i (string-length word) 70))))
+    (string-append (if (> from 0) "…" "") (substring t from to) (if (< to (string-length t)) "…" ""))))
+
+(define (chat-finder--group-of path)
+  (let ((m (re-match "/groups/([^/]+)/chats/" path)))
+    (or (and m (ignore-errors (lambda () (group-name (string-join (string-split (cadr m) "-") ":"))))) "")))
+
+(define (chat-finder--unique label taken)
+  (let loop ((n 1))
+    (let ((l (if (= n 1) label (string-append label " (" (number->string n) ")"))))
+      (if (member l taken) (loop (+ n 1)) l))))
+
+(define (chat-finder--prose? line)
+  ;; a line a person or the agent said, not the file's #+ header or record
+  (not (string-prefix? "#+" (string-trim line))))
+
+(define (chat-finder--group-lines hits)
+  ;; ((PATH LINE) ...) as ((PATH (LINE ...)) ...), the paths in first-seen order
+  (reverse
+    (fold (lambda (acc h)
+            (let ((had (assoc (car h) acc)))
+              (if had
+                  (map (lambda (e) (if (eq? e had) (list (car e) (append (cadr e) (list (cadr h)))) e)) acc)
+                  (cons (list (car h) (list (cadr h))) acc))))
+          '() hits)))
+
+(define (chat-finder--parse-hits out)
+  ;; rg's path:line output as ((PATH (LINE ...)) ...), newest chat first;
+  ;; the lines are what was said, the header only when nothing else matched
+  (let* ((hits (filter pair?
+                       (map (lambda (line)
+                              (let ((i (string-search ".chat:" line)))
+                                (if i (list (substring line 0 (+ i 5)) (substring line (+ i 6) (string-length line))) #f)))
+                            (string-split out "\n"))))
+         (grouped (map (lambda (g)
+                         (let ((said (filter chat-finder--prose? (cadr g))))
+                           (list (car g) (if (null? said) (take (cadr g) 1) said))))
+                       (chat-finder--group-lines hits))))
+    (map cdr (sort (map (lambda (h) (cons (- (file-mtime (car h))) h)) grouped)))))
+
+(define (chat-finder--longest words)
+  (fold (lambda (a w) (if (> (string-length w) (string-length a)) w a)) (car words) words))
+
+(define (chat-finder--rows hits words taken key)
+  ;; ((PATH (LINE ...)) ...) as rows: the title, when and where in the row,
+  ;; and every line that matched in the rail beside it, each under KEY
+  (let* ((live (chat-finder--live-paths))
+         (longest (chat-finder--longest words))
+         (hits (if (> (length hits) chat-finder-limit) (take hits chat-finder-limit) hits)))
+    (let loop ((hs hits) (taken taken) (acc '()))
+      (if (null? hs)
+          (reverse acc)
+          (let* ((path (car (car hs)))
+                 (lines (cadr (car hs)))
+                 (buf (let ((e (assoc path live))) (and e (cadr e))))
+                 (title (if buf (chat-prompt-full-label buf) (chats-archived-title path)))
+                 (label (chat-finder--unique (chat-prompt-clip title) taken))
+                 (when (format-time (file-mtime path) "%m-%d %H:%M"))
+                 (group (chat-finder--group-of path))
+                 (hint when)   ; the rail says where and whether it is archived
+                 (facts (append
+                          (list (list "chat" (string-append when " · " group
+                                                             (if buf (string-append " · " (symbol->string (chat-row-status buf))) " · archived"))))
+                          ;; a summary is short and reads whole; a line said is clipped around the word
+                          (map (lambda (l) (let ((k (if (pair? l) (car l) key)) (t (if (pair? l) (cadr l) l)))
+                                             (list k (if (equal? k "summary") (string-trim t) (chat-finder--snippet t longest)))))
+                               lines))))
+            (loop (cdr hs) (cons label taken)
+                  (cons (list label hint (if buf "chat" "saved") (if buf 'buffer 'path) (or buf path) facts) acc)))))))
+
+;; The summary index: every chat's title and every summary it wrote (the
+;; ### Status paragraphs its file keeps), in memory as
+;; ((PATH TEXT LOWER) ...). ripgrep reads it in a task when the finder
+;; opens; a search through it takes a few milliseconds.
+(define *chat-finder-index* '())
+
+(define (chat-finder--index-cmd dirs)
+  (string-append (sh-quote project-ripgrep-program)
+                 " -U --heading --no-line-number --color never -o -r '$1$2' -g '*.chat'"
+                 " -e '^### Status\\n(.+)|^#\\+chat: .*title \"([^\"]*)\"' "
+                 (string-join (map sh-quote dirs) " ")
+                 " 2>/dev/null"))
+
+(define (chat-finder--parse-index out)
+  ;; rg --heading: a path line, its matches, a blank line, the next path
+  (filter pair?
+          (map (lambda (blk)
+                 (let ((i (string-search "\n" blk)))
+                   (if i
+                       (let ((text (substring blk (+ i 1) (string-length blk))))
+                         (list (substring blk 0 i) text (string-downcase text)))
+                       #f)))
+               (string-split out "\n\n"))))
+
+(define (chat-finder--reindex! &optional k)
+  (shell-command->string (chat-finder--index-cmd (chat-finder--dirs)) "/tmp"
+    (lambda (out)
+      (when (string? out)
+        (set! *chat-finder-index* (chat-finder--parse-index out)))
+      (when k (k)))))
+
+(define (chat-finder--summary-hits words)
+  ;; ((PATH (LINE ...)) ...): the chats whose title and summaries hold every
+  ;; word, newest first; the lines are the summaries that say one of them
+  (let* ((says? (lambda (l) (let ((d (string-downcase l)))
+                              (let loop ((ws words)) (and (pair? ws) (or (string-search (car ws) d) (loop (cdr ws))))))))
+         (hits (filter (lambda (e) (let loop ((ws words)) (or (null? ws) (and (string-search (car ws) (caddr e)) (loop (cdr ws))))))
+                       *chat-finder-index*))
+         (lines-of (lambda (e)
+                     ;; the first line is the title: the row already shows it
+                     (let* ((ls (string-split (cadr e) "\n"))
+                            (sums (if (pair? ls) (cdr ls) '()))
+                            (hit (filter says? sums)))
+                       (cond ((pair? hit) (reverse hit))
+                             ((pair? sums) (list (list-ref sums (- (length sums) 1))))
+                             (else ls))))))
+    (map cdr (sort (map (lambda (e) (list (- (file-mtime (car e))) (car e) (lines-of e))) hits)))))
+
+(define (chat-finder--recent-rows)
+  (let loop ((bs (let ((all (chat-list-bufs))) (if (> (length all) 30) (take all 30) all))) (taken '()) (acc '()))
+    (if (null? bs)
+        (reverse acc)
+        (let ((label (chat-finder--unique (chat-prompt-label (car bs)) taken)))
+          (loop (cdr bs) (cons label taken)
+                (cons (list label (symbol->string (chat-row-status (car bs))) "chat" 'buffer (car bs)) acc))))))
+
+(define (chat-finder--show! rows)
+  (set! *chat-finder-rows* rows)
+  (when (minibuffer-active?)
+    (minibuffer-set-candidates!
+      (map (lambda (r)
+             (if (and (> (length r) 5) (pair? (nth 5 r)))
+                 (list (nth 0 r) (nth 1 r) (nth 2 r) '() "" (nth 5 r))
+                 (list (nth 0 r) (nth 1 r) (nth 2 r))))
+           rows))
+    ;; the highlighted chat's matching lines, in the rail
+    (let ((sel (minibuffer-selected))) (chat-finder--rail! (if (string? sel) sel "")))))
+
+(define *chat-finder-input* "")
+
+(define (chat-finder--search! input)
+  ;; the summaries answer at once from memory; the transcripts follow from
+  ;; ripgrep, add what was said to those chats, and add the chats that only
+  ;; mention the words, below
+  (set! *chat-finder-gen* (+ *chat-finder-gen* 1))
+  (set! *chat-finder-input* input)
+  (let ((gen *chat-finder-gen*)
+        (words (filter (lambda (w) (not (equal? w ""))) (string-split (string-downcase (string-trim input)) " "))))
+    (if (or (null? words) (< (apply + (map string-length words)) 2))
+        (chat-finder--show! (chat-finder--recent-rows))
+        (let* ((t0 (monotonic-ms))
+               (about (chat-finder--summary-hits words))
+               (about-rows (chat-finder--rows about words '() "summary"))
+               (head (lambda (label n) (list label (number->string n) "separator" #f #f)))
+               (section (lambda (label rows) (if (null? rows) '() (cons (head label (length rows)) rows)))))
+          (chat-finder--show!
+            (if (null? about-rows)
+                (list (head "Searching the transcripts…" 0))
+                about-rows))
+          (shell-command->string (chat-finder--cmd words (chat-finder--dirs)) "/tmp"
+            (lambda (out)
+              (when (= gen *chat-finder-gen*)
+                (let* ((full (chat-finder--parse-hits (if (string? out) out "")))
+                       (seen (map car about))
+                       ;; a chat about it shows its summaries, then what was said
+                       (about (map (lambda (h)
+                                     (let ((said (assoc (car h) full)))
+                                       (list (car h)
+                                             (append (map (lambda (l) (list "summary" l)) (cadr h))
+                                                     (if said (map (lambda (l) (list "said" l)) (cadr said)) '())))))
+                                   about))
+                       (about-rows (chat-finder--rows about words '() "summary"))
+                       (more (filter (lambda (h) (not (member (car h) seen))) full))
+                       (more-rows (chat-finder--rows more words (map car about-rows) "said"))
+                       (rows (append about-rows (section "Also mentioned in" more-rows))))
+                  (chat-finder--show! (if (null? rows) (list (head "No chat says that" 0)) rows))
+                  (chat-finder--note! (length about-rows) (length more-rows) (- (monotonic-ms) t0))))))))))
+
+(define (chat-finder--note! about more ms)
+  (message (string-append (number->string about) " about it, " (number->string more)
+                          " more mention it (" (number->string ms) " ms)")))
+
+(define *chat-finder-rail-label* #f)
+
+(define (chat-finder--rail! label)
+  ;; the highlighted chat's matching lines, in the list on the right: <right>
+  ;; steps in, up and down walk them, RET opens the chat on that line
+  (unless (equal? label *chat-finder-rail-label*)
+    (set! *chat-finder-rail-label* label)
+    (set! *mb-rail-index* 0))
+  (let* ((r (assoc label *chat-finder-rows*))
+         (facts (if (and r (> (length r) 5) (pair? (nth 5 r))) (nth 5 r) '()))
+         (where (assoc "chat" facts))
+         (lines (filter (lambda (f) (not (equal? (car f) "chat"))) facts))
+         (n (length lines)))
+    (if (null? lines)
+        (mb-rail! '() #f)
+        (mb-rail! (map (lambda (f) (list (cadr f) (car f) label)) lines)
+                  (lambda (row) (chat-finder--open! (nth 2 row) (car row)))
+                  (string-append (number->string n) (if (= n 1) " matching line" " matching lines")
+                                 (if (>= n chat-finder-lines) "+" "")
+                                 (if where (string-append " · " (cadr where)) ""))))))
+
+(define (chat-finder--open! label &optional line)
+  ;; the chat opens on LINE, else the first thing said that matched, else at its end
+  (set! *chat-finder-gen* (+ *chat-finder-gen* 1))
+  (set! *mb-select-fn* #f)
+  (when (and line (minibuffer-active?)) (minibuffer-cancel!))
+  (let* ((r (assoc label *chat-finder-rows*))
+         (said (or line
+                   (and r (> (length r) 5)
+                        (let ((f (filter (lambda (x) (equal? (car x) "said")) (nth 5 r))))
+                          (and (pair? f) (cadr (car f)))))))
+         ;; the line as the rail shows it, less its … ends
+         (needle (and said (let ((s (string-trim (re-replace "…$" (re-replace "^…" said "") ""))))
+                             (if (> (string-length s) 50) (substring s 0 50) s))))
+         (land! (lambda (buf)
+                  (let ((hit (and needle (with-current-buffer buf (lambda () (buffer-search needle 0 #t))))))
+                    (if hit (buffer-goto! buf (car hit)) (end-of-buffer!))))))
+    (cond ((or (not r) (not (nth 4 r))) #f)
+          ((eq? (nth 3 r) 'buffer) (switch-to-buffer! (nth 4 r)) (land! (nth 4 r)))
+          (else (land! (visit-in-group (nth 4 r) (frame-group)))))))
+
 (define-command "chat-finder"
-  "Find chats by a keyword in their content"
+  "Find a chat by what was said in it: its summaries first, then its whole transcript"
   (lambda ()
-    (minibuffer-read "Chat keyword: " '()
-      (lambda (keyword)
-        (let ((q (string-trim keyword)))
-          (if (equal? q "")
-              (message "Enter a keyword")
-              (chat-list-open! q)))))))
+    (set! *chat-finder-rows* (chat-finder--recent-rows))
+    (set! *chat-finder-input* "")
+    (set! *chat-finder-rail-label* #f)
+    ;; the summaries are read again behind the prompt; a search that ran on
+    ;; the older index runs again when the new one lands
+    (chat-finder--reindex!
+      (lambda ()
+        (when (and (minibuffer-active?) (not (equal? (string-trim *chat-finder-input*) "")))
+          (chat-finder--search! *chat-finder-input*))))
+    (minibuffer-read* "Find chat: "
+      (map (lambda (r) (list (nth 0 r) (nth 1 r) (nth 2 r))) *chat-finder-rows*)
+      (list (list 'style "modal")
+            (list 'filter #f)
+            (list 'change (lambda (input) (debounce! "chat-finder" 60 chat-finder--search! input)))
+            (list 'confirm chat-finder--open!)
+            (list 'cancel (lambda () (set! *mb-select-fn* #f) (set! *chat-finder-gen* (+ *chat-finder-gen* 1))))))
+    ;; the highlighted chat's lines follow the highlight into the rail
+    (set! *mb-select-fn* chat-finder--rail!)))
 
 
 (category! 'chat)

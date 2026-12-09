@@ -319,14 +319,23 @@
                   (make-directory! (path-directory dest))
                   (write-file! dest (read-file (string-append root "/" (car pr))))))
               pairs)
-    (write-file! (string-append dir "/overlay.scm")
-                 (string-append ";; overlay.scm --- the Scheme files this compos loads ahead of priv while it runs commit base\n"
-                                (pp-to-string (list 'overlay 'base base 'version version 'files files)) "\n"))
-    (map (lambda (pr)
-           (let* ((dest (string-append dir "/" (cadr pr)))
-                  (ok (ignore-errors (lambda () (release--stable-eval (string-append "(begin (load \"" dest "\") #t)"))))))
-             (list (car pr) (if (eq? ok #t) 'ok 'failed))))
-         pairs)))
+    (let* ((load! (lambda (pr)
+                    (let* ((dest (string-append dir "/" (cadr pr)))
+                           (ok (ignore-errors (lambda () (release--stable-eval (string-append "(begin (load \"" dest "\") #t)"))))))
+                      (list (car pr) (if (eq? ok #t) 'ok 'failed)))))
+           (pass1 (map load! pairs))
+           ;; a file that needs a newer file loaded after it fails the first
+           ;; pass: load it again once the rest are in
+           (again (map (lambda (r) (if (eq? (cadr r) 'ok) r (load! (assoc (car r) pairs)))) pass1))
+           ;; the boot loads the overlay in its manifest's order: a file that
+           ;; loaded only the second time goes after the rest
+           (late (map (lambda (r) (cadr (assoc (car r) pairs)))
+                      (filter (lambda (r) (and (eq? (cadr r) 'ok) (not (eq? (cadr (assoc (car r) pass1)) 'ok)))) again)))
+           (ordered (append (filter (lambda (f) (not (member f late))) files) late)))
+      (write-file! (string-append dir "/overlay.scm")
+                   (string-append ";; overlay.scm --- the Scheme files this compos loads ahead of priv while it runs commit base\n"
+                                  (pp-to-string (list 'overlay 'base base 'version version 'files ordered)) "\n"))
+      again)))
 
 (define (release--hot-patch-report rs)
   (let ((bad (filter (lambda (r) (eq? (cadr r) 'failed)) rs)))

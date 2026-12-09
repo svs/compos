@@ -1910,13 +1910,18 @@ c-action-key {
 .echo-hint .ml-hint {
   display: inline-flex; align-items: baseline; gap: var(--s4);
 }
+/* the build line (build-identity.scm) leads the hints: the row clips
+   from its end, and the build line must never be the hint that goes */
+.echo-hint .ml-hint[title="build-info"] { order: -1; }
 /* Chrome never spills: a bar clips its own overflow rather than
    pushing the frame wider, and the key hints are the first thing
    to give way. The frame is the container, so the bar answers the
    frame's width and not the screen's. */
 @container (max-width: 760px) {
-  .echo-area .echo-hint,
-  .echo-area .echo-hint + .ml-rule { display: none; }
+  /* a narrow frame drops the key hints but keeps the build line */
+  .echo-area .echo-hint > :not([title="build-info"]) { display: none; }
+  .echo-area .echo-hint:not(:has([title="build-info"])),
+  .echo-area .echo-hint:not(:has([title="build-info"])) + .ml-rule { display: none; }
 }
 .mb-spacer { flex: 1; }
 /* in a bar the spacer is a visible hairline, the way the design

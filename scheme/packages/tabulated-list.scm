@@ -3632,6 +3632,9 @@ mode's own buffer when no other group holds it, else a copy BUF<n>"
 (public! 'list-opt
   "(list-opt BUF KEY) — the option KEY of the list in BUF: the active layout profile's value when it holds KEY, else the list mode's"
   'ui)
+(public! 'list-say
+  "(list-say BUF KEY) — what list BUF's mode says for KEY, such as its title or meta: the string its KEY option answers for BUF, or \"\""
+  'ui)
 (public! 'list-entries
   "(list-entries BUF) — the rows list BUF holds now, after its filters; () when none"
   'ui)

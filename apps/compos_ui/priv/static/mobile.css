@@ -242,7 +242,7 @@ textarea.hh-input { display: block; resize: none; line-height: 1.35; max-height:
 }
 .hh .ag-user > .ag-image-img { max-width: 85%; }
 .ag-user-text { min-width: 0; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; color: var(--ink-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ag-queued { opacity: .7; }
+.ag-queued > .ag-user-text { opacity: .7; }
 .ag-prose { font-family: var(--chat-family, var(--font-serif)); font-size: 16px; line-height: 1.5; margin: 12px 0; text-wrap: pretty; }
 .ag-prose p { margin: 6px 0; }
 .ag-prose ul, .ag-prose ol { margin: 6px 0 6px 1.3em; }
@@ -297,7 +297,13 @@ textarea.hh-input { display: block; resize: none; line-height: 1.35; max-height:
 }
 .ag-btn.primary, .ag-btn.answer { background: var(--ink); color: var(--paper); }
 .ag-meta, .ag-status { color: var(--faint); font-size: 10.5px; margin: 6px 0; }
-.hh .ag-queued-row { margin: 4px 14px; }
+.hh .ag-queued-row { flex: none; align-items: center; gap: 8px; margin: 4px 14px; }
+.ag-queued-now {
+  flex: none; padding: 8px 10px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink-soft);
+  font-family: var(--font-mono); font-size: 10.5px; white-space: nowrap;
+}
+/* a quick second tap is a tap, not a zoom */
+.hh-send, .ag-queued-now { touch-action: manipulation; }
 .ag-activity { display: flex; align-items: center; gap: 8px; padding: 6px 14px 8px; font-size: 10.5px; color: var(--faint); }
 .ag-activity-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hh-blink { display: inline-block; width: 7px; height: 14px; background: var(--indigo); animation: hh-blink var(--chrome-anim, 0s) step-end infinite; }

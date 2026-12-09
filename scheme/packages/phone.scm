@@ -262,29 +262,10 @@
            chat))))
 
 (define (phone-steer! chat)
-  "Put the newest queued message of CHAT into the turn that runs now, ahead of
-   what waited before it. Answers #t when it went, else #f."
-  (let* ((live (and (string? chat) (buffer-exists? chat) (chat-buffer? chat)))
-         (slug (and live (agent-slug-of chat)))
-         (info (and slug (agent-info slug)))
-         (q (or (and live (buffer-local-value 'chat-queued chat)) '())))
-    (cond ((or (not info) (null? q)) #f)
-          ;; a turn that already ended takes no steer: the message runs next
-          ((not (and (plist-get info 'steering)
-                     (not (plist-get info 'ending))
-                     (member (plist-get info 'status) '(running needs_attention))))
-           (message "This turn takes no steering: the message runs next") #f)
-          (else
-           (let* ((n (- (length q) 1)) (text (list-ref q n)))
-             ;; the runtime steers the front of its queue
-             (cond ((and (> n 0) (not (agent-promote! slug text)))
-                    (message "The message already left the queue") #f)
-                   (else
-                    (when (> n 0)
-                      (buffer-set-local! chat 'chat-queued (cons text (list-head q n))))
-                    (if (agent-steer! slug)
-                        (begin (message "Steering with your message") #t)
-                        (begin (message "The message could not steer this turn: it runs next") #f)))))))))
+  "Put the first queued message of CHAT into the turn that runs now. Answers #t
+   when it went, else #f."
+  (and (string? chat) (buffer-exists? chat) (chat-buffer? chat)
+       (chat-send-queued-now! chat)))
 
 (public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED? LLM LIST): what the phone's header shows for BUF")
 (public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT?) ...)) ...): every chat, this group's first, then the others, most recent first, narrowed by the words of Q")
@@ -305,7 +286,7 @@
 (public! 'phone-close-chat! "(phone-close-chat! CHAT) -> close CHAT, its .chat file stays; a chat at work asks first")
 (catalog-meta! 'function "phone-close-chat!" 'domain 'interaction 'effects '(destroy display))
 (public! 'phone-send! "(phone-send! CHAT TEXT) -> send TEXT to CHAT")
-(public! 'phone-steer! "(phone-steer! CHAT) -> put CHAT's newest queued message into the running turn; #t when it went")
+(public! 'phone-steer! "(phone-steer! CHAT) -> put CHAT's first queued message into the running turn; #t when it went")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(write display)))
           '("phone-attach!" "phone-show!" "phone-group!" "phone-new-group!" "phone-app!" "phone-new-chat!"))
 (catalog-meta! 'function "phone-star!" 'domain 'interaction 'effects '(write))

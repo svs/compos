@@ -146,8 +146,23 @@
               (check-false! (phone-back! buf "*zz-phone-never*") "a killed buffer is no place to go")
               (for-each buffer-kill! (list page buf)))))))))
 
-(deftest 'phone-steer-takes-the-message-just-sent
-  "the second tap on Send steers the newest queued message, ahead of the older ones"
+(deftest 'a-queued-message-shows-at-once
+  "queuing a message redraws the chat, and its row has a Send now button"
+  (lambda ()
+    (let ((buf "*zz-phone-queue*") (drawn '()))
+      (buffer-create buf)
+      (with-stub 'agent-buf (lambda (slug) buf)
+        (lambda ()
+          (with-stub 'chat-view-sync! (lambda (b) (set! drawn (cons (buffer-local-value 'chat-queued b) drawn)))
+            (lambda () (agent-echo-queued! "zz" "wait for me")))))
+      (check-equal! drawn '(("wait for me")) "one redraw, with the message in it")
+      (check-true! (string-contains? (value->string (chat-view-tree buf '() "info" '("wait for me") #f 0))
+                                     "chat-queued-now:wait for me")
+                   "the row sends its own message")
+      (buffer-kill! buf))))
+
+(deftest 'phone-steer-takes-the-first-in-the-queue
+  "a double tap on Send steers the first queued message; a row's Send now steers that row"
   (lambda ()
     (let ((buf "*zz-phone-steer*") (calls '()) (status 'running) (steering #t))
       (buffer-create buf)
@@ -163,8 +178,13 @@
                       (check-false! (phone-steer! buf) "nothing waits: nothing steers")
                       (buffer-set-local! buf 'chat-queued '("older" "newest"))
                       (check-true! (phone-steer! buf) "it steers")
-                      (check-equal! (reverse calls) '((promote "newest") steer) "the newest goes first")
+                      (check-equal! (reverse calls) '(steer) "the first in the queue goes")
+                      (check-equal! (buffer-local-value 'chat-queued buf) '("older" "newest") "and the order stays")
+                      (set! calls '())
+                      (run-hook-with-args-until-success 'block-click buf "chat-queued-now:newest")
+                      (check-equal! (reverse calls) '((promote "newest") steer) "Send now takes its own row")
                       (check-equal! (buffer-local-value 'chat-queued buf) '("newest" "older") "and the rows say so")
+                      (check-false! (chat-send-queued-now! buf "gone") "a message that left the queue stays gone")
                       (set! calls '())
                       (set! steering #f)
                       (check-false! (phone-steer! buf) "a backend that cannot steer keeps the queue")

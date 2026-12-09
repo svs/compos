@@ -671,10 +671,15 @@
           (agent-block-extend-or-push! buf from m "prose")))
       (buffer-set-local! buf 'agent-prose-from #f))))
 
+;; the rows are drawn from this local, and nothing else redraws the chat
+;; until the turn's next event: a long tool call would hide a new row
+(define (chat-queued-set! buf texts)
+  (buffer-set-local! buf 'chat-queued (if (pair? texts) texts #f))
+  (chat-view-sync! buf))
+
 (define (agent-echo-queued! slug text)
   (let ((buf (agent-buf slug)))
-    (buffer-set-local! buf 'chat-queued
-      (append (or (buffer-local-value 'chat-queued buf) '()) (list text)))))
+    (chat-queued-set! buf (append (or (buffer-local-value 'chat-queued buf) '()) (list text)))))
 
 (define (agent-pop-queued! buf text)
   ;; the first row that matches, not only the oldest: one row that never
@@ -1424,6 +1429,7 @@
            (list 'tag "c-user" 'class "ag-user ag-queued ag-queued-row"
                  'attrs '(("state" "queued"))
                  'children (list (chat-view--label "YOU")
+                                 (chat-view--button "ag-queued-now" (string-append "chat-queued-now:" q) "Send now")
                                  (list 'tag "c-group" 'class "ag-user-text" 'text q))))
          queued)
     ;; the row is always there, blank when idle: it hides during a tool
@@ -1593,6 +1599,9 @@
       ((string-prefix? "chat-cmd:" id)
        (run-command (substring-bytes id 9 (string-byte-length id)))
        (chat-view-sync! buf)
+       #t)
+      ((string-prefix? "chat-queued-now:" id)
+       (chat-send-queued-now! buf (substring-bytes id 16 (string-byte-length id)))
        #t)
       ((string-prefix? "chat-image-drop:" id)
        (chat-image-drop! buf (string->number (substring-bytes id 16 (string-byte-length id))))

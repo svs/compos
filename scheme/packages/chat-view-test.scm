@@ -14,6 +14,8 @@
         (0 6 "user" "hello")))
     (buffer-set-local! buf 'agent-saved-mark 34)
     (buffer-set-local! buf 'render-mode "blocks")
+    ;; a chat draws only while a window shows it
+    (window-set-buffer! (active-window) buf)
     buf))
 
 (define (chat-view-test--children b) (or (plist-get b 'children) '()))

@@ -879,6 +879,36 @@
 (define (agent-promote! slug text)
   (llm-session-promote! slug text))
 
+(define (chat-send-queued-now! buf &optional text)
+  "Put the queued message TEXT, the first in the queue by default, into the turn
+   that runs now. A turn that takes no steering gets it next, ahead of the
+   others. Answers #t when it joined the turn, else #f."
+  (let* ((slug (agent-slug-of buf))
+         (info (and slug (agent-info slug)))
+         (q (or (buffer-local-value 'chat-queued buf) '()))
+         (text (or text (and (pair? q) (car q)))))
+    (cond ((or (not info) (null? q)) #f)
+          ;; the runtime steers the front of its queue
+          ((not (and (member text q)
+                     (or (equal? text (car q)) (agent-promote! slug text))))
+           (message "The message already left the queue") #f)
+          (else
+           (unless (equal? text (car q))
+             (chat-queued-set! buf
+               (let loop ((ts q) (acc '()))
+                 (if (equal? (car ts) text)
+                     (cons text (append (reverse acc) (cdr ts)))
+                     (loop (cdr ts) (cons (car ts) acc))))))
+           ;; 'ending: the backend finished this turn and would never answer a steer
+           (if (and (plist-get info 'steering)
+                    (not (plist-get info 'ending))
+                    (member (plist-get info 'status) '(running needs_attention))
+                    (agent-steer! slug))
+               (begin (message "Sent into this turn") #t)
+               (begin (message "This turn takes no new message: it runs next") #f))))))
+(public! 'chat-send-queued-now! "(chat-send-queued-now! BUF [TEXT]) — put queued message TEXT, else the first in the queue, into the running turn, or next when the turn takes none; #t when it joined the turn")
+(catalog-meta! 'function "chat-send-queued-now!" 'domain 'chat 'effects '(write external spend))
+
 ;; C-RET with text sends it like RET, and a message that queues goes to the
 ;; front: it runs next, ahead of what waited. C-g cancels, not C-RET.
 (define-command "chat-send-next" "Send the input as the next message, ahead of the queue"
@@ -894,8 +924,7 @@
               (when (and slug (> (length q) before) (> (length q) 1))
                 (let ((text (list-ref q (- (length q) 1))))
                   (when (agent-promote! slug text)
-                    (buffer-set-local! buf 'chat-queued
-                      (cons text (list-head q (- (length q) 1))))
+                    (chat-queued-set! buf (cons text (list-head q (- (length q) 1))))
                     (message "queued first — runs when this turn ends")))))))))
   'modes '(chat-mode))
 
@@ -1187,9 +1216,7 @@
             (if (not removed)
                 (message "already committed as steering")
                 (begin
-                  (buffer-set-local! buf 'chat-queued
-                    (let ((kept (reverse (list-remove-at q idx))))
-                      (if (null? kept) #f kept)))
+                  (chat-queued-set! buf (reverse (list-remove-at q idx)))
                   (buffer-set-local! buf 'chat-queued-walk #f)
                   (let ((draft (if walked (or (plist-get walk 'draft) "")
                                    (chat-input-text buf))))

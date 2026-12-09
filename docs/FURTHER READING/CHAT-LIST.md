@@ -186,12 +186,12 @@ and revives it, where you stood when you asked for it.
 ## Grouping
 
 `<` cycles what a section is. `group` is the default, as in `ibuffer`;
-`t` turns the sections off for the flat list in most recently used
-order. A flat row carries the name of its chat's group in its own column
+`t` turns the sections off for the flat list, the chat with the latest
+activity first. A flat row carries the name of its chat's group in its own column
 in the wide layout, so the group reads without the sections; sectioning
 by group drops the column rather than say it twice.
 
-- none (MRU) — the group in a column
+- none (latest activity first) — the group in a column
 - group
 - subject
 - state

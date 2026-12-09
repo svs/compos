@@ -5428,6 +5428,10 @@ is forgotten and that group falls back to creation order in the switcher."
     group-visible-work-buffers group-work-buffer? group-membership-buffer?
     group-scratch-buffer? group-id-string? group-members-of))
 
+(effects! '(pure))
+(public! 'group-switch-new-action "(group-switch-new-action) -> the group switcher's 'new group' row: (LABEL #f #f)")
+(effects! '(write))
+
 ;;; Catalog stamps for the names the docs and skills teach (the effects audit of 2026-11-26).
 (domain! 'windows)
 (effects! '(write))

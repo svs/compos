@@ -1627,6 +1627,8 @@
 
 (public! 'panes-layout "(panes-layout) -> the window model of this frame's group, or #f")
 (catalog-meta! 'function "panes-layout" 'effects '(read))
+(public! 'panes-layout-of "(panes-layout-of G) -> the layout of group G on this frame, else G's record, or #f")
+(catalog-meta! 'function "panes-layout-of" 'effects '(read))
 (public! 'panes-apply! "(panes-apply! LAYOUT) -> lay the frame out as LAYOUT and keep it as this group's model")
 (public! 'panes-frame-layout "(panes-frame-layout) -> the layout this frame keeps whatever its group's is, or #f")
 (public! 'panes-frame-layout-set! "(panes-frame-layout-set! NAME) -> this frame keeps layout NAME, #f its group's; the group's record does not change")

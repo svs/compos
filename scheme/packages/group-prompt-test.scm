@@ -21,6 +21,12 @@
     (buffer-kill! "*zz-transient-listing*")
     (buffer-kill! "*zz-work*")))
 
+(deftest 'group-switch-new-action-is-stamped-pure
+  "eval-scheme-read accepts (group-switch-new-action)"
+  (lambda ()
+    (check-false! (eval-read-refusal "(group-switch-new-action)")
+                  "group-switch-new-action has a pure effects stamp")))
+
 (deftest 'the-visible-verbs-take-the-windows-as-they-stand
   "group-from-visible founds a group from the visible work buffers under a new name, and moves them to a group picked by name"
   (lambda ()

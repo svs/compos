@@ -18,6 +18,10 @@ defmodule Compos.Ui.AppMenuTest do
     Editor.minibuffer_close()
     Editor.set_pending([])
     {:ok, _} = Session.eval("(test-one-window!)")
+    # the logo holds the whole tree only with the menu bar off: on, the bar
+    # holds those menus and the logo keeps setup and the tutorial
+    {:ok, _} = Session.eval("(set! menu-bar-mode #f)")
+    on_exit(fn -> Session.eval("(set! menu-bar-mode #t)") end)
     {:ok, conn: build_conn()}
   end
 

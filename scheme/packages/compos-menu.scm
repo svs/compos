@@ -284,7 +284,8 @@
 (public! 'menu-bar-open! "(menu-bar-open! ID) -- ask the page to open the menu-bar menu ID")
 
 ;; a buffer's SPC began or stopped leading the menu bar without a change
-;; of buffer (C-g in a chat): the page asks menu-bar-leader? again
+;; of buffer (the buffer left or entered the editing state): the page asks
+;; menu-bar-leader? again
 (define (menu-bar-leader-changed!)
   (frame-chrome-set! "menu-bar-state" (number->string (monotonic-ms))))
 (public! 'menu-bar-leader-changed! "(menu-bar-leader-changed!) -- tell the page that SPC in the active buffer began or stopped leading the menu bar")
@@ -304,9 +305,13 @@
 (for-each (lambda (row) (define-key "menu-bar-leader-map" (cadr row) (string-append "menu-bar-open-" (car row))))
           menu-bar-keys)
 (bind-prefix! "special-mode-map" "SPC" "menu-bar-leader-map")
-;; every read-only buffer: an app page or a detail view that binds no SPC
-;; of its own leads the menu bar too, where SPC would only say read-only
-(bind-prefix! " *read-only*" "SPC" "menu-bar-leader-map")
+;; the movement state: SPC leads the menu bar in a window you land on,
+;; after C-g or ESC, and in every read-only buffer whose mode binds no SPC
+(bind-prefix! "movement-state-map" "SPC" "menu-bar-leader-map")
+(define (menu-bar--editing-state-changed buf) (menu-bar-leader-changed!))
+(add-hook! 'editing-state-hook 'menu-bar--editing-state-changed)
+;; a menu opened from the movement state leaves the buffer in that state
+(editing-neutral-commands! (cons "menu-bar-open" (map (lambda (row) (string-append "menu-bar-open-" (car row))) menu-bar-keys)))
 
 (effects! '(read))
 

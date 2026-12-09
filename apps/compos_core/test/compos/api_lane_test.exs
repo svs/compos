@@ -140,7 +140,7 @@ defmodule Compos.ApiLaneTest do
     assert Enum.at(usage, Enum.find_index(usage, &(&1 == {:sym, "output"})) + 1) == 30
   end
 
-  test "RET mid-turn queues and pops on turn end; C-g cancels" do
+  test "RET mid-turn queues and pops on turn end; chat-abort cancels" do
     me = self()
 
     stub_chat(fn req ->
@@ -190,10 +190,10 @@ defmodule Compos.ApiLaneTest do
     assert eventually(fn -> Buffer.text(buf) =~ ">>> you: second message\n" end)
     assert eventually(fn -> Buffer.get_local(buf, "chat-queued") in [nil, false, []] end)
 
-    # C-g cancels the running turn: the thread returns to idle without
+    # chat-abort cancels the running turn: the thread returns to idle without
     # waiting for the (still-blocked) wire. C-RET is chat-send-next now.
     focus(buf)
-    press(["C-g"])
+    {:ok, _} = Compos.Core.Session.eval(~s{(with-current-buffer "#{buf}" (lambda () (run-command "chat-abort")))})
     assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug_of("*chat:a1*"))) end)
   end
 
@@ -261,7 +261,7 @@ defmodule Compos.ApiLaneTest do
     assert eventually(fn -> match?(%{status: :idle, question: nil}, Agent.info(slug_of("*chat:a1*"))) end)
   end
 
-  test "C-g aborts the turn in flight, and quits the usual way when idle" do
+  test "chat-abort stops the turn in flight, and C-g quits the usual way when idle" do
     me = self()
 
     stub_chat(fn req ->
@@ -290,7 +290,7 @@ defmodule Compos.ApiLaneTest do
     assert_receive {:sent, _, _task}, 2_000
     assert eventually(fn -> match?(%{status: :running}, Agent.info(slug_of("*chat:a1*"))) end)
 
-    press(["C-g"])
+    {:ok, _} = Compos.Core.Session.eval(~s{(with-current-buffer "#{buf}" (lambda () (run-command "chat-abort")))})
     assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug_of("*chat:a1*"))) end)
 
     # the thinking marker went with it

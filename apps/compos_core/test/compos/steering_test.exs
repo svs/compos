@@ -105,7 +105,7 @@ defmodule Compos.SteeringTest do
     assert eventually(fn -> Agent.info(slug).queued == 1 end)
     assert queued_texts(buf) == ["never mind this"]
 
-    press(["C-g"])
+    {:ok, _} = Compos.Core.Session.eval(~s{(with-current-buffer "#{buf}" (lambda () (run-command "chat-abort")))})
 
     assert eventually(fn -> queued_texts(buf) == [] end)
     refute Buffer.text(buf) =~ "never mind this"

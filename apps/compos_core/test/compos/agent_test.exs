@@ -2007,7 +2007,7 @@ defmodule Compos.AgentTest do
     _ = agent
   end
 
-  test "C-g cancels every queued turn and finalizes running tool cards" do
+  test "chat-abort cancels every queued turn and finalizes running tool cards" do
     {slug, buf, agent} = boot("")
 
     {:ok, _} = Session.eval(~s[(agent-prompt! "#{slug}" "long task")])
@@ -2034,7 +2034,7 @@ defmodule Compos.AgentTest do
     press(["RET"])
     assert eventually(fn -> Agent.info(slug).queued == 1 end)
 
-    press(["C-g"])
+    {:ok, _} = Compos.Core.Session.eval(~s{(with-current-buffer "#{buf}" (lambda () (run-command "chat-abort")))})
 
     assert_receive {:frame,
                     %{"method" => "session/cancel", "params" => %{"sessionId" => "sess-1"}}},

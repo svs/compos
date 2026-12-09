@@ -1980,6 +1980,9 @@
 (define *buffer-key-facts* '())        ; BUF -> (minor-maps LIST at-point-map NAME remaps ALIST)
 (define keymap--minibuf " *minibuf*")
 (define keymap--read-only " *read-only*")
+;; the map of the movement state: in force while BUF is not in the editing
+;; state, after the buffer's mode map
+(define keymap--movement "movement-state-map")
 
 ;; any frame's minibuffer buffer shares one local keymap
 (define (keymap--key name)
@@ -2057,10 +2060,11 @@
 
 ;; the (NAME BINDINGS) that answer for BUF, in precedence order; the
 ;; ladder is kept per buffer until the next keymap write
-(define (keymap--ladder buf read-only?)
+(define (keymap--ladder buf read-only? &optional movement?)
   (let* ((key (keymap--key buf))
-         (kept (alist-get *keymap-ladders* key)))
-    (if (and kept (equal? (car kept) *keymap-generation*) (equal? (cadr kept) read-only?))
+         (kept (alist-get *keymap-ladders* key))
+         (state (list read-only? (and movement? #t))))
+    (if (and kept (equal? (car kept) *keymap-generation*) (equal? (cadr kept) state))
         (caddr kept)
         (let* ((minor (append (or (keymap--fact buf 'minor-maps) '()) *global-minor-maps*))
                (at (keymap--fact buf 'at-point-map))
@@ -2068,9 +2072,10 @@
                                (apply append (map keymap--chain minor))
                                (keymap--chain key)
                                (if read-only? (keymap--chain keymap--read-only) '())
+                               (if movement? (keymap--chain keymap--movement) '())
                                (keymap--chain "global"))))
           (set! *keymap-ladders*
-            (alist-put *keymap-ladders* key (list *keymap-generation* read-only? ladder)))
+            (alist-put *keymap-ladders* key (list *keymap-generation* state ladder)))
           ladder))))
 
 ;; SEQ is a proper prefix of KEYS
@@ -2162,11 +2167,27 @@
   (let ((r (assoc name (or (keymap--fact buf 'remaps) '()))))
     (if r (cadr r) name)))
 
+;; the map NAME answers SEQ: it binds SEQ or a key that leads to SEQ, as a
+;; prefix map bound on SPC leads to SPC f
+(define (keymap--answers? name seq)
+  (let ((bs (keymap--bindings name)))
+    (or (member seq (car (keymap--index name)))
+        (let loop ((n 1))
+          (cond ((> n (length seq)) #f)
+                ((assoc (take seq n) bs) #t)
+                (else (loop (+ n 1))))))))
+
 (define (keymap--read-only-hit? buf seq)
-  (and (or (assoc seq (keymap--bindings keymap--read-only))
-           (member seq (car (keymap--index keymap--read-only))))
+  (and (keymap--answers? keymap--read-only seq)
        (buffer-exists? buf)
        (buffer-read-only? buf)))
+
+;; BUF is in the movement state: it exists and is not in the editing state
+(define (keymap--movement? buf)
+  (and (string? buf) (buffer-exists? buf) (not (editing-state? buf))))
+
+(define (keymap--movement-hit? buf seq)
+  (and (keymap--answers? keymap--movement seq) (keymap--movement? buf)))
 
 ;; the buffer a key acts on: the frame's minibuffer while a prompt is
 ;; up, else the buffer of the selected window. Not the current buffer:
@@ -2177,7 +2198,7 @@
 ;; the frame's ladder for SEQ: the overriding map OVER ((KEYMAP LOCK?) or
 ;; #f) first, and alone when it is locked
 (define (keymap--frame-ladder buf over seq)
-  (let ((base (lambda () (keymap--ladder buf (keymap--read-only-hit? buf seq)))))
+  (let ((base (lambda () (keymap--ladder buf (keymap--read-only-hit? buf seq) (keymap--movement-hit? buf seq)))))
     (cond ((not over) (base))
           ((cadr over) (keymap--chain (car over)))
           (else (append (keymap--chain (car over)) (base))))))
@@ -2864,7 +2885,7 @@
 (public! 'buffer-keymaps
   "(buffer-keymaps BUF) — the keymap names that answer for BUF, in precedence order, \"global\" last.")
 (define (buffer-keymaps buf)
-  (map car (keymap--ladder buf (and (buffer-exists? buf) (buffer-read-only? buf)))))
+  (map car (keymap--ladder buf (and (buffer-exists? buf) (buffer-read-only? buf)) (keymap--movement? buf))))
 
 ;; the flattened ladder of BUF (or the global map alone for #f), and
 ;; its reverse index COMMAND -> ((KEYS) ...), kept until the next keymap
@@ -2876,7 +2897,7 @@
     (if (and kept (equal? (car kept) *keymap-generation*))
         (cdr kept)
         (let* ((ladder (if (string? buf)
-                           (keymap--ladder buf (and (buffer-exists? buf) (buffer-read-only? buf)))
+                           (keymap--ladder buf (and (buffer-exists? buf) (buffer-read-only? buf)) (keymap--movement? buf))
                            (keymap--chain "global")))
                (rows (apply append (map (lambda (m) (keymap--flatten (cadr m))) ladder)))
                (index (fold (lambda (acc r)
@@ -2929,7 +2950,7 @@
   "(local-keys BUF) — return ((KEYS COMMAND) ...) for every binding that answers in BUF besides the global ones; a nearer map wins.")
 (define (local-keys buf)
   (let* ((ladder (filter (lambda (m) (not (equal? (car m) "global")))
-                         (keymap--ladder buf (and (buffer-exists? buf) (buffer-read-only? buf)))))
+                         (keymap--ladder buf (and (buffer-exists? buf) (buffer-read-only? buf)) (keymap--movement? buf))))
          (merged (fold (lambda (acc m)
                          (fold (lambda (acc r) (alist-put acc (car r) (cadr r))) acc (keymap--flatten (cadr m))))
                        '()
@@ -6926,6 +6947,13 @@
 ;; (window.scm); in the editing state they go to either end of the buffer.
 (define-key "editing-caret-map" "s-<up>" "beginning-of-buffer")
 (define-key "editing-caret-map" "s-<down>" "end-of-buffer")
+
+;; The movement state has a map of its own, in force while the buffer is
+;; not in the editing state: on a landing, after C-g or ESC, and always in a
+;; read-only buffer. The ladder puts it after the buffer's mode map, so a
+;; mode that binds a key for itself keeps that key. A package binds the
+;; keys of the movement state here: compos-menu binds SPC to the menu bar.
+(define-keymap! "movement-state-map")
 
 (define *editing-landing* '())  ; ((frame window buffer) ...) the last landing of each frame
 

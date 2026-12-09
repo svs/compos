@@ -269,19 +269,18 @@
                 (check-equal! (buffer-local-value 'chat-queued buf) '("hello?") "the queue holds the message once"))))))
       (buffer-kill! buf))))
 
-;; C-g and ESC with no reply in flight put a chat in the window state,
-;; where SPC leads the menu bar; going back to typing takes the state off.
-(deftest 'chat-quit-enters-the-window-state
-  "keyboard-quit in an idle chat enters the window state, where SPC leads the menu bar; chat-window-leave goes back to typing"
+;; C-g and ESC put a chat in the movement state, where SPC leads the menu
+;; bar; the editing state takes it back to typing.
+(deftest 'chat-quit-enters-the-movement-state
+  "keyboard-quit in a chat leaves the editing state, where SPC leads the menu bar; the editing state types"
   (lambda ()
     (let ((buf "*zz-chat-window*"))
       (test-buffer! buf "")
       (with-current-buffer buf (lambda () (set-mode! "chat-mode")))
-      (check-false! (chat-window-state? buf) "a new chat types")
-      (with-current-buffer buf (lambda () (run-command "keyboard-quit")))
-      (check-true! (chat-window-state? buf) "the quit enters the window state")
+      (editing-state-on! buf)
+      (check-false! (menu-bar-leader? buf) "a chat you type in types SPC")
+      ;; the post-command step a key press runs after the command
+      (with-current-buffer buf (lambda () (run-command "keyboard-quit") (editing--after-command! "keyboard-quit")))
+      (check-false! (editing-state? buf) "the quit leaves the editing state")
       (check-true! (menu-bar-leader? buf) "SPC leads the menu bar there")
-      (with-current-buffer buf (lambda () (run-command "chat-window-leave")))
-      (check-false! (chat-window-state? buf) "leaving goes back to typing")
-      (check-false! (menu-bar-leader? buf) "and SPC types again")
       (buffer-kill! buf))))

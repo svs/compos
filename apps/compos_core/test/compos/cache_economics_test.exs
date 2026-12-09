@@ -280,9 +280,9 @@ defmodule Compos.CacheEconomicsTest do
 
     assert_receive {:holding, _task}, 2_000
 
-    # C-g cancels the turn (C-RET is chat-send-next now)
+    # chat-abort cancels the turn (C-RET is chat-send-next now)
     focus(buf)
-    press(["C-g"])
+    {:ok, _} = Compos.Core.Session.eval(~s{(with-current-buffer "#{buf}" (lambda () (run-command "chat-abort")))})
     assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug_of("*chat:a1*"))) end)
 
     # the round that DID complete is reported: cancelling is not a refund

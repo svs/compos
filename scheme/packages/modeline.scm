@@ -164,8 +164,11 @@
 .dash-persistent:has(.dseg-meta) { flex-wrap: wrap; row-gap: 4px; }
 .dseg-fill, .dseg-verbosity, .dseg-tabs, .dash-state-mark, .dseg-action { order: 1; }
 /* a list's tabs in the header line: the bar's own look, without the rule
-   and the gap it keeps when it heads a page */
-.dseg-tabs { display: inline-flex; align-items: baseline; gap: .8em; flex: none; }
+   and the gap it keeps when it heads a page. In a narrow window the row
+   scrolls sideways, so the button after it stays in view */
+.dseg-tabs { display: inline-flex; align-items: baseline; gap: .8em; flex: 0 1 auto;
+             min-width: 0; overflow: auto hidden; scrollbar-width: none; }
+.dseg-tabs > * { flex: none; }
 .dseg-tabs .c-tabs { flex-wrap: nowrap; margin: 0; padding: 0; border-bottom: 0; }
 .dseg-meta { order: 2; flex: 0 1 100%; display: flex; align-items: baseline;
              gap: 16px; min-width: 0; }

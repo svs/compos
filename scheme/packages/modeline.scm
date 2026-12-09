@@ -177,6 +177,10 @@
    medium, one line, its exact characters. The mode's glyph leads it in
    the accent, and a hairline carries the eye from the name to the tail. */
 .dash-persistent .dseg-chat-title { flex: 0 1 auto; min-width: 8ch; display: flex; align-items: baseline; gap: var(--s4); }
+/* a row that wraps breaks before it shrinks: the title asks for no width of
+   its own and grows to its text, so a long one is cut and the controls
+   beside it stay on the top row */
+.dash-persistent:has(.dseg-meta) .dseg-chat-title { flex: 1000 1 0; max-width: max-content; }
 .dash-persistent .dseg-chat-title[glyph]::before {
   content: attr(glyph); flex: none; font-family: var(--font-mono);
   font-size: var(--fs-ui); color: var(--accent); }

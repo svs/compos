@@ -237,7 +237,10 @@
     (and (or (string-suffix? ".scm" rel) (equal? rel "apps/compos_core/priv/standard.lock"))
          (not (string-suffix? "-test.scm" rel))
          (let ((std (after "scheme/stdlib/")) (priv (after "apps/compos_core/priv/")))
-           (cond (std (let ((parts (string-split std "/")))
+           (cond ((equal? std "stdlib.scm") #f)
+                ;; stdlib.scm is the boot manifest: an overlay copy loads in the
+                ;; middle of the boot's own and fails as a recursive require
+                (std (let ((parts (string-split std "/")))
                         (if (pair? (cdr parts)) (string-join (cdr parts) "/") std)))
                  ((after "scheme/packages/") (after "scheme/packages/"))
                  ((after "scheme/apps/") (after "scheme/apps/"))
@@ -617,6 +620,10 @@
 (cron-define! "compos-update-check" "0 */6 * * *" 'call 'release-check! 'save #f)
 ;; boot only: a reload of this file (a hot patch loads it too) must not
 ;; load the overlay again
-(unless (featurep 'release) (release-overlay-boot!))
+;; the overlay loads once the stdlib has: its own stdlib.scm requires
+;; release, which is still loading here, and a new package it names is
+;; found only once the overlay is on load-path
+(unless (featurep 'release)
+  (with-eval-after-load 'stdlib (lambda () (release-overlay-boot!))))
 (release-check!)
 

@@ -1015,6 +1015,12 @@
 .perf-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--border-bg); }
 .perf-panel:has(> svg.chart) { overflow-y: auto; }
 .perf-panel > svg.chart { flex: 0 0 auto; width: 100%; height: auto; }
+.c-stats.perf-stats { flex-wrap: nowrap; gap: 6px; padding: 10px 8px 4px; }
+.perf-stats .c-stat { flex: 1 1 0; min-width: 0; gap: 2px; padding: 8px 9px; border: 1px solid var(--border-bg); border-radius: 10px; background: color-mix(in srgb, currentColor 5%, transparent); }
+.perf-stats .c-stat-sub, .perf-stats .c-stat-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.perf-stats .c-stat-label { font-size: .68em; letter-spacing: .03em; line-height: 1.2; }
+.perf-stats .c-stat-value { font-size: 1.25em; line-height: 1.25; }
+.perf-stats .c-stat-sub { font-size: .72em; opacity: .85; }
 .perf-head, .perf-bar { display: flex; align-items: baseline; gap: 16px; padding: 6px 12px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim-fg); white-space: nowrap; overflow: hidden; }
 .perf-head { border-bottom: 1px solid var(--border-bg); }
 .perf-spacer { flex: 1; }
@@ -1264,7 +1270,7 @@ span.perf-warm { color: var(--perf-amber-fg, #b07a2a); }
           (component 'ui/empty '(text "collecting: a reading lands every perf-history-ms, the chart starts at the second"))
           (list
             (component 'ui/stats
-              (list 'stats
+              (list 'class "perf-stats" 'stats
                 (list (list 'label "total" 'value (string-append (number->string (perf--mb (perf--get last 'total 0))) " MB")
                             'sub (string-append (rate-mb 'total) " MB/h"))
                       (list 'label "scheme env" 'value (string-append (number->string (perf--mb (perf--get last 'scheme_env_bytes 0))) " MB")

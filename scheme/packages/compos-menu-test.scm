@@ -31,6 +31,19 @@
         (check-equal! (map cadr items) '("cmd:setup" "cmd:help-with-tutorial")
                       "setup, then the tutorial")))))
 
+(deftest 'menu-bar-leads-in-a-read-only-buffer-of-a-mode-with-no-space
+  "a read-only buffer whose mode binds no SPC leads the menu bar; the same buffer, writable, types"
+  (lambda ()
+    (let ((buf "*compos-menu-test-read-only*"))
+      (buffer-create buf)
+      (buffer-set-read-only! buf #t)
+      (let ((read-only (menu-bar-leader? buf)))
+        (buffer-set-read-only! buf #f)
+        (let ((writable (menu-bar-leader? buf)))
+          (buffer-kill! buf)
+          (check-equal! read-only #t "read-only: SPC leads the menu bar")
+          (check-equal! writable #f "writable: SPC types"))))))
+
 (deftest 'compos-menu-has-buffers-chats-and-layouts-without-groups
   "root menu offers Buffers, Chats, and Layouts submenus and omits Groups"
   (lambda ()

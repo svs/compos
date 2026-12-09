@@ -304,6 +304,9 @@
 (for-each (lambda (row) (define-key "menu-bar-leader-map" (cadr row) (string-append "menu-bar-open-" (car row))))
           menu-bar-keys)
 (bind-prefix! "special-mode-map" "SPC" "menu-bar-leader-map")
+;; every read-only buffer: an app page or a detail view that binds no SPC
+;; of its own leads the menu bar too, where SPC would only say read-only
+(bind-prefix! " *read-only*" "SPC" "menu-bar-leader-map")
 
 (effects! '(read))
 
@@ -382,12 +385,10 @@
 ;; #t when SPC in BUF leads the menu bar: the page lights the bar while
 ;; SPC waits for its letter
 (define (menu-bar-leader? buf)
-  (let* ((mode (menu-bar--mode buf))
-         (maps (append (if (and (string? buf) (buffer-known? buf)) (buffer-minor-maps buf) '())
-                       (if (and mode (mode-keymap mode)) (list (mode-keymap mode)) '()))))
-    (and (pair? maps)
-         (equal? (keymap-lookup (car (filter (lambda (map) (keymap-lookup map "SPC")) (append maps '("global")))) "SPC f")
-                 "menu-bar-open-file"))))
+  (let* ((maps (if (and (string? buf) (buffer-exists? buf)) (buffer-keymaps buf) '("global")))
+         (first (filter (lambda (map) (keymap-lookup map "SPC")) maps)))
+    (and (pair? first)
+         (equal? (keymap-lookup (car first) "SPC f") "menu-bar-open-file"))))
 
 ;; the titles across the bar, ((ID LABEL KEY) ...): the groups menu that
 ;; the group's name opens, the global menus, then the mode's menu when BUF's

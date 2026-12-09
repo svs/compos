@@ -53,7 +53,7 @@
   const CODE_CHARS = { "Comma": [",", "<"], "Period": [".", ">"], "Semicolon": [";", ":"],
     "Slash": ["/", "?"], "Minus": ["-", "_"], "Equal": ["=", "+"], "Backslash": ["\\", "|"],
     "Quote": ["'", "\""], "BracketLeft": ["[", "{"], "BracketRight": ["]", "}"],
-    "Backquote": ["`", "~"] };
+    "Backquote": ["`", "~"], "IntlBackslash": ["<", ">"] };
 
   const SHIFTED_DIGITS = ")!@#$%^&*(";
 
@@ -109,7 +109,7 @@
   let deadAfterChord = false;
   const stripAccent = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "") || s;
   function owedAccentFix(e, base) {
-    if ((e.altKey || e.ctrlKey) && e.key === "Dead") { deadAfterChord = true; return base; }
+    if ((e.altKey || e.ctrlKey) && (e.key === "Dead" || e.key === "Process" || e.keyCode === 229)) { deadAfterChord = true; return base; }
     if (!deadAfterChord) return base;
     deadAfterChord = false;
     if (e.altKey || e.ctrlKey || e.metaKey || !base || base.length !== 1) return base;
@@ -2804,9 +2804,10 @@
             }
           }
           this.whichKeyHeld = new Set(heldWhichKeyModifiers(e));
-          // Let IME composition and plain dead keys flow into the hidden inputSink.
-          if (e.isComposing || e.key === "Process" || e.keyCode === 229) return;
-          if (e.key === "Dead" && !e.altKey && !e.ctrlKey && !e.metaKey) return;
+          // Let IME composition and plain dead keys flow into the hidden inputSink,
+          // but never swallow modifier chords (macOS fires keyCode 229 / Dead for Option chords).
+          const chordMod = e.altKey || e.ctrlKey || e.metaKey;
+          if (!chordMod && (e.isComposing || e.key === "Process" || e.keyCode === 229 || e.key === "Dead")) return;
           const nsel = window.getSelection();
           const selInBuf = !!(nsel && nsel.focusNode &&
             (nsel.focusNode.nodeType === 1 ? nsel.focusNode : nsel.focusNode.parentElement)?.closest?.(".buf"));
@@ -2830,7 +2831,10 @@
           const spec = keySpec(e);
           if (spec === null) return;
           e.preventDefault();
-          if (e.altKey) this._chordAt = performance.now();
+          if (e.altKey || e.ctrlKey || e.metaKey) {
+            this._chordAt = performance.now();
+            if (this.inputSink) this.inputSink.value = "";
+          }
           // Every key goes straight to the BEAM server. Visual-line motion
           // runs in Scheme against the measured wrap_map.
           const sel = ((nsel && !nsel.isCollapsed && !selInBuf) ? nsel.toString() : "") || previewSelection();
@@ -3000,11 +3004,18 @@
               });
             }
           }, { signal });
+          sink.addEventListener("beforeinput", (e) => {
+            if (performance.now() - (this._chordAt || 0) < 200) {
+              e.preventDefault();
+              sink.value = "";
+            }
+          }, { signal });
           sink.addEventListener("input", () => {
             if (this._composing) return;
             let text = sink.value || "";
             sink.value = "";
             if (!text) return;
+            if (performance.now() - (this._chordAt || 0) < 200) return;
             if (deadAfterChord && text.length === 1) {
               deadAfterChord = false;
               text = stripAccent(text);

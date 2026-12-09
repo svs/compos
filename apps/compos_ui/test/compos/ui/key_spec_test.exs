@@ -141,4 +141,19 @@ defmodule Compos.Ui.KeySpecTest do
       assert unbound["spec"] == nil
     end
   end
+
+  describe "macOS Option chords and dead keys" do
+    test "Option-Shift-. (M->), Option-Shift-, (M-<), and Option-Shift-/ (M-?) recover from e.code even on Dead/229" do
+      results =
+        run([
+          %{event: Map.merge(event("Dead", "Period", [:altKey, :shiftKey]), %{keyCode: 229})},
+          %{event: event("á", "KeyA")},
+          %{event: event("¯", "Comma", [:altKey, :shiftKey])},
+          %{event: event("¿", "Slash", [:altKey, :shiftKey])},
+          %{event: event("˘", "Period", [:altKey, :shiftKey])}
+        ])
+
+      assert Enum.map(results, & &1["spec"]) == ["M->", "a", "M-<", "M-?", "M->"]
+    end
+  end
 end

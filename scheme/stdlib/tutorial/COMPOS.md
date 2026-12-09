@@ -547,7 +547,7 @@ The commands in this section are optional. Your provider may charge for requests
 | `C-c b` | Choose the chat's connector, model, effort, tools and permissions |
 | `M-x agent-switch` | Move a running chat to another connector and model |
 | `M-o` | Open the chat of the buffer you are in |
-| `C-c w` | Switch between a work buffer and its group's chat |
+| `C-c c` | Switch between a buffer and its own chat |
 
 `M-|` sends the active region through an LLM.
 
@@ -576,9 +576,9 @@ Most buffers have a chat of their own. `M-o` opens it beside the buffer, and sta
 
 > In the practice page, type `M-o`. Ask the chat: "What is this page about?"
 
-A group has a chat too, which sees every buffer in the group. `C-c w` goes to it from any buffer, and back again.
+`C-c c` does the same as a toggle: it goes to the buffer's chat, and from the chat back to the buffer.
 
-> Type `C-c w` to go to the group's chat. Type `C-c w` again to come back.
+> Type `C-c c` to go to this buffer's own chat. Type `C-c c` again to come back.
 
 Agents also write extensions. Ask for one and watch it appear as a command:
 

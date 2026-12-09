@@ -57,7 +57,7 @@ Choose a frame layout with `C-x l`, then press one key:
 - `=`: two equal panes
 - `c`: three columns (default for new groups)
 - `r`: two rows
-- `+`: two equal panes plus the group chat in a narrow pane
+- `+`: two equal panes plus the main buffer's own chat in a narrow pane
 - `f`: free manual splits
 
 Navigate buffers and groups:
@@ -116,11 +116,11 @@ A chat is an ordinary buffer that lives beside your work in the same group. The 
 
 | Key | Command | What it does |
 | --- | --- | --- |
-| `C-c c` or `C-c w` | `chat-companion` | Open or toggle between your work buffer and the group chat |
+| `C-c c` or `M-o` | `llm-companion-open` | Open or toggle between a buffer and its own chat, `C: <buffer>` |
 | `C-c n` | `chat-new` | Start a fresh chat in this group |
 | `C-x C-c` | `chat-list` | List all live and archived chats |
-| `C-c RET` | `chat-companion-ask` | Ask the group chat a question without leaving your file |
-| `C-c r` | `chat-send-region` | Send the selected text to the group chat's input |
+| `C-c RET` | `chat-companion-ask` | Ask this buffer's own chat a question without leaving your file |
+| `C-c r` | `chat-send-region` | Send the selected text to this buffer's own chat |
 | `M-o` | `llm-companion-open` | Open a context-aware chat about the current page or buffer |
 | `RET` | (in chat) | Send your message |
 | `S-RET` | (in chat) | Insert a newline without sending |
@@ -287,9 +287,9 @@ Short, standalone tips suitable for showing periodically inside compos (echo are
 
 ### Chats and agents
 
-18. **Ask the agent without leaving your file.** Press `C-c RET` from any buffer to send a question to your group's chat while keeping your cursor where it is.
+18. **Ask the agent without leaving your file.** Press `C-c RET` from any buffer to send a question to that buffer's own chat while keeping your cursor where it is.
 19. **Send exact lines to chat.** Select a passage and press `C-c r` to drop it into your group chat's input box, then type your question.
-20. **Toggle between work and chat.** Press `C-c c` (or `C-c w`) to jump between your current file and the group's companion chat.
+20. **Toggle between work and chat.** Press `C-c c` (or `M-o`) to jump between your current file and its own chat.
 21. **Jump straight to an agent that needs you.** Press `C-c a a` (`agent-goto-attention`) to hop to the first chat waiting on a permission prompt or answer.
 22. **Steer a running chat.** Press `C-RET` in a chat to send an instruction ahead of the queue, or press `C-g` to stop the current turn immediately.
 23. **Configure everything for a chat in one menu.** Press `C-c b` (`llm-configure`) to switch connector, model, reasoning effort, MCP tools, and prompt sections.

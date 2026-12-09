@@ -132,7 +132,7 @@ responsive tiler and the columns come out on their own:
 (define (amazon-layout!)
   (tile-adaptive-windows!
     (filter buffer-exists?
-            (list (group-chat (amazon-home-group!))
+            (list (car (llm-companion-ensure! *amazon-buffer* (amazon-home-group!)))
                   *amazon-buffer*
                   (amazon-current-detail)))))
 ```
@@ -148,7 +148,7 @@ frame:
 | wide | **3** | **`columns`** |
 | wide | 4 or more | `grid` |
 
-So the app's three panes — the group's chat, the listing, the current detail —
+So the app's three panes — the listing's own chat, the listing, the current detail —
 are three columns on a widescreen and stack sensibly when the frame is narrow.
 That is the whole layout policy. Save the arrangement with
 `(group-layout-save! id)` once the panes stand.

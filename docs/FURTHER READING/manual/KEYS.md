@@ -50,12 +50,12 @@ Every key in the global map, except the keys that insert their own character. A 
 | `C-c C-r` | `app-reload` | Reload every running app |
 | `C-c C-v` | `preview-mode` | Toggle rendered preview of the current buffer |
 | `C-c D` | `app-dismiss` | Choose an app on screen and put it away: its windows leave the screen, its buffers keep running |
-| `C-c RET` | `chat-companion-ask` | Ask the group's chat about this buffer without leaving it |
+| `C-c RET` | `chat-companion-ask` | Ask this buffer's own chat about it without leaving it |
 | `C-c a a` | `agent-goto-attention` | Jump to the first thread needing attention: a permission or question first, then a chat that waits on you or is blocked |
 | `C-c a m` | `mcp-hub` | List every MCP server: status, tools, presets |
 | `C-c a n` | `agent-open` | Prompt for a task and spawn a new agent thread |
 | `C-c b` | `llm-configure` | LLM setup |
-| `C-c c` | `chat-companion` | Toggle between a work buffer and its group chat |
+| `C-c c` | `llm-companion-open` | Toggle between a buffer and its own chat |
 | `C-c d` | `group-describe` | Ask the LLM to write this group's description |
 | `C-c e` | `llm-rewrite` | Rewrite the region; keep drafts as options and iterate with the passage's conversation |
 | `C-c g` | `group-add` | Put the selected buffers, else this buffer, in a group |
@@ -66,7 +66,7 @@ Every key in the global map, except the keys that insert their own character. A 
 | `C-c q` | `llm-ask` | Ask the LLM from anywhere via the minibuffer |
 | `C-c r` | `chat-send-region` | Add the region to the chat buffer as context |
 | `C-c s` | `scratch-buffer` | Toggle between this buffer and its plain scratch buffer |
-| `C-c w` | `chat-companion` | Toggle between a work buffer and its group chat |
+| `C-c w` | `chat-companion` | Deprecated: toggle between a work buffer and its group chat; `C-c c` opens the buffer's own chat |
 | `C-d` | `delete-char` | Delete the character after point |
 | `C-e` | `end-of-line` | Move point to the end of the line |
 | `C-f` | `forward-char` | Move point one character forward |

@@ -1630,7 +1630,7 @@ SPEC is a plist:
   (lambda (buf) (writing-menu--groups buf))
   'subtitle-fn (lambda (buf) (writing-menu--subtitle buf)))
 
-;; Replace C-c e (llm-rewrite) and add C-c w (writing-menu); C-c c stays chat-companion.
+;; Replace C-c e (llm-rewrite) and add C-c w (writing-menu); C-c c opens the buffer's own chat.
 (global-unset-key "C-c w")
 (define-key "mode-specific-map" "e" "writing-rewrite")
 (define-key "mode-specific-map" "i" "writing-insert")

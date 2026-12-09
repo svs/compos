@@ -168,9 +168,9 @@ Press `C-x C-g R` (`group-rename`) to give the current group a new name. `C-x C-
 
 ### How do I ask the agent about my work?
 
-Press `C-c c` (`chat-companion`). The chat of the current group opens. Type your question after the prompt and press `RET` (`agent-send`).
+Press `C-c c` (`llm-companion-open`). This buffer's own chat opens. Type your question after the prompt and press `RET` (`agent-send`).
 
-The agent can read the buffers of the group, so you do not paste them. `C-c RET` (`chat-companion-ask`) asks the chat without leaving the buffer you are in.
+The agent can read the buffer, so you do not paste it. `C-c RET` (`chat-companion-ask`) asks the chat without leaving the buffer you are in.
 
 ### How do I start a new chat?
 

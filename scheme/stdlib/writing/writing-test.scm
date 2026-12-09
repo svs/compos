@@ -417,7 +417,7 @@
   "an optional third voice, in the same group as the document"
   (lambda ()
     (let* ((buf (t--wr-write! "zz-writing-companion.md" "Draft.\n"))
-           (companion (string-append "*chat:" buf "*")))
+           (companion (string-append "C: " buf)))
       (switch-to-buffer! buf)
       (run-command "chat-companion")
       (check-equal! (current-buffer) companion "the companion has the focus")

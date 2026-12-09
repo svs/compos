@@ -614,9 +614,9 @@ A project is a directory under version control. {{project-switch-project}} goes 
 ;;; --- Agents and chat -------------------------------------------------------------
 
 (defhowto! "Agents and chat" "ask the agent about my work"
-  "Press {{chat-companion}}. The chat of the current group opens. Type your question after the prompt and press {{chat-mode:agent-send}}.
+  "Press {{llm-companion-open}}. This buffer's own chat opens; press it again to come back. Type your question after the prompt and press {{chat-mode:agent-send}}.
 
-The agent can read the buffers of the group, so you do not paste them. {{chat-companion-ask}} asks the chat without leaving the buffer you are in.")
+The agent can read the buffer, so you do not paste it. {{chat-companion-ask}} asks the chat without leaving the buffer you are in.")
 
 (defhowto! "Agents and chat" "start a new chat"
   "Press {{chat-new}}. With a prefix argument, it asks which group the chat belongs to.

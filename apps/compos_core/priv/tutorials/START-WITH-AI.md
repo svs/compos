@@ -111,11 +111,11 @@ over. A group keeps that chat beside the files and other buffers for one task.
 
 >> In the chat that answered you, ask one follow-up question and press `RET`.
    Open a work buffer with `C-x C-f` and choose a file you want to read.
-   Type `C-c c` to open this buffer's group chat. Type `C-c w` to move between
-   the chat and the work buffer.
+   Type `C-c c` to open this buffer's own chat. Type `C-c c` again to move
+   between the chat and the work buffer.
 
-If the file belongs to a different group, `C-c c` opens that group's chat,
-not the first chat you made. Type `M-x chat-list` to find an earlier chat by
+Each buffer has its own chat, named `C:` and the buffer's name, so `C-c c` in
+another file opens that file's chat, not the first chat you made. Type `M-x chat-list` to find an earlier chat by
 its name or by a word in the conversation. Type `C-c n` when you want a new
 conversation in the current group; the old one stays available.
 
@@ -182,15 +182,15 @@ If you ask for an edit, inspect the result in the buffer before saving it.
 | --- | --- |
 | `M-x` | Find a command by name, such as `setup-inference` or `setup`. |
 | `C-c n` | Start a new chat buffer in the current group. |
-| `C-c c` | Open the current group's chat without starting a new one. |
+| `C-c c` | Open this buffer's own chat, or go back from it to the buffer. |
 | `M-x chat-list` | Find an existing chat or agent thread. |
 | `C-c b` | Choose a chat's connector, model, tools, and permissions. |
 | `C-c m` | Change the model of the current chat. |
 | `RET` | Send the text in a chat's input. |
 | `C-g` | Stop a reply in a chat. In `C-c b`, it applies and closes instead. |
 | `C-c w` | Switch between a work buffer and its group chat. |
-| `C-c RET` | Ask the group chat while you stay in a work buffer. |
-| `C-c r` | Add selected text to the group chat's input. |
+| `C-c RET` | Ask this buffer's own chat while you stay in it. |
+| `C-c r` | Add selected text to this buffer's own chat. |
 | `C-c a n` | Prompt for a task and spawn a separate agent thread. Use this after your first chat works. |
 | `C-h k` | Find out what a key does in the current buffer. |
 | `C-h h` | Find how to do a task, including AI setup. |

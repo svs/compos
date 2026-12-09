@@ -263,7 +263,7 @@ A spec is (CMD DOC) for a live global lookup, or (KEY CMD DOC) for a fixed/mode 
             ("The compos help agent"
              "Press a right here (or C-c h anywhere) to summon the compos help agent into your current group. It knows where you pressed M-?, teaches keys live, and can play these concept animations directly in chat."))
           'keys
-          '(("chat-companion-ask" "Ask this group's agent about the current buffer")
+          '(("chat-companion-ask" "Ask this buffer's own chat about it")
             ("help-chat" "Summon or return from the compos help agent")
             ("llm-configure" "Choose model, connector, preset, or prompt sections")
             ("chat-new" "Start a fresh chat in this group")
@@ -671,7 +671,7 @@ A spec is (CMD DOC) for a live global lookup, or (KEY CMD DOC) for a fixed/mode 
                          ("split-window-right" "Split side by side")
                          ("focus-right" "Glide focus to pane on the right")
                          ("ibuffer-prompt" "Switch buffer in this group")
-                         ("chat-companion-ask" "Ask this group's agent")
+                         ("chat-companion-ask" "Ask this buffer's chat")
                          ("help-chat" "Summon compos help agent")
                          ("describe-key" "Inspect any key"))
                        global)))

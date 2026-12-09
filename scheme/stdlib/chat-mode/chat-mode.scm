@@ -2097,6 +2097,8 @@ the chat."
     ;; the running summary and every paragraph before it: a reset starts
     ;; a new conversation with nothing to say yet
     chat-summary chat-summary-log
+    ;; the topic the judge last named and the headings drawn for each
+    chat-topic chat-topics
     ;; the backend session this conversation lives in, and the connector
     ;; that issued it: a parked adapter, a revive and a restart reopen the
     ;; same session (ACP session/load); a reset starts a new one
@@ -2139,7 +2141,11 @@ the chat."
     agent-orphan-tools))
 
 (define (chat-clear-locals! buf keys)
-  (for-each (lambda (k) (buffer-set-local! buf k #f)) keys))
+  ;; One write for the set: each buffer-set-local! is a broadcast, a frame
+  ;; refresh and a checkpoint, and a wake clears ~30 of them. The batched
+  ;; write also answers nothing when every key is already clear.
+  (unless (null? keys)
+    (buffer-set-locals! buf (apply append (map (lambda (k) (list k #f)) keys)))))
 
 ;; a chat whose runtime is gone (restored from desktop, or crashed) is
 ;; carrying a description of a process that no longer exists — drop it.

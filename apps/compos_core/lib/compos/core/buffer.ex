@@ -1471,6 +1471,15 @@ defmodule Compos.Core.Buffer do
     end
   end
 
+  # A local that already holds VAL is not a change, as for :set_locals: no
+  # broadcast, no frame refresh, no checkpoint. A chat wake rewrites a dozen
+  # locals with the value they hold, and each write cost a refresh.
+  defp on_call({:set_local, key, val}, _from, state)
+       when key != "ts-lang" and :erlang.is_map_key(key, state.locals) and
+              :erlang.map_get(key, state.locals) === val do
+    {:reply, :ok, state}
+  end
+
   defp on_call({:set_local, key, val}, _from, state) do
     stored = BufferView.store_big(state.name, key, val, Map.get(state.locals, key))
     state = %{state | locals: Map.put(state.locals, key, stored)}

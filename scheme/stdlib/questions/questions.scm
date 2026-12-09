@@ -522,7 +522,7 @@
                    (todo-create title (list 'group group 'state "blocked" 'tags '("question") 'notes notes 'by by))
                    title))))
     (unless same (questions--notify! (questions--record (todo-get id))))
-    (questions-chat-sync! chat)
+    (if same (questions-chat-sync! chat) (questions--chat-asked! chat id))
     (questions--redraw!)
     id))
 
@@ -599,26 +599,63 @@
 ;; longer does.
 (effects! '(write display))
 (effects! '(pure))
-(define (questions--card q)
-  "Q as its chat's card: (ID QUESTION SUGGEST OPTION-LABELS)"
-  (list (plist-get q 'id) (plist-get q 'question) (or (plist-get q 'suggest) "") (map car (plist-get q 'options))))
+(define (questions--transcript-text q)
+  "Q as plain lines of its chat's history: the question, then each option"
+  (string-append "\n── question: " (plist-get q 'question) " ──\n"
+                 (apply string-append
+                        (map (lambda (o) (string-append "  · " (car o)
+                                                        (if (questions--blank? (cadr o)) "" (string-append " — " (cadr o))) "\n"))
+                             (plist-get q 'options)))))
 
 (effects! '(write))
-(define (questions--chat-show! b chat-id)
-  (let ((cards (map questions--card (questions-of-chat chat-id))))
-    (unless (equal? cards (or (buffer-local-value 'chat-questions b) '()))
-      (buffer-set-local! b 'chat-questions cards)
-      (when (boundp 'chat-view-sync!) (chat-view-sync! b)))))
+(define (questions--post! b id)
+  "write question ID into chat B's history as its card, once"
+  (let ((q (questions-get id)) (slug (agent-slug-of b)))
+    (when (and q slug (not (find (lambda (x) (and (equal? (nth 2 x) "filed-question") (equal? (nth 3 x) id))) (agent-blocks b))))
+      (let ((start (agent-render! slug (questions--transcript-text q) "agent-question")))
+        (agent-block-push! b start (agent-mark slug) "filed-question"
+          (list id (plist-get q 'question) (map car (plist-get q 'options))
+                (and (not (plist-get q 'open)) (or (plist-get q 'answer) ""))))))))
+
+(define (questions--flush! b)
+  "the questions chat B asked during its turn go into its history"
+  (let ((pending (or (buffer-local-value 'questions-to-post b) '())))
+    (when (pair? pending)
+      (buffer-set-local! b 'questions-to-post '())
+      (for-each (lambda (id) (questions--post! b id)) pending))))
+
+(define (questions--sync-buffer! b)
+  (unless (buffer-local-value 'chat-turn-active b) (questions--flush! b))
+  (let* ((bs (agent-blocks b))
+         (new (map (lambda (x)
+                     (if (and (equal? (nth 2 x) "filed-question") (not (string? (nth 6 x))))
+                         (let ((q (questions-get (nth 3 x))))
+                           (if (and q (not (plist-get q 'open)))
+                               (append (take-n x 6) (list (or (plist-get q 'answer) "")))
+                               x))
+                         x))
+                   bs)))
+    (unless (equal? new bs) (buffer-set-local! b 'agent-blocks new))
+    (chat-view-sync! b)))
 
 (define (questions-chat-sync! chat-id)
-  "(questions-chat-sync! CHAT-ID) -- the live chat CHAT-ID shows the open questions it asked, answerable there"
+  "(questions-chat-sync! CHAT-ID) -- the live chat CHAT-ID shows each question it asked in its history, answerable there: one asked during a turn goes in when the turn ends, and an answered one shows its answer"
   (let ((b (and (string? chat-id) (chat-buffer chat-id))))
-    (when (and b (buffer-exists? b)) (questions--chat-show! b chat-id))))
+    (when (and b (buffer-exists? b) (boundp 'agent-render!)) (questions--sync-buffer! b))))
 
-(define (questions--chat-mode-hook!)
-  (let* ((b (current-buffer)) (id (buffer-local-value 'chat-id b)))
-    (when (string? id) (ignore-errors (lambda () (questions--chat-show! b id))))))
-(add-hook! 'chat-mode-hook 'questions--chat-mode-hook!)
+(define (questions--chat-asked! chat id)
+  (let ((b (and (string? chat) (chat-buffer chat))))
+    (when (and b (buffer-exists? b))
+      (buffer-set-local! b 'questions-to-post
+        (append (or (buffer-local-value 'questions-to-post b) '()) (list id)))
+      (questions-chat-sync! chat))))
+
+(add-hook! (list 'agent-turn-end 'questions)
+  (lambda (slug reason ok?)
+    (let ((b (agent-buf slug)))
+      (when (and b (buffer-exists? b) (pair? (or (buffer-local-value 'questions-to-post b) '())))
+        (questions--flush! b)
+        (questions--sync-buffer! b)))))
 
 (define (questions-chat-waits! buf)
   "(questions-chat-waits! BUF) -- chat BUF waits on the user: show its question in the corner, unless it filed one, which shows already"
@@ -682,7 +719,7 @@
               (q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open))))
          (cond ((not q)
                 (message "That question is closed")
-                (questions--chat-show! buf (chat-stable-id! buf)))
+                (questions-chat-sync! (chat-stable-id! buf)))
                ((equal? n "open") (questions-visit! id))
                ((equal? n "answer") (questions--send! q #f #t))
                (else
@@ -788,7 +825,7 @@
 (public! 'questions-get "(questions-get ID) -- the question ID, open or answered, or #f")
 (public! 'questions-of-chat "(questions-of-chat CHAT-ID) -- the open questions that chat filed")
 (effects! '(write))
-(public! 'questions-chat-sync! "(questions-chat-sync! CHAT-ID) -- the live chat CHAT-ID shows the open questions it asked, answerable there")
+(public! 'questions-chat-sync! "(questions-chat-sync! CHAT-ID) -- the live chat CHAT-ID shows each question it asked in its history, answerable there; an answered one shows its answer")
 (public! 'questions-permission-changed! "(questions-permission-changed! BUF) -- chat BUF's agent asked for a permission, or had its answer: M-x questions reads again")
 (effects! '(read))
 (effects! '(write))

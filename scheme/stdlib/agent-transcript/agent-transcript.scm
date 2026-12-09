@@ -1073,6 +1073,7 @@
                                 (iota (length answers))))
                      (chat-view--text "c-hint" "ag-question-hint"
                                       "Choose an answer or type another reply below.")))))
+      ((equal? kind "filed-question") (chat-view--filed-question b))
       ((equal? kind "status")
        (list 'tag "c-summary" 'class "ag-status" 'attrs '(("kind" "status"))
              'children (list (chat-view--label "SUMMARY")
@@ -1466,27 +1467,23 @@ a blocked chat's card ends with Unblock, so the last thing on screen is the way 
                            "Unblock sends what you typed below, or tells it to carry on.")))))
       (else '()))))
 
-(define (chat-view--filed-question q)
-  "the card of a question this chat filed, Q being (ID QUESTION SUGGEST LABELS):
-one button per option, Answer… for your own words, Open for its page"
-  (let ((id (nth 0 q)) (labels (nth 3 q)))
-    (list 'tag "c-question" 'class "ag-question ag-filed-question" 'attrs '(("kind" "filed-question"))
+(define (chat-view--filed-question b)
+  "a question this chat filed with questions-ask!, B being (S E \"filed-question\" ID QUESTION LABELS ANSWER):
+open, one button per option and Other…; answered, the answer under it"
+  (let ((id (nth 3 b)) (labels (or (nth 5 b) '())) (answer (nth 6 b)))
+    (list 'tag "c-question" 'class "ag-question" 'attrs '(("kind" "filed-question"))
           'children
-          (append
-            (list (chat-view--text "c-headline" "ag-question-title" (nth 1 q)))
-            (if (equal? (nth 2 q) "") '()
-                (list (chat-view--text "c-text" "ag-question-suggest" (string-append "Suggestion: " (nth 2 q)))))
-            (list (list 'tag "c-answers" 'class "ag-question-answers"
-                        'children
-                        (append
-                          (map (lambda (i)
-                                 (chat-view--button "ag-btn answer"
-                                   (string-append "chat-question:" (number->string i) ":" id) (nth i labels)))
-                               (iota (length labels)))
-                          (list (chat-view--button "ag-btn answer" (string-append "chat-question:answer:" id) "Answer…")
-                                (chat-view--button "ag-btn session" (string-append "chat-question:open:" id) "Open"))))
-                  (chat-view--text "c-hint" "ag-question-hint"
-                                   "Asked in M-x questions too: an answer here answers it there."))))))
+          (list (chat-view--text "c-headline" "ag-question-title" (nth 4 b))
+                (if (string? answer)
+                    (chat-view--text "c-hint" "ag-question-hint" (string-append "Answered: " answer))
+                    (list 'tag "c-answers" 'class "ag-question-answers"
+                          'children
+                          (append
+                            (map (lambda (i)
+                                   (chat-view--button "ag-btn answer"
+                                     (string-append "chat-question:" (number->string i) ":" id) (nth i labels)))
+                                 (iota (length labels)))
+                            (list (chat-view--button "ag-btn answer" (string-append "chat-question:answer:" id) "Other…")))))))))
 
 (define (chat-view-tree buf children verbosity queued activity hidden)
   (append
@@ -1504,9 +1501,6 @@ one button per option, Answer… for your own words, Open for its page"
                                  (chat-view--button "ag-queued-now" (string-append "chat-queued-now:" q) "Send now")
                                  (list 'tag "c-group" 'class "ag-user-text" 'text q))))
          queued)
-    ;; the open questions this chat filed with questions-ask!: questions.scm
-    ;; keeps 'chat-questions, and a click answers there as in M-x questions
-    (map chat-view--filed-question (or (buffer-local-value 'chat-questions buf) '()))
     ;; a chat whose turn ended waiting on you and that filed nothing: what it
     ;; waits for sits here, over the input, so it is never up the transcript
     (chat-view--waits-card buf)
@@ -1588,7 +1582,6 @@ one button per option, Answer… for your own words, Open for its page"
            (activity (chat-activity-live buf))
            (sig (list verbosity queued activity
                       (buffer-local-value 'chat-pending-images buf)
-                      (buffer-local-value 'chat-questions buf)
                       (buffer-local-value 'chat-view-reveal buf)
                       (buffer-local-value 'chat-view-nav buf)
                       (and (buffer-local-value 'chat-turn-active buf) #t)

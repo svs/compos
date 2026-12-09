@@ -1013,6 +1013,8 @@
 (define-style! 'perf "
 .perf-root { font-family: var(--font-mono); font-size: 12.5px; color: var(--default-fg); -webkit-font-smoothing: antialiased; height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .perf-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; border: 1px solid var(--border-bg); }
+.perf-panel:has(> svg.chart) { overflow-y: auto; }
+.perf-panel > svg.chart { flex: 0 0 auto; width: 100%; height: auto; }
 .perf-head, .perf-bar { display: flex; align-items: baseline; gap: 16px; padding: 6px 12px; font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim-fg); white-space: nowrap; overflow: hidden; }
 .perf-head { border-bottom: 1px solid var(--border-bg); }
 .perf-spacer { flex: 1; }

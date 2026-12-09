@@ -89,6 +89,16 @@
           (for-each group-dissolve! (list one two))
           (for-each buffer-kill! (list a b)))))))
 
+(deftest 'phone-app-of-gives-a-mode-to-its-own-app
+  "a mode two apps list belongs to the narrower one"
+  (lambda ()
+    (let* ((ats (list 'entry "ats" 'modes '("ats-mode" "ats-clients-mode" "ats-job-mode")))
+           (clients (list 'entry "ats-clients" 'modes '("ats-clients-mode" "ats-clients-detail-mode")))
+           (apps (list ats clients)))
+      (check-equal! (plist-get (phone--app-of "ats-clients-mode" apps) 'entry) "ats-clients" "the board is the clients app's")
+      (check-equal! (plist-get (phone--app-of "ats-job-mode" apps) 'entry) "ats" "a job is ats'")
+      (check-false! (phone--app-of "todo-mode" apps) "no app lists it"))))
+
 (deftest 'phone-show-refuses-a-killed-buffer
   "a tap on a buffer that was killed shows nothing"
   (lambda ()

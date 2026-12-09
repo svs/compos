@@ -111,18 +111,30 @@
             (map (lambda (id) (list id (group-display-name id) "" (equal? id here)))
                  (group-ids-mru)))))
 
+(define (phone--app-of mode apps)
+  "the app MODE belongs to: of the apps that list it, the one with the fewest
+   modes. ats lists the clients board's modes too, and they are ats-clients'."
+  (let loop ((as apps) (best #f))
+    (cond ((null? as) best)
+          ((and (member mode (plist-get (car as) 'modes))
+                (or (not best) (< (length (plist-get (car as) 'modes)) (length (plist-get best 'modes)))))
+           (loop (cdr as) (car as)))
+          (else (loop (cdr as) best)))))
+
 (define (phone--group-apps)
   "((APP BUFFERS) ...): the apps with a buffer in this group, and those
-   buffers, the most recent first"
+   buffers, the most recent first. A buffer counts for one app, its own."
   (let* ((here (frame-group))
          (rows (if here
                    (filter (lambda (r) (equal? (nth 2 r) here))
                            (cadr (buffer-rows '(sort recent limit 1000 fields (name group mode)))))
-                   '())))
+                   '()))
+         (apps (if (null? rows) '() (app-registry-apps)))
+         (owned (map (lambda (r) (list (car r) (phone--app-of (nth 3 r) apps))) rows)))
     (filter (lambda (x) (pair? (cadr x)))
             (map (lambda (a)
-                   (list a (map car (filter (lambda (r) (member (nth 3 r) (plist-get a 'modes))) rows))))
-                 (if (null? rows) '() (app-registry-apps))))))
+                   (list a (map car (filter (lambda (o) (eq? (cadr o) a)) owned))))
+                 apps))))
 
 (define (phone-apps q)
   "((GROUP ((ENTRY NAME DOC CURRENT?) ...))): the apps open in this group.

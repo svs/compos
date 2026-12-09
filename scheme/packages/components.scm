@@ -511,32 +511,33 @@
           'children (map (lambda (s) (component 'ui/stat s)) (component--get p 'stats '())))))
 
 (defcomponent 'ui/keys-bar
-  "The keymap a list-mode buffer carries: a card at the window's bottom corner with the main keys and `? all N`; expanded, the whole map as a grid per keymap."
-  '((main list required) (grids list optional) (expanded boolean optional))
+  "The keymap a list-mode buffer carries: a card at the window's bottom with the main keys, then the view keys on a line of their own, and `? all N`; expanded, the whole map as a grid per keymap."
+  '((main list required) (view list optional) (grids list optional) (expanded boolean optional))
   '(main (("RET" "visit") ("SPC" "mark") ("q" "quit"))
     grids (("dired" (("RET" "dired-find-file") ("m" "dired-mark")))))
   (lambda (p)
     (let* ((expanded (component--get p 'expanded #f))
            (grids (component--get p 'grids '()))
-           (n (apply + (map (lambda (g) (length (cadr g))) grids))))
+           (n (apply + (map (lambda (g) (length (cadr g))) grids)))
+           (view (component--get p 'view '()))
+           (keys (lambda (ks) (component 'ui/keymap (list 'keys ks 'tag "div" 'class "keys-main"))))
+           ;; a div: a span block draws no click
+           (more (list 'tag "div" 'class "keys-more"
+                       'click "list-keys-toggle"
+                       'attrs (list (list "title" (if expanded "fewer keys" "every key")))
+                       'segs (list (list "c-keymap-key c-action-key" "?" "c-action-key")
+                                   (list "keys-more-word"
+                                         (cond (expanded "fewer")
+                                               ((> n 0) (string-append "all " (number->string n)))
+                                               (else "more")))))))
       (list 'tag "c-keys-bar"
             'class (string-append "c-keys-bar" (if expanded " expanded" ""))
             'children
             (append
-              (list (list 'tag "div" 'class "keys-line"
-                          'children
-                          (list (component 'ui/keymap
-                                  (list 'keys (component--get p 'main '())
-                                        'tag "div" 'class "keys-main"))
-                                ;; a div: a span block draws no click
-                                (list 'tag "div" 'class "keys-more"
-                                      'click "list-keys-toggle"
-                                      'attrs (list (list "title" (if expanded "fewer keys" "every key")))
-                                      'segs (list (list "c-keymap-key c-action-key" "?" "c-action-key")
-                                                  (list "keys-more-word"
-                                                        (cond (expanded "fewer")
-                                                              ((> n 0) (string-append "all " (number->string n)))
-                                                              (else "more"))))))))
+              (if (null? view)
+                  (list (list 'tag "div" 'class "keys-line" 'children (list (keys (component--get p 'main '())) more)))
+                  (list (list 'tag "div" 'class "keys-line" 'children (list (keys (component--get p 'main '()))))
+                        (list 'tag "div" 'class "keys-line keys-view" 'children (list (keys view) more))))
               (if expanded
                   (map (lambda (g)
                          (list 'tag "c-keys" 'class "c-keys"

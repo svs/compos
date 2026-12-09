@@ -1407,15 +1407,22 @@
     ("list-cycle-view" "table or text")))
 
 ;; the card as blocks: #f when the mode declared no footer
+;; the keys that change how the whole list shows, not what a row does:
+;; the key bar draws them on a line of their own, under the row keys
+(define list-view-footer-keys '("<" ">" "TAB" "f" "/"))
+
 (define (list-keys-bar-blocks buf)
   (let ((footer (list-opt buf 'footer)))
     (and footer
          (boundp 'component)
+         (let* ((all (filter (lambda (k) (not (equal? (car k) "?"))) (footer buf)))
+                (view? (lambda (k) (member (car k) list-view-footer-keys))))
          (list (component 'ui/keys-bar
                  ;; the bar owns ?: a mode that lists it says it twice
-                 (list 'main (filter (lambda (k) (not (equal? (car k) "?"))) (footer buf))
+                 (list 'main (filter (lambda (k) (not (view? k))) all)
+                       'view (filter view? all)
                        'grids (list-keys-grids buf)
-                       'expanded (if (buffer-local-value 'list-keys-expanded buf) #t #f)))))))
+                       'expanded (if (buffer-local-value 'list-keys-expanded buf) #t #f))))))))
 
 (define-command "list-keys-toggle"
   "Grow this list's keys card into the whole keymap, or fold it back"

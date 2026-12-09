@@ -301,7 +301,7 @@
 (define *key-symbol-modifiers* '(("C-" "⌃") ("M-" "⌥") ("S-" "⇧") ("s-" "⌘")))
 
 (define *key-symbol-names*
-  '(("RET" "⏎") ("<return>" "⏎") ("SPC" "Space") ("TAB" "⇥") ("<tab>" "⇥")
+  '(("RET" "⏎") ("<return>" "⏎") ("SPC" "SPC") ("TAB" "⇥") ("<tab>" "⇥")
     ("DEL" "⌫") ("<backspace>" "⌫") ("<delete>" "⌦") ("ESC" "esc")
     ("<left>" "←") ("<right>" "→") ("<up>" "↑") ("<down>" "↓")
     ;; a laptop keyboard has no Home, End, PageUp or PageDown: fn and an arrow

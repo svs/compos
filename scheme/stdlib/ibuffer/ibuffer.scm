@@ -1588,11 +1588,11 @@
 ;; mode's own words, and the meta line says so.
 (define (ibuffer-compact-footer buf) (ibuffer-wide-footer buf))
 (define (ibuffer-wide-footer buf)
-  '(("RET" "visit") ("C-c v" "previews on/off") ("SPC" "mark") ("u" "unmark") ("U" "unmark all")
-    ("d" "flag") ("x" "execute") ("k" "kill") ("K" "kill group")
-    ("g" "refresh") ("<" "group") (">" "sort") ("TAB" "fold")
-    ("M-↓/↑" "next/previous group") ("G" "add to group")
-    ("f" "filter") ("/" "filter by…") ("q" "quit") ("?" "all bindings")))
+  '(("p" "preview") ("SPC" "mark") ("u" "unmark") ("U" "unmark all")
+    ("d" "flag") ("x" "execute") ("k" "kill")
+    ("g" "refresh") ("M-↓/↑" "next/previous group")
+    ("<" "group") (">" "sort") ("TAB" "fold")
+    ("f" "filter") ("/" "filter by…") ("?" "all bindings")))
 
 ;; Searchable marginalia is a snapshot of the list source. Query changes
 ;; reuse it instead of asking every buffer process for the same fields.
@@ -2640,12 +2640,23 @@
 ;; k on a group row is the group's kill: every member, then the group
 ;; itself. Killing the members one by one would leave the group behind,
 ;; empty, which is not what the row you are on stands for.
-(define-command "ibuffer-kill" "Kill the marked buffers, the row at point, or the shown buffers of the heading at point"
-  ;; k kills buffers, never a group: on a heading it takes the members the
-  ;; filter shows. K is the group kill.
+(define-command "ibuffer-kill" "Kill the marked buffers or the row at point; on the heading of a group, ask, then kill the group"
+  ;; on a group heading with no marks, k is the group kill: it asks first,
+  ;; because it takes every member and the group itself. On any other
+  ;; heading it takes the members the filter shows.
   (lambda ()
-    (let ((view (current-buffer)))
-      (ibuffer-kill-targets! view (ibuffer-targets view) 0 0)))
+    (let* ((view (current-buffer))
+           (row (ibuffer-current view))
+           (g (and (ibuffer-heading? row)
+                   (equal? (ibuffer-grouping view) 'group)
+                   (equal? (list-targets view) (list row))
+                   (ibuffer-group-at view))))
+      (if g
+          (y-or-n (string-append "Kill group " (group-display-name g) " and its "
+                                 (number->string (length (filter string? (ibuffer-heading-members row))))
+                                 " buffers? ")
+                  (lambda () (run-command "ibuffer-group-kill")))
+          (ibuffer-kill-targets! view (ibuffer-targets view) 0 0))))
   'modes '(ibuffer-mode chat-list-mode isubagents-mode ibuffer-pretty-mode))
 
 ;; the group at point: under group sectioning, the section's group;
@@ -2877,7 +2888,7 @@
             ;; p turns the row preview off
             ;; and on; C-p and <up> still move to the row above
             ("p" "ibuffer-toggle-preview")
-            ("k" "ibuffer-kill") ("K" "ibuffer-group-kill")
+            ("k" "ibuffer-kill")
             ("TAB" "ibuffer-toggle-filter-group") ("S-TAB" "ibuffer-toggle-all-filter-groups")
             ("G" "group-add") ("g" "ibuffer-refresh")
             ("q" "ibuffer-quit"))

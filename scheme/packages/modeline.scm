@@ -161,6 +161,13 @@
    row Scheme builds for the metadata; the picker is ordered ahead of
    it, and the title keeps growing to fill the top row. */
 .dash-persistent { flex-wrap: nowrap; column-gap: 16px; }
+/* a narrow window spends its width on the name: small gaps, and the tabs
+   scroll sideways before the name is cut */
+@container (max-width: 520px) {
+  .dash-persistent { column-gap: 6px; }
+  .dash-persistent .dseg-fill { min-width: 0; }
+  .dash-persistent .dseg-tabs { flex-shrink: 4; }
+}
 .dash-persistent:has(.dseg-meta) { flex-wrap: wrap; row-gap: 4px; }
 .dseg-fill, .dseg-verbosity, .dseg-tabs, .dash-state-mark, .dseg-action { order: 1; }
 /* a list's tabs in the header line: the bar's own look, without the rule
@@ -171,8 +178,8 @@
 .dseg-tabs > * { flex: none; }
 .dseg-tabs .c-tabs { flex-wrap: nowrap; margin: 0; padding: 0; border-bottom: 0; }
 /* the tabs and their arrow keys are a step smaller than the buffer name
-   beside them; em keeps that step at every text scale and in every theme */
-.dseg-tabs { font-size: .82em; }
+   beside them, and scale with the window's text as the name does */
+.dseg-tabs { font-size: calc(11px * var(--text-scale-factor, 1)); }
 .dseg-tabs .c-tab { font-size: 1em; padding: .1em .7em; }
 .dseg-meta { order: 2; flex: 0 1 100%; display: flex; align-items: baseline;
              gap: 16px; min-width: 0; }
@@ -204,9 +211,10 @@
    --win-stack only when it holds more than one, so a lone buffer shows none */
 .dash-persistent .dseg-chat-title::after {
   content: var(--win-stack); flex: none; align-self: center;
-  font-family: var(--font-mono); font-size: 11px; font-weight: 600; line-height: 1;
+  font-family: var(--font-mono); font-size: calc(11px * var(--text-scale-factor, 1));
+  font-weight: 600; line-height: 1;
   font-variant-numeric: tabular-nums; letter-spacing: 0; color: var(--text-strong);
-  padding: 2px 6px; border-radius: 999px;
+  padding: .18em .55em; border-radius: 999px;
   background: color-mix(in srgb, currentColor 14%, transparent);
   border: 1px solid color-mix(in srgb, currentColor 55%, transparent); }
 .window.active .dash-persistent .dseg-chat-title::after { color: var(--accent); }

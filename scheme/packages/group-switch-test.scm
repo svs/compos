@@ -1480,3 +1480,45 @@
           (set! group-switch-preview-ms ms)
           (set! group-switch-style style))))
     (t--sw-done!)))
+
+
+(deftest 'sidebar-never-used-to-open-ordinary-buffers
+  "sidebars never receive ordinary buffers via get-other-window, window-set-buffer!, or switch-to-buffer-here!"
+  (lambda ()
+    (let* ((bs (gsc-setup!)) (first (car bs)) (second (cadr bs))
+           (side1 (string-append "*zz-sb-1-" (number->string (monotonic-ms)) "*"))
+           (side2 (string-append "*zz-sb-2-" (number->string (monotonic-ms)) "*"))
+           (g (group-record-create! "sidebar-guard")))
+      (buffer-create side1)
+      (buffer-create side2)
+      (buffer-add-group! first g)
+      (buffer-add-group! second g)
+      (switch-to-group! g)
+      (switch-to-buffer-here! first)
+      (sidebar-show! side1)
+      (unwind-protect
+        (lambda ()
+          (let ((sw (sidebar-window)))
+            (check-true! sw "sidebar is open")
+            (check-equal! (sidebar-buffer) side1 "sidebar shows side1")
+            ;; get-other-window must never return the sidebar
+            (check-true! (not (equal? (get-other-window) sw))
+                         "get-other-window excludes the sidebar window")
+            ;; direct window-set-buffer! on the sidebar redirects to a pane
+            (window-set-buffer! sw second)
+            (check-equal! (sidebar-buffer) side1
+                          "window-set-buffer! never overwrites the sidebar")
+            ;; switch-to-buffer-here! while focused in the sidebar opens in a pane
+            (select-window! sw)
+            (switch-to-buffer-here! second)
+            (check-equal! (sidebar-buffer) side1
+                          "switch-to-buffer-here! from sidebar leaves sidebar intact")
+            ;; sidebar-show! still places explicitly sidebarred buffers in the sidebar
+            (sidebar-show! side2)
+            (check-equal! (sidebar-buffer) side2
+                          "sidebar-show! updates the sidebar")))
+        (lambda ()
+          (when (sidebar-window) (sidebar-close!))
+          (buffer-kill! side1)
+          (buffer-kill! side2)
+          (gsc-cleanup! bs))))))

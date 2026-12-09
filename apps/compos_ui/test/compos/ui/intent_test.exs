@@ -202,27 +202,17 @@ defmodule Compos.Ui.IntentTest do
     assert Buffer.mark(buf) == nil
   end
 
-  test "visual-line motion on an editable surface asks the browser's layout", %{conn: conn} do
+  test "visual-line motion stays on the server without pushing browser Selection.modify", %{conn: conn} do
     buf = fresh_buffer("one\ntwo\nthree")
     {:ok, view, _} = live(conn, "/")
     Compos.Core.Session.eval(~s{(enable-minor-mode! "#{buf}" "visual-line-mode")})
-    # a client that has reported its caret can be asked to move it
-    Buffer.set_local(buf, "client-caret", true)
-    # the command, not a key: the view's frame is the last-active one
+    Buffer.goto(buf, 5)
     Compos.Core.Session.run_command("previous-line")
-    assert_push_event(view, "select", %{alter: "move", dir: "backward", granularity: "line"})
+    refute_push_event(view, "select", %{})
+    assert Buffer.point(buf) == 1
     Compos.Core.Session.run_command("beginning-of-line")
-    assert_push_event(view, "select", %{alter: "move", dir: "backward", granularity: "lineboundary"})
-    # a read-only buffer keeps the server's own motion
-    Buffer.set_read_only(buf, true)
-    Compos.Core.Session.run_command("previous-line")
     refute_push_event(view, "select", %{})
-    Buffer.set_read_only(buf, false)
-    # so does a rendered page: the iframe replaced the surface
-    Buffer.set_local(buf, "render-mode", "markdown")
-    Compos.Core.Session.run_command("previous-line")
-    refute_push_event(view, "select", %{})
-    Buffer.set_local(buf, "render-mode", nil)
+    assert Buffer.point(buf) == 0
   end
 
   test "an unknown intent leaves the buffer alone and says so", %{conn: conn} do

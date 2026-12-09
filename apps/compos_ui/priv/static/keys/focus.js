@@ -18,13 +18,34 @@ window.composKeys.focus = function (signal) {
   // activeElement reads "BODY" while the browser still sends
   // the keys to the child), and neither does body.focus().
   // Focusing a real element of ours does.
-  this.sink = document.createElement("div");
-  this.sink.id = "kb-sink";
-  this.sink.tabIndex = -1;
-  this.sink.setAttribute("aria-hidden", "true");
-  this.sink.style.cssText =
-    "position:fixed;left:0;top:0;width:1px;height:1px;outline:none";
-  document.body.appendChild(this.sink);
+  // Hidden textarea input sink: captures IME composition, dead keys,
+  // dictation, emoji picker, and native paste without making .buf
+  // contenteditable. Positioned at the active server cursor so OS
+  // composition popups appear in place.
+  this.inputSink = document.createElement("textarea");
+  this.inputSink.id = "kb-sink";
+  this.inputSink.tabIndex = -1;
+  this.inputSink.setAttribute("aria-label", "Editor input");
+  this.inputSink.setAttribute("autocomplete", "off");
+  this.inputSink.setAttribute("autocorrect", "off");
+  this.inputSink.setAttribute("autocapitalize", "off");
+  this.inputSink.setAttribute("spellcheck", "false");
+  this.inputSink.style.cssText =
+    "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none;border:0;padding:0;margin:0;resize:none;overflow:hidden;outline:none;z-index:-1";
+  document.body.appendChild(this.inputSink);
+  this.sink = this.inputSink;
+  this.positionInputSink = () => {
+    if (!this.inputSink || !this.inputSink.isConnected) return;
+    const cur = document.querySelector(".mb-input .cursor, .window.active .cursor");
+    if (!cur) return;
+    const r = cur.getBoundingClientRect();
+    if (r.height > 0) {
+      const x = Math.max(0, Math.min(window.innerWidth - 2, Math.round(r.left)));
+      const y = Math.max(0, Math.min(window.innerHeight - 2, Math.round(r.bottom)));
+      this.inputSink.style.left = x + "px";
+      this.inputSink.style.top = y + "px";
+    }
+  };
 
   this.blurH = () => {
     this.whichKeyHeld.clear();

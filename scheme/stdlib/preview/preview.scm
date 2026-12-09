@@ -204,7 +204,8 @@
           (r r)
           ;; the mode is the truth, not the name: a scratch or any other
           ;; unnamed morg buffer previews as rows like a .md file does
-          ((buffer-derived-mode? name "morg-mode") "rows")
+          ((or (buffer-derived-mode? name "morg-mode")
+               (buffer-derived-mode? name "markdown-mode")) "rows")
           (else #f))))
 
 ;; A buffer whose rows disagree with its mode list heals: rows without the

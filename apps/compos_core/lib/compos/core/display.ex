@@ -41,14 +41,15 @@ defmodule Compos.Core.Display do
        leaf.hidden_lines, leaf.narrow_lines, whitespace, plain_source, opts[:embed_generation],
        Map.get(leaf, :fontification, [])}
 
-    {visible, row_cache} =
+    {visible, row_cache, reveal_groups} =
       case entry do
-        {^raw_key, visible, row_cache} ->
-          {visible, row_cache}
+        {^raw_key, visible, row_cache, reveal_groups} ->
+          {visible, row_cache, reveal_groups}
 
         old ->
           previous =
             case old do
+              {_, _, rows, _} -> rows
               {_, _, rows} -> rows
               _ -> %{}
             end
@@ -63,8 +64,9 @@ defmodule Compos.Core.Display do
         leaf.text,
         leaf.point,
         leaf.mark,
-        leaf.id == opts[:caret_owner] and not leaf.read_only,
-        Map.get(leaf, :cursor_visible, true)
+        false,
+        Map.get(leaf, :cursor_visible, true),
+        reveal_groups
       )
       |> Enum.map(fn ln ->
         # a visible line whose successor is folded gets a fold marker
@@ -74,7 +76,7 @@ defmodule Compos.Core.Display do
       end)
 
     leaf = leaf |> Map.put(:client_scroll?, client_scroll?) |> Map.put(:lines, lines)
-    {leaf, {raw_key, visible, row_cache}}
+    {leaf, {raw_key, visible, row_cache, reveal_groups}}
   end
 
   # A window builds the rows it ships: its viewport and two more screens
@@ -165,6 +167,12 @@ defmodule Compos.Core.Display do
 
     chrome = Enum.flat_map(chrome_raw, &chrome_item/1)
 
+    {reveal_raw, plain_ov} =
+      Enum.split_with(plain_ov, fn {_s, _e, face} -> face == "reveal-group" end)
+
+    reveal_groups =
+      if plain_source, do: [], else: Enum.map(reveal_raw, fn {s, e, _} -> {s, e} end)
+
     ovs = if plain_source, do: [], else: Enum.map(plain_ov, fn {s, e, face} -> {s, e, "f-" <> face} end)
 
     # Whitespace decoration only scans the selected lines.
@@ -235,7 +243,7 @@ defmodule Compos.Core.Display do
       %{buffer: leaf.buffer, version: leaf.version}
     )
 
-    {rows, next}
+    {rows, next, reveal_groups}
   end
 
   # jit-lock: the lines this window builds, and only those, get faces
@@ -436,12 +444,17 @@ defmodule Compos.Core.Display do
   # The focused editable surface draws no cursor and no region of its own.
   # The browser owns the caret and selection there. An inactive editable
   # surface draws the server marker, so its window still shows point.
-  defp render_pass(static, text, point, mark, native_caret?, show_cursor?) do
+  defp render_pass(static, text, point, mark, native_caret?, show_cursor?, reveal_groups) do
     {rs, re} =
       case mark do
         nil -> {point, point}
         m -> {min(m, point), max(m, point)}
       end
+
+    active_reveals =
+      Enum.filter(reveal_groups, fn {s, e} ->
+        (point >= s and point <= e) or (rs != re and s < re and e > rs)
+      end)
 
     len = byte_size(text)
 
@@ -453,15 +466,29 @@ defmodule Compos.Core.Display do
 
     Enum.map(static, fn line ->
       le = line.start + byte_size(line.part)
-      # The native-caret surface marks its current row in the client.
-      # Nothing in these lines depends on point, so caret motion sends no row.
-      # at_point says the same thing WITHOUT that gate: the completion card
-      # anchors to the line point is on, and that line is exactly the one
-      # the client owns the caret for, so keying the card off `current`
-      # meant it could never draw in an editable buffer.
       at_point = point >= line.start and point <= le
       current = not native_caret? and at_point
-      touched? = current or (rs != re and rs < le + 1 and re > line.start)
+
+      line_reveals =
+        Enum.filter(active_reveals, fn {s, e} -> s <= le and e >= line.start end)
+
+      point_hidden? =
+        at_point and
+          (String.contains?(Map.get(line, :row, ""), "row-conceal") or
+             Enum.any?(line.ov, fn {s, e, cls} ->
+               cls == "f-md-marker" and point >= s and point <= e
+             end))
+
+      revealed? = line_reveals != [] or point_hidden?
+      touched? = current or (rs != re and rs < le + 1 and re > line.start) or revealed?
+
+      {line_ov, row_cls} =
+        if revealed? do
+          ov2 = reveal_overlays(line.ov, line_reveals, point, line.start, le, point_hidden?)
+          {ov2, row_class(ov2, line.start)}
+        else
+          {line.ov, Map.get(line, :row, "")}
+        end
 
       segs =
         if touched? and not native_caret? do
@@ -469,7 +496,7 @@ defmodule Compos.Core.Display do
           # backing one, but the cursor must not split its scheme before the
           # image component sees it.
           image_at_point =
-            Enum.find(line.ov, fn
+            Enum.find(line_ov, fn
               {s, e, cls} when is_binary(cls) ->
                 cls =~ "img-embed" and point >= s and point < e
 
@@ -494,7 +521,7 @@ defmodule Compos.Core.Display do
               line.part,
               line.start,
               line.ts,
-              line.ov ++ overlays,
+              line_ov ++ overlays,
               Map.get(line, :chrome, [])
             )
 
@@ -538,10 +565,70 @@ defmodule Compos.Core.Display do
         at_point: at_point,
         selected: line.selected,
         start: line.start,
-        row: Map.get(line, :row, ""),
+        row: row_cls,
         segs: segs
       }
     end)
+  end
+
+  @reveal_drop_rows MapSet.new([
+                      "f-row-conceal",
+                      "f-row-table",
+                      "f-row-table-head",
+                      "f-row-csv",
+                      "f-row-li",
+                      "f-row-hr",
+                      "f-row-picture"
+                    ])
+
+  @reveal_source_rows MapSet.new([
+                        "f-row-conceal",
+                        "f-row-table",
+                        "f-row-csv",
+                        "f-row-picture"
+                      ])
+
+  defp reveal_overlays(line_ov, line_reveals, point, line_start, le, point_hidden?) do
+    line_revealed? =
+      point_hidden? or Enum.any?(line_reveals, fn {s, e} -> s <= line_start and e >= le end)
+
+    {ov, need_source_row?} =
+      Enum.reduce(line_ov, {[], false}, fn {s, e, cls} = item, {acc, src?} ->
+        in_span? =
+          Enum.any?(line_reveals, fn {rs, re} -> s >= rs and e <= re end) or
+            (point >= s and point <= e)
+
+        cond do
+          line_revealed? and MapSet.member?(@reveal_drop_rows, cls) ->
+            {acc, src? or MapSet.member?(@reveal_source_rows, cls)}
+
+          in_span? and cls == "f-md-marker" ->
+            {[{s, e, "f-md-marker-open"} | acc], src?}
+
+          in_span? and cls == "f-md-table-bar" ->
+            {[{s, e, "f-md-marker-open"} | acc], src?}
+
+          in_span? and
+              (cls in ["f-img-embed", "f-x-embed", "f-youtube-embed"] or
+                 String.starts_with?(cls, "f-img-embed ")) ->
+            {[{s, e, "f-md-marker-open"} | acc], src?}
+
+          in_span? and String.contains?(cls, "link-to:") ->
+            cleaned =
+              cls
+              |> String.split(" ")
+              |> Enum.reject(&String.starts_with?(&1, "link-to:"))
+              |> Enum.join(" ")
+
+            {[{s, e, cleaned} | acc], src?}
+
+          true ->
+            {[item | acc], src?}
+        end
+      end)
+
+    ov = Enum.reverse(ov)
+    if need_source_row?, do: ov ++ [{line_start, le, "f-row-reveal-source"}], else: ov
   end
 
   defp seg_build(part, ls, ts_ranges, overlays) do

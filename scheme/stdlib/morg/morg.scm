@@ -963,16 +963,20 @@ runs with BUF current and must not paint it"
         (buffer-mark-dirty! buf key))))
 
 (define morg-paint-quiet-ms 300)
+(define morg-paint-edit-ms 25)
 
-(define (morg-paint-later! buf key thunk)
-  "paint BUF once its edits pause for morg-paint-quiet-ms, and only while a
-window shows it (morg-when-visible!): a burst of agent edits paints once"
-  (if (buffer-shown? buf)
-      (debounce! (string-append "morg-paint:" (symbol->string key) ":" buf) morg-paint-quiet-ms
-        (lambda (_) (when (buffer-exists? buf) (thunk)))
-        #f)
-      ;; hidden: paint at once when shown, the edits are long over by then
-      (morg-when-visible! buf key thunk)))
+(define (morg-paint-later! buf key thunk &optional source)
+  "paint BUF after a short coalesce on interactive edits (25 ms) or
+morg-paint-quiet-ms on agent/process bursts, and only while a window shows it"
+  (let ((delay (if (or (equal? source "user") (equal? source "editor"))
+                   morg-paint-edit-ms
+                   morg-paint-quiet-ms)))
+    (if (buffer-shown? buf)
+        (debounce! (string-append "morg-paint:" (symbol->string key) ":" buf) delay
+          (lambda (_) (when (buffer-exists? buf) (thunk)))
+          #f)
+        ;; hidden: paint at once when shown, the edits are long over by then
+        (morg-when-visible! buf key thunk))))
 
 (define (morg-after-change buf pos inserted deleted source)
   (when (and (buffer-exists? buf) (not (equal? source "locals")))
@@ -994,7 +998,8 @@ window shows it (morg-when-visible!): a burst of agent edits paints once"
         (morg-apply-folds! buf)
         (morg-apply-narrow! buf)
         (morg-refontify! buf)
-        (morg-arm-block-keys! buf)))))
+        (morg-arm-block-keys! buf))
+      source)))
 
 ;;; --- the mode ----------------------------------------------------------------
 
@@ -1347,5 +1352,6 @@ window shows it (morg-when-visible!): a burst of agent edits paints once"
 (effects! '(read))
 (public! 'morg-line-spans "(morg-line-spans E FENCE-ARGS BOX) — the spans of one scan entry")
 (public! 'morg-scan "(morg-scan BUF) — the structure of morg buffer BUF")
+(public! 'morg-markup "(morg-markup TEXT [BLOCKS]) — the block and inline markup captures of markdown TEXT, sorted by start")
 (effects! '(write))
 (public! 'morg-refontify! "(morg-refontify! BUF) — paint morg buffer BUF again")

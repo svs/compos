@@ -44,7 +44,8 @@
                           (string-append "img-embed img-w-"
                                          (substring-bytes line (car (nth 1 w)) (cadr (nth 1 w))))
                           "img-embed")))
-           (list (list start (+ start len) "row-picture")
+           (list (list start (+ start len) "reveal-group")
+                 (list start (+ start len) "row-picture")
                  (md--span start 0 (car src) "md-marker")
                  (md--span start (car src) (cadr src) face)
                  (md--span start (cadr src) len "md-marker"))))))
@@ -67,7 +68,8 @@
 ;;; and FACE covers what is between them.
 (define (md--wrapped s e open close face)
   (if (> (- e s) (+ open close))
-      (list (list s (+ s open) "md-marker")
+      (list (list s e "reveal-group")
+            (list s (+ s open) "md-marker")
             (list (+ s open) (- e close) face)
             (list (- e close) e "md-marker"))
       '()))
@@ -99,7 +101,8 @@
          (url (and text (morg-markup-find caps "link-destination" (caddr text) e))))
     (if (not url)
         '()
-        (list (list s (cadr text) "md-marker")
+        (list (list s e "reveal-group")
+              (list s (cadr text) "md-marker")
               (list (cadr text) (caddr text)
                     (md--link-class
                       (substring-bytes line (- (cadr url) start) (- (caddr url) start))))
@@ -110,7 +113,8 @@
   (let ((url (morg-markup-find caps "link-destination" s e)))
     (if (not url)
         '()
-        (list (list s (cadr url) "md-marker")
+        (list (list s e "reveal-group")
+              (list s (cadr url) "md-marker")
               (list (cadr url) (caddr url) "img-embed")
               (list (caddr url) e "md-marker")))))
 
@@ -143,6 +147,7 @@
                        (ial (md--ial line (- e start))))
                   (if ial
                       (append spans
+                              (list (list s (+ e (car ial)) "reveal-group"))
                               (map (lambda (c) (list (+ s n) (- e n) c)) (cadr ial))
                               (list (list e (+ e (car ial)) "md-marker")))
                       spans)))
@@ -159,7 +164,10 @@
   (let* ((face (string-append "md-h"
                  (number->string (+ 1 (modulo (- (morg-info e) 1) 4)))))
          (text-start (morg-heading-text-start line (morg-info e)))
-         (marker (if (> text-start 0) (list (md--span start 0 text-start "md-marker")) '()))
+         (marker (if (> text-start 0)
+                     (list (list start (+ start len) "reveal-group")
+                           (md--span start 0 text-start "md-marker"))
+                     '()))
          (kw (morg-heading-keyword line text-start)))
     (append
       marker
@@ -207,12 +215,16 @@
                               (list (list start le (string-append "row-depth-" (number->string depth))))
                               '()))))
          (cond ((equal? (car m) "bullet")
-                (cons (list start (caddr m) "md-marker") rows))
+                (cons (list start le "reveal-group")
+                      (cons (list start (caddr m) "md-marker") rows)))
                ((> (cadr m) start)
-                (cons (list start (cadr m) "md-marker") rows))
+                (cons (list start le "reveal-group")
+                      (cons (list start (cadr m) "md-marker") rows)))
                (else rows))))
       (else
-       (list (list (cadr m) (min (caddr m) le) "md-marker") (list start le "row-quote"))))))
+       (list (list start le "reveal-group")
+             (list (cadr m) (min (caddr m) le) "md-marker")
+             (list start le "row-quote"))))))
 
 ;; the capture of KIND that starts LINE and leaves only white space after
 ;; it: a line that is one picture, or one run of emphasis
@@ -232,7 +244,8 @@
          (and c (equal? (substring-bytes line 0 1) "*") c))))
 
 (define (md--caption start len c)
-  (list (list start (+ (cadr c) 1) "md-marker")
+  (list (list start (+ start len) "reveal-group")
+        (list start (+ (cadr c) 1) "md-marker")
         (list (+ (cadr c) 1) (- (caddr c) 1) "md-caption")
         (list (- (caddr c) 1) (+ start len) "md-marker")
         (list start (+ start len) "row-caption")))
@@ -329,30 +342,38 @@
 ;; the spans every table row in the buffer takes. A run opens on a head row
 ;; with a rule row under it and closes on the first line that is not a row.
 (define (markdown--table-spans scan)
-  (let loop ((es scan) (acc '()) (open #f))
-    (if (null? es)
-        (apply append (reverse acc))
-        (let* ((e (car es))
-               (start (car e))
-               (line (cadr e))
-               (next (md--table-entry-line (cdr es))))
-          (cond
-            ((not (equal? (morg-kind e) 'text)) (loop (cdr es) acc #f))
-            ((and (md--table-row? line) (not (md--table-rule? line))
-                  next (md--table-rule? next))
-             (loop (cdr es)
-                   (cons (md--table-row-spans start line '("row-table" "row-table-head")) acc)
-                   #t))
-            ((and open (md--table-rule? line))
-             (let ((len (string-byte-length line)))
+  (let ((close-table (lambda (acc open-start open-end)
+                       (if (and open-start open-end)
+                           (cons (list (list open-start open-end "reveal-group")) acc)
+                           acc))))
+    (let loop ((es scan) (acc '()) (open-start #f) (open-end #f))
+      (if (null? es)
+          (apply append (reverse (close-table acc open-start open-end)))
+          (let* ((e (car es))
+                 (start (car e))
+                 (line (cadr e))
+                 (len (string-byte-length line))
+                 (next (md--table-entry-line (cdr es))))
+            (cond
+              ((not (equal? (morg-kind e) 'text))
+               (loop (cdr es) (close-table acc open-start open-end) #f #f))
+              ((and (md--table-row? line) (not (md--table-rule? line))
+                    next (md--table-rule? next))
+               (loop (cdr es)
+                     (cons (md--table-row-spans start line '("row-table" "row-table-head"))
+                           (close-table acc open-start open-end))
+                     start (+ start len)))
+              ((and open-start (md--table-rule? line))
                (loop (cdr es)
                      (cons (list (list start (+ start len) "md-marker")
                                  (list start (+ start len) "row-conceal"))
                            acc)
-                     #t)))
-            ((and open (md--table-row? line))
-             (loop (cdr es) (cons (md--table-row-spans start line '("row-table")) acc) #t))
-            (else (loop (cdr es) acc #f)))))))
+                     open-start (+ start len)))
+              ((and open-start (md--table-row? line))
+               (loop (cdr es)
+                     (cons (md--table-row-spans start line '("row-table")) acc)
+                     open-start (+ start len)))
+              (else (loop (cdr es) (close-table acc open-start open-end) #f #f))))))))
 
 ;;; --- indented code, and aligned tables inside it -------------------------
 ;;; A block indented four spaces is code (CommonMark). The grammar finds it,
@@ -424,7 +445,8 @@
   (let* ((len (string-byte-length line))
          (ind (min md--icode-indent len)))
     (append
-      (list (list start (+ start len) "row-code"))
+      (list (list start (+ start len) "reveal-group")
+            (list start (+ start len) "row-code"))
       (if (> ind 0) (list (md--span start 0 ind "md-marker")) '())
       (if table
           (append
@@ -481,7 +503,7 @@
 ;; its fence lines the way it hides every other marker. The walk needs the
 ;; scan: a closing fence names no language, only the open fence above it.
 (define (markdown--own-rows-fence-spans scan)
-  (let loop ((es scan) (own #f) (acc '()))
+  (let loop ((es scan) (own-start #f) (acc '()))
     (cond
       ((null? es) (apply append (reverse acc)))
       (else
@@ -494,10 +516,13 @@
           (cond
             ((equal? k 'open)
              (let ((own? (and (fence-kind-get (morg-info e) 'row-spans #f) #t)))
-               (loop (cdr es) own? (if own? (cons conceal acc) acc))))
+               (loop (cdr es) (if own? start #f) (if own? (cons conceal acc) acc))))
             ((equal? k 'close)
-             (loop (cdr es) #f (if own (cons conceal acc) acc)))
-            (else (loop (cdr es) own acc))))))))
+             (loop (cdr es) #f
+                   (if own-start
+                       (cons (cons (list own-start (+ start len) "reveal-group") conceal) acc)
+                       acc)))
+            (else (loop (cdr es) own-start acc))))))))
 
 ;; the spans for one scan entry; block BODIES are highlighted per block in
 ;; markdown-refontify!, because a multi-line construct needs the whole body.
@@ -533,13 +558,17 @@
               (m (re-groups "^([ \t]*```[ \t]*)" line 0))
               (info-start (if m (cadr (nth 1 m)) 0)))
          (if (equal? (string-trim (substring-bytes line info-start len)) "")
-             (list (list start le "md-marker")
+             (list (list start le "reveal-group")
+                   (list start le "md-marker")
                    (list start le "row-fence"))
-             (list (md--span start 0 info-start "md-marker")
+             (list (list start le "reveal-group")
+                   (md--span start 0 info-start "md-marker")
                    (md--span start info-start len face)
                    (list start le "row-fence")))))
       ((equal? k 'close)
-       (list (list start (+ start len) "md-marker") (list start (+ start len) "row-fence")))
+       (list (list start (+ start len) "reveal-group")
+             (list start (+ start len) "md-marker")
+             (list start (+ start len) "row-fence")))
       ;; a kind may draw its own rows (blocks/csv-block.scm draws a table):
       ;; (FN START LINE LEN HEAD?), HEAD? on the first row after the fence
       ((and (equal? k 'code) (fence-kind-get (morg-info e) 'row-spans #f))
@@ -551,20 +580,25 @@
                (if f (list (list start (+ start len) f)) '()))))
       ;; a rule: the dashes step back, the row draws the line
       ((and (pair? caps) (equal? (car (car caps)) "rule") (= (car (cdr (car caps))) start))
-       (list (list start (+ start len) "md-marker") (list start (+ start len) "row-hr")))
+       (list (list start (+ start len) "reveal-group")
+             (list start (+ start len) "md-marker")
+             (list start (+ start len) "row-hr")))
       ;; re-find* answers '() for no match, and '() is true: ask null?
       ((not (null? (re-find* md--x-pattern line)))
-       (list (list start (+ start len) "x-embed")))
+       (list (list start (+ start len) "reveal-group")
+             (list start (+ start len) "x-embed")))
       (embed
        (let ((url (nth 1 embed)))
          (append
+           (list (list start (+ start len) "reveal-group"))
            (if (> (car url) 0)
                (list (md--span start 0 (car url) "md-marker")) '())
            (list (md--span start (car url) (cadr url) "youtube-embed"))
            (if (< (cadr url) len)
                (list (md--span start (cadr url) len "md-marker")) '()))))
       ((re-match (string-append "^" md--youtube-url-pattern "$") line)
-       (list (list start (+ start len) "youtube-embed")))
+       (list (list start (+ start len) "reveal-group")
+             (list start (+ start len) "youtube-embed")))
       ((null? caps) '())
       (else
        (append
@@ -604,7 +638,8 @@
                       ;; rewriting todos.md) repaints once, when shown
                       (unless (equal? source "locals")
                         (morg-paint-later! buf 'markdown-fontify
-                          (lambda () (markdown-refontify! buf)))))
+                          (lambda () (markdown-refontify! buf))
+                          source)))
                     'eager)))))
 
 (define (markdown--remove-hook! buf)

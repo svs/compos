@@ -206,24 +206,64 @@ defmodule Compos.Ui.EditorLive do
              {:ok, point} <- reported_byte(buf, p["v"], point),
              {:ok, mark} <- reported_byte(buf, p["v"], p["mark"]) do
           mark = if mark != point, do: mark, else: nil
-          # a keyboard motion keeps the mark (the region follows point, as
-          # in Emacs); a click or a drag says what the mark is
-          unless mark == nil and p["keep"] == true do
-            Compos.Core.Buffer.set_mark(buf, mark)
+          detail = if is_integer(p["detail"]), do: p["detail"], else: 1
+
+          {target_point, handled?} =
+            cond do
+              detail == 2 and mark == nil and p["extend"] != true ->
+                {ws, we} = word_bounds_at(Compos.Core.Buffer.text(buf), point)
+                if ws < we do
+                  Compos.Core.Buffer.set_mark(buf, ws)
+                  Compos.Core.Buffer.set_local(buf, "cua-transient-mark", true)
+                  {we, true}
+                else
+                  {point, false}
+                end
+
+              detail >= 3 and mark == nil and p["extend"] != true ->
+                {ls, le} = line_bounds_at(Compos.Core.Buffer.text(buf), point)
+                if ls < le do
+                  Compos.Core.Buffer.set_mark(buf, ls)
+                  Compos.Core.Buffer.set_local(buf, "cua-transient-mark", true)
+                  {le, true}
+                else
+                  {point, false}
+                end
+
+              true ->
+                {point, false}
+            end
+
+          unless handled? do
+            cond do
+              p["extend"] == true and mark == nil ->
+                if Compos.Core.Buffer.mark(buf) == nil do
+                  Compos.Core.Buffer.set_mark(buf, Compos.Core.Buffer.point(buf))
+                end
+                Compos.Core.Buffer.set_local(buf, "cua-transient-mark", true)
+
+              mark != nil ->
+                Compos.Core.Buffer.set_mark(buf, mark)
+                if p["transient"] == true do
+                  Compos.Core.Buffer.set_local(buf, "cua-transient-mark", true)
+                end
+
+              p["keep"] == true ->
+                :ok
+
+              true ->
+                Compos.Core.Buffer.set_mark(buf, nil)
+                if Compos.Core.Buffer.get_local(buf, "cua-transient-mark") == true do
+                  Compos.Core.Buffer.set_local(buf, "cua-transient-mark", false)
+                end
+            end
           end
 
-          Compos.Core.Buffer.goto(buf, point)
+          Compos.Core.Buffer.goto(buf, target_point)
 
           # the caret moved with no command: point-motion-hook (editor.scm)
           # lets a package follow point here as post-command-hook does
           Compos.Core.Session.call_named("client-point-moved!", [buf])
-
-          # a client that reports its caret can be asked to move it: the
-          # visual-line commands take the browser's layout from here on,
-          # and a headless buffer keeps the server's own motion
-          if Compos.Core.Buffer.get_local(buf, "client-caret") != true do
-            Compos.Core.Buffer.set_local(buf, "client-caret", true)
-          end
         end
       end)
     end
@@ -1256,6 +1296,78 @@ defmodule Compos.Ui.EditorLive do
 
   defp reported_byte(_buf, _v, _byte), do: :error
 
+  defp word_bounds_at(text, byte) when is_binary(text) and is_integer(byte) do
+    len = byte_size(text)
+    at = byte |> max(0) |> min(len)
+    at = Compos.Scheme.Text.floor_utf8(text, at)
+    if len == 0 do
+      {0, 0}
+    else
+      probe = if at == len, do: prev_grapheme_start(text, at), else: at
+      cls = char_class_at(text, probe)
+      ws = scan_left(text, probe, cls)
+      we = scan_right(text, probe, cls)
+      {ws, we}
+    end
+  end
+
+  defp line_bounds_at(text, byte) when is_binary(text) and is_integer(byte) do
+    len = byte_size(text)
+    at = byte |> max(0) |> min(len)
+    ls = find_line_start(text, at)
+    le = find_line_end(text, at, len)
+    {ls, le}
+  end
+
+  defp find_line_start(_text, at) when at <= 0, do: 0
+  defp find_line_start(text, at) do
+    if :binary.at(text, at - 1) == ?\n, do: at, else: find_line_start(text, at - 1)
+  end
+
+  defp find_line_end(_text, at, len) when at >= len, do: len
+  defp find_line_end(text, at, len) do
+    if :binary.at(text, at) == ?\n, do: min(at + 1, len), else: find_line_end(text, at + 1, len)
+  end
+
+  defp prev_grapheme_start(_text, 0), do: 0
+  defp prev_grapheme_start(text, at) do
+    Compos.Scheme.Text.floor_utf8(text, at - 1)
+  end
+
+  defp char_class_at(text, at) do
+    case String.next_grapheme(binary_part(text, at, byte_size(text) - at)) do
+      {g, _} ->
+        cond do
+          g == "\n" -> :nl
+          Regex.match?(~r/^[\p{L}\p{N}_]$/u, g) -> :word
+          Regex.match?(~r/^[ \t]$/u, g) -> :space
+          true -> :punct
+        end
+      nil -> :nl
+    end
+  end
+
+  defp scan_left(_text, 0, _cls), do: 0
+  defp scan_left(text, at, cls) do
+    prev = prev_grapheme_start(text, at)
+    if char_class_at(text, prev) == cls, do: scan_left(text, prev, cls), else: at
+  end
+
+  defp scan_right(text, at, cls) do
+    len = byte_size(text)
+    if at >= len do
+      len
+    else
+      case String.next_grapheme(binary_part(text, at, len - at)) do
+        {g, _} ->
+          if char_class_at(text, at) == cls,
+            do: scan_right(text, at + byte_size(g), cls),
+            else: at
+        nil -> len
+      end
+    end
+  end
+
   # Run one key or intent of this page, and remember the version it left
   # its buffer at: a caret report the page measured before it is stale.
   defp own_input(socket, fun) do
@@ -1432,7 +1544,7 @@ defmodule Compos.Ui.EditorLive do
               phx-hook="SelectionScroll"
             >
               <%= with rail <- mb_rail(@state.minibuffer) do %>
-                <c-group class="mb-preview-title">buffers</c-group>
+                <c-group class="mb-preview-title">{Map.get(rail, :title) || "buffers"}</c-group>
                 <c-group :for={row <- rail.rows} class={"mb-rail-row #{if row.selected, do: "selected"}"}>
                   <c-text class="mb-rail-name">{row.label}</c-text>
                   <c-text class="mb-rail-hint">{row.hint}</c-text>
@@ -2465,10 +2577,7 @@ defmodule Compos.Ui.EditorLive do
         data-v={@node.version}
         data-pt={@node.point}
         data-mark={@node.mark}
-        contenteditable={if @node.read_only, do: nil, else: "true"}
-        spellcheck="true"
-        autocorrect="off"
-        autocapitalize="off"
+        data-editable={if @node.read_only, do: "false", else: "true"}
       >
         <%= for group <- semantic_line_groups(@lines, Map.get(@node, :semantic_records)) do %>
         <%= if group.direct do %>

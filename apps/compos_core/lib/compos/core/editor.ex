@@ -2233,8 +2233,9 @@ defmodule Compos.Core.Editor do
   defp prompt_preselected?(mb) do
     touched = Map.get(mb, :sel_touched) || (mb[:list] && mb.list.touched) || false
 
-    mb[:completing] == true and not touched and
-      (mb[:preselect] == :prompt or String.ends_with?(mb.input, "/"))
+    not touched and
+      (mb[:preselect] == :prompt or
+         (mb[:completing] == true and String.ends_with?(mb.input, "/")))
   end
 
   defp put_mb_input(mb, input) do

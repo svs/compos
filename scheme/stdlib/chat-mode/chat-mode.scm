@@ -832,13 +832,35 @@
     (lambda () (chat--show-block! buf (and (integer? nav) nav)))))
 
 (effects! '(read))
+(define (chat--imenu-summary-rows buf)
+  "(LINE KIND NAME DOC TARGET) for each turn summary in the chat BUF, from its status blocks"
+  (with-current-buffer buf
+    (lambda ()
+      (let loop ((bs (reverse (agent-blocks buf))) (i 0) (acc '()))
+        (cond ((null? bs) (reverse acc))
+              ((equal? (caddr (car bs)) "status")
+               (let* ((b (car bs))
+                      (text (string-trim (buffer-substring (car b) (cadr b))))
+                      (line1 (car (string-split text "\n"))))
+                 (loop (cdr bs) (+ i 1)
+                       (if (equal? line1 "") acc
+                           (cons (list (line-number-at-pos (car b)) "turn"
+                                       (string-append "↳ " (if (> (string-length line1) 88) (string-append (substring line1 0 87) "…") line1))
+                                       "turn summary"
+                                       (chat--imenu-target buf i))
+                                 acc)))))
+              (else (loop (cdr bs) (+ i 1) acc)))))))
+
 (define (chat--imenu-rows buf)
-  "(LINE KIND NAME DOC) for each message sent in the chat BUF: its line, and its first words"
+  "(LINE KIND NAME DOC) for each message sent in the chat BUF: its line, and its first words; at summary verbosity each turn's summary follows it"
   (let ((input (with-current-buffer buf (lambda () (line-number-at-pos (chat-input-start buf)))))
         (tag (substring *chat-input-marker* 1 (string-length *chat-input-marker*)))
         (blocks (chat--user-blocks buf)))
     (let loop ((ls (string-split (buffer-text buf) "\n")) (n 1) (turn 1) (acc '()))
-      (cond ((or (null? ls) (>= n input)) (reverse acc))
+      (cond ((or (null? ls) (>= n input))
+             (if (equal? (buffer-local-value 'agent-verbosity buf) "summary")
+                 (sort (append (reverse acc) (chat--imenu-summary-rows buf)))
+                 (reverse acc)))
             ((string-prefix? tag (car ls))
              (let ((text (string-trim (substring (car ls) (string-length tag) (string-length (car ls))))))
                (loop (cdr ls) (+ n 1) (+ turn 1)
@@ -1407,7 +1429,7 @@ the chat."
       (transient-suffix "p" "At point, in this document" "llm-send-here")
       (transient-suffix "c" "In the document's chat, in the other window" "llm-send-chat")
       (transient-suffix "n" "In a new document, in the other window" "llm-send-new-document")
-      (transient-suffix "r" "Over the region, as a rewrite" "llm-rewrite"))))
+      (transient-suffix "r" "Over the region, as a rewrite" "writing-rewrite"))))
 
 (transient-define-prefix "llm-send-to" "Choose where the LLM reply goes" llm-send--groups)
 
@@ -1841,6 +1863,9 @@ the chat."
           (string-append " goal " (symbol->string g)
                          " goal-why " (value->string (or (buffer-local-value 'chat-goal-why buf) "")))
           ""))
+    ;; a chat that waits to see its work hold says so after a sleep too
+    (let ((o (and (boundp (quote chat-observing)) (chat-observing buf))))
+      (if o (string-append " observing " (value->string (or (plist-get o 'what) ""))) ""))
     ;; who this chat is: its spawn slug and the page it is the companion of,
     ;; so an archived chat comes back linked to its parent and its page
     (let ((sl (buffer-local-value 'agent-slug buf)))
@@ -1958,7 +1983,7 @@ the chat."
         '((connector agent-connector) (model agent-model) (effort agent-effort)
           (presets chat-presets) (permission-mode chat-permission-mode)
           (title chat-title) (summary chat-summary) (subject chat-subject) (starred chat-starred)
-          (goal chat-goal-status) (goal-why chat-goal-why)
+          (goal chat-goal-status) (goal-why chat-goal-why) (observing chat-observing)
           (directory chat-directory) (slug agent-slug)))
       ;; a chat we wrote: from now on chat-log-save! writes its file
       (chat-keep-log-file! buf (buffer-file-name buf))
@@ -2093,7 +2118,7 @@ the chat."
     ;; the file this conversation logs itself to under <compos-home>/chats:
     ;; a reset starts a new conversation, which gets a new file, and the
     ;; old file stays as the archive
-    chat-log-id
+    chat-log-id chat-log-size
     ;; the running summary and every paragraph before it: a reset starts
     ;; a new conversation with nothing to say yet
     chat-summary chat-summary-log
@@ -2138,7 +2163,9 @@ the chat."
     ;; reconnect at the end of that batch
     chat-connector-suspect
     ;; tool calls that closed with no input in this turn (agent.scm)
-    agent-orphan-tools))
+    agent-orphan-tools
+    ;; turn summary generation, last error, notice guard and summary failure
+    chat-summary-gen agent-turn-error chat-goal-noted chat-summary-error))
 
 (define (chat-clear-locals! buf keys)
   ;; One write for the set: each buffer-set-local! is a broadcast, a frame
@@ -3134,7 +3161,6 @@ input start, and a region worked out again would cut the wrong bytes."
 (global-set-key "C-c n" "chat-new-here")
 (global-set-key "C-c r" "chat-send-region")
 (global-set-key "C-c q" "llm-ask")
-(global-set-key "C-c w" "chat-companion")
 ;; C-c c goes to the companion, C-c C to the chat window you used last
 (global-set-key "C-c c" "chat-companion")
 (global-set-key "C-c C" "chat-window-select")

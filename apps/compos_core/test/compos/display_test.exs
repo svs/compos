@@ -27,21 +27,20 @@ defmodule Compos.DisplayTest do
     refute drawn.client_scroll?
   end
 
-  # The browser owns the caret of the window it edits; any other window
-  # shows point as a server-drawn cursor.
-  test "only a window the caret does not own draws the cursor" do
+  # The server owns the caret in every window (no browser contenteditable caret).
+  test "server draws the cursor in every window" do
     leaf = Compos.TestHelpers.rendered_window()
     {served, _} = Display.window(leaf, nil)
-    {native, _} = Display.window(leaf, nil, caret_owner: leaf.id)
+    {owned, _} = Display.window(leaf, nil, caret_owner: leaf.id)
 
     assert hd(served.lines).segs == [{"r", "cursor"}, {"ow 1", ""}]
-    assert hd(native.lines).segs == [{"row 1", ""}]
+    assert hd(owned.lines).segs == [{"r", "cursor"}, {"ow 1", ""}]
   end
 
   test "a render with the same inputs reuses the rows it built" do
     leaf = Compos.TestHelpers.rendered_window()
-    {_, {key, visible, _} = entry} = Display.window(leaf, nil)
-    {_, {^key, again, _}} = Display.window(leaf, entry)
+    {_, {key, visible, _, _} = entry} = Display.window(leaf, nil)
+    {_, {^key, again, _, _}} = Display.window(leaf, entry)
 
     assert :erts_debug.same(visible, again)
   end
@@ -60,7 +59,7 @@ defmodule Compos.DisplayTest do
     {drawn, _} = Display.window(leaf, nil, caret_owner: leaf.id)
     segments = Enum.flat_map(drawn.lines, & &1.segs)
 
-    assert segments == [{"*plain*", ""}]
+    assert segments == [{"*", "cursor"}, {"plain*", ""}]
   end
 
   # A wrapped line is many screen rows, so a server top by source line

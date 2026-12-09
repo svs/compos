@@ -9,9 +9,57 @@
 (domain! 'editing)
 (effects! '(write))
 
+(define (cua--transient-on! buf)
+  (when (buffer-exists? buf)
+    (desktop-skip! buf 'cua-transient-mark)
+    (buffer-set-local! buf 'cua-transient-mark #t)))
+
+(define (cua--transient-off! buf)
+  (when (and (buffer-exists? buf) (eq? (buffer-local-value 'cua-transient-mark buf) #t))
+    (buffer-set-local! buf 'cua-transient-mark #f)))
+
+(define (cua--transient-active? buf)
+  (and (buffer-exists? buf)
+       (eq? (buffer-local-value 'cua-transient-mark buf) #t)
+       (mark)))
+
+(define cua--transient-motion-cmds
+  '("forward-char" "backward-char" "next-line" "previous-line"
+    "beginning-of-line" "end-of-line" "move-beginning-of-line" "move-end-of-line"
+    "forward-word" "backward-word" "beginning-of-buffer" "end-of-buffer"
+    "scroll-up-command" "scroll-down-command" "scroll-up" "scroll-down"
+    "forward-sexp" "backward-sexp" "forward-paragraph" "backward-paragraph"
+    "back-to-indentation"))
+
+(define cua--transient-replace-cmds
+  '("self-insert-command" "newline" "yank"))
+
+(define (cua--transient-pre! . _)
+  (let ((buf (current-buffer)) (cmd (or (this-command) "")))
+    (when (cua--transient-active? buf)
+      (cond
+        ((string-prefix? "cua-select-" cmd) #t)
+        ((member cmd cua--transient-motion-cmds)
+         (set-mark! #f)
+         (cua--transient-off! buf))
+        ((member cmd cua--transient-replace-cmds)
+         (unless (= (mark) (point))
+           (delete-region!))
+         (set-mark! #f)
+         (cua--transient-off! buf))
+        (else
+         (cua--transient-off! buf))))))
+
+(add-hook! 'pre-command-hook 'cua--transient-pre!)
+
 (define (cua--select! mover)
   (unless (mark) (set-mark! (point)))
+  (cua--transient-on! (current-buffer))
   (mover))
+
+(define (cua--select-visual! thunk)
+  (cua--transient-on! (current-buffer))
+  (thunk))
 
 (define-command "cua-select-backward" "Extend the region one character left"
   (lambda () (cua--select! backward-char!))
@@ -26,16 +74,16 @@
   (lambda () (cua--select! forward-word!))
   'modes '(cua-mode))
 (define-command "cua-select-up" "Extend the region one visual line up"
-  (lambda () (visual-previous-line! #t))
+  (lambda () (cua--select-visual! (lambda () (visual-previous-line! #t))))
   'modes '(cua-mode))
 (define-command "cua-select-down" "Extend the region one visual line down"
-  (lambda () (visual-next-line! #t))
+  (lambda () (cua--select-visual! (lambda () (visual-next-line! #t))))
   'modes '(cua-mode))
 (define-command "cua-select-line-start" "Extend the region to the start of the line"
-  (lambda () (visual-beginning-of-line! #t))
+  (lambda () (cua--select-visual! (lambda () (visual-beginning-of-line! #t))))
   'modes '(cua-mode))
 (define-command "cua-select-line-end" "Extend the region to the end of the line"
-  (lambda () (visual-end-of-line! #t))
+  (lambda () (cua--select-visual! (lambda () (visual-end-of-line! #t))))
   'modes '(cua-mode))
 (define-command "cua-select-buffer-start" "Extend the region to the start of the buffer"
   (lambda () (cua--select! beginning-of-buffer!))
@@ -145,6 +193,7 @@
 ;; steps by (visual-page!)
 (define (cua--select-page! dir)
   (let ((n (- (window-rows) 2)))
+    (cua--transient-on! (current-buffer))
     (or (visual-row-move! dir #t n)
         (begin (unless (mark) (set-mark! (point)))
                (move-lines n (if (> dir 0) next-line! previous-line!))))))

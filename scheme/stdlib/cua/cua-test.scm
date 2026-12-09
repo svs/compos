@@ -91,3 +91,56 @@
     (t--cua-after! "self-insert-command")
     (check-true! (editing-state? t--cua-buf) "and so does a letter")
     (buffer-kill! t--cua-buf)))
+
+(deftest 'shift-selection-clears-on-plain-motion-and-replaces-on-typing
+  "Shift-selection acts like CUA while an explicit set-mark stays Emacs-style"
+  (lambda ()
+    (t--cua! "hello world" 0)
+    (t--cua-run! "cua-select-forward-word")
+    (check-equal! (with-current-buffer t--cua-buf (lambda () (mark))) 0 "shift-select sets mark")
+    (check-equal! (buffer-point t--cua-buf) 5 "and moves point")
+    ;; A plain motion clears a transient Shift-selection
+    (with-current-buffer t--cua-buf (lambda () (key-loop--run "forward-char")))
+    (check-false! (with-current-buffer t--cua-buf (lambda () (mark))) "plain motion clears shift mark")
+    ;; Typing replaces a transient Shift-selection
+    (buffer-goto! t--cua-buf 0)
+    (t--cua-run! "cua-select-forward-word")
+    (with-current-buffer t--cua-buf
+      (lambda () (key-loop--self-insert "X" #f)))
+    (check-equal! (buffer-text t--cua-buf) "X world" "typing replaces shift selection")
+    (check-false! (with-current-buffer t--cua-buf (lambda () (mark))) "mark cleared after replace")
+    ;; Explicit Emacs mark survives plain motion
+    (buffer-goto! t--cua-buf 0)
+    (with-current-buffer t--cua-buf (lambda () (set-mark! 0)))
+    (with-current-buffer t--cua-buf (lambda () (key-loop--run "forward-char")))
+    (check-equal! (with-current-buffer t--cua-buf (lambda () (mark))) 0 "explicit mark survives plain motion")
+    (buffer-kill! t--cua-buf)))
+
+(deftest 'collapsed-shift-selection-clears-on-plain-motion
+  "Shift-right then Shift-left back to anchor does not leave a stuck mark"
+  (lambda ()
+    (t--cua! "hello world" 2)
+    (with-current-buffer t--cua-buf
+      (lambda ()
+        (key-loop--run "cua-select-forward")
+        (key-loop--run "cua-select-backward")
+        (check-equal! (point) 2 "back at anchor")
+        (key-loop--run "forward-char")
+        (check-false! (mark) "plain arrow after collapsed shift selection leaves no mark")))
+    (buffer-kill! t--cua-buf)))
+
+(deftest 'pointer-placement-arms-editing-state-on-writable-buffers
+  "clicking in a writable buffer arms cua-mode-map immediately"
+  (lambda ()
+    (t--cua! "hello world" 0)
+    (editing-state-off! t--cua-buf)
+    (check-false! (editing-state? t--cua-buf) "starts unarmed")
+    (client-point-moved! t--cua-buf)
+    (check-true! (editing-state? t--cua-buf) "pointer placement arms writable buffer")
+    (check-true! (t--cua-in-force? "cua-mode-map") "Shift selection is ready after click")
+    (editing-state-off! t--cua-buf)
+    (buffer-set-read-only! t--cua-buf #t)
+    (client-point-moved! t--cua-buf)
+    (check-false! (editing-state? t--cua-buf) "read-only buffer stays unarmed")
+    (buffer-set-read-only! t--cua-buf #f)
+    (buffer-kill! t--cua-buf)))

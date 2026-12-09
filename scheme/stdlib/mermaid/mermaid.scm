@@ -134,7 +134,8 @@
                         (st (mermaid-state (substring-bytes text bs (max bs (- be 1))))))
                    (cond
                      ((equal? (car st) 'ready)
-                      (list (list open open-end "md-marker")
+                      (list (list open close-end "reveal-group")
+                            (list open open-end "md-marker")
                             (list open open-end "row-picture")
                             (chrome-before open (cadr st) "img-embed mermaid-diagram")
                             (list bs close-end "row-conceal")))

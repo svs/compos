@@ -581,6 +581,12 @@ body {
 }
 .buffer-footer .keys-more:hover { color: var(--text-strong); }
 .buffer-footer .keys-more c-action-key { margin-right: var(--s3); }
+/* folded: ? more leads, and the keys stop at two lines */
+.buffer-footer .c-keys-bar.compact .keys-line { max-height: calc(2lh + var(--s3)); overflow: hidden; }
+.buffer-footer .c-keys-bar.compact .keys-more {
+  padding-left: 0; border-left: 0;
+  padding-right: var(--s5); border-right: var(--border-soft);
+}
 /* the whole map: a grid per keymap, key then verb, read down the
    columns like describe-keymap */
 .buffer-footer .c-keys {
@@ -661,29 +667,30 @@ body {
   user-select: none;
 }
 .line-content { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; position: relative; }
-/* the editable surface: the browser's text pipeline feeds
-   beforeinput intents; the server still draws the caret */
-.buf[contenteditable] { outline: none; caret-color: transparent; position: relative; }
-/* the ghost caret: where point stands while the page does not own
-   the keyboard (a hollow box, as Emacs draws for an inactive frame) */
-.buf[contenteditable] .caret-ghost {
-  display: none; position: absolute; width: 2px; pointer-events: none;
-  box-shadow: inset 0 0 0 1px var(--cursor-bg);
-}
-body.unfocused .window.active .buf[contenteditable] .caret-ghost { display: block; }
-.buf[contenteditable] .linenum { user-select: none; }
-/* while the surface owns the keyboard the browser draws the caret
-   and the selection; the server's cursor block and region fall
-   silent. Away from the keyboard the server's drawing returns,
-   so a reader still sees where point stands. */
-.buf[contenteditable]:focus { caret-color: var(--cursor-bg); }
-.buf[contenteditable]:focus .cursor {
-  background: transparent; color: inherit;
-}
-.buf[contenteditable]:focus .region { background: transparent; }
-.buf[contenteditable] ::selection { background: var(--region-bg); }
-/* Preview keeps markup hidden. Morg owns source editing. */
+/* Server-owned text surface: LiveView draws .cursor and .region.
+   A hidden textarea sink captures typing, IME, dead keys, and paste. */
+.buf { outline: none; position: relative; }
+.buf .linenum { user-select: none; }
+.buf ::selection { background: var(--region-bg); }
+/* Preview hides inactive markup; the cursor can never vanish inside hidden syntax. */
 .f-md-marker { display: none; }
+.f-md-marker.cursor { display: inline; }
+.f-md-marker-open {
+  display: inline;
+  color: var(--md-marker-fg, var(--dim-fg));
+  opacity: 0.72;
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+.line.row-reveal-source .line-content {
+  font-family: var(--font-mono);
+  font-size: .88em;
+  background: var(--window-inactive-bg, rgba(127, 127, 127, 0.09));
+  border-left: 3px solid var(--accent-fg, rgba(127, 127, 127, 0.4));
+  padding-left: 10px;
+  padding-right: 10px;
+}
+.line.row-conceal.hl-line { display: flex; }
 /* chrome: text the buffer does not hold, drawn beside the text;
    a zero-length island the caret walks over */
 .chrome-seg { user-select: none; white-space: nowrap; }
@@ -809,7 +816,7 @@ body.unfocused .window.active .buf[contenteditable] .caret-ghost { display: bloc
   display: table-cell; width: 0; padding: 0 8px;
   overflow: hidden; color: transparent;
 }
-.line.row-table-head .line-content { font-weight: 600; }
+.line.row-table-head .line-content { font-weight: 600; border-top: 1px solid var(--border-bg); }
 /* cell borders: every bar draws the line between two columns, and each
    row draws the line under itself */
 .line.row-table .line-content {
@@ -817,6 +824,10 @@ body.unfocused .window.active .buf[contenteditable] .caret-ghost { display: bloc
 }
 .line.row-table .f-md-table-bar {
   border-left: 1px solid var(--border-bg);
+}
+/* The closing pipe is the right border of the table, not an extra stub column. */
+.line.row-table:not(.row-csv) .f-md-table-bar:last-child {
+  padding: 0; width: 0; font-size: 0;
 }
 /* a marker line the page hides whole: the fence of a block that draws
    its own rows, and a table's rule row */
@@ -1049,6 +1060,9 @@ body.unfocused .window.active .cursor {
   flex: 1; width: 100%; min-height: 0; border: 0; background: var(--app-canvas);
 }
 .region { background: var(--region-bg); }
+.region.cursor { background: var(--cursor-bg); color: var(--window-bg); }
+.window.inactive .region.cursor { background: var(--region-bg); color: inherit; box-shadow: inset 0 0 0 1px var(--cursor-bg); }
+.window.active[data-editing="false"] .buf .region.cursor { background: var(--region-bg); color: inherit; box-shadow: none; }
 /* native drag-selection matches the editor region it becomes */
 ::selection { background: var(--region-bg); }
 /* --- block views -------------------------------------------------- */
@@ -1330,6 +1344,9 @@ body.unfocused .window.active .cursor {
   box-shadow: 0 2px 10px rgba(0,0,0,.05);
 }
 .ag-status .ag-label { margin: 0; color: var(--accent-fg); font-weight: 750; letter-spacing: .08em; }
+/* the summary's way back to the one before it */
+.ag-status-prev { display: block; margin-top: 6px; padding: 0; background: none; border: 0; font: inherit; font-size: .85em; color: var(--accent-fg); cursor: pointer; }
+.ag-status-prev:hover { text-decoration: underline; }
 .ag-status-text { min-width: 0; font-size: calc(var(--ag-base) * .94); line-height: 1.55; font-weight: 500; }
 /* what the chat prompt evaluated, and what it printed: code, so
    it keeps its columns and scrolls sideways rather than wrapping */
@@ -2023,12 +2040,18 @@ c-action-key {
 .mb-panel.palette .mb-preview {
   flex: 0 0 30%; padding: 14px 20px 16px; gap: 2px; font-size: var(--mb-fs-row);
 }
+/* the chat finder reads its matching lines, not its titles: the
+   preview takes most of the width and the titles clip */
+.mb-panel.palette[aria-label="Find chat"] .mb-preview { flex-basis: 64%; }
+.mb-panel.palette[aria-label="Find chat"] .mb-rail-row { align-items: baseline; gap: 12px; }
+.mb-panel.palette[aria-label="Find chat"] .mb-rail-name { white-space: normal; overflow-wrap: anywhere; }
+.mb-panel.palette[aria-label="Find chat"] .mb-label { min-width: 0; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mb-panel.palette .mb-preview-title {
   font-size: var(--mb-fs-title); font-weight: 700; letter-spacing: 0; text-transform: none;
   color: var(--default-fg); margin-bottom: 10px; padding-bottom: 8px;
   border-bottom: 1px solid var(--border-bg);
 }
-.mb-panel.palette .mb-preview-fact { min-height: 26px; align-items: center; gap: 14px; }
+.mb-panel.palette .mb-preview-fact { min-height: 26px; align-items: baseline; gap: 14px; }
 .mb-panel.palette .mb-preview-k { flex: 0 0 11ch; }
 .mb-panel.palette .mb-preview-note {
   padding: 10px 12px; border-radius: 0; font-size: var(--mb-fs-meta); line-height: 1.45;
@@ -2237,6 +2260,9 @@ c-action-key {
   color: var(--dim-fg); margin-bottom: 3px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* a column that scrolls: rows keep their height, or a long wrapped
+   value is squeezed to one line and paints over the rows below */
+.mb-preview > * { flex-shrink: 0; }
 .mb-preview-fact { display: flex; gap: 8px; align-items: baseline; }
 .mb-preview-k { flex: 0 0 44px; color: var(--dim-fg); }
 .mb-preview-v { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -2366,6 +2366,7 @@
   (let* ((count (prefix-numeric-value prefix-arg))
          (inserted (if (> count 0) (string-repeat text count) "")))
     (key-loop--note "self-insert" text)
+    (set-this-command! "self-insert-command")
     (key-loop--pre-command!)
     (key-loop--note "pre-command" "pre-command!")
     ;; a printable key replaces an active region, as in Emacs
@@ -2382,6 +2383,7 @@
     (key-loop--note "after-command" "self-insert-command")))
 
 (define (key-loop--run name)
+  (set-this-command! name)
   (key-loop--pre-command!)
   (key-loop--note "pre-command" "pre-command!")
   (let* ((buf (current-buffer))
@@ -2394,7 +2396,6 @@
     (unwind-protect
       (lambda ()
         (key-loop--note "command" name)
-        (set-this-command! name)
         (let ((r (key-run-command name)))
           (if (equal? (car r) 'ok)
               (begin
@@ -3931,6 +3932,15 @@
 
 ;; the switch itself: the selected window shows BUF, whatever its group
 (define (switch-to-buffer-here! buf)
+  ;; A sidebar never opens ordinary buffers: step into a real pane first.
+  (when (and (not (buffer-context?))
+             (boundp 'sidebar-window)
+             (equal? (active-window) (sidebar-window))
+             (not (and (boundp '*sidebar-placing*) *sidebar-placing*))
+             (boundp 'sidebar--target-pane))
+    (let ((target (sidebar--target-pane)))
+      (when (and target (not (equal? target (active-window))))
+        (select-window! target))))
   ;; the window model places BUF first (panes-mode.scm)
   (when (boundp 'panes--show-here!) (panes--show-here! buf))
   (let ((restoring (not (buffer-exists? buf)))
@@ -4552,6 +4562,8 @@
       (buffer-set-local! buf 'mark-ring (take (cons old (mark-ring buf)) mark-ring-max)))
     (unless (and (pair? *global-mark-ring*) (equal? (car (car *global-mark-ring*)) buf))
       (set! *global-mark-ring* (take (cons (list buf (or old at)) *global-mark-ring*) mark-ring-max)))
+    (when (eq? (buffer-local-value 'cua-transient-mark buf) #t)
+      (buffer-set-local! buf 'cua-transient-mark #f))
     (set-mark! at)
     (unless nomsg (message "Mark set"))
     at))
@@ -5389,9 +5401,14 @@
   (run-hooks 'after-save-hook)
   (message (string-append "Wrote " path)))
 
-;; The client's own caret moved point, with no command to run
-;; post-command-hook: point-motion-hook gets the buffer instead.
+;; The client placed point or a pointer selection with no command to run
+;; post-command-hook: record the landing, arm editing state on writable
+;; buffers so the caret shows and Shift-selection works immediately, then
+;; run point-motion-hook.
 (define (client-point-moved! buf)
+  (editing--check-landing!)
+  (when (and (buffer-exists? buf) (not (buffer-read-only? buf)))
+    (editing-state-on! buf))
   (run-hook-with-args 'point-motion-hook buf))
 
 ;; remote buffers save over ssh, never through the local filesystem

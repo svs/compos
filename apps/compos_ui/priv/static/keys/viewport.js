@@ -105,6 +105,41 @@ window.composKeys.viewport = function (signal) {
     return { starts, top };
   };
   const byteAt = (text, i) => utf8.encode(text.slice(0, i)).length;
+  // Measure wrapped row starts on a line that holds [data-len] islands
+  // (chrome badges, embeds) without losing byte offsets.
+  const rowBreaksWithIslands = (doc, content, start) => {
+    const starts = [];
+    let bytes = 0;
+    let top = null;
+    const walker = doc.createTreeWalker(content, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeType === 1) {
+        if (n.dataset && n.dataset.len !== undefined) {
+          const len = parseInt(n.dataset.len, 10) || 0;
+          const r = n.getBoundingClientRect();
+          if (len > 0 && r && r.width > 0 && r.height > 0) {
+            const tol = Math.max(2, r.height * 0.5);
+            if (top === null || r.top > top + tol) starts.push(start + bytes);
+            top = r.top;
+          }
+          bytes += len;
+        }
+        continue;
+      }
+      const p = n.parentElement;
+      if (!p || p.closest(".cap-pop") || p.closest("[data-len]") || p.closest("[data-probe]")) continue;
+      if (p.classList.contains("cursor") && n.textContent === "\u00a0") continue;
+      const text = n.textContent;
+      if (!text.length) continue;
+      const br = rowBreaks(doc, [n], top);
+      for (const i of br.starts) starts.push(start + bytes + byteAt(text, i));
+      top = br.top;
+      bytes += utf8.encode(text).length;
+    }
+    if (!starts.length) starts.push(start);
+    return starts;
+  };
   // one screen of margin above and below what is visible: a
   // move at the edge still has rows to land on, and the scroll
   // that follows brings a fresh measure
@@ -131,6 +166,10 @@ window.composKeys.viewport = function (signal) {
       if (!Number.isFinite(start)) continue;
       const content = (ln.matches(".line-content") ? ln : ln.querySelector(".line-content"));
       if (!content) continue;
+      if (content.querySelector("[data-len]")) {
+        for (const off of rowBreaksWithIslands(document, content, start)) rows.push(off);
+        continue;
+      }
       const nodes = sourceTextNodes(content, document);
       const text = nodes.map((n) => n.textContent).join("");
       if (!text.length) { rows.push(start); continue; }
@@ -183,9 +222,6 @@ window.composKeys.viewport = function (signal) {
       const buf = win.querySelector(".buf[data-visual-lines='true']");
       const el = frame || buf;
       if (!el) return;
-      // an editable surface moves by the browser's own layout
-      // (Selection.modify); no map is measured for it
-      if (!frame && buf.hasAttribute("contenteditable")) return;
       const v = parseInt(el.dataset.v, 10);
       if (!Number.isFinite(v)) return;
       const rows = frame ? measurePreview(frame) : measureRaw(buf);

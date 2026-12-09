@@ -15,6 +15,7 @@ defmodule Compos.Ui.MarkdownRowsStyleTest do
 
     assert html =~ "display: table; width: 100%; table-layout: fixed;"
     assert html =~ ".line.row-table .f-md-table-bar"
+    assert html =~ ".line.row-table:not(.row-csv) .f-md-table-bar:last-child"
     assert html =~ ".line.row-table-rule .line-content::after"
   end
 end

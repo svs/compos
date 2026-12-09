@@ -173,3 +173,21 @@
     (run-command "keyboard-quit")
     (check-false! (minibuffer-active?) "keyboard-quit put the prompt away")
     (check-false! *cr-test-got* "and it answered nothing")))
+
+(deftest 'completing-read-preselect-prompt-takes-typed-input-unless-navigated
+  "'preselect 'prompt submits custom typed text on RET, and picks a preset after moving down"
+  (lambda ()
+    (let ((got #f))
+      (completing-read "Rewrite: " '("Clearer & more direct" "Shorter & tighter")
+        (lambda (v) (set! got v))
+        'preselect 'prompt)
+      (minibuffer-input! "make it shorter and punchier")
+      (minibuffer-confirm!)
+      (check-equal! got "make it shorter and punchier" "typed input wins over fuzzy preset match")
+      (set! got #f)
+      (completing-read "Rewrite: " '("Clearer & more direct" "Shorter & tighter")
+        (lambda (v) (set! got v))
+        'preselect 'prompt)
+      (minibuffer-next!)
+      (minibuffer-confirm!)
+      (check-equal! got "Clearer & more direct" "moving down selects the first preset"))))

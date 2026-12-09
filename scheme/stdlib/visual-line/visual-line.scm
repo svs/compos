@@ -129,28 +129,19 @@
     pos))
 
 ;; extending keeps the anchor, or starts a region at point; a plain move
-;; clears the mark, as a click does
+;; clears only a transient Shift/pointer selection, preserving an explicit
+;; C-SPC mark.
 (define (visual--mark! extend)
-  (if extend
-      (unless (mark) (set-mark! (point)))
-      (set-mark! #f)))
+  (cond
+    (extend (unless (mark) (set-mark! (point))))
+    ((eq? (buffer-local-value 'cua-transient-mark (current-buffer)) #t)
+     (set-mark! #f)
+     (buffer-set-local! (current-buffer) 'cua-transient-mark #f))))
 
 ;; An editable surface asks the browser's own layout to move: it knows
 ;; where every row wraps, so no map is measured or kept for it. A
 ;; rendered page and a read-only buffer keep the wrap map.
-(define (visual--client? buf)
-  (and (equal? (buffer-local-value 'visual-line-mode buf) #t)
-       (not (buffer-read-only? buf))
-       ;; a client that has reported its caret is there to answer; a
-       ;; headless buffer keeps the server's own motion
-       (equal? (buffer-local-value 'client-caret buf) #t)
-       ;; a window that measured a map, fresh or stale, draws a page that
-       ;; measures; an editable surface never sends one
-       (not (window-wrap-map (active-window)))
-       ;; only the plain text view is an editable surface; a rendered page,
-       ;; a block view, a transcript, and a terminal draw something else
-       (not (member (buffer-local-value 'render-mode buf)
-                    '("markdown" "html" "app" "blocks" "terminal")))))
+(define (visual--client? _buf) #f)
 
 (define (visual--client-move! alter dir granularity &optional count)
   (client-select! alter (if (< dir 0) "backward" "forward") granularity (or count 1))
@@ -224,7 +215,8 @@
 ;; map can answer, and by source line otherwise, so a plain buffer moves
 ;; as it always did. EXTEND grows the region instead of clearing it.
 (define (visual-next-line! &optional extend)
-  (or (visual-row-move! 1 extend) (next-line!)))
+  (or (visual-row-move! 1 extend)
+      (begin (visual--mark! extend) (next-line!))))
 
 ;; The browser reached the edge of the rendered slice, not of the buffer.
 ;; Cross that source-line boundary in the buffer; redisplay supplies the
@@ -237,11 +229,14 @@
 (public! 'visual-edge-move!
   "(visual-edge-move! DIR EXTEND COUNT) — cross a rendered text slice boundary by source lines")
 (define (visual-previous-line! &optional extend)
-  (or (visual-row-move! -1 extend) (previous-line!)))
+  (or (visual-row-move! -1 extend)
+      (begin (visual--mark! extend) (previous-line!))))
 (define (visual-beginning-of-line! &optional extend)
-  (or (visual-row-edge! -1 extend) (beginning-of-line!)))
+  (or (visual-row-edge! -1 extend)
+      (begin (visual--mark! extend) (beginning-of-line!))))
 (define (visual-end-of-line! &optional extend)
-  (or (visual-row-edge! 1 extend) (end-of-line!)))
+  (or (visual-row-edge! 1 extend)
+      (begin (visual--mark! extend) (end-of-line!))))
 (public! 'visual-next-line!
   "(visual-next-line! [EXTEND]) — move point one visual row down when the wrap map can say, else one source line")
 (public! 'visual-previous-line!

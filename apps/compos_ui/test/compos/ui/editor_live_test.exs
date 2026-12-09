@@ -185,7 +185,9 @@ defmodule Compos.Ui.EditorLiveTest do
     )
 
     assert has_element?(view, ".window.inactive .cursor")
-    refute has_element?(view, ".window.active .cursor")
+    assert has_element?(view, ".window.active .cursor")
+    refute has_element?(view, ".window.active .buf[contenteditable]")
+    assert has_element?(view, ".window.active .buf[data-editable=true]")
   end
 
   test "narrowing clips both boundaries without fold ellipses", %{conn: conn} do
@@ -530,9 +532,8 @@ defmodule Compos.Ui.EditorLiveTest do
   test "a prompt draws point in the window it came from", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 
-    # with no prompt the active window owns the caret natively, so the
-    # server marks no row
-    refute has_element?(view, ".window.active .buf .line.hl-line")
+    # the server always owns the caret and marks the current row
+    assert has_element?(view, ".window.active .buf .line.hl-line")
 
     assert {:ok, _} =
              Compos.Core.Session.eval(

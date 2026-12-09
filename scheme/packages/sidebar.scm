@@ -175,6 +175,24 @@
 
 ;; Show BUF in the sidebar, making the sidebar when there is none. The
 ;; focus stays where it was. Answers the sidebar window.
+(define *sidebar-placing* #f)
+
+(define (sidebar--placing! thunk)
+  (let ((was *sidebar-placing*))
+    (set! *sidebar-placing* #t)
+    (unwind-protect thunk (lambda () (set! *sidebar-placing* was)))))
+
+(define (sidebar--target-pane)
+  ;; A real pane window to receive a buffer instead of the sidebar.
+  (or (sidebar--return-window)
+      (let ((ws (display--work-windows))) (and (pair? ws) (car ws)))
+      (let ((non-side (filter (lambda (r)
+                                (and (not (window-outside-panes? (car r)))
+                                     (not (window-dock? (car r) (cadr r)))))
+                              (window-list))))
+        (and (pair? non-side) (car (car non-side))))
+      (get-other-window)))
+
 (define (sidebar-show! buf)
   (let ((me (active-window))
         (w (sidebar-window))
@@ -186,14 +204,15 @@
     (when (and (not w) stale (assoc stale (window-list)) (pair? (cdr (window-list))))
       (delete-window-id! stale))
     (if w
-        (unless (equal? (window-buffer w) buf) (window-set-buffer! w buf))
+        (unless (equal? (window-buffer w) buf)
+          (sidebar--placing! (lambda () (window-set-buffer! w buf))))
         ;; the raw split, not split-window!, which adds a pane to the
         ;; model; the draw then puts the new window on its edge
         (let ((before (map car (window-list))))
           (builtin-split-window! 'h (- 1 (sidebar--share)))
           (set! w (find (lambda (x) (not (member x before))) (map car (window-list))))
           (when w
-            (window-set-buffer! w buf)
+            (sidebar--placing! (lambda () (window-set-buffer! w buf)))
             (set-frame-local! 'sidebar-window w)
             (set-frame-local! 'sidebar-group (sidebar--group))
             (sidebar--redraw!))))
@@ -277,7 +296,7 @@
     (let ((w (sidebar-window)))
       (if (and w (equal? (active-window) w))
           (let ((from (window-buffer w)))
-            (sidebar--walk-prior step #f)
+            (sidebar--placing! (lambda () (sidebar--walk-prior step #f)))
             (let ((to (window-buffer w)))
               (unless (equal? from to)
                 (sidebar--keys! from #f)

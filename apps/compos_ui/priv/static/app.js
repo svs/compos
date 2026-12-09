@@ -134,68 +134,6 @@
     return spec;
   }
 
-  // A key the browser's text pipeline should keep, because an
-  // editable buffer surface has focus: a printable character, a
-  // dead key or input-method key, and plain Enter, Backspace and
-  // Delete. Everything with a modifier, TAB, ESC, and the motion
-  // keys still travel as keys (keySpec).
-  // The browser also owns caret motion on that surface: the arrows,
-  // Home and End, with or without Shift. It moves by its own layout,
-  // keeps the goal column across short lines, and the selection it
-  // leaves is reported as bytes (selectionchange).
-  // The page keys are NOT its. Chrome scrolls the editable box and
-  // leaves the caret where it was, so a page key that stayed native
-  // moved point nowhere and reported no selection. They travel as
-  // <prior> and <next>, and Scheme pages by visual rows.
-  const NATIVE_MOTION = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
-                         "Home", "End"];
-  // An editable buffer has two states, and neither is a mode. The
-  // user lands on it in the movement state: the Cmd-arrows travel
-  // as keys, so the focus chords move past it. The
-  // first key that is not ESC or C-g puts it in the editing state:
-  // the Cmd-arrows are then the platform's line start and end and
-  // document start and end, native, because a server round trip
-  // for them read as lag.
-  // ESC or C-g returns it to the movement state. A modifier alone,
-  // a Cmd-arrow, a Cmd-Shift-arrow and a plain Shift-arrow change
-  // nothing: they are the window and pane motion itself, or the shift
-  // before a chord. In the editing state the Cmd-arrows, shifted or not,
-  // stay the platform's caret moves and selections.
-  function editingAfterKey(e, editing) {
-    if (["Control", "Meta", "Alt", "Shift"].includes(e.key)) return editing;
-    if (e.key === "Escape") return false;
-    if (e.ctrlKey && !e.altKey && !e.metaKey && e.key === "g") return false;
-    // Cmd-Shift-arrows too: they move the panes, s-S-<arrow>
-    if (e.metaKey && !e.ctrlKey && !e.altKey &&
-        NAMED[e.key] && e.key.startsWith("Arrow")) return editing;
-    if (e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey &&
-        e.key.startsWith("Arrow")) return editing;
-    return true;
-  }
-  function nativeTextKey(e, editing) {
-    const a = document.activeElement;
-    // A pane switch can leave DOM focus in the old editable until
-    // the next patch. Only the selected pane may handle keys natively.
-    if (!a || !a.closest || !a.closest(".window.active .buf[contenteditable]")) return false;
-    // The popup's keymap owns navigation and acceptance. Letting
-    // the browser handle these keys also moves its native caret.
-    if (document.querySelector(".window.active .cap-pop") &&
-        (NATIVE_MOTION.includes(e.key) || e.key === "Enter")) return false;
-    // Cmd-Up and Cmd-Down always walk the group, so they are keys.
-    // Cmd-Left and Cmd-Right are keys until the buffer is in the
-    // editing state (editingAfterKey); then the browser moves the caret.
-    if (e.metaKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return false;
-    if (e.metaKey && !e.ctrlKey && !e.altKey &&
-        NATIVE_MOTION.includes(e.key) && e.key.startsWith("Arrow")) return editing === true;
-    if (e.ctrlKey || e.altKey || e.metaKey) return false;
-    if (e.key === "Dead" || e.key === "Process" || e.key === "Unidentified") return true;
-    if (e.key.length === 1) return true;
-    // Shift-arrows select in the editing state; in the movement state
-    // they are keys, the window motion
-    if (e.shiftKey && e.key.startsWith("Arrow")) return editing === true;
-    if (NATIVE_MOTION.includes(e.key)) return true;
-    return !e.shiftKey && (e.key === "Enter" || e.key === "Backspace" || e.key === "Delete");
-  }
 
   const WHICH_KEY_MODIFIERS = {
     "Control": "C", "Alt": "M", "Shift": "S", "Meta": "s"
@@ -2759,16 +2697,15 @@
             detail: { terminal: terminal ? terminal.id : null }
           }));
 
-          const focusedTerminal = document.activeElement?.closest?.(".terminal-view");
-          const staleEditable = document.activeElement?.closest?.(".window:not(.active) .buf[contenteditable]");
-          // A rendered Browse pane owns focus inside its iframe.
-          // Switching into the adjacent rich chat leaves that iframe
-          // inactive, but a rich chat has no contenteditable node of
-          // its own to reclaim focus. Return to the editor's sink so
-          // its key dispatch can receive the next chat input.
-          const stalePreview = document.activeElement?.closest?.(".window:not(.active) iframe");
-          if (document.hasFocus() && (editorOpen || (!terminal && focusedTerminal) || staleEditable || stalePreview)) {
-            this.sink?.focus();
+          const active = document.activeElement;
+          const focusedTerminal = active?.closest?.(".terminal-view");
+          const stalePreview = active?.closest?.(".window:not(.active) iframe");
+          const activeApp = active?.closest?.(".window.active .app-preview");
+          const foreignInput = active && active !== this.inputSink &&
+            (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
+          if (document.hasFocus() && !this._mouseDown && !terminal &&
+              (editorOpen || focusedTerminal || stalePreview || (!activeApp && !foreignInput))) {
+            if (active !== this.inputSink) this.inputSink?.focus({ preventScroll: true });
           }
         };
         // a selection can live inside a same-origin preview iframe
@@ -2867,104 +2804,37 @@
             }
           }
           this.whichKeyHeld = new Set(heldWhichKeyModifiers(e));
-          // The landing: the active window and the buffer it shows.
-          // A new landing starts in the movement state. The state
-          // then follows the keys that reach the editable surface.
-          const landedWin = document.querySelector(".window.active");
-          const landing = landedWin
-            ? landedWin.dataset.winId + ":" + (landedWin.dataset.buffer || "")
-            : null;
-          if (landing !== this._landing) {
-            this._landing = landing;
-            this._editing = false;
-          }
-          const onSurface = document.activeElement && document.activeElement.closest &&
-            document.activeElement.closest(".window.active .buf[contenteditable]");
-          // A buffer that asks for them takes the plain left and right
-          // arrows as keys in the movement state, and stays in it.
-          const arrowKey = !this._editing && landedWin?.dataset.arrowKeys === "true" &&
-            !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey &&
-            (e.key === "ArrowLeft" || e.key === "ArrowRight");
-          if (onSurface && !arrowKey) this._editing = editingAfterKey(e, this._editing);
-          const native = !arrowKey && nativeTextKey(e, this._editing);
-          // Typing is not a selection gesture. Finish an intentional
-          // caret move before its following key, then disarm reports
-          // caused by the DOM patch for that key.
-          if (!native || !NATIVE_MOTION.includes(e.key)) {
-            if (this._selPending && onSurface) this.sendSelection(onSurface,
-              performance.now() - (this._motionAt || 0) < 1200);
-            clearTimeout(this._selt);
-            this._selPending = false;
-            this._gestureAt = 0;
-            // a command or typed text takes the selection over: the
-            // mark is no longer the native selection's to drop
-            if (!["Control", "Meta", "Alt", "Shift"].includes(e.key)) {
-              this._nativeSel = false;
-              this._dropMark = false;
-            }
-          }
-          // Cmd-C with no native selection: copy the editor region
-          // (with one, the browser's own copy handles it)
-          if (e.metaKey && !e.ctrlKey && !e.altKey && e.key === "c" &&
-              window.getSelection().isCollapsed) {
+          // Let IME composition and plain dead keys flow into the hidden inputSink.
+          if (e.isComposing || e.key === "Process" || e.keyCode === 229) return;
+          if (e.key === "Dead" && !e.altKey && !e.ctrlKey && !e.metaKey) return;
+          const nsel = window.getSelection();
+          const selInBuf = !!(nsel && nsel.focusNode &&
+            (nsel.focusNode.nodeType === 1 ? nsel.focusNode : nsel.focusNode.parentElement)?.closest?.(".buf"));
+          // Cmd-C: copy a browser selection outside .buf (e.g. a chat transcript)
+          // natively; otherwise ask the server for the buffer region / kill top.
+          if (e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "c") {
+            if (nsel && !nsel.isCollapsed && !selInBuf) return;
             e.preventDefault();
             const text = previewSelection();
             if (text) copyText(text);
             else this.pushEvent("copy", {});
             return;
           }
-          // An editable surface has focus: the browser's own text
-          // pipeline turns this key into a beforeinput intent
-          // (accents, input methods, dictation, autocorrect).
-          // Chords, motion keys, and TAB still travel as keys.
-          // a Cmd-arrow that travels as a key (movement state)
-          // moves no caret and is not the cause of a selection report
-          const cmdKeyed = e.metaKey && !native && e.key.startsWith("Arrow");
-          if (NATIVE_MOTION.includes(e.key) && !cmdKeyed) {
-            // the cause of the next selection report (wrapAffinity);
-            // Cmd-Left/Right are Home and End
-            this._lastMotion = e.metaKey && e.key === "ArrowLeft" ? "Home"
-              : e.metaKey && e.key === "ArrowRight" ? "End" : e.key;
-            this._caretTopBefore = caretTopNow();
-            // The mark is the user's. In Emacs a keyboard motion
-            // extends the region from it, so the selection report
-            // this key is about to cause must not clear it. The
-            // arrows never reach the server on an editable surface,
-            // so this timestamp is the only thing that can tell a
-            // caret move from a click down there.
-            this._motionAt = performance.now();
-            if (native) this._gestureAt = this._motionAt;
-            // A selection made with Shift or the pointer ends on a
-            // plain motion key, as on every platform and as Emacs ends
-            // a shift-selection. A mark set by a command (C-SPC, C-x h)
-            // is the region's, and motion extends it.
-            if (native && !e.shiftKey && this._nativeSel) this._dropMark = true;
-          }
-          // Up and Down go through Selection.modify on every surface:
-          // the native caret motion across the flex rows of a
-          // client-scrolled buffer stops short of the next line
-          if (native && onSurface &&
-              !e.metaKey && !e.altKey && !e.ctrlKey &&
-              (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+          // Cmd-X: cut the server region to the OS clipboard.
+          if (e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "x") {
             e.preventDefault();
-            this.moveEditable(onSurface, e.shiftKey ? "extend" : "move",
-              e.key === "ArrowUp" ? "backward" : "forward", "line", 1);
+            this.pushEvent("cut", {});
             return;
           }
-          if (native) return;
           if (Reading.key(e, this)) { e.preventDefault(); return; }
           const spec = keySpec(e);
           if (spec === null) return;
           e.preventDefault();
           if (e.altKey) this._chordAt = performance.now();
-          // every key goes to the editor as the key it is. A visual
-          // row move is Scheme reading the wrap map this client
-          // measured after the last paint; nothing is decided here.
-          // Text highlighted in the page travels with the key: a rich
-          // chat or a preview has no region, and a command may want it.
-          const nsel = window.getSelection();
-          const sel = ((nsel && !nsel.isCollapsed) ? nsel.toString() : "") || previewSelection();
-          const payload = { k: spec, seq: composPredict.barrier() };
+          // Every key goes straight to the BEAM server. Visual-line motion
+          // runs in Scheme against the measured wrap_map.
+          const sel = ((nsel && !nsel.isCollapsed && !selInBuf) ? nsel.toString() : "") || previewSelection();
+          const payload = { k: spec };
           if (sel) payload.sel = sel.slice(0, 20000);
           Telem.push(this, "key", payload);
         };
@@ -3005,59 +2875,91 @@
           const text = e.clipboardData && e.clipboardData.getData("text/plain");
           if (!text) return;
           e.preventDefault();
-          // on an editable surface the paste goes over the selection the
-          // browser has, as bytes; a caret says there is none
-          this.pushEvent("paste", { text, seq: composPredict.barrier(), ...this.selBytes(true) });
+          this.pushEvent("paste", { text });
         };
         window.addEventListener("paste", this.pasteH, { signal });
 
-        // --- the editable surface --------------------------------
-        // A DOM position inside a line, as the source byte it names:
-        // the line's start plus the UTF-8 length of the drawn text
-        // before it. The caret placeholder (an nbsp the server drew
-        // at the end of a line) and the completion popup draw no
-        // source bytes.
-        const editableOf = (node) => {
-          const el = node && (node.nodeType === 1 ? node : node.parentElement);
-          return el && el.closest ? el.closest(".buf[contenteditable]") : null;
-        };
+        // --- server-owned text surface & hidden input sink -------
+        // LiveView draws .cursor and .region from BEAM truth. A hidden
+        // textarea sink captures IME composition, dead keys, dictation,
+        // emoji picker, and native paste. domByte maps pointer clicks
+        // and drags in .buf directly to exact UTF-8 byte offsets.
         const winIdOf = (el) => {
           const win = el && el.closest(".window[data-win-id]");
           return win ? parseInt(win.dataset.winId, 10) : null;
         };
+        const activeWinId = () => winIdOf(document.querySelector(".window.active"));
         const countsBytes = (t) => {
           const p = t.parentElement;
           if (!p || p.closest(".cap-pop")) return false;
-          // text inside an island (data-len) is display, not source
           if (p.closest("[data-len]")) return false;
-          // a measuring probe (rowMetrics, the column probe) stands
-          // in the editable for one layout and is not source
           if (p.closest("[data-probe]")) return false;
-          return !(p.classList.contains("cursor") && t.textContent === " ");
+          return !(p.classList.contains("cursor") && t.textContent === "\u00A0");
         };
-        const domByte = (node, offset) => {
-          const el = node.nodeType === 1 ? node : node.parentElement;
-          const line = el && el.closest(".line");
-          if (!line) return null;
+        const lineEndByte = (line) => {
           const start = parseInt(line.dataset.s, 10);
           if (isNaN(start)) return null;
           const content = (line.matches(".line-content") ? line : line.querySelector(".line-content"));
           if (!content) return start;
-          // an element position names the text before its child
-          let target = node, at = offset, after = false;
-          if (node.nodeType === 1) {
-            const child = node.childNodes[offset];
-            if (child) { target = child; at = 0; }
-            else { target = node.lastChild; after = true; }
-          }
           let bytes = 0;
-          // an island (data-len) stands for its source bytes as one
-          // unit; the text inside a card is not source
           const walker = document.createTreeWalker(content, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
           let t;
           while ((t = walker.nextNode())) {
-            const island = t.nodeType === 1 ? (t.dataset && t.dataset.len !== undefined ? t : null)
-                                            : null;
+            if (t.nodeType === 1) {
+              if (t.dataset && t.dataset.len !== undefined) bytes += parseInt(t.dataset.len, 10) || 0;
+              continue;
+            }
+            if (t.parentElement && t.parentElement.closest("[data-len]")) continue;
+            if (countsBytes(t)) bytes += utf8.encode(t.textContent).length;
+          }
+          return start + bytes;
+        };
+        const domByte = (node, offset) => {
+          if (!node) return null;
+          let el = node.nodeType === 1 ? node : node.parentElement;
+          let line = el && el.closest(".line");
+          if (!line && node.nodeType === 1) {
+            // Container selection (.buf or .semantic-record): resolve to the child line.
+            const child = node.childNodes[offset];
+            if (child && child.nodeType === 1) {
+              const ln = child.matches(".line") ? child : child.querySelector(".line");
+              if (ln) {
+                const s = parseInt(ln.dataset.s, 10);
+                if (!isNaN(s)) return s;
+              }
+            }
+            const prev = node.childNodes[Math.max(0, offset - 1)];
+            if (prev && prev.nodeType === 1) {
+              const lns = prev.matches(".line") ? [prev] : prev.querySelectorAll(".line");
+              const last = lns[lns.length - 1];
+              if (last) return lineEndByte(last);
+            }
+            return null;
+          }
+          if (!line) return null;
+          const start = parseInt(line.dataset.s, 10);
+          if (isNaN(start)) return null;
+          if (el && el.closest(".linenum")) return start;
+          const content = (line.matches(".line-content") ? line : line.querySelector(".line-content"));
+          if (!content) return start;
+          let target = node, at = offset, after = false;
+          if (node.nodeType === 1) {
+            const child = node.childNodes[offset];
+            if (child) {
+              if (child.nodeType === 1 && child.classList && child.classList.contains("linenum")) return start;
+              target = child; at = 0;
+            } else {
+              target = node.lastChild; after = true;
+            }
+          }
+          if (target && target !== content && !content.contains(target)) {
+            return after ? lineEndByte(line) : start;
+          }
+          let bytes = 0;
+          const walker = document.createTreeWalker(content, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+          let t;
+          while ((t = walker.nextNode())) {
+            const island = t.nodeType === 1 ? (t.dataset && t.dataset.len !== undefined ? t : null) : null;
             if (t.nodeType === 1 && !island) continue;
             if (t.nodeType === 3 && t.parentElement && t.parentElement.closest("[data-len]")) continue;
             const inside = target && (t === target || (t.contains && t.contains(target)) || (target.contains && target.contains(t)));
@@ -3076,520 +2978,65 @@
           }
           return start + bytes;
         };
-        // the text node before NODE inside the same row content, or null
-        const prevTextNode = (node) => {
-          const content = (node.nodeType === 1 ? node : node.parentElement).closest(".line-content");
-          if (!content) return null;
-          const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-          let prev = null, n;
-          while ((n = walker.nextNode())) {
-            if (n === node) return prev;
-            if (n.textContent.length > 0 && countsBytes(n)) prev = n;
-          }
-          return null;
-        };
-        // the box of the character before (NODE, OFF), crossing into
-        // the previous text node at a node start; null at a row start
-        const rectBefore = (node, off) => {
-          try {
-            let n = node, o = off;
-            if (o === 0) { n = prevTextNode(node); if (!n) return null; o = n.textContent.length; }
-            const r = document.createRange();
-            r.setStart(n, o - 1); r.setEnd(n, o);
-            const b = r.getBoundingClientRect();
-            return b.height > 0 ? b : null;
-          } catch (_) { return null; }
-        };
-        // the box of the character at (NODE, OFF), crossing into the
-        // next text node at a node end; null at a row end
-        const rectAfter = (node, off) => {
-          try {
-            let n = node, o = off;
-            if (o >= n.textContent.length) {
-              const content = n.parentElement.closest(".line-content");
-              const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
-              let seen = false, m, next = null;
-              while ((m = walker.nextNode())) {
-                if (seen && m.textContent.length > 0 && countsBytes(m)) { next = m; break; }
-                if (m === n) seen = true;
-              }
-              if (!next) return null;
-              n = next; o = 0;
+        this._domByte = domByte;
+        // Attach IME, dead-key, dictation, and emoji handlers to the
+        // hidden textarea sink created by composKeys.focus.
+        this.attachInputSink = () => {
+          const sink = this.inputSink;
+          if (!sink) return;
+          sink.addEventListener("compositionstart", () => {
+            this._chordComp = performance.now() - (this._chordAt || 0) < 300;
+            this._composing = true;
+          }, { signal });
+          sink.addEventListener("compositionend", (e) => {
+            this._composing = false;
+            const text = e.data || sink.value || "";
+            sink.value = "";
+            if (this._chordComp) { this._chordComp = false; return; }
+            if (text) {
+              Telem.push(this, "intent", {
+                win: activeWinId(), type: "insertCompositionText",
+                from: -1, to: -1, text
+              });
             }
-            const r = document.createRange();
-            r.setStart(n, o); r.setEnd(n, o + 1);
-            const b = r.getBoundingClientRect();
-            return b.height > 0 ? b : null;
-          } catch (_) { return null; }
-        };
-        // Which row a caret at a soft wrap belongs to. A Range has no
-        // affinity and its box cannot say, so the cause says: End and
-        // a leftward step stay on the upper row, Home and a rightward
-        // step take the lower one, a vertical step or a click takes
-        // the row it aimed at.
-        const wrapAffinity = (sel) => {
-          const f = sel.focusNode;
-          if (!f || f.nodeType !== 3) return "down";
-          const before = rectBefore(f, sel.focusOffset), after = rectAfter(f, sel.focusOffset);
-          if (!before || !after) return "down";
-          const h = before.height;
-          if (Math.abs(before.top - after.top) < h / 2) return "down";
-          const nearest = (y) => Math.abs(before.top - y) <= Math.abs(after.top - y) ? "up" : "down";
-          switch (this._lastMotion) {
-            case "End": case "ArrowLeft": return "up";
-            case "Home": case "ArrowRight": return "down";
-            case "ArrowDown": return nearest(this._caretTopBefore + h);
-            case "ArrowUp": return nearest(this._caretTopBefore - h);
-            case "Click": return nearest(this._clickY - h / 2);
-            default: return "down";
-          }
-        };
-        const caretTopNow = () => {
-          try { return window.getSelection().getRangeAt(0).getBoundingClientRect().top; }
-          catch (_) { return 0; }
-        };
-        // byte -> DOM position inside BUF: the row whose start is at
-        // or before the byte, then the text node that holds it; an
-        // island is one unit, so a byte inside it lands after it
-        const domPos = (buf, byte) => {
-          const lines = Array.from(buf.querySelectorAll(":scope > .line, :scope > .semantic-record > .line"));
-          let line = null;
-          for (const l of lines) {
-            const st = parseInt(l.dataset.s, 10);
-            if (isNaN(st) || st > byte) break;
-            line = l;
-          }
-          if (!line) return null;
-          const content = (line.matches(".line-content") ? line : line.querySelector(".line-content"));
-          if (!content) return null;
-          let rem = byte - parseInt(line.dataset.s, 10);
-          const walker = document.createTreeWalker(content, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
-          let t, last = null;
-          while ((t = walker.nextNode())) {
-            if (t.nodeType === 1) {
-              if (!t.dataset || t.dataset.len === undefined) continue;
-              const len = parseInt(t.dataset.len, 10) || 0;
-              if (rem <= 0) return { node: t.parentNode, offset: Array.from(t.parentNode.childNodes).indexOf(t) };
-              if (rem < len) return { node: t.parentNode, offset: Array.from(t.parentNode.childNodes).indexOf(t) + 1 };
-              rem -= len; last = t;
-              continue;
+          }, { signal });
+          sink.addEventListener("input", () => {
+            if (this._composing) return;
+            let text = sink.value || "";
+            sink.value = "";
+            if (!text) return;
+            if (deadAfterChord && text.length === 1) {
+              deadAfterChord = false;
+              text = stripAccent(text);
             }
-            if (t.parentElement && t.parentElement.closest("[data-len]")) continue;
-            if (!countsBytes(t)) continue;
-            const bytes = utf8.encode(t.textContent).length;
-            if (rem <= bytes) {
-              // the character offset for REM bytes into this node
-              let chars = 0, used = 0;
-              for (const ch of t.textContent) {
-                const b = utf8.encode(ch).length;
-                if (used + b > rem) break;
-                used += b; chars += ch.length;
-              }
-              return { node: t, offset: chars };
-            }
-            rem -= bytes; last = t;
-          }
-          if (last && last.nodeType === 3) return { node: last, offset: last.textContent.length };
-          return { node: content, offset: content.childNodes.length };
+            Telem.push(this, "intent", {
+              win: activeWinId(), type: "insertText",
+              from: -1, to: -1, text
+            });
+          }, { signal });
         };
-        // the ghost caret: a box at point, shown only while the page
-        // does not own the keyboard (the native caret is gone then)
-        const placeGhost = (buf, pos) => {
-          let g = buf.querySelector(":scope > .caret-ghost");
-          if (!g) { g = document.createElement("span"); g.className = "caret-ghost"; buf.appendChild(g); }
-          try {
-            const r = document.createRange(); r.setStart(pos.node, pos.offset); r.collapse(true);
-            const b = r.getBoundingClientRect(), bb = buf.getBoundingClientRect();
-            // rects count in screen px, the box and its scroll in its own:
-            // the ui zoom sets them apart
-            const z = (buf.offsetHeight && bb.height / buf.offsetHeight) || 1;
-            if (b.height > 0) {
-              g.style.top = ((b.top - bb.top) / z + buf.scrollTop) + "px";
-              g.style.left = ((b.left - bb.left) / z + buf.scrollLeft) + "px";
-              g.style.height = b.height / z + "px";
-            }
-          } catch (_) { /* nothing to draw */ }
-        };
-        // the current row is the client's mark on an editable
-        // surface: the server sends no line for a caret move, so the
-        // highlight follows the caret here, at once and after a patch
-        const markCurrentRow = (buf) => {
-          const sel = window.getSelection();
-          const f = sel && sel.focusNode;
-          const el = f ? (f.nodeType === 1 ? f : f.parentElement) : null;
-          const row = el && buf.contains(el) ? el.closest(".line") : null;
-          buf.querySelectorAll(":scope > .line.hl-line, :scope > .semantic-record > .line.hl-line").forEach((l) => { if (l !== row) l.classList.remove("hl-line"); });
-          if (row) row.classList.add("hl-line");
-        };
-        // the browser's rope (predict.js) reads and edits these rows
-        composPredict.init({
-          domPos, domByte, countsBytes,
-          place: () => this.syncEditable(),
-          bufOf: (win) => document.querySelector(
-            `.window[data-win-id="${win}"] .buf[contenteditable]`)
-        }, "/rope.wasm");
-        this.handleEvent("rope", (p) => composPredict.event(p));
-        this.beforeInputH = (e) => {
-          const buf = editableOf(e.target);
-          if (!buf) return;
-          // a letter composed with the accent an M- chord left pending
-          // (see owedAccentFix) goes in as the plain letter
-          if (deadAfterChord && e.inputType === "insertText" && e.data && e.data.length === 1 && !e.isComposing) {
-            const plain = stripAccent(e.data);
-            deadAfterChord = false;
-            if (plain !== e.data) {
-              e.preventDefault();
-              document.execCommand("insertText", false, plain);
-              return;
-            }
-          }
-          // an input method owns the DOM of its run until it ends
-          if (e.isComposing || e.inputType === "insertCompositionText") {
-            buf.setAttribute("phx-update", "ignore");
-            return;
-          }
-          e.preventDefault();
-          if (this._selPending) this.sendSelection(buf,
-            performance.now() - (this._motionAt || 0) < 1200);
-          clearTimeout(this._selt);
-          this._selPending = false;
-          this._gestureAt = 0;
-          // With no selection, the intent acts at the server's point,
-          // whatever the DOM caret says: the DOM caret is one patch
-          // behind while you type, and a Backspace measured from it
-          // deletes the wrong character. A real selection is a range.
-          const domSel = window.getSelection();
-          const collapsedDelete = e.inputType.startsWith("delete") &&
-            domSel && domSel.isCollapsed;
-          const range = !collapsedDelete && e.getTargetRanges ? e.getTargetRanges()[0] : null;
-          const from = range ? domByte(range.startContainer, range.startOffset) : null;
-          const to = range ? domByte(range.endContainer, range.endOffset) : null;
-          let text = e.data;
-          if (text == null && e.dataTransfer) text = e.dataTransfer.getData("text/plain");
-          // Carry the measured caret for diagnostics. Collapsed
-          // edits use the server's point: a matching text version
-          // alone does not prove the native caret has caught up.
-          const caret =
-            domSel && domSel.focusNode && buf.contains(domSel.focusNode)
-              ? domByte(domSel.focusNode, domSel.focusOffset)
-              : null;
-          const ver = parseInt(buf.dataset.v, 10);
-          // the rope paints a typed character now (predict.js)
-          const seq = composPredict.intent(buf, e, winIdOf(buf));
-          Telem.push(this, "intent", {
-            seq,
-            win: winIdOf(buf), type: e.inputType,
-            from: from == null ? -1 : from, to: to == null ? -1 : to,
-            at: caret == null ? -1 : caret,
-            v: Number.isFinite(ver) ? ver : -1,
-            text: text || ""
-          });
-        };
-        window.addEventListener("beforeinput", this.beforeInputH, { capture: true, signal });
-        // A chord with Option starts a macOS dead-key composition
-        // even when its keydown was prevented: M-x opened the prompt,
-        // and the composition then ended with a character, which
-        // went into the prompt as text. A composition that begins
-        // right after a chord we sent is the chord's, not text.
-        this.compStartH = (e) => {
-          const buf = editableOf(e.target);
-          this._chordComp = performance.now() - (this._chordAt || 0) < 300;
-          if (buf && !this._chordComp) buf.setAttribute("phx-update", "ignore");
-        };
-        this.compEndH = (e) => {
-          const buf = editableOf(e.target);
-          if (!buf) return;
-          buf.removeAttribute("phx-update");
-          if (this._chordComp) { this._chordComp = false; return; }
-          Telem.push(this, "intent", {
-            seq: composPredict.barrier(),
-            win: winIdOf(buf), type: "insertCompositionText",
-            from: -1, to: -1, text: e.data || ""
-          });
-        };
-        window.addEventListener("compositionstart", this.compStartH, { capture: true, signal });
-        window.addEventListener("compositionend", this.compEndH, { capture: true, signal });
-        // The selection of the active editable surface as a byte range
-        // of the text version it shows: {win, v, from, to}. A caret gives
-        // from = to when CARET is true, and no range otherwise. {} when
-        // the selection is somewhere else.
-        this.selBytes = (caret) => {
-          const sel = window.getSelection();
-          if (!sel || !sel.rangeCount || !sel.focusNode || !sel.anchorNode) return {};
-          const el = sel.focusNode.nodeType === 1 ? sel.focusNode : sel.focusNode.parentElement;
-          const buf = el && el.closest(".window.active .buf[contenteditable]");
-          if (!buf || !buf.contains(sel.anchorNode)) return {};
-          const a = domByte(sel.anchorNode, sel.anchorOffset);
-          const f = domByte(sel.focusNode, sel.focusOffset);
-          const p = { win: winIdOf(buf), v: parseInt(buf.dataset.v, 10) };
-          if (a == null || f == null || (sel.isCollapsed && !caret)) return p;
-          return { ...p, from: Math.min(a, f), to: Math.max(a, f) };
-        };
-        // Copy and cut name source text, and the rows on the screen are
-        // not the source: a fold hides lines, a fold marker and a card
-        // add characters. The browser's own copy took the marker and
-        // left the folded lines. The selection travels as bytes, the
-        // editor works out the text, and it comes back for the
-        // clipboard (the "clipboard" event).
+        // Edit-menu copy and cut route through the BEAM server region.
         this.clipH = (e) => {
           if (e.target.closest && e.target.closest(".terminal-view")) return;
-          const p = this.selBytes(false);
-          if (p.win == null) return;
-          e.preventDefault();
-          if (e.type === "cut") this.pushEvent("cut", { ...p, seq: composPredict.barrier() });
-          else this.pushEvent("copy", p);
+          const active = document.activeElement;
+          if (active && active !== this.inputSink &&
+              (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return;
+          if (e.type === "copy") {
+            const nsel = window.getSelection();
+            const inBuf = !!(nsel && nsel.focusNode &&
+              (nsel.focusNode.nodeType === 1 ? nsel.focusNode : nsel.focusNode.parentElement)?.closest?.(".buf"));
+            if (nsel && !nsel.isCollapsed && !inBuf) return;
+            e.preventDefault();
+            this.pushEvent("copy", {});
+            return;
+          }
+          if (e.type === "cut") {
+            e.preventDefault();
+            this.pushEvent("cut", {});
+          }
         };
         window.addEventListener("copy", this.clipH, { signal });
         window.addEventListener("cut", this.clipH, { signal });
-        // After a patch the active editable takes focus and the DOM
-        // caret stands on the server's cursor, so the next intent
-        // targets the byte the server means. A prompt, a panel, or
-        // a terminal keeps the keyboard it has.
-        this.syncEditable = (keepSel) => {
-          if (document.querySelector(".mb-panel, .which-key, .transient-panel")) return;
-          const buf = document.querySelector(".window.active .buf[contenteditable]");
-          if (!buf) return;
-          const a = document.activeElement;
-          if (a && a.closest && a.closest(".terminal-view, iframe, input, textarea")) return;
-          if (a !== buf && !buf.contains(a)) buf.focus({ preventScroll: true });
-          if (buf.hasAttribute("phx-update")) return;
-          const pt = parseInt(buf.dataset.pt, 10);
-          if (isNaN(pt)) return;
-          const markAttr = buf.dataset.mark;
-          const mark = markAttr === undefined || markAttr === "" ? null : parseInt(markAttr, 10);
-          const sel = window.getSelection();
-          if (!sel) return;
-          const ptPos = domPos(buf, pt);
-          if (!ptPos) return;
-          // the ghost is drawn only while the page has no keyboard;
-          // measuring it on every patch is a forced layout
-          if (document.body.classList.contains("unfocused")) placeGhost(buf, ptPos);
-          // the selection the page already has, as bytes; the same
-          // bytes are left alone so the browser keeps its goal column
-          // and its side of a soft wrap
-          const focusByte = sel.focusNode && buf.contains(sel.focusNode) ? domByte(sel.focusNode, sel.focusOffset) : null;
-          const anchorByte = sel.anchorNode && buf.contains(sel.anchorNode) ? domByte(sel.anchorNode, sel.anchorOffset) : null;
-          const wantAnchor = mark === null || mark === pt ? pt : mark;
-          if (focusByte === pt && anchorByte === wantAnchor) { markCurrentRow(buf); return; }
-          // the patch changed nothing here (afterPatch): the selection
-          // the reader is making stands
-          if (keepSel === true && focusByte !== null) { markCurrentRow(buf); return; }
-          // The reader's selection outranks a stale point. A report
-          // is on its way, or has gone and not come back: until the
-          // server's point is the one reported, a patch (a chat
-          // writing above the caret) must not put the selection back
-          // where the server still thinks it is. A report the server
-          // never echoes (it moved point past an insertion) waits
-          // three seconds, then the server's point stands.
-          if (this._selPending) { markCurrentRow(buf); return; }
-          // A report is acknowledged when the server's point is the
-          // one reported. It is never DEFENDED: holding the caret
-          // still for three seconds while the two sides disagreed was
-          // a workaround for point and the caret drifting apart, and
-          // the intent now carries the caret's own byte, so they do
-          // not drift. The caret follows point, always.
-          const rep = this._reported;
-          if (rep && !rep.acked && rep.point === pt &&
-              (rep.mark === null ? pt : rep.mark) === wantAnchor) rep.acked = true;
-          this._settingSel = true;
-          try {
-            if (wantAnchor !== pt) {
-              const mPos = domPos(buf, wantAnchor);
-              if (mPos) sel.setBaseAndExtent(mPos.node, mPos.offset, ptPos.node, ptPos.offset);
-              else sel.collapse(ptPos.node, ptPos.offset);
-              return;
-            }
-            sel.collapse(ptPos.node, ptPos.offset);
-            // At a soft wrap the byte is drawn at the head of the
-            // lower row by default. The caret came from the upper
-            // row: the Selection API sets no affinity, so ask the
-            // browser's own motion for it (one step back, then to
-            // the row's end), which lands on the same byte.
-            if (this._affinity === "up" && ptPos.node.nodeType === 3) {
-              const before = rectBefore(ptPos.node, ptPos.offset);
-              const here = sel.getRangeAt(0).getBoundingClientRect();
-              if (before && here.top > before.top + before.height / 2) {
-                sel.modify("move", "backward", "character");
-                sel.modify("move", "forward", "lineboundary");
-                if (domByte(sel.focusNode, sel.focusOffset) !== pt) sel.collapse(ptPos.node, ptPos.offset);
-              }
-            }
-          } catch (_) { /* detached mid-patch */ }
-          finally { this._settingSel = false; markCurrentRow(buf); }
-        };
-        // The browser moved the caret (an arrow, Home, a Shift
-        // selection): report it as bytes. Our own placements and a
-        // composition in progress are not reports.
-        this.selChangeH = () => {
-          if (this._settingSel) return;
-          // Point moves only when the user moves it. A native motion
-          // key or a pointer stamps the time; a selectionchange with no
-          // gesture behind it is the browser reacting to a patch
-          // (a text node under the caret replaced, a focus the
-          // page took) and is not a report.
-          if (!this._gestureAt || performance.now() - this._gestureAt > 1500) return;
-          // The last hand on the DOM decides. A patch that landed
-          // after the gesture (a chat writing above the caret)
-          // replaced the nodes under the caret, and the caret it
-          // left is the browser's, not the reader's. Reporting it
-          // moved point and dropped the region on every edit.
-          if ((this._patchAt || 0) > (this._gestureAt || 0)) return;
-          const a = document.activeElement;
-          const buf = a && a.closest ? a.closest(".buf[contenteditable]") : null;
-          if (!buf || buf.hasAttribute("phx-update")) return;
-          // only the selected window's caret is news: a click
-          // selects a window through "mouse" first, and a patch
-          // that nudges the selection in another window is not a
-          // move anyone made
-          const win = buf.closest(".window");
-          if (!win || !win.classList.contains("active")) return;
-          markCurrentRow(buf);
-          // measure the caret now, against the text the page has now:
-          // a chat writing above it may patch the nodes under it before
-          // the report goes, and the report must name this place
-          this._selMeasure = this.measureSelection(buf);
-          // report when the caret comes to rest: a held arrow moves
-          // it thirty times a second, and a server redraw per step
-          // starves the paint of the caret itself
-          clearTimeout(this._selt);
-          this._selPending = true;
-          const gesture = this._gestureAt;
-          this._selt = setTimeout(() => {
-            this._selPending = false;
-            if (this._settingSel) return;
-            if (this._gestureAt !== gesture || (this._patchAt || 0) > gesture) return;
-            // the surface that had the caret may have lost it since:
-            // a patch made the buffer read-only again, or another
-            // window went active. That caret is nobody's move.
-            if (!buf.isConnected || !buf.hasAttribute("contenteditable")) return;
-            const w = buf.closest(".window");
-            if (!w || !w.classList.contains("active")) return;
-            const sel = window.getSelection();
-            const pt = parseInt(buf.dataset.pt, 10);
-            // a collapsed caret still on the server's point is no news,
-            // unless it ends a selection the server still holds
-            if (!this._dropMark && sel && sel.isCollapsed && !isNaN(pt) && sel.focusNode && buf.contains(sel.focusNode) &&
-                domByte(sel.focusNode, sel.focusOffset) === pt) return;
-            // keep the mark when a motion key caused this report;
-            // a click, which sets no timestamp, still clears it
-            this.sendSelection(buf,
-              performance.now() - (this._motionAt || 0) < 1200);
-          }, 150);
-        };
-        document.addEventListener("selectionchange", this.selChangeH, { signal });
-        // Pointer gestures: a drag moves with a button down, a click ends on
-        // pointerup. Capture phase, so a handler that stops the
-        // event still stamps it.
-        this.gestureH = (e) => {
-          if (e.type === "pointermove" && !e.buttons) return;
-          this._gestureAt = performance.now();
-        };
-        ["pointerdown", "pointerup", "pointermove", "touchstart", "touchend"]
-          .forEach((t) => window.addEventListener(t, this.gestureH, { capture: true, signal }));
-        this.syncEditable();
-        // the selection of the active editable surface, as bytes
-        // KEEP: a keyboard motion leaves the mark alone (Emacs: the
-        // region follows point); a click clears it
-        // the selection as bytes, with the version of the text they
-        // were measured against
-        this.measureSelection = (buf) => {
-          const sel = window.getSelection();
-          if (!sel || !sel.rangeCount || !buf.contains(sel.focusNode)) return null;
-          const point = domByte(sel.focusNode, sel.focusOffset);
-          if (point == null) return null;
-          // At a soft wrap the end of one row and the start of the
-          // next are one byte. A caret at the end of its text node
-          // sits on the upper row; remember that, so the redraw puts
-          // it back there and not at the head of the row below.
-          // upstream = the caret is drawn on the row of the character
-          // before it; at a soft wrap that row is the upper one
-          return { buf, point, v: parseInt(buf.dataset.v, 10), affinity: wrapAffinity(sel),
-            mark: sel.isCollapsed ? null : domByte(sel.anchorNode, sel.anchorOffset) };
-        };
-        this.sendSelection = (buf, keep) => {
-          // a caret move still waiting to report was measured when it
-          // happened; a patch since may have moved the nodes under it
-          const held = this._selPending && this._selMeasure && this._selMeasure.buf === buf;
-          const m = held ? this._selMeasure : this.measureSelection(buf);
-          this._selMeasure = null;
-          if (!m) return false;
-          const { point, mark } = m;
-          this._affinity = m.affinity;
-          // a selection this client reported is a native one; a plain
-          // motion key after it reports the caret and drops the mark
-          if (mark !== null) this._nativeSel = true;
-          else if (this._dropMark || !keep) { keep = false; this._nativeSel = false; }
-          this._dropMark = false;
-          this.pushEvent("sel", { win: winIdOf(buf), point, mark, keep: !!keep, v: m.v });
-          this._gestureAt = 0;
-          // syncEditable waits for the server to agree with this
-          this._reported = { point, mark, at: performance.now(), acked: false };
-          return true;
-        };
-        // a motion command asks the browser's layout to move the
-        // selection; the answer is the selection, as bytes
-        this.moveEditable = (buf, alter, dir, granularity, count) => {
-          const sel = window.getSelection();
-          if (!sel || !buf.contains(sel.focusNode)) return;
-          const n = Math.max(1, Math.min(parseInt(count, 10) || 1, 1000));
-          const focusRow = () => {
-            const el = sel.focusNode.nodeType === 1 ? sel.focusNode : sel.focusNode.parentElement;
-            return el.closest(".line");
-          };
-          const caretTop = () => {
-            const r = document.createRange();
-            r.setStart(sel.focusNode, sel.focusOffset); r.collapse(true);
-            return r.getBoundingClientRect().top;
-          };
-          for (let i = 0; i < n; i++) {
-            const before = domByte(sel.focusNode, sel.focusOffset);
-            const anchor = alter === "extend" ? domByte(sel.anchorNode, sel.anchorOffset) : null;
-            const row = focusRow(), top = caretTop();
-            sel.modify(alter, dir, granularity);
-            const after = domByte(sel.focusNode, sel.focusOffset);
-            const rows = buf.querySelectorAll(".line");
-            const edge = dir === "backward" ? rows[0] : rows[rows.length - 1];
-            if (granularity === "line" && !buf.classList.contains("client-scroll") &&
-                row === edge && focusRow() === row &&
-                (before === after || Math.abs(caretTop() - top) < 1)) {
-              clearTimeout(this._selt);
-              this._selPending = false; this._gestureAt = 0;
-              this.pushEvent("edge_motion", {win: winIdOf(buf), point: before,
-                v: parseInt(buf.dataset.v, 10), dir: dir === "backward" ? -1 : 1,
-                extend: alter === "extend", mark: anchor, count: n - i});
-              return;
-            }
-          }
-          // a client-scrolled buffer scrolls itself: a caret that
-          // Selection.modify moved out of view lands in the middle of
-          // the window, as the hl-line follow in updated() does
-          if (buf.classList.contains("client-scroll") && sel.focusNode) {
-            const r = document.createRange();
-            r.setStart(sel.focusNode, sel.focusOffset); r.collapse(true);
-            const cr = r.getBoundingClientRect(), br = buf.getBoundingClientRect();
-            if (cr.height && (cr.top < br.top || cr.bottom > br.bottom)) {
-              buf._composSelfScroll = performance.now();
-              const z = (buf.offsetHeight && br.height / buf.offsetHeight) || 1;
-              buf.scrollTop += ((cr.top + cr.bottom) / 2 - (br.top + br.bottom) / 2) / z;
-            }
-          }
-          this.sendSelection(buf, true);
-        };
-        this.handleEvent("select", ({ alter, dir, granularity, count }) => {
-          const buf = document.querySelector(".window.active .buf[contenteditable]");
-          const sel = window.getSelection();
-          if (!buf || !sel) return;
-          if (!buf.contains(sel.focusNode)) this.syncEditable();
-          // A page is one request carrying many line moves. The
-          // browser answers each from where the last one landed,
-          // and only the caret it ends on travels back. The daemon
-          // holds one pending request per frame, so N requests
-          // would collapse to one row.
-          try {
-            this.moveEditable(buf, alter, dir, granularity, count);
-          } catch (_) { return; }
-        });
-
         this.handleEvent("clipboard", ({ text }) => {
           if (text) copyText(text);
         });
@@ -3624,23 +3071,86 @@
           if (!found && !content.contains(node)) col = 0;
           return { line: parseInt(lineEl.dataset.line || numEl.textContent, 10), col };
         };
+        this._mouseDown = false;
+        window.addEventListener("pointerdown", (e) => {
+          if (e.button === 0) this._mouseDown = true;
+        }, { capture: true, signal });
+        window.addEventListener("pointercancel", () => { this._mouseDown = false; }, { capture: true, signal });
+        const caretAtPoint = (x, y) => {
+          if (document.caretPositionFromPoint) {
+            const cp = document.caretPositionFromPoint(x, y);
+            if (cp && cp.offsetNode) return { node: cp.offsetNode, offset: cp.offset };
+          } else if (document.caretRangeFromPoint) {
+            const r = document.caretRangeFromPoint(x, y);
+            if (r && r.startContainer) return { node: r.startContainer, offset: r.startOffset };
+          }
+          return null;
+        };
         this.mouseH = (e) => {
+          this._mouseDown = false;
           if (e.button !== 0) return;
-          if (e.target.closest("button, [phx-click]")) return;
-          const winEl = e.target.closest(".window[data-win-id]");
+          if (e.target.closest && e.target.closest("button, [phx-click]")) return;
+          const sel = window.getSelection();
+          const anchorEl = sel && sel.anchorNode
+            ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)
+            : null;
+          const selBuf = anchorEl && anchorEl.closest(".buf");
+          // Handle a pointer drag anchored in .buf even when mouseup lands outside it.
+          if (sel && !sel.isCollapsed && selBuf && e.detail <= 1) {
+            const selWinEl = selBuf.closest(".window[data-win-id]");
+            if (selWinEl) {
+              const swin = parseInt(selWinEl.dataset.winId, 10);
+              const sv = parseInt(selBuf.dataset.v, 10);
+              const sver = Number.isFinite(sv) ? sv : null;
+              const a = domByte(sel.anchorNode, sel.anchorOffset);
+              let f = selBuf.contains(sel.focusNode) ? domByte(sel.focusNode, sel.focusOffset) : null;
+              if (f == null) {
+                const lines = selBuf.querySelectorAll(":scope > .line, :scope > .semantic-record > .line");
+                if (lines.length) {
+                  const rel = selBuf.compareDocumentPosition(sel.focusNode);
+                  f = (rel & Node.DOCUMENT_POSITION_PRECEDING)
+                    ? parseInt(lines[0].dataset.s, 10)
+                    : lineEndByte(lines[lines.length - 1]);
+                }
+              }
+              if (a != null && f != null && a !== f) {
+                if (!selWinEl.classList.contains("active")) this.pushEvent("mouse", { win: swin });
+                this.pushEvent("sel", { win: swin, point: f, mark: a, keep: false, transient: true, v: sver });
+                sel.removeAllRanges();
+                this.inputSink?.focus({ preventScroll: true });
+                return;
+              }
+            }
+          }
+          const winEl = e.target.closest && e.target.closest(".window[data-win-id]");
           if (!winEl) return;
           const win = parseInt(winEl.dataset.winId, 10);
-          const sel = window.getSelection();
-          // an editable surface: the browser placed the caret or the
-          // selection, and it names bytes exactly. The server accepts
-          // a caret report only for the active window, so a click
-          // into another window selects that window first.
-          const editable = winEl.querySelector(".buf[contenteditable]");
-          if (editable && sel && sel.rangeCount && editable.contains(sel.focusNode)) {
-            if (!winEl.classList.contains("active")) this.pushEvent("mouse", { win });
-            if (this.sendSelection(editable)) {
-              // a plain single click, after point: the buffer decides what it means
-              if (e.detail <= 1 && sel.isCollapsed) this.pushEvent("mouse_click", { win });
+          const buf = winEl.querySelector(".buf");
+          if (buf && buf.contains(e.target)) {
+            const v = parseInt(buf.dataset.v, 10);
+            const ver = Number.isFinite(v) ? v : null;
+            let pt = null;
+            const cp = caretAtPoint(e.clientX, e.clientY);
+            if (cp && buf.contains(cp.node)) pt = domByte(cp.node, cp.offset);
+            if (pt == null && sel && sel.rangeCount && buf.contains(sel.focusNode)) {
+              pt = domByte(sel.focusNode, sel.focusOffset);
+            }
+            if (pt == null) {
+              const lines = buf.querySelectorAll(":scope > .line, :scope > .semantic-record > .line");
+              const last = lines[lines.length - 1];
+              if (last) pt = lineEndByte(last);
+            }
+            if (pt != null) {
+              if (!winEl.classList.contains("active")) this.pushEvent("mouse", { win });
+              const detail = e.detail >= 2 ? Math.min(3, e.detail) : 1;
+              this.pushEvent("sel", {
+                win, point: pt, mark: null,
+                keep: !!e.shiftKey, extend: !!e.shiftKey,
+                detail, v: ver
+              });
+              if (detail <= 1 && !e.shiftKey) this.pushEvent("mouse_click", { win });
+              if (sel && sel.rangeCount && buf.contains(sel.focusNode)) sel.removeAllRanges();
+              this.inputSink?.focus({ preventScroll: true });
               return;
             }
           }
@@ -3654,13 +3164,8 @@
             }
           }
           let pos = null;
-          if (document.caretPositionFromPoint) {
-            const cp = document.caretPositionFromPoint(e.clientX, e.clientY);
-            if (cp) pos = posIn(cp.offsetNode, cp.offset);
-          } else if (document.caretRangeFromPoint) {
-            const r = document.caretRangeFromPoint(e.clientX, e.clientY);
-            if (r) pos = posIn(r.startContainer, r.startOffset);
-          }
+          const cp = caretAtPoint(e.clientX, e.clientY);
+          if (cp) pos = posIn(cp.node, cp.offset);
           this.pushEvent("mouse", pos ? { win, line: pos.line, col: pos.col } : { win });
           if (pos && e.detail <= 1) this.pushEvent("mouse_click", { win });
         };
@@ -3676,10 +3181,12 @@
         window.composKeys.scroll.call(this, signal);
 
         window.composKeys.focus.call(this, signal);
+        this.attachInputSink();
 
         if (!document.hasFocus()) document.body.classList.add("unfocused");
         this.syncCursorFocus();
         this.syncKeyboardOwner();
+        this.positionInputSink();
       },
       updated() {
         if (this.bootCheck()) return;
@@ -3822,76 +3329,29 @@
         doc.style.top = Math.max(8, Math.min(y, window.innerHeight - d.height - 8)) / zoom + "px";
       },
       afterPatch() {
-        // A patch that left the active editable as it was (a chat
-        // writing in another window, the faces of the last edit, a
-        // clock) replaced no node under the caret. A caret move or a
-        // selection the reader is still making is theirs: its report
-        // stays armed, and syncEditable leaves the selection alone.
-        // Dropping it here put the caret back and undid the selection
-        // whenever any patch landed within the report's delay.
-        const now = performance.now();
-        const ab = document.querySelector(".window.active .buf[contenteditable]");
-        const abWin = ab && ab.closest(".window");
-        const sig = ab ? (abWin ? abWin.dataset.winId : "") + ":" + ab.dataset.v + ":" +
-          ab.dataset.pt + ":" + (ab.dataset.mark || "") : "";
-        const mine = this._selPending ||
-          (this._gestureAt && now - this._gestureAt < 1500);
-        const foreign = sig !== "" && sig === this._patchSig && !!mine;
-        this._patchSig = sig;
-        if (!foreign) {
-          // the patch stamp: selChangeH compares it with the gesture
-          // stamp to tell a reader's caret move from a patch's
-          this._patchAt = now;
-          clearTimeout(this._selt);
-          // A caret move still waiting to report goes now, as measured
-          // before this patch: the server carries it through the text
-          // the patch brought (a chat writing above the caret). Dropping
-          // it left point where it was, and C-a acted there.
-          const m = this._selPending && this._selMeasure;
-          if (m && m.buf.isConnected && m.buf.hasAttribute("contenteditable")) {
-            const w = m.buf.closest(".window");
-            if (w && w.classList.contains("active"))
-              this.sendSelection(m.buf, now - (this._motionAt || 0) < 1200);
-          }
-          this._selMeasure = null;
-          this._selPending = false;
-          this._gestureAt = 0;
-        }
         this.applyWhichKeyFilter();
         this.restoreClientScroll();
         this.applyScrollRequests();
         this.syncCursorFocus();
         this.syncKeyboardOwner();
-        this.syncEditable(foreign);
-        // re-measure after every patch: splits, buffer switches and
+        this.positionInputSink();
         this.placeCompletionDocs();
-        // per-buffer styles all change how many rows fit where
         clearTimeout(this._wrt);
         this._wrt = setTimeout(() => Telem.time("win-rows", this.sendWinRows), 30);
         window.composRemeasure();
 
-        // client-scrolled buffers (.buf.client-scroll) ship every
-        // line — the server no longer computes a windowing top to
-        // keep point visible for them, so as point moves (edits,
-        // cursor motion, goto-line/imenu jumps) the browser has to
-        // do it instead. Only touch it when actually out of view —
-        // routine typing shouldn't re-center on every keystroke —
-        // but a deliberate jump to a distant line should land in
-        // the middle of the window, not right at the edge.
-        document.querySelectorAll(".buf.client-scroll .line.hl-line").forEach((el) => {
-          const container = el.closest(".buf.client-scroll");
-          if (!container) return;
-          // a pinned window (manual scroll, S1/S9) is the reader's:
-          // don't yank it to point. A keypress clears the pin and
-          // following resumes.
+        // Client-scrolled buffers (.buf.client-scroll) ship every line:
+        // keep the active server cursor (or current row) in view unless
+        // the reader pinned the window with a manual scroll.
+        document.querySelectorAll(".buf.client-scroll").forEach((container) => {
           if (container.dataset.manual === "true") return;
-          const eb = el.getBoundingClientRect();
+          const target = container.querySelector(".cursor") || container.querySelector(".line.hl-line");
+          if (!target) return;
+          const eb = target.getBoundingClientRect();
           const cb = container.getBoundingClientRect();
-          if (eb.top < cb.top || eb.bottom > cb.bottom) {
-            // ours, not the reader's: cscrollH reads this and sends
-            // no pin
+          if (eb.height > 0 && (eb.top < cb.top || eb.bottom > cb.bottom)) {
             container._composSelfScroll = performance.now();
-            el.scrollIntoView({ block: "center" });
+            target.scrollIntoView({ block: "center" });
           }
         });
       },
@@ -3926,8 +3386,6 @@
         if (window.stripSlide) window.stripSlide.after();
         if (window.windowMotion) window.windowMotion.after();
         if (window.rowMotion) window.rowMotion.after();
-        // a patch puts the daemon's rows back; paint the pending ops again
-        composPredict.afterPatch();
       }
     },
     params: () => ({

@@ -65,11 +65,15 @@ defmodule Compos.Ui.TextDisplayTest do
     refute_receive {:display_work, ^name, _}, 50
   end
 
+  defp selector_text(view, selector) do
+    view |> render() |> LazyHTML.from_fragment() |> LazyHTML.query(selector) |> LazyHTML.text()
+  end
+
   test "faces change when an overlay changes without a text edit", %{conn: conn, name: name} do
     {:ok, view, _} = live(conn, "/")
     assert_receive {:display_work, ^name, _}
     Buffer.set_overlays(name, "display-test", [{0, 3, "error"}])
-    assert has_element?(view, ".f-error", "row")
+    assert selector_text(view, ".f-error") == "row"
     assert_receive {:display_work, ^name, %{prepared: 1}}
   end
 
@@ -133,7 +137,7 @@ defmodule Compos.Ui.TextDisplayTest do
   defp await_element(_, _, _, 0), do: flunk("highlight did not arrive")
 
   defp await_element(view, selector, text, tries) do
-    unless has_element?(view, selector, text) do
+    unless has_element?(view, selector, text) or String.contains?(selector_text(view, selector), text) do
       Process.sleep(20)
       await_element(view, selector, text, tries - 1)
     end

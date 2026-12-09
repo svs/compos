@@ -606,7 +606,9 @@ between columns on the same row, and the edges do not wrap"
     (check-true! (transient-value "--all") "resume keeps it")
     (tr-key! "<down>")
     (tr-key! "M-RET")
-    (check-equal! (transient-value "--format=") "long" "the choice moved on")
+    (minibuffer-change! "long")
+    (tr-mb-ret!)
+    (check-equal! (transient-value "--format=") "long" "the minibuffer choice updated the value")
     (tr-key! "C-q")))
 
 (define (tr-mb-ret!)

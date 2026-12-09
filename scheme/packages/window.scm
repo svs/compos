@@ -521,6 +521,8 @@
   "(window-prev-buffers [WIN]) -> the buffers WIN showed before, most recent first; live, not internal"
   (filter (lambda (b) (and (string? b) (buffer-known? b) (not (string-prefix? " " b))))
           (window--history (or win (active-window)))))
+(public! 'window-prev-buffers
+  "(window-prev-buffers [WIN]) — the buffers WIN showed before, most recent first; live, not internal")
 
 (define (window-restore win)
   "(window-restore WIN) -> (KIND BUFFER POINT) while WIN still shows what a display or a look put there, else #f. KIND window: the display made WIN; other: it covered BUFFER; preview: a look covers BUFFER"
@@ -606,7 +608,13 @@
   ;; mode goes to its own window, and the show lands there, not on WIN
   (when (and (string? buf) (buffer-known? buf) (boundp 'buffer-promote!))
     (buffer-promote! buf))
-  (let* ((win (or (and (boundp 'panes--door?) (panes--door?) (panes--show-follows! win buf))
+  (let* ((win (if (and (boundp 'sidebar-window)
+                       (equal? win (sidebar-window))
+                       (not (and (boundp '*sidebar-placing*) *sidebar-placing*))
+                       (boundp 'sidebar--target-pane))
+                  (or (sidebar--target-pane) win)
+                  win))
+         (win (or (and (boundp 'panes--door?) (panes--door?) (panes--show-follows! win buf))
                   win))
          (before (window--before win))
          (ok (raw-window-set-buffer! win buf (if *window-show-records* #t 'quiet))))
@@ -1045,7 +1053,11 @@
   (let* ((me (active-window))
          (l (panes-layout))
          (chat (and (boundp 'llm-tool-buffer) (llm-tool-buffer)))
-         (others (filter (lambda (r) (not (or (equal? (car r) me) (and chat (equal? (cadr r) chat)))))
+         (others (filter (lambda (r)
+                           (not (or (equal? (car r) me)
+                                    (window-outside-panes? (car r))
+                                    (window-dock? (car r) (cadr r))
+                                    (and chat (equal? (cadr r) chat)))))
                          (window-list))))
     (define (seen r) (or (buffer-last-seen (cadr r)) 0))
     (if (or (null? others) (and l (panes-under-capacity? l)))

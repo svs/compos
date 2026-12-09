@@ -52,22 +52,27 @@
 (define *mb-rail-index* 0)
 (define *mb-rail-focus* #f)
 (define *mb-rail-pick* #f)
+(define *mb-rail-title* #f)   ; the rail's heading; #f is the frame's own
 
 (define (mb-rail-reset!)
   (set! *mb-rail-rows* '())
   (set! *mb-rail-index* 0)
   (set! *mb-rail-focus* #f)
-  (set! *mb-rail-pick* #f))
+  (set! *mb-rail-pick* #f)
+  (set! *mb-rail-title* #f))
 
 (define (mb-rail-push!)
-  (minibuffer-rail! *mb-rail-rows* *mb-rail-index* *mb-rail-focus*))
+  (if *mb-rail-title*
+      (minibuffer-rail! *mb-rail-rows* *mb-rail-index* *mb-rail-focus* *mb-rail-title*)
+      (minibuffer-rail! *mb-rail-rows* *mb-rail-index* *mb-rail-focus*)))
 
 ;; ROWS is ((LABEL HINT . REST) ...) — the frame reads the first two and
 ;; carries the rest untouched, so PICK gets back the whole row and the
 ;; prompt can act on what it put there
-(define (mb-rail! rows pick)
+(define (mb-rail! rows pick &optional title)
   (set! *mb-rail-rows* rows)
   (set! *mb-rail-pick* pick)
+  (set! *mb-rail-title* title)
   (when (null? rows) (set! *mb-rail-focus* #f))
   (when (>= *mb-rail-index* (length rows)) (set! *mb-rail-index* 0))
   (mb-rail-push!))
@@ -596,8 +601,9 @@
   (let ((input (plist-get facts 'input))
         (selected (plist-get facts 'selected))
         (complete (plist-get rec 'complete)))
-    (cond ((procedure? complete)
-           (if (and selected (not (plist-get facts 'prompt-sel)))
+    (cond ((plist-get facts 'prompt-sel) input)
+          ((procedure? complete)
+           (if selected
                (let ((r (complete input selected)))
                  (if (and (pair? r) (string? (car r))) (car r) input))
                input))
@@ -808,6 +814,7 @@
             '())
         (if (plist-get opts 'initial) (list (list 'initial (plist-get opts 'initial))) '())
         (if (plist-get opts 'style) (list (list 'completion-style (plist-get opts 'style))) '())
+        (if (plist-get opts 'preselect) (list (list 'preselect (plist-get opts 'preselect))) '())
         (list (list 'style #f))))))
 
 ;; the Emacs readers, each a completing-read of one kind

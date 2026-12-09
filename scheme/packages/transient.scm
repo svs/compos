@@ -513,17 +513,37 @@
            (transient--exit! state)
            (transient--call command)))))))
 
+(define (transient-refresh!)
+  "Re-render the open Transient menu, if one is active."
+  (when (transient--active) (transient--render!)))
+
 (define (transient--invoke-value prefix item)
   (let ((state (transient--active)))
     (when (and state (equal? prefix (plist-get state 'prefix)))
       (let* ((kind (plist-get item 'kind))
              (argument (plist-get item 'argument))
-             (old (transient-value argument))
-             (value (if (equal? kind 'switch)
-                        (not old)
-                        (transient--choice-next (plist-get item 'choices) old))))
-        (transient--set-value! argument value)
-        (transient--render!)))))
+             (old (transient-value argument)))
+        (if (equal? kind 'switch)
+            (begin
+              (transient--set-value! argument (not old))
+              (transient--render!))
+            (let* ((pairs (map transient--choice-pair (plist-get item 'choices)))
+                   (rows (map (lambda (p)
+                                (let ((lbl (value->string (cadr p)))
+                                      (hint (if (>= (length p) 3) (caddr p) "")))
+                                  (if (equal? hint "") lbl (list lbl hint))))
+                              pairs))
+                   (cur (assoc old pairs))
+                   (cur-lbl (and cur (value->string (cadr cur))))
+                   (prompt (string-append (plist-get item 'description) ": ")))
+              (completing-read prompt rows
+                (lambda (picked)
+                  (let ((hit (find (lambda (p) (equal? (value->string (cadr p)) picked)) pairs)))
+                    (when hit
+                      (transient--set-value! argument (car hit))
+                      (transient-refresh!))))
+                'require-match #t
+                'default cur-lbl)))))))
 
 (define (transient-args &optional prefix-name)
   (let* ((state (transient--active))
@@ -750,7 +770,9 @@
 (public! 'transient-switch
   "(transient-switch KEY DESCRIPTION ARGUMENT [PROPERTIES]) — define a boolean infix argument")
 (public! 'transient-choice
-  "(transient-choice KEY DESCRIPTION ARGUMENT CHOICES [PROPERTIES]) — define a cycling infix argument")
+  "(transient-choice KEY DESCRIPTION ARGUMENT CHOICES [PROPERTIES]) — define a minibuffer-selected infix argument")
+(public! 'transient-refresh!
+  "(transient-refresh!) — re-render the open Transient menu after an interactive infix updates its value")
 (public! 'transient-setup "(transient-setup NAME [SCOPE]) — activate a transient in this frame")
 (public! 'transient-args "(transient-args [NAME]) — return the active or most recently exported arguments")
 (public! 'transient-value "(transient-value ARGUMENT) — return one active infix value")

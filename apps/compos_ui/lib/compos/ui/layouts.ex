@@ -46,8 +46,6 @@ defmodule Compos.Ui.Layouts do
         <script src={"/strip-slide.js?v=" <> @boot_id}></script>
         <script src={"/window-motion.js?v=" <> @boot_id}></script>
         <script src={"/row-motion.js?v=" <> @boot_id}></script>
-        <script src={"/rope.js?v=" <> @boot_id}></script>
-        <script src={"/predict.js?v=" <> @boot_id}></script>
         <script src={"/fullscreen.js?v=" <> @boot_id}></script>
         <script src={"/media-stop.js?v=" <> @boot_id}></script>
         <script src={"/appearance.js?v=" <> @boot_id}></script>

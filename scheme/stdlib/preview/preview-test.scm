@@ -330,6 +330,20 @@
                        "and preview-mode draws the rows in place")))
       (buffer-kill! buf))))
 
+(deftest 'a-markdown-buffer-previews-by-its-mode-not-its-name
+  "an unnamed markdown-mode buffer previews as rows like a .md file"
+  (lambda ()
+    (let ((buf (test-buffer! "*zz-preview-unnamed-md*" "# t\n")))
+      (with-current-buffer buf
+        (lambda ()
+          (set-mode! "markdown-mode")
+          (check-equal! (preview-renderer-for buf) "rows"
+                        "an unnamed markdown-mode buffer takes the rows renderer")
+          (enable-minor-mode! buf "preview-mode")
+          (check-true! (equal? (buffer-local-value 'preview-rows buf) #t)
+                       "and preview-mode draws the rows in place")))
+      (buffer-kill! buf))))
+
 (deftest 'a-markdown-page-knows-the-csv-files-it-reads
   "preview-mode keeps the :tangle path of each csv fence, so the client can see a changed file"
   (lambda ()

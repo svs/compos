@@ -57,7 +57,7 @@ defmodule Compos.Ui.DismissTest do
   test "writable text retains its editing surface and no dismissal badge", %{conn: conn} do
     {:ok, view, _} = live(conn, "/")
     refute has_element?(view, ".window.active .dismiss-action")
-    assert has_element?(view, ".window.active .buf[contenteditable]")
+    assert has_element?(view, ".window.active .buf[data-editable=true]")
     view |> element("#editor") |> render_hook("key", %{"k" => "q"})
     assert Buffer.text(Editor.current_buffer()) =~ "q"
   end

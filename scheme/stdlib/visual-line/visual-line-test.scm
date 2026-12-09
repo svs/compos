@@ -121,6 +121,33 @@
       (check-false! (mark) "a plain move clears the mark")
       (t--vl-done! buf))))
 
+(deftest 'explicit-mark-survives-visual-line-motion
+  "C-SPC mark is preserved by next-line, previous-line, beginning-of-line, and end-of-line"
+  (lambda ()
+    (let ((buf (t--vl-buf! "zz-vl-explicit-mark" t--vl-words)))
+      (t--vl-map! buf t--vl-word-rows)
+      (goto-char! 2)
+      (push-mark! 2 #t)
+      (run-command "next-line")
+      (check-equal! (point) 7 "moved one visual row down")
+      (check-equal! (mark) 2 "explicit C-SPC mark survives next-line")
+      (run-command "end-of-line")
+      (check-equal! (point) 9 "moved to visual row end")
+      (check-equal! (mark) 2 "explicit C-SPC mark survives end-of-line")
+      (run-command "previous-line")
+      (check-equal! (mark) 2 "explicit C-SPC mark survives previous-line")
+      (t--vl-done! buf))))
+
+(deftest 'shift-visual-select-sets-mark-even-when-wrap-map-is-stale
+  "falling back to source-line motion still anchors the Shift selection"
+  (lambda ()
+    (let ((buf (t--vl-buf! "zz-vl-fallback-mark" "alpha\nbravo\n")))
+      (goto-char! 2)
+      (run-command "cua-select-down")
+      (check-equal! (mark) 2 "mark anchored on fallback next-line")
+      (check-equal! (point) 8 "point moved to second line")
+      (t--vl-done! buf))))
+
 (deftest 'a-row-before-a-paragraph-break-ends-at-its-text
   "both newlines of a break stay off the row above it"
   (lambda ()

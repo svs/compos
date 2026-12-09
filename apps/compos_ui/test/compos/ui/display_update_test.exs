@@ -12,7 +12,7 @@ defmodule Compos.Ui.DisplayUpdateTest do
     Compos.Core.create_buffer(name, text: "STABLE_PRESENTATION")
     Editor.set_window_buffer(name)
     {:ok, view, _} = live(build_conn(), "/")
-    assert render(view) =~ "STABLE_PRESENTATION"
+    assert has_element?(view, ".line", "STABLE_PRESENTATION")
     previous_window = view |> element(".window") |> render()
     parent = self()
 
@@ -37,15 +37,13 @@ defmodule Compos.Ui.DisplayUpdateTest do
 
     assert_receive {:half_written, writer}
     on_exit(fn -> send(writer, :finish) end)
-    html = render(view)
-    assert html =~ "STABLE_PRESENTATION"
-    refute html =~ "HALF_WRITTEN"
+    assert has_element?(view, ".line", "STABLE_PRESENTATION")
+    refute has_element?(view, ".line", "HALF_WRITTEN")
     assert view |> element(".window") |> render() == previous_window
     send(writer, :finish)
     Task.await(task)
-    html = render(view)
-    assert html =~ "FINAL_PRESENTATION"
-    refute html =~ "STABLE_PRESENTATION"
+    assert has_element?(view, ".line", "FINAL_PRESENTATION")
+    refute has_element?(view, ".line", "STABLE_PRESENTATION")
     Compos.Core.kill_buffer(name)
   end
 

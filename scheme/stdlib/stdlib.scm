@@ -98,6 +98,7 @@
     (markdown-mode)
     ;; the writing surface: a centered measure, the font and line height of prose
     (writing)
+    (writing-companion "writing/writing-companion.scm")
     ;; ship a group to another daemon: M-x group-export, group-import, group-send
     (group-transfer)
     (cua)

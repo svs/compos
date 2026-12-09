@@ -552,13 +552,11 @@ body {
   .buffer-footer .keys-line { gap: var(--s2) var(--s6); }
   .buffer-footer .keys-more { padding-left: 0; border-left: 0; }
 }
-/* a very narrow window gives the room to the buffer: only `? all N`
-   stays, and ? still opens the whole map */
+/* a very narrow window keeps every key: both lines wrap, with the
+   tightest gaps */
 @container (max-width: 360px) {
-  .buffer-footer .c-keys-bar:not(.expanded) .keys-main { display: none; }
-  /* the row keys are gone: their line goes, and ? loses its divider */
-  .buffer-footer .c-keys-bar:not(.expanded) .keys-line:not(:has(.keys-more)) { display: none; }
-  .buffer-footer .c-keys-bar:not(.expanded) .keys-more { padding-left: 0; border-left: 0; }
+  .buffer-footer .keys-line { gap: var(--s1, 2px) var(--s4); }
+  .buffer-footer .c-keys-bar { gap: var(--s2); }
 }
 .buffer-footer .keys-line {
   display: flex; flex-wrap: wrap; align-items: baseline;

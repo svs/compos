@@ -9,7 +9,8 @@ defmodule Compos.Scheme.Native do
 
     * locals are BEAM variables, and an inner lambda is a native BEAM
       closure over them, so no frame or map is built per call;
-    * a call to the enclosing named let is a direct local call;
+    * a call to the enclosing named let is a direct local call, and in tail
+      position a plain jump: no argument list, no nesting count;
     * free names are looked up through the store, as before (`Eval.gvar/3`),
       so `define`, `set!` of a global, interpose and the call gate all hold;
     * the store is threaded through every call, exactly as in `Eval.run`.
@@ -36,10 +37,12 @@ defmodule Compos.Scheme.Native do
 
   # Bumped when the lowering changes, so a hot reload compiles new modules
   # instead of reusing the ones the old lowering loaded.
-  @version 5
+  @version 7
 
   # the lambdas a batch/1 queues, in the process dictionary
   @batch :compos_scheme_native_batch
+  # true once the lambda being lowered makes a call that can add stack
+  @calls :compos_scheme_native_calls
   # the {file, first, last} of the top-level form compiling now, or nil
   @where :compos_scheme_native_where
 
@@ -312,9 +315,9 @@ defmodule Compos.Scheme.Native do
         try do
           ref = var()
           root = var()
-          ctx = %{vars: %{}, ref: ref, root: root, place: place, inner: inner_index(code)}
-          {f, def} = lambda_def(params, code, ctx)
-          make = :cerl.c_fun([ref, root], :cerl.c_letrec([{f, def}], closure_tuple(f, params, code, ctx)))
+          ctx = %{vars: %{}, ref: ref, root: root, place: place, inner: inner_index(code), tail: true, fun: nil}
+          {f, fdefs} = lambda_def(params, code, ctx)
+          make = :cerl.c_fun([ref, root], :cerl.c_letrec(fdefs, closure_tuple(f, params, code, ctx)))
           {[{:cerl.c_fname(name, 2), make} | defs], [i | ok]}
         rescue
           e in Unsupported ->
@@ -340,7 +343,16 @@ defmodule Compos.Scheme.Native do
     :cerl.c_module(atom(mod), Enum.map(defs, &elem(&1, 0)), [], defs)
   end
 
-  # One lambda: a local function of (Args, Store) answering {Value, Store}.
+  # One lambda: a local function F of (Args, Store) answering {Value, Store},
+  # and its definitions. A named let with plain parameters gets a second one,
+  # G, its body as a function of the parameters and the store: F calls G, and a
+  # tail call the loop's own body makes goes straight to G.
+  #
+  # F counts the nesting, unless the body is a leaf: one that calls nothing but
+  # inlined builtins and, as a jump, itself. Runaway recursion goes through a
+  # body that calls, and each new activation of that body enters through its F,
+  # so it is still seen. That is why another function's body, an inner lambda
+  # or an inner loop, calls F and never jumps to G.
   defp lambda_def({_req, opt, rest} = params, {:lcode, body, _source, {rs, os, rst, self}} = code, ctx) do
     f = :cerl.c_fname(fname(), 2)
     args = var()
@@ -348,17 +360,33 @@ defmodule Compos.Scheme.Native do
     slots = rs ++ os ++ if(rst, do: [rst], else: [])
     vs = Enum.map(slots, fn _ -> var() end)
 
-    ctx = if self, do: put_var(ctx, self, {:self, f, params, code, length(rs), opt == [] and rest == nil}), else: ctx
+    plain? = opt == [] and rest == nil
+    g = if self && plain?, do: :cerl.c_fname(fname(), length(rs) + 1)
+
+    ctx = %{ctx | tail: true, fun: f}
+    ctx = if self, do: put_var(ctx, self, {:self, f, params, code, length(rs), g}), else: ctx
     ctx = slots |> Enum.zip(vs) |> Enum.reduce(ctx, fn {sl, v}, c -> put_var(c, sl, v) end)
 
+    outer_calls = Process.put(@calls, false)
     run = tail(seq(body, ctx, s), s)
+    calls? = Process.put(@calls, outer_calls)
+
+    # F's own variables when the body is G's
+    {fvs, fs, enter} =
+      if g do
+        fvs = Enum.map(vs, fn _ -> var() end)
+        fs = var()
+        {fvs, fs, :cerl.c_apply(g, fvs ++ [fs])}
+      else
+        {vs, s, run}
+      end
 
     bound =
-      if opt == [] and rest == nil do
+      if plain? do
         other = var()
 
         :cerl.c_case(args, [
-          clause(list(vs), run),
+          clause(list(fvs), enter),
           clause(other, call(__MODULE__, :arity_error, [lit(length(rs)), other]))
         ])
       else
@@ -366,8 +394,9 @@ defmodule Compos.Scheme.Native do
         :cerl.c_case(spread, [clause(list(vs), run)])
       end
 
-    entry = :cerl.c_seq(call(Eval, :count_nesting!, [lit(source_of(code, ctx))]), bound)
-    {f, :cerl.c_fun([args, s], entry)}
+    entry = if calls?, do: :cerl.c_seq(call(Eval, :count_nesting!, [lit(source_of(code, ctx))]), bound), else: bound
+    defs = [{f, :cerl.c_fun([args, fs], entry)}]
+    {f, if(g, do: [{g, :cerl.c_fun(vs ++ [s], run)} | defs], else: defs)}
   end
 
   defp closure_tuple(f, params, code, ctx),
@@ -438,7 +467,7 @@ defmodule Compos.Scheme.Native do
   # variable that holds the store where the node runs.
   defp lower({:lvar, slot}, ctx, _s) do
     case Map.fetch!(ctx.vars, slot) do
-      {:self, f, params, code, _n, _plain} -> {:pure, closure_tuple(f, params, code, ctx)}
+      {:self, f, params, code, _n, _g} -> {:pure, closure_tuple(f, params, code, ctx)}
       v -> {:pure, v}
     end
   end
@@ -449,7 +478,7 @@ defmodule Compos.Scheme.Native do
 
   defp lower({:if, c, t, e}, ctx, s) do
     {:eff,
-     bind(lower(c, ctx, s), s, fn v, s ->
+     bind(sub(c, ctx, s), s, fn v, s ->
        branch(v, tail(lower(e, ctx, s), s), tail(lower(t, ctx, s), s))
      end)}
   end
@@ -460,7 +489,7 @@ defmodule Compos.Scheme.Native do
 
   defp lower({:and, [x | more]}, ctx, s) do
     {:eff,
-     bind(lower(x, ctx, s), s, fn v, s ->
+     bind(sub(x, ctx, s), s, fn v, s ->
        branch(v, :cerl.c_tuple([atom(false), s]), tail(lower({:and, more}, ctx, s), s))
      end)}
   end
@@ -470,7 +499,7 @@ defmodule Compos.Scheme.Native do
 
   defp lower({:or, [x | more]}, ctx, s) do
     {:eff,
-     bind(lower(x, ctx, s), s, fn v, s ->
+     bind(sub(x, ctx, s), s, fn v, s ->
        branch(v, tail(lower({:or, more}, ctx, s), s), :cerl.c_tuple([v, s]))
      end)}
   end
@@ -479,14 +508,14 @@ defmodule Compos.Scheme.Native do
 
   defp lower({:when, test, body}, ctx, s) do
     {:eff,
-     bind(lower(test, ctx, s), s, fn v, s ->
+     bind(sub(test, ctx, s), s, fn v, s ->
        branch(v, :cerl.c_tuple([atom(:void), s]), tail(seq(body, ctx, s), s))
      end)}
   end
 
   defp lower({:unless, test, body}, ctx, s) do
     {:eff,
-     bind(lower(test, ctx, s), s, fn v, s ->
+     bind(sub(test, ctx, s), s, fn v, s ->
        branch(v, tail(seq(body, ctx, s), s), :cerl.c_tuple([atom(:void), s]))
      end)}
   end
@@ -502,32 +531,42 @@ defmodule Compos.Scheme.Native do
   defp lower({:llet_star, pairs, body}, ctx, s), do: {:eff, star(pairs, body, ctx, s)}
 
   defp lower({:lambda, params, code, _keep}, ctx, _s) do
-    {f, def} = lambda_def(params, code, ctx)
-    {:pure, :cerl.c_letrec([{f, def}], closure_tuple(f, params, code, ctx))}
+    {f, defs} = lambda_def(params, code, ctx)
+    {:pure, :cerl.c_letrec(defs, closure_tuple(f, params, code, ctx))}
   end
 
   defp lower({:named_let, _name, params, inits, {:lcode, _, _, _} = code}, ctx, s) do
-    {f, def} = lambda_def(params, code, ctx)
+    {f, defs} = lambda_def(params, code, ctx)
+    Process.put(@calls, true)
 
     {:eff,
      bind_all(inits, ctx, s, [], fn vals, s ->
-       :cerl.c_letrec([{f, def}], :cerl.c_apply(f, [list(vals), s]))
+       :cerl.c_letrec(defs, :cerl.c_apply(f, [list(vals), s]))
      end)}
   end
 
   defp lower({:gset, name, value}, ctx, s) do
     {:eff,
-     bind(lower(value, ctx, s), s, fn v, s ->
+     bind(sub(value, ctx, s), s, fn v, s ->
        s2 = var()
        :cerl.c_let([s2], call(Compos.Scheme.Env, :set!, [s, ctx.ref, lit(name), v]), :cerl.c_tuple([atom(:void), s2]))
      end)}
   end
 
-  # a call to the enclosing named let, with its own arity, is a local call
+  # a call to the enclosing named let, with its own arity, is a local call:
+  # a jump when the loop's own body makes it in tail position, else its entry
   defp lower({:call, {:lvar, slot}, args, name}, ctx, s) do
     case Map.fetch!(ctx.vars, slot) do
-      {:self, f, _params, _code, n, true} when length(args) == n ->
-        {:eff, bind_all(args, ctx, s, [], fn vals, s -> :cerl.c_apply(f, [list(vals), s]) end)}
+      {:self, f, _params, _code, n, g} when g != nil and length(args) == n ->
+        {:eff,
+         bind_all(args, ctx, s, [], fn vals, s ->
+           if ctx.tail and ctx.fun == f do
+             :cerl.c_apply(g, vals ++ [s])
+           else
+             Process.put(@calls, true)
+             :cerl.c_apply(f, [list(vals), s])
+           end
+         end)}
 
       _ ->
         generic_call({:lvar, slot}, args, name, ctx, s)
@@ -547,12 +586,13 @@ defmodule Compos.Scheme.Native do
 
        # the name read and checked: it may hold something else now
        checked =
-         bind(lower(op, ctx, s), s, fn f, s ->
+         bind(sub(op, ctx, s), s, fn f, s ->
            # a binary is no literal pattern for the BEAM compiler: the guard compares it
            n = var()
            pat = :cerl.c_tuple([atom(:builtin), n, var()])
            named = bif(:and, [bif(:"=:=", [n, lit(name)]), guard])
-           slow = call(Eval, :call_native, [f, list(vals), s, lit(cname)])
+           # counted here: a body of inlined calls alone does not count itself
+           slow = call(Eval, :call_counted, [f, list(vals), s, lit(cname)])
            :cerl.c_case(f, [:cerl.c_clause([pat], named, fast), clause(var(), slow)])
          end)
 
@@ -566,9 +606,28 @@ defmodule Compos.Scheme.Native do
   defp lower({:fail, e, _stack}, _ctx, _s), do: {:eff, call(__MODULE__, :fail, [lit(e)])}
   defp lower(other, _ctx, _s), do: raise(Unsupported, message: "cannot lower #{inspect(other, limit: 5)}")
 
-  defp generic_call(op, args, name, ctx, s) do
+  # A global called with locals and literals: nothing runs between the read of
+  # the name and the call, so one step does both.
+  defp generic_call({:gvar, name} = op, args, name, ctx, s) do
+    if Enum.all?(args, &simple?/1) do
+      Process.put(@calls, true)
+      {:eff, bind_all(args, ctx, s, [], fn vals, s -> call(Eval, :call_global, [s, ctx.ref, lit(name), list(vals)]) end)}
+    else
+      call_value(op, args, name, ctx, s)
+    end
+  end
+
+  defp generic_call(op, args, name, ctx, s), do: call_value(op, args, name, ctx, s)
+
+  defp simple?({:lvar, _slot}), do: true
+  defp simple?({:quote, _form}), do: true
+  defp simple?(x), do: is_number(x) or is_binary(x) or is_boolean(x)
+
+  defp call_value(op, args, name, ctx, s) do
+    Process.put(@calls, true)
+
     {:eff,
-     bind(lower(op, ctx, s), s, fn f, s ->
+     bind(sub(op, ctx, s), s, fn f, s ->
        bind_all(args, ctx, s, [], fn vals, s ->
          call(Eval, :call_native, [f, list(vals), s, lit(name)])
        end)
@@ -614,7 +673,7 @@ defmodule Compos.Scheme.Native do
 
   defp lower_cond([{test, body} | rest], ctx, s) do
     {:eff,
-     bind(lower(test, ctx, s), s, fn v, s ->
+     bind(sub(test, ctx, s), s, fn v, s ->
        found = if body == [], do: :cerl.c_tuple([v, s]), else: tail(seq(body, ctx, s), s)
        branch(v, tail(lower_cond(rest, ctx, s), s), found)
      end)}
@@ -623,16 +682,19 @@ defmodule Compos.Scheme.Native do
   defp star([], body, ctx, s), do: tail(seq(body, ctx, s), s)
 
   defp star([{slot, form} | more], body, ctx, s),
-    do: bind(lower(form, ctx, s), s, fn v, s -> star(more, body, put_var(ctx, slot, v), s) end)
+    do: bind(sub(form, ctx, s), s, fn v, s -> star(more, body, put_var(ctx, slot, v), s) end)
 
   defp seq([], _ctx, _s), do: {:pure, atom(:void)}
   defp seq([x], ctx, s), do: lower(x, ctx, s)
-  defp seq([x | more], ctx, s), do: {:eff, bind(lower(x, ctx, s), s, fn _v, s -> tail(seq(more, ctx, s), s) end)}
+  defp seq([x | more], ctx, s), do: {:eff, bind(sub(x, ctx, s), s, fn _v, s -> tail(seq(more, ctx, s), s) end)}
+
+  # a node whose value the code around it still uses: not in tail position
+  defp sub(x, ctx, s), do: lower(x, %{ctx | tail: false}, s)
 
   defp bind_all([], _ctx, s, acc, k), do: k.(Enum.reverse(acc), s)
 
   defp bind_all([x | more], ctx, s, acc, k),
-    do: bind(lower(x, ctx, s), s, fn v, s -> bind_all(more, ctx, s, [v | acc], k) end)
+    do: bind(sub(x, ctx, s), s, fn v, s -> bind_all(more, ctx, s, [v | acc], k) end)
 
   # run R, then K with its value and the store after it
   defp bind({:pure, expr}, s, k) do

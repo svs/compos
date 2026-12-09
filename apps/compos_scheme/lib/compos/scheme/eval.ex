@@ -72,8 +72,14 @@ defmodule Compos.Scheme.Eval do
   # and wrapping it would cost the evaluator its proper tail calls.
   @doc false
   def count_nesting!(body) do
-    n = Process.get(@applies, 0) + 1
-    Process.put(@applies, n)
+    # the BIFs, not Process: this runs on every call
+    n =
+      case :erlang.get(@applies) do
+        :undefined -> 1
+        n -> n + 1
+      end
+
+    :erlang.put(@applies, n)
 
     if band(n, @sample_mask) == 0, do: check_nesting!(body)
 
@@ -509,10 +515,28 @@ defmodule Compos.Scheme.Eval do
   end
 
   @doc false
+  # call the global NAME: gvar and call_native in one, with one read of the gate
+  def call_global(store, ref, name, args) do
+    f = Env.lookup(store, ref, name)
+
+    case :erlang.get(@call_gate) do
+      :undefined -> profiled_apply(f, args, store, name)
+      _ -> call_native(gated(f, name), args, store, name)
+    end
+  end
+
+  @doc false
+  # call_native for a caller that does not count its own nesting
+  def call_counted(f, args, store, name) do
+    count_nesting!([{:sym, name}])
+    call_native(f, args, store, name)
+  end
+
+  @doc false
   # one application by NAME, under the call gate and the profiler; native code calls it
   def call_native(f, args, store, name) do
     # a call the agent's permission was given for runs its insides unchecked
-    case Process.get(@call_gate) do
+    case :erlang.get(@call_gate) do
       {_refuse, trust} when is_map_key(trust, name) ->
         trusted(fn -> profiled_apply(f, args, store, name) end)
 
@@ -564,8 +588,8 @@ defmodule Compos.Scheme.Eval do
   def gvar(store, ref, name), do: gated(Env.lookup(store, ref, name), name)
 
   defp gated(value, name) do
-    case Process.get(@call_gate) do
-      nil ->
+    case :erlang.get(@call_gate) do
+      :undefined ->
         value
 
       {refuse, _trust} ->
@@ -638,12 +662,12 @@ defmodule Compos.Scheme.Eval do
     # a closure handed to a host primitive escapes Scheme (command tables,
     # hooks, buffer locals): publish its frames before the host can call it
     store = promote_primitive_args(name, args, store)
-    {builtin_apply(name, fn -> fun.(args) end), store}
+    {builtin_apply(name, fun, args), store}
   end
 
   def apply_fn({:builtin, name, fun}, args, store) when is_function(fun, 2) do
     store = promote_primitive_args(name, args, store)
-    builtin_apply(name, fn -> fun.(args, store) end)
+    builtin_apply(name, fun, args, store)
   end
 
   def apply_fn(other, _args, _store) do
@@ -659,32 +683,32 @@ defmodule Compos.Scheme.Eval do
     end
   end
 
-  defp builtin_apply(name, thunk) do
-    thunk.()
+  defp builtin_apply(name, fun, args) do
+    fun.(args)
   rescue
-    e in Error ->
-      reraise e, __STACKTRACE__
+    e -> builtin_error(name, e, __STACKTRACE__)
+  end
 
-    e in [
-      ArgumentError,
-      FunctionClauseError,
-      MatchError,
-      CaseClauseError,
-      ArithmeticError,
-      KeyError
-    ] ->
-      reraise Error,
-              [message: "#{name}: #{Exception.message(e)}"],
-              __STACKTRACE__
+  defp builtin_apply(name, fun, args, store) do
+    fun.(args, store)
+  rescue
+    e -> builtin_error(name, e, __STACKTRACE__)
+  end
 
-    # Any other exception is a fault in the daemon, not in the caller's
-    # code. The text names the primitive and says so, and the caller can
-    # take another path. The log line reaches the error feed, and
-    # self-healing files the fault.
-    e ->
-      text = "#{name}: daemon fault (#{inspect(e.__struct__)}): #{Exception.message(e)}"
-      Logger.error(text)
-      reraise Error, [message: text], __STACKTRACE__
+  defp builtin_error(_name, %Error{} = e, stacktrace), do: reraise(e, stacktrace)
+
+  defp builtin_error(name, %kind{} = e, stacktrace)
+       when kind in [ArgumentError, FunctionClauseError, MatchError, CaseClauseError, ArithmeticError, KeyError],
+       do: reraise(Error, [message: "#{name}: #{Exception.message(e)}"], stacktrace)
+
+  # Any other exception is a fault in the daemon, not in the caller's
+  # code. The text names the primitive and says so, and the caller can
+  # take another path. The log line reaches the error feed, and
+  # self-healing files the fault.
+  defp builtin_error(name, e, stacktrace) do
+    text = "#{name}: daemon fault (#{inspect(e.__struct__)}): #{Exception.message(e)}"
+    Logger.error(text)
+    reraise Error, [message: text], stacktrace
   end
 
   # --- helpers ---------------------------------------------------------------

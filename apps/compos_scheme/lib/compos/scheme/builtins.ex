@@ -175,7 +175,7 @@ defmodule Compos.Scheme.Builtins do
         end
       end,
       {"string-append", "(string-append S ...) — concatenate the strings into one string."} =>
-        fn args -> Enum.join(args) end,
+        &string_append/1,
       {"string-length", "(string-length S) — return the count of characters in S, not bytes."} =>
         fn [s] -> String.length(s) end,
       {"string=?", "(string=? S ...) — return true if every string is the same."} => fn [a | rest]
@@ -896,6 +896,22 @@ defmodule Compos.Scheme.Builtins do
         raise Eval.Error, message: "bad regex #{inspect(pat)}: #{msg} at #{at}"
     end
   end
+
+  # Over strings, one copy. A long first string is appended to: the BEAM
+  # extends it in place when it can, so a loop that grows one string does not
+  # copy it each time. Anything but a string goes to Enum.join, as before.
+  defp string_append([a | rest] = args) do
+    cond do
+      not strings?(args) -> Enum.join(args)
+      byte_size(a) >= 256 -> <<a::binary, :erlang.iolist_to_binary(rest)::binary>>
+      true -> :erlang.iolist_to_binary(args)
+    end
+  end
+
+  defp string_append([]), do: ""
+
+  defp strings?([a | rest]) when is_binary(a), do: strings?(rest)
+  defp strings?(rest), do: rest == []
 
   defp arith(args, init, op) do
     Enum.reduce(args, init, fn x, acc when is_number(x) -> op.(acc, x) end)

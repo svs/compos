@@ -106,7 +106,28 @@ defmodule Compos.Scheme.Env do
     {ref, %{store | local: Map.put(store.local, ref, {vars, parent})}}
   end
 
-  def lookup(store, ref, name) do
+  # The two common answers first: a name of a local frame, and a shared name
+  # this process has cached while no lane wrote. fetch takes every other case.
+  def lookup(%__MODULE__{local: local} = store, ref, name) do
+    case local do
+      %{^ref => {%{^name => val}, _parent}} ->
+        val
+
+      %{^ref => _} ->
+        lookup_slow(store, ref, name)
+
+      _ ->
+        case :erlang.get(:scheme_cache) do
+          %{{^ref, ^name} => val, :write_gen => {gen, seen}} ->
+            if :atomics.get(gen, 1) == seen, do: val, else: lookup_slow(store, ref, name)
+
+          _ ->
+            lookup_slow(store, ref, name)
+        end
+    end
+  end
+
+  defp lookup_slow(store, ref, name) do
     case fetch(store, ref, name) do
       {:ok, val} -> val
       :error -> raise UnboundError, message: "unbound variable: #{name}"

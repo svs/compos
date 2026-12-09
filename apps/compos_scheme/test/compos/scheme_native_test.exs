@@ -85,7 +85,25 @@ defmodule Compos.SchemeNativeTest do
     "(define (f) (car)) (f)",
     "(define (f a b c) (+ a b c)) (f 1 2 3)",
     "(define (f x) (car x)) (define (car x) 'mine) (f '(1))",
-    "(define (f x) (let ((car cdr)) (car x))) (f '(1 2))"
+    "(define (f x) (let ((car cdr)) (car x))) (f '(1 2))",
+    # a named let called in tail position, in no tail position, and from inside another
+    "(define (f n) (let loop ((i n)) (if (= i 0) 0 (+ 1 (loop (- i 1)))))) (f 20000)",
+    "(define (f n) (let loop ((i n)) (+ 1 (loop i)))) (f 1)",
+    "(define (f n) (let outer ((i 0) (acc '())) (if (= i n) acc (let inner ((j 0)) (if (= j 3) (outer (+ i 1) (cons j acc)) (inner (+ j 1))))))) (f 4)",
+    "(define (f xs) (let walk ((x xs)) (cond ((null? x) 0) ((pair? x) (+ (walk (car x)) (walk (cdr x)))) (else x)))) (f '(1 (2 3) (4 (5))))",
+    "(define (f n) (let loop ((i 0) (fs '())) (if (= i n) (map (lambda (g) (g)) fs) (loop (+ i 1) (cons (lambda () i) fs))))) (f 4)",
+    "(define (f n) (let loop ((i n)) (and (> i -1) (or (= i 0) (when #t (begin 1 (loop (- i 1)))))))) (f 200000)",
+    "(define (f n) (let loop ((i n)) (if (= i 0) loop (loop (- i 1))))) ((f 3) 0 1)",
+    # string-append over strings, other values, and none
+    "(define (f . xs) (apply string-append xs)) (list (f) (f \"a\") (f \"a\" \"é\" \"\") (f \"a\" 1 2) (f 1.5))",
+    "(define (f n) (let loop ((i 0) (s \"\")) (if (= i n) s (loop (+ i 1) (string-append s \"ab\" \"c\"))))) (f 300)",
+    "(define (f s) (list (string-append s \"x\") (string-append s \"y\") s)) (f (make-string 300 \"a\"))",
+    "(define (f) (string-append \"a\" 'b)) (f)",
+    # recursion through a body that only jumps or calls inlined names is still bounded
+    "(define (f) (let loop ((i 0)) (let ((again (lambda () (loop i)))) (+ 1 (again))))) (f)",
+    "(define (f x) (apply f (list x))) (f 1)",
+    "(define (mk) (define me #f) (define (go car) (let ((f (lambda (x) (+ 1 (car x))))) (f 1))) (set! me (lambda (x) (go me))) (go me)) (mk)",
+    "(define (f) (zork (car '()))) (f)"
   ]
 
   for {src, i} <- Enum.with_index(@programs) do
@@ -132,6 +150,38 @@ defmodule Compos.SchemeNativeTest do
     {:ok, _, interp} = Scheme.eval_string(Scheme.new(), "(define (g) 1) (define (f) (g))")
     {:ok, 1, interp} = Scheme.eval_string(interp, "(f)")
     {:ok, 2, _} = Scheme.eval_string(interp, "(define (g) 2) (f)")
+  end
+
+  # which body the sampled depth check names may differ: both must stop it
+  test "runaway recursion through nested loops is stopped, native and interpreted" do
+    src = "(define (f) (let outer ((i 0)) (+ 1 (let inner ((j 0)) (if (= j 1) (outer i) (inner (+ j 1))))))) (f)"
+
+    for mode <- [:always, :off] do
+      assert {:error, "recursion is too deep" <> _} = run(mode, src)
+    end
+  end
+
+  test "string-append can still be wrapped and redefined under native callers" do
+    Application.put_env(:compos_scheme, :native, :always)
+    {:ok, _, interp} = Scheme.eval_string(Scheme.new(), "(define (f) (string-append \"a\" \"b\"))")
+    {:ok, "ab", interp} = Scheme.eval_string(interp, "(f)")
+    {:ok, wrapper, interp} = Scheme.eval_string(interp, "(lambda (orig args) 'wrapped)")
+    store = Compos.Scheme.Env.interpose(interp.store, interp.global, "string-append", wrapper)
+    assert {:ok, {:sym, "wrapped"}, _} = Scheme.eval_string(%{interp | store: store}, "(f)")
+    assert {:ok, 7, _} = Scheme.eval_string(interp, "(define (string-append . xs) 7) (f)")
+  end
+
+  test "a shared global another process redefines is seen inside one eval" do
+    Application.put_env(:compos_scheme, :native, :always)
+    {:ok, _, interp} = Scheme.eval_string(Scheme.new(), "(define (g) 1) (define (f) (g))")
+    store = Compos.Scheme.Env.flush(interp.store)
+    interp = %{interp | store: store}
+    Process.put(:scheme_cache, %{})
+    f = Compos.Scheme.Env.lookup(store, interp.global, "f")
+    assert {1, _} = Eval.apply_fn(f, [], store)
+    assert {1, _} = Eval.apply_fn(f, [], store)
+    Task.await(Task.async(fn -> Scheme.eval_string(interp, "(define (g) 2)") end))
+    assert {2, _} = Eval.apply_fn(f, [], store)
   end
 
   test "a root frame refuses to rebind an inlined builtin" do
@@ -234,29 +284,6 @@ defmodule Compos.SchemeNativeTest do
     assert {:ok, 43, _} = Scheme.eval_string(interp, "(kept)")
   end
 
-  @tag :profile
-  test "profile: where a native loop spends its time" do
-    src = """
-    (define (inc x) (+ x 1))
-    (define (calls n) (let loop ((i 0)) (if (= i n) i (loop (inc i)))))
-    (define (strs n) (let loop ((i 0) (acc 0)) (if (= i n) acc (loop (+ i 1) (+ acc (string-length (string-append "a" "bc" "def")))))))
-    """
-
-    Application.put_env(:compos_scheme, :native, :always)
-    {:ok, _, interp} = Scheme.eval_string(Scheme.new(), src)
-    Application.put_env(:compos_scheme, :native, :off)
-
-    Mix.ensure_application!(:runtime_tools)
-    Mix.ensure_application!(:tools)
-
-    for prog <- ["(calls 100000)", "(strs 100000)"] do
-      {:ok, _, _} = Scheme.eval_string(interp, prog)
-      IO.puts("\n=== " <> prog)
-
-      :tprof.profile(fn -> Scheme.eval_string(interp, prog) end, %{type: :call_time, report: :total})
-    end
-  end
-
   @tag :bench
   test "benchmark: native against interpreted" do
     src = """
@@ -268,6 +295,7 @@ defmodule Compos.SchemeNativeTest do
     (define (calls n) (let loop ((i 0)) (if (= i n) i (loop (inc i)))))
     (define (strs n) (let loop ((i 0) (acc 0)) (if (= i n) acc (loop (+ i 1) (+ acc (string-length (string-append "a" "bc" "def")))))))
     (define (glob n) (let loop ((i 0) (acc '())) (if (= i n) (length acc) (loop (+ i 1) (if (= 1 (modulo i 2)) (cons i acc) acc)))))
+    (define (join2 n) (let loop ((i 0) (s "")) (if (= i n) s (loop (+ i 1) (string-append "abc" "def" "g")))))
     (define (grow n) (let loop ((i 0) (s "")) (if (= i n) (equal? s "") (loop (+ i 1) (string-append s "0123456789")))))
     """
 
@@ -278,7 +306,7 @@ defmodule Compos.SchemeNativeTest do
       Application.put_env(:compos_scheme, :native, :off)
       interp = if shared?, do: %{interp | store: Compos.Scheme.Env.flush(interp.store)}, else: interp
 
-      for prog <- ["(fib 22)", "(count 300000)", "(length (squares (build 100000)))", "(calls 300000)", "(strs 300000)", "(glob 300000)", "(grow 20000)"] do
+      for prog <- ["(fib 22)", "(count 300000)", "(length (squares (build 100000)))", "(calls 300000)", "(strs 300000)", "(glob 300000)", "(join2 300000)", "(grow 20000)"] do
         {us, {:ok, v, _}} = :timer.tc(fn -> Scheme.eval_string(interp, prog) end)
         {prog, div(us, 1000), v}
       end

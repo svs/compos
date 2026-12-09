@@ -264,7 +264,6 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 
 | Command | Key | What it does |
 |---|---|---|
-| `browser-mode` |  | Toggle agent browser access for this workspace |
 | `code-agent-mode` |  | Toggle the coding preset and prompts for this chat |
 | `code-mode` |  | Toggle the agent coding workspace in this buffer |
 | `definition-go` |  | Go to the definition the other window shows |

@@ -7,7 +7,7 @@ section: each Markdown prompt file, each generated part (`catalog`,
 `C-c b` (`llm-configure`), then `+` (more fields), then `i` opens the
 sections as switches, in prompt order. The default files are
 `identity`, `chat-context`, `scheme`, `discovery`,
-`reading`, `repository` and `browser`.
+`reading` and `repository`.
 
 Toggle any number, then press `x` once to apply them. `a` selects all, `n`
 selects none, and `C-g` discards the draft. `chat-show-prompt` marks the live

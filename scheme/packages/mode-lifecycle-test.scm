@@ -459,7 +459,6 @@
                 (for-each
                   (lambda (b)
                     (when (minor-mode-on? b "code-mode") (disable-minor-mode! b "code-mode"))
-                    (when (minor-mode-on? b "browser-mode") (disable-minor-mode! b "browser-mode"))
                     (when (string-prefix? "*scratch:" b) (buffer-kill! b)))
                   (buffer-list))
                 (customize-set! 'code-presets '(compos))

@@ -20,7 +20,7 @@
 ;; identity leads. Any other file follows, by name.
 (define *prompt-file-order*
   '("identity" "chat-context" "scheme" "discovery"
-    "reading" "repository" "browser"))
+    "reading" "repository"))
 
 (define (prompt--rank name)
   (let loop ((names *prompt-file-order*) (i 0))

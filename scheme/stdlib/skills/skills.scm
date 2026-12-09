@@ -227,13 +227,16 @@
   (if (null? entries)
       ""
       (string-append
-        "SKILLS — working instructions on demand:\n"
+        "## Skills\n\n"
+        "A skill holds the working instructions for one kind of task: the calls, "
+        "the order that matters and the rules that protect the user. The prompt "
+        "carries only this list, so a task with a skill starts from the skill. "
+        "Load a skill with eval-scheme, `(skill \"NAME\")`, before you start its task.\n\n"
         (string-join
           (map (lambda (s)
-                 (string-append "  (skill \"" (car s) "\")  " (cadr s)))
+                 (string-append "- `(skill \"" (car s) "\")` " (cadr s)))
                (reverse entries))
-          "\n")
-        "\nLoad a skill with eval-scheme before you start its task.")))
+          "\n"))))
 
 (define (skills--notes entries)
   (list (skills-note-format entries)

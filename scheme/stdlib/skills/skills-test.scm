@@ -52,7 +52,7 @@
   "an compos-tools chat learns the skills exist"
   (lambda ()
     (test-buffer! "*zz-sk-chat*" "")
-    (check-contains! (chat-tool-system "*zz-sk-chat*") "SKILLS" "the section")
+    (check-contains! (chat-tool-system "*zz-sk-chat*") "## Skills" "the section")
     (buffer-kill! "*zz-sk-chat*")))
 
 (deftest 'a-harness-config-with-env-points-at-the-sanitized-home

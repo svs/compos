@@ -36,10 +36,3 @@ Make the smallest edit that does the job, and keep the file's style.
 
 Keep file and shell changes under `(default-directory)`. A workspace-id
 means worktree-init isolated this task from the primary checkout.
-
-The browser category is denied for coding work by default. Verify editor
-UI through compos buffers, overlays, render state, components, and the
-real key dispatcher. Do not use Chrome or tab-* calls. If every
-editor-native approach fails and browser access is essential, explain
-why and ask the user to enable `M-x browser-mode`. Do not ask before
-then.

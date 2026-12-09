@@ -66,7 +66,7 @@
           (browser--report reply)
           (k reply)))
       (error
-        "browser category denied in code-mode; use compos state, or ask the user to enable M-x browser-mode as a last resort")))
+        "browser access is denied for this buffer by *browser-tool-policy*")))
 
 (define (tab-list k)
   ;; only this frame's window: another window's tabs belong to another frame,
@@ -356,7 +356,7 @@
   (if (browser--tool-allowed?)
       (browser-call-sync op args ms)
       (error
-        "browser category denied in code-mode; use compos state, or ask the user to enable M-x browser-mode as a last resort")))
+        "browser access is denied for this buffer by *browser-tool-policy*")))
 
 ;; the tab that shows this frame; any editor tab when no row names it
 (define (dom--editor-tab)

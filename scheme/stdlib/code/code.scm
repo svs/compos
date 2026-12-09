@@ -1087,30 +1087,6 @@
 ;; A code workspace can reload Scheme and then continue its interrupted turn.
 (allow-command-when! "restart-daemon" code-mode--workspace?)
 
-(define (code-mode--browser-enabled? buf)
-  (pair? (filter (lambda (b) (minor-mode-on? b "browser-mode"))
-                 (code-mode--workspace-buffers buf))))
-
-(set! *browser-tool-policy*
-  (lambda (buf)
-    (if (and (code-mode--workspace? buf)
-             (not (code-mode--browser-enabled? buf)))
-        'deny
-        'allow)))
-
-(define (browser-mode--apply! buf) #t)
-(define (browser-mode--teardown! buf) #t)
-(register-minor-mode! "browser-mode" browser-mode--apply! browser-mode--teardown!)
-
-(define-command "browser-mode" "Toggle agent browser access for this workspace"
-  (lambda ()
-    (if (toggle-minor-mode! "browser-mode")
-        (message "Browser mode enabled for this workspace")
-        (message "Browser mode disabled for this workspace"))))
-
-(mode-doc! "browser-mode"
-  "An explicit last-resort browser grant for a code-mode workspace. Code agents must exhaust compos-native verification before asking for it.")
-
 ;; A code change touches more than one file, so the group is the PROJECT
 ;; when the buffer has one: the chat then names every project buffer, and
 ;; `C-x p s` opens the same conversation for the whole project. A file

@@ -25,7 +25,7 @@
       (check-equal! (map car direct)
                     '("identity" "chat-context"
                       "scheme" "discovery" "reading" "repository"
-                      "browser" "components" "catalog")
+                      "components" "catalog")
                     "the checked-in fragment order is explicit")
       (for-each
         (lambda (part)

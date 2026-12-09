@@ -2,8 +2,7 @@
 ;;;
 ;;; code-mode is a workspace: it joins a group, opens a chat, loads the
 ;;; coding presets and turns on llm-mode. What it CHANGES is policy — the
-;;; instructions in both prompt paths, the permission a code chat gets,
-;;; and the browser category it denies until asked.
+;;; instructions in both prompt paths and the permission a code chat gets.
 
 (domain! 'testing)
 (effects! '(write))
@@ -69,7 +68,6 @@
   (for-each
     (lambda (b)
       (when (minor-mode-on? b "code-mode") (disable-minor-mode! b "code-mode"))
-      (when (minor-mode-on? b "browser-mode") (disable-minor-mode! b "browser-mode"))
       (when (string-prefix? "*scratch:" b) (buffer-kill! b)))
     (buffer-list))
   (customize-set! 'code-presets '(compos))
@@ -112,24 +110,6 @@
                       "emptying the custom takes its words out")
         (customize-set! 'code-instructions saved)))
     (t--cm-off!)))
-
-(deftest 'code-mode-denies-browser-tools-until-the-user-enables-browser-mode
-  "a coding agent has no business opening tabs unasked"
-  (lambda ()
-    (let ((buf (t--cm-on!)))
-      (check-contains!
-        (with-stub 'llm-tool-buffer (lambda () buf)
-          (lambda ()
-            (with-current-buffer buf
-              (lambda ()
-                (llm-tool-call "eval-scheme" (list 'code "(tab-list (lambda (tabs) tabs))"))))))
-        "browser category denied in code-mode" "the call is refused")
-
-      (switch-to-buffer! buf)
-      (run-command "browser-mode")
-      (check-true! (code-mode--browser-enabled? buf) "and enabling the mode lifts it"))
-    (t--cm-off!)))
-
 
 (deftest 'code-mode-joins-a-group-loads-the-presets-and-turns-on-llm-mode
   "one command sets the whole workspace up"

@@ -2529,7 +2529,7 @@ the chat."
 (define *llm-driver-prompt-cuts*
   '("identity" "chat-context"
     "scheme" "discovery" "reading" "repository"
-    "browser" "components" "catalog" "recipes"
+    "components" "catalog" "recipes"
     "skills" "code" "code-agent"))
 
 (define *llm-builtin-bundles*

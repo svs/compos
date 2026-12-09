@@ -1155,14 +1155,19 @@
         (abbreviate-home-in buf))))
 
 (define (buffer-modeline-name buf)
-  (let* ((path (buffer-path buf))
+  (let ((preview-target (and (string? buf)
+                             (string-prefix? " *group-preview:" buf)
+                             (buffer-local-value 'group-preview-target buf))))
+    (if (string? preview-target)
+        (buffer-modeline-name preview-target)
+        (let* ((path (buffer-path buf))
          (root (buffer-project-root buf))
          (name (cond ((or (not (string? path)) (chat-buffer? buf)) (buffer-modeline-chat-name buf))
                      ((and (string? root) (not (equal? root ""))
                            (string-prefix? (string-append root "/") path))
                       (substring path (+ 1 (string-length root)) (string-length path)))
                      (else (abbreviate-file-name path)))))
-    name))
+          name))))
 
 ;; A file names its project beside its modeline name. A chat has no file,
 ;; so that same context slot names the directory where its tools run.

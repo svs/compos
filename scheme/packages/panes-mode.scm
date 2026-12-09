@@ -71,6 +71,8 @@
                      (panes--put layout 'layout
                        (or (and (string? g) (group-setting g 'layout)) window-layout-default)))))
     (set-frame-local! 'panes-layouts (alist-put (panes--store) (or g 'none) layout))
+    (when (and (string? g) (boundp 'group-preview-layout-cache-clear!))
+      (group-preview-layout-cache-clear! g))
     ;; the newest layout of a group, whichever frame made it, is its record's;
     ;; a frame that keeps its own layout leaves the record alone
     (when (and (string? g) (group-resolve-id g) (not (panes-frame-layout)))

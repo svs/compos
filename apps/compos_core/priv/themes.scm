@@ -2534,11 +2534,15 @@ c-list.semantic-list { padding: 0 4px; }
 }
 .echo-area .echo { color: var(--default-fg); background: var(--default-bg); }
 .echo-hint, .echo-area .ml-rule { display: none; }
-/* the minibuffer reads at the foot of the frame, full width */
-.mb-modal-layer { align-items: flex-end; padding: 0; background: transparent; }
-.mb-panel, .mb-panel.palette {
-  width: 100%; max-height: 40dvh;
+/* the minibuffer reads at the foot of the frame, full width; explicit modals stay centered and unclipped */
+.mb-modal-layer:not(:has(.mb-geom-modal)) { align-items: flex-end; padding: 0; background: transparent; }
+.mb-panel:not(.mb-geom-modal), .mb-panel.palette:not(.mb-geom-modal) {
+  width: 100%; height: auto; max-height: 40dvh;
   border: 0; border-top: 1px solid var(--border-bg);
+  box-shadow: none;
+}
+.mb-panel.mb-geom-modal, .mb-panel.palette.mb-geom-modal {
+  border: 1px solid var(--border-bg);
   box-shadow: none;
 }
 .prompt { color: var(--minibuffer-prompt-fg); font-weight: 400; }

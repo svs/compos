@@ -51,7 +51,10 @@ defmodule Compos.Core.BufferView do
   @big_table :compos_buffer_big
   @big_holder :compos_buffer_big_holder
 
-  # a local larger than this many bytes, serialized, gets a row of its own
+  # The two cutoffs on a local's serialized size. One this big or smaller
+  # is indexed with its buffer's dormant row and travels in a metadata
+  # change; one larger than `@big_bytes` gets a row of its own.
+  @meta_local_bytes 1024
   @big_bytes 16_384
   @big :"$compos_big_local"
 
@@ -61,9 +64,32 @@ defmodule Compos.Core.BufferView do
   def table, do: @table
 
   @doc """
+  The largest local, in serialized bytes, that a dormant row indexes and
+  a metadata change carries. `Compos.Core.BufferStore` and
+  `Compos.Core.Buffer` read it here, so the three agree.
+  """
+  def meta_local_bytes, do: @meta_local_bytes
+
+  @doc "The serialized size above which a local leaves its buffer's row for a row of its own."
+  def big_local_bytes, do: @big_bytes
+
+  # A table here can be missing for a moment: the view table between this
+  # process dying and its supervisor restarting it, the big table before
+  # its holder starts. ETS raises ArgumentError then, and the honest answer
+  # is FALLBACK ("no row", "nothing to drop"), not a crash in the caller:
+  # a publish runs inside a buffer callback, and a read inside a render.
+  defp ets_safe(fallback, fun) do
+    fun.()
+  rescue
+    ArgumentError -> fallback
+  end
+
+  @doc """
   The ETS table that holds large locals once, outside both the buffer
-  process heap and the main row. Owned by a silent holder process so a
-  BufferView restart never drops offloaded locals.
+  process heap and the main row. `Compos.Core.BufferView.BigTable` owns
+  it under the supervisor, so a BufferView restart never drops offloaded
+  locals. A daemon hot-loaded from before that holder has no such child:
+  the first caller that finds no table starts an unsupervised holder.
   """
   def big_table do
     case :ets.whereis(@big_table) do
@@ -109,21 +135,21 @@ defmodule Compos.Core.BufferView do
 
   @doc "Drop NAME's row. The rename path calls this for the name it leaves."
   def forget(name) do
-    case lookup(name) do
-      [{^name, %{id: id}}] -> :ets.delete(@table, {:id, id})
-      _ -> :ok
-    end
+    ets_safe(:ok, fn ->
+      case lookup(name) do
+        [{^name, %{id: id}}] -> :ets.delete(@table, {:id, id})
+        _ -> :ok
+      end
 
-    :ets.delete(@table, name)
-    :ets.delete(@table, {:use, name})
+      :ets.delete(@table, name)
+      :ets.delete(@table, {:use, name})
+    end)
+
+    # the large rows live in their own table, which outlives this one
     delete_big_for(name)
-    Process.delete({__MODULE__, :big, name})
     # the one place a row goes: a kill or the name a rename leaves
     Compos.Core.Events.broadcast_meta(name, %{killed: true})
     :ok
-  rescue
-    # the table is gone (see `lookup/1`) — there is no row to drop
-    ArgumentError -> :ok
   end
 
   @doc """
@@ -160,24 +186,24 @@ defmodule Compos.Core.BufferView do
   end
 
   defp update_use(name, f) when is_binary(name) do
-    :ets.insert(@table, {{:use, name}, f.(use_of(name))})
-    :ok
-  rescue
-    ArgumentError -> :ok
+    ets_safe(:ok, fn ->
+      :ets.insert(@table, {{:use, name}, f.(use_of(name))})
+      :ok
+    end)
   end
 
   defp update_use(_, _), do: :ok
 
   @doc "Publish VIEW under its own name, and under its id for `Ref` readers."
   def put(%{name: name, id: id} = view) do
-    view = split_big(view)
-    :ets.insert(@table, [{name, view}, {{:id, id}, name}])
-    :ok
-  rescue
     # A publish runs inside a buffer callback. If this process died and took
     # the table with it, the buffer must carry on and let its readers fall
     # back to calling it. The rows return when this process restarts.
-    ArgumentError -> :ok
+    ets_safe(:ok, fn ->
+      view = split_big(view)
+      :ets.insert(@table, [{name, view}, {{:id, id}, name}])
+      :ok
+    end)
   end
 
   @doc """
@@ -186,9 +212,7 @@ defmodule Compos.Core.BufferView do
   buffer that is already live.
   """
   def put_new(%{name: name, id: id} = view) do
-    :ets.insert_new(@table, [{name, view}, {{:id, id}, name}])
-  rescue
-    ArgumentError -> false
+    ets_safe(false, fn -> :ets.insert_new(@table, [{name, view}, {{:id, id}, name}]) end)
   end
 
   @doc "Whether VIEW is the row of a live buffer. A row from before the flag holds a rope."
@@ -225,29 +249,23 @@ defmodule Compos.Core.BufferView do
 
   def name_of_id(_), do: nil
 
-  # A read against a table that does not exist raises. That happens only
-  # between this process dying and its supervisor restarting it, and the
-  # honest answer in that window is "no row", not a crash in the reader.
-  defp lookup(key) do
-    :ets.lookup(@table, key)
-  rescue
-    ArgumentError -> []
-  end
+  # A read against a missing table answers "no row" (see `ets_safe/2`).
+  defp lookup(key), do: lookup_in(@table, key)
+
+  defp lookup_in(table, key), do: ets_safe([], fn -> :ets.lookup(table, key) end)
 
   @doc "Whether NAME has a row, live or dormant, without copying it."
   def has_row?(name) when is_binary(name) do
-    :ets.select(@table, [{{name, :_}, [], [true]}]) != []
-  rescue
-    ArgumentError -> false
+    ets_safe(false, fn -> :ets.select(@table, [{{name, :_}, [], [true]}]) != [] end)
   end
 
   def has_row?(_), do: false
 
   @doc "The names of every dormant row."
   def dormant_names do
-    :ets.select(@table, [{{:"$1", %{live: false}}, [{:is_binary, :"$1"}], [:"$1"]}])
-  rescue
-    ArgumentError -> []
+    ets_safe([], fn ->
+      :ets.select(@table, [{{:"$1", %{live: false}}, [{:is_binary, :"$1"}], [:"$1"]}])
+    end)
   end
 
   @doc "Project several fields and locals from one published row without copying unrelated state."
@@ -260,15 +278,13 @@ defmodule Compos.Core.BufferView do
       Enum.map(fields, &value.(:"$1", &1)) ++
         Enum.map(keys, &value.({:map_get, :locals, :"$1"}, &1))
 
-    case :ets.select(@table, [{{name, :"$1"}, [], [values]}]) do
+    case ets_safe(:error, fn -> :ets.select(@table, [{{name, :"$1"}, [], [values]}]) end) do
       [values] when is_list(values) ->
         {facts, locals} = Enum.split(values, length(fields))
         {:ok, facts ++ Enum.map(locals, &resolve(name, &1))}
 
       _ -> :error
     end
-  rescue
-    ArgumentError -> :error
   end
 
   @doc "One field of a buffer's view, or nil when it has no row."
@@ -313,13 +329,11 @@ defmodule Compos.Core.BufferView do
     # answers the atom EXIT, not a failed match
     spec = [{{name, :"$1"}, [{:is_map_key, key, :"$1"}], [{:map_get, key, :"$1"}]}]
 
-    case :ets.select(@table, spec) do
+    case ets_safe(:error, fn -> :ets.select(@table, spec) end) do
       [value] when key == :locals -> {:ok, resolve_locals(name, value)}
       [value] -> {:ok, value}
-      [] -> :error
+      _ -> :error
     end
-  rescue
-    ArgumentError -> :error
   end
 
   def field(_, _), do: :error
@@ -352,7 +366,7 @@ defmodule Compos.Core.BufferView do
        ], [{:map_get, key, {:map_get, :locals, :"$1"}}]}
     ]
 
-    case :ets.select(@table, spec) do
+    case ets_safe(:error, fn -> :ets.select(@table, spec) end) do
       [value] ->
         {:ok, resolve(name, value)}
 
@@ -361,9 +375,10 @@ defmodule Compos.Core.BufferView do
           {:ok, keys} -> if key in keys, do: :unindexed, else: :absent
           :error -> if has_row?(name), do: :absent, else: :error
         end
+
+      :error ->
+        :error
     end
-  rescue
-    ArgumentError -> :error
   end
 
   def local(_, _), do: :error
@@ -482,13 +497,11 @@ defmodule Compos.Core.BufferView do
       {{name, :"$1"}, [{:is_map_key, :rope, :"$1"}], [{{:rope, {:map_get, :rope, :"$1"}}}]}
     ]
 
-    case :ets.select(@table, spec) do
+    case ets_safe(:error, fn -> :ets.select(@table, spec) end) do
       [{:bin, bin}] -> {:ok, bin}
       [{:rope, rope}] -> {:ok, Rope.to_binary(rope)}
-      [] -> :error
+      _ -> :error
     end
-  rescue
-    ArgumentError -> :error
   end
 
   def text_of(_), do: :error
@@ -509,7 +522,8 @@ defmodule Compos.Core.BufferView do
           prev
         else
           :ets.insert(big_table(), {{:big_local, name, key}, value})
-          if :ets.whereis(@table) != :undefined, do: :ets.delete(@table, {:big_local, name, key})
+          # a row from before the big table, in a hot-loaded daemon
+          ets_safe(true, fn -> :ets.delete(@table, {:big_local, name, key}) end)
           {@big, name, key, :erlang.unique_integer([:monotonic])}
         end
 
@@ -540,75 +554,90 @@ defmodule Compos.Core.BufferView do
     end)
   end
 
+  @doc "Drop the row of NAME's large local KEY."
   def delete_big(name, key) do
-    if :ets.whereis(@big_table) != :undefined, do: :ets.delete(@big_table, {:big_local, name, key})
-    if :ets.whereis(@table) != :undefined, do: :ets.delete(@table, {:big_local, name, key})
+    ets_safe(true, fn -> :ets.delete(@big_table, {:big_local, name, key}) end)
+    ets_safe(true, fn -> :ets.delete(@table, {:big_local, name, key}) end)
     :ok
-  rescue
-    ArgumentError -> :ok
   end
 
+  @doc "Drop every large row of NAME, and the record of its stand-ins."
   def delete_big_for(name) do
-    if :ets.whereis(@big_table) != :undefined,
-      do: :ets.match_delete(@big_table, {{:big_local, name, :_}, :_})
+    ets_safe(true, fn ->
+      :ets.match_delete(@big_table, {{:big_local, name, :_}, :_})
+      :ets.delete(@big_table, {:big_keys, name})
+    end)
 
-    if :ets.whereis(@table) != :undefined,
-      do: :ets.match_delete(@table, {{:big_local, name, :_}, :_})
-
+    ets_safe(true, fn -> :ets.match_delete(@table, {{:big_local, name, :_}, :_}) end)
     :ok
-  rescue
-    ArgumentError -> :ok
   end
 
-  # Move each large local to its own row. Buffers offload big locals on write,
-  # so the common path sees a stand-in already and copies nothing.
+  @doc """
+  The stand-ins NAME's published row holds, as a map of key to stand-in.
+  They sit beside the large rows, under `{:big_keys, NAME}`, so a large
+  row is dropped once its buffer no longer names it.
+  """
+  def big_keys(name) do
+    case lookup_in(@big_table, {:big_keys, name}) do
+      [{_, keys}] -> keys
+      _ -> %{}
+    end
+  end
+
+  # Move each large local to its own row, and drop the row of each large
+  # local the buffer no longer holds. Buffers offload a large local when
+  # they set it (`store_big/4`), so the common path sees stand-ins and
+  # small values only: it sizes the small ones and copies nothing large.
+  #
+  # The record of stand-ins is the only state, and it lives in the big
+  # table, not in the publishing process: it is a small map, read once per
+  # publish and written only when a stand-in comes, goes or moves on.
   defp split_big(%{name: name, locals: locals} = view) when is_map(locals) do
-    last = Process.get({__MODULE__, :big, name}, %{})
+    was = big_keys(name)
 
-    {small, seen} =
-      Enum.reduce(locals, {%{}, %{}}, fn {k, v}, {small, seen} ->
-        if big_ref?(v) do
-          {Map.put(small, k, v), Map.put(seen, k, :ref)}
-        else
-          decision =
-            case Map.get(last, k) do
-              {old, decided} when old === v ->
-                decided
-
-              _ ->
-                if :erlang.external_size(v) > @big_bytes do
-                  :ets.insert(big_table(), {{:big_local, name, k}, v})
-                  {@big, name, k, :erlang.unique_integer([:monotonic])}
-                else
-                  :small
-                end
-            end
-
-          shown = if decision == :small, do: v, else: decision
-          {Map.put(small, k, shown), Map.put(seen, k, {v, decision})}
+    {locals, now} =
+      Enum.reduce(locals, {locals, %{}}, fn {k, v}, {locals, now} ->
+        case offload(name, k, v, Map.get(was, k)) do
+          :small -> {locals, now}
+          {@big, ^name, _, _} = ref -> {Map.put(locals, k, ref), Map.put(now, k, ref)}
+          # a stand-in of another name is the business of that name's row
+          _other -> {locals, now}
         end
       end)
 
-    for {k, {_, ref}} <- last, ref != :small, not match?({_, ^ref}, Map.get(seen, k)),
-        do: if(not big_seen?(seen, k), do: delete_big(name, k))
+    if now != was do
+      for {k, _} <- was, not Map.has_key?(now, k), do: delete_big(name, k)
 
-    if Enum.all?(seen, fn {_, v} -> v == :ref or match?({_, :small}, v) end) do
-      Process.delete({__MODULE__, :big, name})
-    else
-      Process.put({__MODULE__, :big, name}, seen)
+      if now == %{},
+        do: ets_safe(true, fn -> :ets.delete(@big_table, {:big_keys, name}) end),
+        else: :ets.insert(big_table(), {{:big_keys, name}, now})
     end
 
-    %{view | locals: small}
+    %{view | locals: locals}
   end
 
   defp split_big(view), do: view
 
-  defp big_seen?(seen, k) do
-    case Map.get(seen, k) do
-      :ref -> true
-      {_, :small} -> false
-      {_, _ref} -> true
-      nil -> false
+  # A large VALUE that reached the publish without its stand-in (a writer
+  # that bypassed `store_big/4`). Its stand-in names a digest, so the same
+  # value published again matches PREV and is not inserted again.
+  defp offload(_name, _k, v, _prev) when is_number(v) or is_atom(v), do: :small
+  defp offload(_name, _k, {@big, _, _, _} = ref, _prev), do: ref
+
+  defp offload(name, k, v, prev) do
+    case :erlang.external_size(v) do
+      size when size > @big_bytes ->
+        ref = {@big, name, k, {:digest, size, :erlang.phash2(v, 4_294_967_296)}}
+
+        # `member` asks without copying the large value out of the table
+        unless prev == ref and ets_safe(false, fn -> :ets.member(@big_table, {:big_local, name, k}) end) do
+          :ets.insert(big_table(), {{:big_local, name, k}, v})
+        end
+
+        ref
+
+      _ ->
+        :small
     end
   end
 
@@ -626,22 +655,16 @@ defmodule Compos.Core.BufferView do
       [{_, value}] -> value
       [] -> nil
     end
-  rescue
-    ArgumentError -> nil
   end
 
   def big_value(value), do: value
 
+  # The big table first; a row from before it, in a hot-loaded daemon,
+  # may still sit in the view table.
   defp lookup_big(name, key) do
-    case :ets.whereis(@big_table) do
-      :undefined ->
-        :ets.lookup(@table, {:big_local, name, key})
-
-      _tid ->
-        case :ets.lookup(@big_table, {:big_local, name, key}) do
-          [{_, _}] = hit -> hit
-          [] -> if :ets.whereis(@table) != :undefined, do: :ets.lookup(@table, {:big_local, name, key}), else: []
-        end
+    case lookup_in(@big_table, {:big_local, name, key}) do
+      [] -> lookup_in(@table, {:big_local, name, key})
+      hit -> hit
     end
   end
 

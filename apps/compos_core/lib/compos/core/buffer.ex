@@ -1194,9 +1194,9 @@ defmodule Compos.Core.Buffer do
   # The facts a listing reads. A change to one is a `buffer_meta`
   # broadcast holding only what changed (`Events.broadcast_meta/2`). A text
   # edit moves marker locals with it, so locals count only when the text
-  # stayed, and a local too big to index is never metadata.
+  # stayed, and a local too big to index (`BufferView.meta_local_bytes/0`)
+  # is never metadata.
   @meta_fields ~w(name path read_only)a
-  @meta_local_bytes 1024
 
   defp notify_meta(%{discard: true}, _before), do: :ok
 
@@ -1223,8 +1223,10 @@ defmodule Compos.Core.Buffer do
   defp meta_locals(%{locals: now}, %{locals: was}) when now === was, do: %{}
 
   defp meta_locals(%{locals: now}, %{locals: was}) do
+    limit = BufferView.meta_local_bytes()
+
     set =
-      for {k, v} <- now, Map.get(was, k) !== v, :erlang.external_size(v) <= @meta_local_bytes,
+      for {k, v} <- now, Map.get(was, k) !== v, :erlang.external_size(v) <= limit,
           into: %{},
           do: {k, v}
 

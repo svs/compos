@@ -28,10 +28,10 @@ defmodule Compos.Core.BufferStore do
 
   @catalog_version 1
 
-  # A local this big or smaller is indexed with its buffer's row. The
-  # ones above it (a chat's block index, a list's row cache) stay in the
-  # checkpoint, and a reader that wants one pays for the file.
-  @local_index_bytes 1024
+  # A local of `BufferView.meta_local_bytes/0` or smaller is indexed with
+  # its buffer's row. The ones above it (a chat's block index, a list's
+  # row cache) stay in the checkpoint, and a reader that wants one pays
+  # for the file.
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -130,9 +130,11 @@ defmodule Compos.Core.BufferStore do
 
   @doc "The locals small enough to index with their buffer's row."
   def small_locals(locals) do
+    limit = BufferView.meta_local_bytes()
+
     for {k, v} <- locals,
         not Compos.Core.BufferView.big_ref?(v),
-        :erlang.external_size(v) <= @local_index_bytes,
+        :erlang.external_size(v) <= limit,
         into: %{},
         do: {k, v}
   end

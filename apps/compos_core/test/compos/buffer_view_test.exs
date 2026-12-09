@@ -398,5 +398,138 @@ defmodule Compos.BufferViewTest do
     assert Buffer.get_local(renamed, "big-tree") == big
     assert :ets.lookup(BufferView.big_table(), {:big_local, name, "big-tree"}) == []
     assert [{_, ^big}] = :ets.lookup(BufferView.big_table(), {:big_local, renamed, "big-tree"})
+    assert BufferView.big_keys(name) == %{}
+    assert %{"big-tree" => _} = BufferView.big_keys(renamed)
+  end
+
+  defp big_term, do: for(i <- 1..2000, do: ["block", i, String.duplicate("x", 20)])
+
+  describe "large-local bookkeeping" do
+    test "a kill drops every large row and the record of stand-ins", %{name: name} do
+      Buffer.set_local(name, "big-tree", big_term())
+      assert %{"big-tree" => ref} = BufferView.big_keys(name)
+      assert BufferView.big_ref?(ref)
+
+      Compos.Core.kill_buffer(name)
+      wait_until(fn -> BufferView.fetch(name) == :error end)
+
+      assert :ets.lookup(BufferView.big_table(), {:big_local, name, "big-tree"}) == []
+      assert BufferView.big_keys(name) == %{}
+    end
+
+    test "forget drops the large rows of the name it leaves" do
+      name = "*view-forget-#{System.unique_integer([:positive])}*"
+      BufferView.put(%{name: name, id: "id-" <> name, locals: %{"big" => big_term()}})
+      assert %{"big" => _} = BufferView.big_keys(name)
+
+      BufferView.forget(name)
+      assert :ets.lookup(BufferView.big_table(), {:big_local, name, "big"}) == []
+      assert BufferView.big_keys(name) == %{}
+      assert BufferView.fetch(name) == :error
+    end
+
+    test "a large value published without its stand-in gets one, and is stored once" do
+      name = "*view-bypass-#{System.unique_integer([:positive])}*"
+      on_exit(fn -> BufferView.forget(name) end)
+      big = big_term()
+      view = %{name: name, id: "id-" <> name, locals: %{"big" => big, "small" => 1}}
+
+      BufferView.put(view)
+      [{^name, row}] = :ets.lookup(BufferView.table(), name)
+      ref = row.locals["big"]
+      assert BufferView.big_ref?(ref)
+      assert row.locals["small"] == 1
+      assert BufferView.big_value(ref) == big
+
+      # the same value again keeps its stand-in and is not written again:
+      # a row removed behind its back stays removed
+      :ets.delete(BufferView.big_table(), {:big_local, name, "big"})
+      :ets.insert(BufferView.big_table(), {{:big_local, name, "big"}, :marker})
+      BufferView.put(view)
+      [{^name, row}] = :ets.lookup(BufferView.table(), name)
+      assert row.locals["big"] == ref
+      assert BufferView.big_value(ref) == :marker
+
+      # a new value gets a new stand-in and its own row
+      BufferView.put(%{view | locals: %{"big" => big ++ [["one", "more"]]}})
+      [{^name, row}] = :ets.lookup(BufferView.table(), name)
+      refute row.locals["big"] == ref
+      assert BufferView.big_value(row.locals["big"]) == big ++ [["one", "more"]]
+
+      # a large local that leaves the map takes its row with it
+      BufferView.put(%{view | locals: %{"small" => 2}})
+      assert :ets.lookup(BufferView.big_table(), {:big_local, name, "big"}) == []
+      assert BufferView.big_keys(name) == %{}
+    end
+
+    test "the publishing process keeps no bookkeeping of its own", %{name: name} do
+      Buffer.set_local(name, "big-tree", big_term())
+      BufferView.put(%{name: name <> "-p", id: "id-p" <> name, locals: %{"big" => big_term()}})
+      on_exit(fn -> BufferView.forget(name <> "-p") end)
+
+      [{pid, _}] = Registry.lookup(Compos.Core.BufferRegistry, name)
+      own = for {{BufferView, _, _}, _} = e <- Process.get(), do: e
+      {:dictionary, dict} = Process.info(pid, :dictionary)
+      theirs = for {{BufferView, _, _}, _} = e <- dict, do: e
+      assert own == []
+      assert theirs == []
+    end
+  end
+
+  describe "the large-locals table" do
+    alias Compos.Core.BufferView.BigTable
+
+    test "is owned by a supervised holder" do
+      pid = Process.whereis(BigTable)
+      assert is_pid(pid)
+      assert :ets.info(BufferView.big_table(), :owner) == pid
+
+      assert Enum.any?(Supervisor.which_children(Compos.Core.Supervisor), fn {id, child, _, _} ->
+               id == BigTable and child == pid
+             end)
+    end
+
+    test "without its holder, the first caller starts one, and the supervised one comes back" do
+      :ok = Supervisor.terminate_child(Compos.Core.Supervisor, BigTable)
+      assert :ets.whereis(:compos_buffer_big) == :undefined
+
+      # a failure part way must still leave the supervised holder running
+      on_exit(fn ->
+        unless Process.whereis(BigTable) do
+          if holder = Process.whereis(:compos_buffer_big_holder), do: Process.exit(holder, :kill)
+          wait_until(fn -> :ets.whereis(:compos_buffer_big) == :undefined end)
+          Supervisor.restart_child(Compos.Core.Supervisor, BigTable)
+        end
+      end)
+
+      # a daemon hot-loaded without the child: the lazy holder makes the table
+      assert BufferView.big_table() == :compos_buffer_big
+      holder = Process.whereis(:compos_buffer_big_holder)
+      assert is_pid(holder)
+      assert :ets.info(:compos_buffer_big, :owner) == holder
+
+      # a supervised holder that finds the table leaves it to the lazy one
+      {:ok, pid} = Supervisor.restart_child(Compos.Core.Supervisor, BigTable)
+      assert :ets.info(:compos_buffer_big, :owner) == holder
+
+      # and once the lazy one is gone, a restart owns a new table
+      :ok = Supervisor.terminate_child(Compos.Core.Supervisor, BigTable)
+      refute Process.alive?(pid)
+      Process.exit(holder, :kill)
+      wait_until(fn -> :ets.whereis(:compos_buffer_big) == :undefined end)
+      {:ok, pid} = Supervisor.restart_child(Compos.Core.Supervisor, BigTable)
+      assert :ets.info(:compos_buffer_big, :owner) == pid
+    end
+  end
+
+  describe "the local-size cutoffs" do
+    test "live in BufferView and the store indexes by them" do
+      assert BufferView.meta_local_bytes() == 1024
+      assert BufferView.big_local_bytes() == 16_384
+
+      fits = String.duplicate("x", BufferView.meta_local_bytes() - 100)
+      over = String.duplicate("x", BufferView.meta_local_bytes() + 1)
+      assert BufferStore.small_locals(%{"fits" => fits, "over" => over}) == %{"fits" => fits}
+    end
   end
 end

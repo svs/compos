@@ -320,12 +320,18 @@
 
 (define (menu-bar--groups)
   (let* ((tabs (and (boundp 'frame-tabs) (ignore-errors (lambda () (frame-tabs)))))
-         (rows (if (pair? tabs) (car tabs) '())))
+         (rows (if (pair? tabs) (car tabs) '()))
+         (more (if (and (pair? tabs) (pair? (cdr tabs)) (integer? (cadr tabs))) (cadr tabs) 0)))
+    ;; the groups the bar would show, then every group with the count
+    ;; this list leaves out, then a new one
     (append
       (map (lambda (r) (list "item" (string-append "group:" (car r)) (cadr r) "" (if (caddr r) #t #f) ""))
            rows)
-      (list (list "sep"))
-      (menu-bar--cmds '(("group-new" "New group") ("groups" "All groups..."))))))
+      (menu-bar--cmds (list (list "groups" (if (> more 0)
+                                                (string-append "All groups (" (number->string more) " more)")
+                                                "All groups..."))
+                            "sep"
+                            (list "group-new" "New group"))))))
 
 ;; the major mode of BUF, or #f for a buffer in no mode
 (define (menu-bar--mode buf)

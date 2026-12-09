@@ -26,6 +26,9 @@ defmodule Compos.Core.Application do
         Compos.Core.ErrorFeed.install()
         # ~/.compos/chrome-extension: the folder Chrome's Load unpacked points at.
         Task.start(&Compos.Core.ChromeExtension.install/0)
+        # the PATH of the user's shell. The boot does not wait for it; an agent
+        # that starts while the shell still answers does (Agent.Launch).
+        Task.start(fn -> Compos.Core.ExecPath.refresh(limits: [5, 20]) end)
         start_tree()
 
       path ->

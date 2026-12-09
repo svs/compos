@@ -19,6 +19,8 @@ defmodule Compos.Core.Agent.Launch do
   name is gone (a version upgrade).
   """
 
+  alias Compos.Core.ExecPath
+
   @doc "The executable path and argv CMD runs in CWD: {exe, args}. Raises when nothing runs it."
   def resolve(cmd, cwd \\ nil) do
     key = {__MODULE__, cmd, cwd}
@@ -33,6 +35,9 @@ defmodule Compos.Core.Agent.Launch do
   end
 
   defp fresh(key, cmd, cwd) do
+    # a probe of the shell's PATH that runs now decides what is found, and
+    # which PATH the adapter inherits
+    ExecPath.await()
     answer = cmd |> String.split(" ", trim: true) |> unwrap_npx() |> direct(cwd)
     :persistent_term.put(key, answer)
     answer
@@ -63,7 +68,7 @@ defmodule Compos.Core.Agent.Launch do
   end
 
   defp direct([exe | args], cwd) do
-    path = System.find_executable(exe) || raise "agent adapter not found: #{exe}"
+    path = ExecPath.find(exe) || raise not_found(exe)
     real = unshim(path, Path.basename(exe), cwd)
 
     case node_script(real) do
@@ -74,6 +79,11 @@ defmodule Compos.Core.Agent.Launch do
       :no ->
         {real, args}
     end
+  end
+
+  defp not_found(exe) do
+    "agent adapter not found: #{exe}. M-x setup-install-connector installs it. " <>
+      "compos looked in #{System.get_env("PATH")}"
   end
 
   # a version manager's shim: ask the manager which program it would run
@@ -90,7 +100,7 @@ defmodule Compos.Core.Agent.Launch do
   end
 
   defp unshim_exe(name, cwd) do
-    case System.find_executable(name) do
+    case ExecPath.find(name) do
       nil -> nil
       path -> unshim(path, name, cwd)
     end

@@ -8448,6 +8448,7 @@
 (editor--public-primitives!
   '(eval-string eval-buffer eval-region builtin-load reload-files!
     key-run-command dispatch-keys %shell-command->string-builtin
+    exec-path-from-shell! exec-path-add!
     start-process! local-start-process! start-terminal!
     local-start-terminal! process-restart! git-stage-file git-stage-patch
     daemon-restart! daemon-provision-workspace! event-listener-watch!))

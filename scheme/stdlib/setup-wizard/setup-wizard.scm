@@ -618,7 +618,9 @@
     ("model cards" llm-connectors-tested-hook)
     ("browser extension" browser-attached-hook)
     ;; an install terminal says it finished (setup--done-signal)
-    ("install buttons" terminal-var-hook)))
+    ("install buttons" terminal-var-hook)
+    ;; and the PATH it changed is read (setup-refresh-path!)
+    ("install buttons" exec-path-changed-hook)))
 
 (define (setup-wizard--heard &rest args)
   ;; a terminal sets many variables; only the install's own one counts

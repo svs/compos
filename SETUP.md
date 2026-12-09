@@ -35,14 +35,14 @@ Most ACP connector failures come from `PATH` mismatches. Check the machine befor
 
 Why `PATH` breaks ACP connectors:
 
-- The compos daemon inherits `PATH` once at launch. Every ACP adapter starts through `System.find_executable/1` on the daemon's own `PATH`.
+- Every ACP adapter starts from the daemon's own `PATH`. The daemon reads `PATH` from your login shell (`$SHELL -ilc`) when it starts, and adds the usual install directories. It reads the shell again after an install from setup, and before it reports an adapter as not found. A shell that does not answer in time leaves `PATH` as it was at launch.
 - Even when you set an absolute binary path in `agent-connector-command-overrides`, Node-based adapters (`claude-agent-acp`, `codex`) start with `#!/usr/bin/env node` and still look up `node` on the daemon's `PATH`.
 - `claude-agent-acp` spawns `claude` as a child process, so `claude` must also be on the daemon's `PATH`.
 - Version managers (`asdf`, `mise`, `nvm`, `fnm`, `volta`) configure `PATH` inside shell startup files (`~/.zshrc`, `~/.bashrc`, `~/.profile`). A non-login shell, a GUI launcher, or a LaunchAgent misses those paths.
 - `asdf` and `mise` require a reshim after every `npm install -g`. Without a reshim, the shim directory does not contain the new command.
 - A project's `.tool-versions` or `mise.toml` can switch Node versions when an agent spawns in that directory, hiding global npm packages installed under a different Node version.
 - Native installers place binaries outside standard system directories: `~/.local/bin` and `~/.claude/local` (Claude Code), `~/.antigravity/antigravity/bin` (Antigravity `agy`), `~/.opencode/bin` (OpenCode), `~/.kimi-code/bin` (Kimi), `~/.bun/bin` (Bun), and `/opt/homebrew/bin` or `/home/linuxbrew/.linuxbrew/bin` (Homebrew).
-- `M-x restart-daemon` preserves the old daemon's environment. If you change `~/.zshrc` or `~/.bashrc` later, you must stop the daemon and launch it again from a fresh login shell.
+- If you change `PATH` in `~/.zshrc` or `~/.bashrc` later, run `M-x exec-path-from-shell`. A restart of the daemon is not necessary. A directory that you remove from your profile stays until you stop the daemon and launch it again.
 
 Run a quick read-only audit first:
 
@@ -428,7 +428,7 @@ Then hand over:
 | Codex fails with `401 Unauthorized` after `codex login` | compos's sanitized `(codex-home)` holds no `auth.json` or holds an expired copy. | Ask the user to run `CODEX_HOME="<path from (codex-home)>" codex login`. |
 | Codex or Claude works in `~` but fails in a project directory | Project has `.tool-versions` or `mise.toml` pointing to a Node version that lacks the global npm package. | Install the CLI under that Node version too (then reshim), or pin a consistent global Node version. |
 | `agy` fails or tries to run built-in shell tools | `~/.gemini/config/agents/compos.md` is missing, or override dropped the required flags. | Run `(antigravity-agent-ensure!)` and keep `--process-per-session --agent compos --include-default-customizations=false` on the command. |
-| `M-x restart-daemon` did not pick up `PATH` changes | `restart-daemon` spawns the new process inside the old daemon's environment. | Stop the daemon and launch it again from a fresh login shell (`"$SHELL" -lc`). |
+| compos does not see a `PATH` change | The daemon read the shell before the change, or the shell did not answer in time. | Run `M-x exec-path-from-shell` and read its message. When the shell does not answer, find what is slow in its profile. |
 | `(setup-inference-scan)` shows ready, but chats fail | Scan checks file presence, not login or runtime execution. | Run `(llm-connectors-test! NAME)` (or `t` in `M-x llm-connectors`) and read the exact error in `(llm-connectors-test-result NAME)` or `C-h e` (`*Messages*`). |
 
 ## The command palette

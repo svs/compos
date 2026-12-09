@@ -159,6 +159,8 @@ if config_env() == :test do
     desktop_autorestore: false,
     # a visit of a file in a worktree checkout must not boot a daemon for it
     workspace_daemons: false,
+    # never run the profile of the person running the tests
+    login_shell_path: false,
     # never spawn a real ACP adapter subprocess in tests unless a test overrides
     default_acp_transport: Compos.Core.Agent.Transport.Null
 

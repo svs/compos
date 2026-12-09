@@ -75,28 +75,22 @@
     (and bin (file-exists? (string-append bin "/" program))
          (string-append bin "/" program))))
 
-(define (setup--on-path? program)
-  ;; `command -v` works on macOS and Linux. Do not expose command output.
-  (not (equal? (string-trim
-                 (shell-command->string
-                   (string-append "command -v " program " 2>/dev/null"))) "")))
+(define (setup--which program)
+  "The full path of PROGRAM on PATH, or #f."
+  (let ((path (string-trim
+                (shell-command->string
+                  (string-append "command -v " (sh-quote program) " 2>/dev/null")))))
+    (and (string-prefix? "/" path) path)))
 
 (define (executable-find program)
   "The full path of PROGRAM: on PATH, in npm's global bin, or in one of
    setup-extra-program-dirs. #f when this machine does not have it."
-  (let ((on-path (string-trim
-                   (shell-command->string
-                     (string-append "command -v " (sh-quote program) " 2>/dev/null")))))
-    (cond ((string-prefix? "/" on-path) on-path)
-          ((setup--npm-program program))
-          (else
-            ;; a GUI-launched editor often lacks the shell's PATH; a missed
-            ;; program means a long download of what is already here
-            (let loop ((dirs setup-extra-program-dirs))
-              (cond ((null? dirs) #f)
-                    ((file-exists? (string-append (expand-file-name (car dirs)) "/" program))
-                     (string-append (expand-file-name (car dirs)) "/" program))
-                    (else (loop (cdr dirs)))))))))
+  (or (setup--which program)
+      (setup--npm-program program)
+      ;; an installer can make one of the usual directories after the boot.
+      ;; It goes on PATH, so that a chat finds what setup finds
+      (and (pair? (exec-path-add! setup-extra-program-dirs))
+           (setup--which program))))
 
 (define (setup--program-present? program)
   "#t when PROGRAM is on PATH, or installed where PATH does not look."
@@ -108,6 +102,28 @@
   '("~/.local/bin" "~/.claude/local" "~/.bun/bin" "~/.cargo/bin"
     "/opt/homebrew/bin" "/usr/local/bin" "/home/linuxbrew/.linuxbrew/bin"
     "~/.linuxbrew/bin" "/usr/bin" "/bin" "/snap/bin"))
+
+;; a chat starts its agent from PATH alone. The daemon reads the shell's PATH
+;; as it starts; these come after it, for a shell that does not answer
+(exec-path-add! setup-extra-program-dirs)
+
+(define (setup-refresh-path! &optional k)
+  "Read PATH from the login shell again, off the lane, then run
+   exec-path-changed-hook and call K with the directories added, or #f when
+   the shell did not answer."
+  (exec-path-add! setup-extra-program-dirs)
+  (exec-path-from-shell!
+    (lambda (added)
+      ;; another node can have another global bin
+      (set! *setup--npm-bin* 'unknown)
+      (run-hooks 'exec-path-changed-hook)
+      (when k (k added)))))
+
+;; an install terminal says it finished: the program can be in a directory
+;; that only a new shell has on PATH
+(define (setup--installed-heard buf name value)
+  (when (equal? name "compos-setup") (setup-refresh-path!)))
+(add-hook! 'terminal-var-hook 'setup--installed-heard)
 
 (define (setup--adopt-npm-command! name)
   "When the program of connector NAME is not on PATH but npm installed it,
@@ -123,7 +139,7 @@
     (let* ((cmd (plist-get (connector-config name) 'cmd))
            (program (and (string? cmd) (setup--cmd-program cmd)))
            (full (and program (not (equal? (substring program 0 1) "/"))
-                      (not (setup--on-path? program))
+                      (not (setup--which program))
                       (setup--npm-program program))))
       (when full
         (customize-save! 'agent-connector-command-overrides
@@ -761,6 +777,16 @@
 
 (effects! '(write execute external))
 
+(define-command "exec-path-from-shell"
+  "Read PATH again from your login shell, so that agents find new programs"
+  (lambda ()
+    (setup-refresh-path!
+      (lambda (added)
+        (message
+          (cond ((not added) "PATH: the login shell did not answer; PATH is unchanged")
+                ((null? added) "PATH: nothing new in the login shell")
+                (else (string-append "PATH: added " (string-join added ", ")))))))))
+
 (define-command "setup-install-connector"
   "Install the agent program of a connector in a terminal buffer"
   (lambda ()
@@ -862,7 +888,9 @@
 (public! 'bot-show-document-other-window!
   "(bot-show-document-other-window! BUFFER TITLE MARKDOWN SILENT?) — show bot documentation only in another window")
 (public! 'setup-report "(setup-report) — secret-free first-run setup report")
-(effects! '(read execute))
+(effects! '(write execute))
+(public! 'setup-refresh-path! "(setup-refresh-path! [K]) — read PATH from the login shell again, then run exec-path-changed-hook and call K with the directories added, or #f")
+;; a usual install dir that is not on PATH yet goes on it
 (public! 'executable-find "(executable-find PROGRAM) — the full path of PROGRAM on PATH, in npm's bin or a usual install dir (macOS and Linux), else #f")
 ;; it runs `command -v` and `npm prefix -g` to look at PATH
 (effects! '(read execute))

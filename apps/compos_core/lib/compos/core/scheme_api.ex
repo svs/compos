@@ -1432,6 +1432,16 @@ defmodule Compos.Core.SchemeAPI do
             v -> v
           end
         end,
+      {"exec-path-from-shell!",
+       "(exec-path-from-shell! [CALLBACK]) — read PATH from the user's login shell and put it before the daemon's own, for every program started after. Answers the directories added, or #f when the shell gave none in time. With CALLBACK, run in a Task and return :void at once; CALLBACK gets the answer."} =>
+        fn
+          [] -> exec_path_answer(Compos.Core.ExecPath.refresh())
+          # off the lane, a slow profile gets a second and longer try
+          [cb] -> async_dispatch(cb, fn -> exec_path_answer(Compos.Core.ExecPath.refresh(limits: [5, 20])) end)
+        end,
+      {"exec-path-add!",
+       "(exec-path-add! DIRS) — put each directory of DIRS that exists at the end of the daemon's PATH; answer the ones added."} =>
+        fn [dirs] -> Compos.Core.ExecPath.add(dirs) end,
       # This is mechanism, including for agent-attributed evals. Scheme's
       # permission policy is an overridable convenience, not an OS sandbox.
       {"shell-command->string",
@@ -3367,6 +3377,9 @@ defmodule Compos.Core.SchemeAPI do
 
   defp git_dispatch([callback | _], work, shape),
     do: async_dispatch(callback, fn -> git_value(work.(), shape) end)
+
+  defp exec_path_answer({:ok, added}), do: added
+  defp exec_path_answer({:error, _}), do: false
 
   # run WORK in a Task and hand its value to CALLBACK through the Session —
   # the single writer of the interpreter store. The closure stays rooted in

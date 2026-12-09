@@ -204,6 +204,35 @@
         (check-equal! *default-connector* "gemini-nano"
                       "the first runnable connector is the fallback")))))
 
+;;; --- PATH ---------------------------------------------------------------------
+
+(deftest 'what-setup-finds-in-a-usual-directory-is-on-path
+  "a directory an installer made after the boot goes on PATH, where a chat looks"
+  (lambda ()
+    (let ((found #f) (dirs #f))
+      (with-stubs
+        (list (list 'setup--npm-program (lambda (program) #f))
+              (list 'setup--which (lambda (program) (and found "/zz/bin/zz-agent")))
+              (list 'exec-path-add! (lambda (ds) (set! dirs ds) (set! found #t) '("/zz/bin"))))
+        (lambda ()
+          (check-equal! (executable-find "zz-agent") "/zz/bin/zz-agent" "found")
+          (check-equal! dirs setup-extra-program-dirs "the usual directories"))))))
+
+(deftest 'a-finished-install-reads-the-shell-path-again
+  "only the install's own terminal variable reads PATH; the hook runs after"
+  (lambda ()
+    (let ((reads 0) (heard 0))
+      (with-stubs
+        (list (list 'exec-path-add! (lambda (ds) '()))
+              (list 'exec-path-from-shell! (lambda (k) (set! reads (+ reads 1)) (k '("/zz/bin"))))
+              (list 'run-hooks (lambda (h) (when (equal? h 'exec-path-changed-hook) (set! heard (+ heard 1))))))
+        (lambda ()
+          (setup--installed-heard "*zz*" "other" "x")
+          (check-equal! reads 0 "another variable")
+          (setup--installed-heard "*zz*" "compos-setup" "installed 1")
+          (check-equal! reads 1 "the install's variable")
+          (check-equal! heard 1 "the hook ran"))))))
+
 ;;; --- install a coding agent ----------------------------------------------------
 
 (define (setup-test--with-present present fn)

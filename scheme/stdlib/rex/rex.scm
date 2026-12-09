@@ -632,9 +632,8 @@
   ;; *rex*<2> on another group) is not the one on screen
   (debounce! "rex-redraw" 60
     (lambda (_)
-      (for-each (lambda (b)
-                  (when (equal? (buffer-local-value 'mode-name b) *rex-mode*) (list-refresh! b)))
-                (buffer-list)))
+      (for-each list-refresh!
+                (filter buffer-exists? (buffer-find (list 'modes (list *rex-mode*))))))
     #f))
 
 (define (rex--claim! buf role)

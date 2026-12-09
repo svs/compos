@@ -44,12 +44,12 @@
 (add-hook! 'theme-monospace-hook 'preview--refresh-family!)
 
 ;; Rows draw on the text surface, so they read the settings themselves.
+(define (preview--repaint-buffer! buf)
+  (when (buffer-local-value 'preview-rows buf)
+    (preview--rows-look! buf)))
+
 (define (preview--repaint-rows!)
-  (for-each
-    (lambda (buf)
-      (when (buffer-local-value 'preview-rows buf)
-        (preview--rows-look! buf)))
-    (buffer-list)))
+  (buffer-invalidate-all! 'preview-rows preview--repaint-buffer!))
 
 (defcustom 'preview-font-family *preview-serif*
   "Font family for rendered preview pages."

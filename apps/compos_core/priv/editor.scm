@@ -764,14 +764,72 @@
 
 ;; run buffer-refresh-hook for BUF when it has pending work; the keys go
 ;; first, so a handler that marks again stays pending
+(unless (boundp '*shown-epochs*) (set-symbol-value! '*shown-epochs* '()))
+
+(effects! '(read))
+;; unique live buffers currently shown in any window of any frame
+(define (visible-buffers-all)
+  (let loop ((ws (window-list-all)) (acc '()))
+    (if (null? ws)
+        (reverse acc)
+        (let ((b (cadr (car ws))))
+          (if (or (member b acc) (not (buffer-exists? b)))
+              (loop (cdr ws) acc)
+              (loop (cdr ws) (cons b acc)))))))
+
+(effects! '(write))
+;; stamp BUF as current for epoch KEY so showing BUF later skips re-running it
+(define (buffer-epoch-current! buf key)
+  (let ((spec (alist-get *shown-epochs* key)))
+    (when (and spec (buffer-exists? buf))
+      (let* ((gen (car spec))
+             (seen (or (buffer-local-value 'shown-epochs buf) '())))
+        (unless (equal? (alist-get seen key) gen)
+          (desktop-skip! buf 'shown-epochs)
+          (buffer-set-local! buf 'shown-epochs (alist-put seen key gen)))))))
+
+(define (buffer-epochs--sync! buf)
+  (when (and (pair? *shown-epochs*) (buffer-exists? buf))
+    (let ((seen (or (buffer-local-value 'shown-epochs buf) '())))
+      (for-each
+        (lambda (entry)
+          (let* ((key (car entry))
+                 (spec (cadr entry))
+                 (gen (car spec))
+                 (fn (cadr spec)))
+            (unless (equal? (alist-get seen key) gen)
+              (set! seen (alist-put seen key gen))
+              (desktop-skip! buf 'shown-epochs)
+              (buffer-set-local! buf 'shown-epochs seen)
+              (when (buffer-exists? buf)
+                (fn buf)))))
+        *shown-epochs*))))
+
+;; bump epoch KEY, run FN on every visible buffer now, and defer hidden buffers until shown
+(define (buffer-invalidate-all! key fn)
+  (let* ((prev (alist-get *shown-epochs* key))
+         (gen (+ 1 (if prev (car prev) 0))))
+    (set! *shown-epochs* (alist-put *shown-epochs* key (list gen fn)))
+    (for-each
+      (lambda (buf)
+        (let ((seen (alist-put (or (buffer-local-value 'shown-epochs buf) '()) key gen)))
+          (desktop-skip! buf 'shown-epochs)
+          (buffer-set-local! buf 'shown-epochs seen))
+        (when (buffer-exists? buf)
+          (fn buf)))
+      (visible-buffers-all))
+    gen))
+
 (define (buffer-refresh-pending! buf)
-  (let ((keys (and (buffer-exists? buf) (buffer-local-value 'dirty? buf))))
-    (when (pair? keys)
-      (buffer-set-local! buf 'dirty? '())
-      (run-hook-with-args 'buffer-refresh-hook buf keys))))
+  (when (buffer-exists? buf)
+    (let ((keys (buffer-local-value 'dirty? buf)))
+      (when (pair? keys)
+        (buffer-set-local! buf 'dirty? '())
+        (run-hook-with-args 'buffer-refresh-hook buf keys)))
+    (buffer-epochs--sync! buf)))
 
 (define (buffer-refresh-visible!)
-  (for-each (lambda (w) (buffer-refresh-pending! (cadr w))) (window-list-all)))
+  (for-each buffer-refresh-pending! (visible-buffers-all)))
 
 ;; A hidden buffer is not drawn. Work that only changes how a buffer looks
 ;; runs when a window in some frame shows it: the newest THUNK for KEY waits,
@@ -1834,7 +1892,8 @@
   (when (boundp (quote apropos-reload-finished!))
     (apropos-reload-finished!))
   (let* ((modes *reload-touched*)
-         (bufs (reload--buffers-to-rebuild modes)))
+         (bufs (begin (reload--bump-modes! modes)
+                      (reload--buffers-to-rebuild modes))))
     (set! *reload-touched* '())
     ;; The list is taken before any buffer is rebuilt, and a rebuild can
     ;; outlive a buffer: a chat closed meanwhile is gone by its turn. Check
@@ -1861,18 +1920,19 @@
 
 (define (reload--visible-buffers)
   (if *reload-refresh-visible*
-      (map (lambda (w) (car (cdr w))) (window-list-all))
+      (visible-buffers-all)
       '()))
 
-;; The buffers one reload must rebuild: every buffer wearing a mode the
-;; reload redefined, plus every visible buffer. Once each, live only.
+;; The buffers one reload rebuilds immediately: only visible buffers.
+;; Hidden buffers wearing a redefined mode are marked stale via
+;; *mode-reload-gen* and rebuild lazily on show (runtime--repair-shown!).
 (define (reload--buffers-to-rebuild modes)
-  (let loop ((bs (append (reload--mode-buffers modes) (reload--visible-buffers)))
-             (acc '()))
-    (cond ((null? bs) (reverse acc))
-          ((or (member (car bs) acc) (not (buffer-exists? (car bs))))
-           (loop (cdr bs) acc))
-          (else (loop (cdr bs) (cons (car bs) acc))))))
+  (if *reload-refresh-visible*
+      (visible-buffers-all)
+      (if (null? modes)
+          '()
+          (filter (lambda (b) (buffer-wears-mode? b modes))
+                  (visible-buffers-all)))))
 
 ;; Does B wear one of MODES, as its major mode or as a minor mode?
 (define (buffer-wears-mode? b modes)
@@ -1881,13 +1941,6 @@
     (cond ((null? names) #f)
           ((and (car names) (member (car names) modes)) #t)
           (else (loop (cdr names))))))
-
-(define (reload--mode-buffers modes)
-  (if (null? modes)
-      '()
-      (filter (lambda (b)
-                (and (buffer-exists? b) (buffer-wears-mode? b modes)))
-              (buffer-list))))
 
 (domain! 'unknown)
 (effects! '(unknown))
@@ -3127,6 +3180,38 @@
 ;; runs the restore first (keymap--lookup-here). The set lives in memory
 ;; only: a restart starts it empty.
 (define *runtime-restored* '())
+(defvar '*mode-reload-gen* '())
+
+(define (runtime--mode-gen name)
+  (or (alist-get *mode-reload-gen* name) 0))
+
+(define (reload--bump-modes! modes)
+  (for-each (lambda (m)
+              (set! *mode-reload-gen*
+                (alist-put *mode-reload-gen* m (+ 1 (runtime--mode-gen m)))))
+            modes))
+
+(define (runtime--stamp-mode! buf name)
+  (let ((g (runtime--mode-gen name)))
+    (when (and (> g 0) (buffer-exists? buf))
+      (let ((seen (or (buffer-local-value 'runtime-mode-gens buf) '())))
+        (unless (equal? (alist-get seen name) g)
+          (desktop-skip! buf 'runtime-mode-gens)
+          (buffer-set-local! buf 'runtime-mode-gens (alist-put seen name g)))))))
+
+(define (runtime--modes-stale? buf)
+  (if (or (null? *mode-reload-gen*) (not (buffer-exists? buf)))
+      #f
+      (let ((seen (or (buffer-local-value 'runtime-mode-gens buf) '()))
+            (names (cons (buffer-local-value 'mode-name buf)
+                         (or (buffer-local-value 'minor-modes buf) '()))))
+        (let loop ((ns names))
+          (cond ((null? ns) #f)
+                ((and (car ns)
+                      (> (runtime--mode-gen (car ns))
+                         (or (alist-get seen (car ns)) 0)))
+                 #t)
+                (else (loop (cdr ns))))))))
 
 (define (runtime--mark! buf)
   (unless (member buf *runtime-restored*)
@@ -3138,8 +3223,9 @@
 
 (define (runtime-owed? buf)
   (and (string? buf)
-       (buffer-local-value 'mode-name buf)
-       (not (member buf *runtime-restored*))))
+       (or (and (buffer-local-value 'mode-name buf)
+                (not (member buf *runtime-restored*)))
+           (runtime--modes-stale? buf))))
 (public! 'runtime-owed? "(runtime-owed? BUF) — #t when BUF has a mode but its mode setup has not run in this daemon run")
 (catalog-meta! 'function "runtime-owed?" 'domain 'buffers 'effects '(read))
 
@@ -3166,6 +3252,7 @@
          (old (buffer-local-value 'mode-name buf))
          (changed (and old (not (equal? old name)))))
     (runtime--mark! buf)
+    (runtime--stamp-mode! buf name)
     (when changed (run-hooks 'change-major-mode-hook))
     ;; a change of major mode starts the buffer's own map afresh, as
     ;; use-local-map does in Emacs. The mode's setup puts its keys back,
@@ -3437,6 +3524,7 @@
     (unless (member name cur)
       (buffer-set-local! buf 'minor-modes (cons name cur))))
   (minor-mode--attach-map! buf name)
+  (runtime--stamp-mode! buf name)
   (let ((setup (mode-get name 'setup)))
     (when setup (setup buf)))
   ;; NAME-hook runs in the buffer, as a minor mode's hook does in Emacs
@@ -3609,6 +3697,7 @@
   (for-each
     (lambda (name)
       (minor-mode--attach-map! buf name)
+      (runtime--stamp-mode! buf name)
       (let ((setup (mode-get name 'setup)))
         (when setup (setup buf))))
     (reverse (or (buffer-local-value 'minor-modes buf) '()))))
@@ -7990,6 +8079,10 @@
 (public! 'cache-wake! "(cache-wake! BUF) — refresh only when the cache is stale; the wake rule for restored and previewed buffers")
 (public! 'buffer-mark-dirty! "(buffer-mark-dirty! BUF KEY) — KEY's work on hidden BUF waits; buffer-refresh-hook runs (BUF KEYS) one time when a window shows it")
 (public! 'buffer-shown? "(buffer-shown? BUF) — #t when a window in any frame shows BUF")
+(public! 'visible-buffers-all "(visible-buffers-all) — unique live buffers currently shown in any window of any frame")
+(public! 'buffer-epoch-current! "(buffer-epoch-current! BUF KEY) — mark BUF current for epoch KEY so showing BUF skips re-running it")
+(public! 'buffer-invalidate-all! "(buffer-invalidate-all! KEY FN) — bump epoch KEY, run FN on visible buffers now, and defer hidden buffers until shown")
+(catalog-meta! 'function "buffer-invalidate-all!" 'domain 'buffers 'effects '(write execute))
 (public! 'buffer-request-refresh! "(buffer-request-refresh! BUF KEY THUNK) - coalesce reload requests by KEY; run the latest THUNK on the UI lane when BUF is visible")
 (catalog-meta! 'function "buffer-request-refresh!" 'domain 'buffers 'effects '(write execute))
 (public! 'buffer-when-shown! "(buffer-when-shown! BUF KEY THUNK [NOW?]) — run THUNK now when BUF is shown (or NOW?), else keep the newest THUNK for KEY and run it once when a window shows BUF")
@@ -8227,6 +8320,7 @@
     target-at font-lock-keywords mode-link-syntax minor-mode-keymap
     focus-key registry-list registry-lookup registry-names
     globalized-minor-mode-on? editing-state? buffer-dirty? buffer-shown?
+    visible-buffers-all
     default-value fold-get llm-model))
 (for-each (lambda (n) (catalog-meta! 'function (symbol->string n) 'effects '(read external spend)))
   '(llm-with-model))
@@ -8236,7 +8330,7 @@
   '(read-string read-file-name))
 (for-each (lambda (n) (catalog-meta! 'function (symbol->string n) 'effects '(write)))
   '(add-paste-hook! remove-paste-hook! bind-prefix! buffer-at-point-map!
-    buffer-clear-dirty! buffer-mark-dirty! buffer-refresh-pending!
+    buffer-clear-dirty! buffer-epoch-current! buffer-mark-dirty! buffer-refresh-pending!
     buffer-when-shown! cache-declare! cache-refresh! cache-stamp!
     cache-wake! define-derived-mode define-globalized-minor-mode!
     define-mode define-prefix-command defvar defvar-local editing-quit!

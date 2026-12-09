@@ -429,8 +429,8 @@
 ;;; ------------------------------------------------------------- ask
 (effects! '(write))
 (define (questions--redraw!)
-  (for-each (lambda (b) (when (and (equal? (buffer-local-value 'mode-name b) *questions-mode*) (app-watching? b)) (list-refresh! b)))
-            (buffer-list)))
+  (for-each (lambda (b) (when (app-watching? b) (list-refresh! b)))
+            (filter buffer-exists? (buffer-find (list 'modes (list *questions-mode*))))))
 
 (define (questions--live? q) (eq? (plist-get q 'kind) 'live))
 

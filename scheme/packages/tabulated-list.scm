@@ -3224,8 +3224,8 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
   (let ((mode (buffer-local-value 'mode-name buf)))
     (if (and mode (equal? buf (plist-get (or (list-mode-opts mode) '()) 'buffer)))
         (cons buf (filter (lambda (b) (and (not (equal? b buf))
-                                           (equal? (buffer-local-value 'mode-name b) mode)))
-                          (buffer-list)))
+                                           (buffer-exists? b)))
+                          (buffer-find (list 'modes (list mode)))))
         (list buf))))
 
 ;; a package redraws its list by the name it gave the mode; the copies

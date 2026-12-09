@@ -393,8 +393,10 @@ loads once, before its first test"
 (define (tb--redraw-details! buf)
   (for-each (lambda (d)
               (when (equal? (buffer-local-value 'test-browser-listing d) buf)
-                (buffer-set-text! d (tb--detail-text buf (buffer-local-value 'test-browser-row d)) #t)))
-            (buffer-list)))
+                (buffer-when-shown! d 'tb-detail
+                  (lambda ()
+                    (buffer-set-text! d (tb--detail-text buf (buffer-local-value 'test-browser-row d)) #t)))))
+            (filter buffer-exists? (buffer-find '(modes ("test-browser-detail-mode"))))))
 
 (effects! '(write display))
 

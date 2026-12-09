@@ -675,7 +675,7 @@
                 (buffer-set-local! buf 'dired-stale #f)
                 (dired-refresh-buffer! buf))
               (buffer-set-local! buf 'dired-stale #t))))
-      (buffer-list))))
+      (filter buffer-exists? (buffer-find '(modes ("Dired")))))))
 
 (add-hook! 'buffer-shown-hook
   (lambda (buf)

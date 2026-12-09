@@ -1367,7 +1367,7 @@
                 (buffer-clear-dirty! b 'diff)
                 (diff-refresh b))
               (buffer-mark-dirty! b 'diff))))
-      (buffer-list))))
+      (filter buffer-exists? (buffer-find '(modes ("diff-mode" "diff-show")))))))
 
 ;;; --- the plain view -----------------------------------------------------------
 

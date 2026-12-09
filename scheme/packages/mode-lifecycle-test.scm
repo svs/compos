@@ -523,8 +523,9 @@
       r)))
 
 (deftest 'a-reload-re-runs-the-setup-where-the-mode-it-named-is-worn
-  "a major or minor mode redefined inside the bracket rebuilds its wearers alone; a definition outside it, or no mode at all, rebuilds nothing"
+  "a redefined major or minor mode rebuilds visible wearers now and defers hidden wearers until shown"
   (lambda ()
+   (ml--frame-kept (lambda ()
     (ml--major! "zz-ml-hr-mode" 1)
     (ml--major! "zz-ml-hr-other" 1)
     (ml--minor! "zz-ml-hr-minor" 1)
@@ -533,6 +534,7 @@
     (with-current-buffer ml--hr-a (lambda () (set-mode! "zz-ml-hr-mode")))
     (with-current-buffer ml--hr-b (lambda () (set-mode! "zz-ml-hr-other")))
     (enable-minor-mode! ml--hr-b "zz-ml-hr-minor")
+    (delete-other-windows!)
     (check-equal! (buffer-local-value 'zz-ml-stamp ml--hr-a) 1 "the mode set the buffer up once")
     (check-equal! (buffer-local-value 'zz-ml-minor-stamp ml--hr-b) 1 "the minor setup ran once")
 
@@ -540,22 +542,39 @@
     (reload-begin!)
     (check-equal! (ml--modes-only reload-finish!) 0 "no mode named, no buffer touched")
 
-    ;; one reload, redefining one of the two major modes
+    ;; hidden buffers wearing a redefined major mode are not rebuilt during reload-finish!
     (reload-begin!)
     (ml--major! "zz-ml-hr-mode" 2)
-    (check-equal! (ml--modes-only reload-finish!) 1 "one buffer wore the mode the reload named")
-    (check-equal! (buffer-local-value 'zz-ml-stamp ml--hr-a) 2 "it took the new setup")
-    (check-equal! (buffer-local-value 'zz-ml-stamp ml--hr-b) 1 "the other mode was left alone")
+    (check-equal! (ml--modes-only reload-finish!) 0 "hidden wearer waits until shown")
+    (check-equal! (buffer-local-value 'zz-ml-stamp ml--hr-a) 1 "hidden buffer was not rebuilt yet")
+    (check-true! (runtime-owed? ml--hr-a) "hidden wearer is marked owed")
+    (check-false! (runtime-owed? ml--hr-b) "the other mode was left alone")
 
-    ;; a minor mode is worn in a buffer-local list, and counts the same way
+    ;; showing the hidden wearer runs the new setup automatically
+    (switch-to-buffer! ml--hr-a)
+    (window-configuration-changed!)
+    (check-equal! (buffer-local-value 'zz-ml-stamp ml--hr-a) 2 "showing it ran the new setup")
+    (check-false! (runtime-owed? ml--hr-a) "and cleared the owed mark")
+
+    ;; a visible wearer rebuilds immediately when its mode is redefined
+    (reload-begin!)
+    (ml--major! "zz-ml-hr-mode" 3)
+    (check-equal! (ml--modes-only reload-finish!) 1 "visible wearer rebuilt at once")
+    (check-equal! (buffer-local-value 'zz-ml-stamp ml--hr-a) 3 "visible buffer took the new setup")
+
+    ;; a minor mode follows the same rule: hidden waits, showing rebuilds it
     (reload-begin!)
     (ml--minor! "zz-ml-hr-minor" 2)
-    (check-equal! (ml--modes-only reload-finish!) 1 "the buffer wearing the minor mode was rebuilt")
-    (check-equal! (buffer-local-value 'zz-ml-minor-stamp ml--hr-b) 2 "with the new setup")
+    (check-equal! (ml--modes-only reload-finish!) 0 "hidden minor-mode wearer waits")
+    (check-equal! (buffer-local-value 'zz-ml-minor-stamp ml--hr-b) 1 "hidden minor setup did not run yet")
+    (check-true! (runtime-owed? ml--hr-b) "hidden minor wearer is owed")
+    (switch-to-buffer! ml--hr-b)
+    (window-configuration-changed!)
+    (check-equal! (buffer-local-value 'zz-ml-minor-stamp ml--hr-b) 2 "showing it ran the new minor setup")
 
     (disable-minor-mode! ml--hr-b "zz-ml-hr-minor")
     (buffer-kill! ml--hr-a)
-    (buffer-kill! ml--hr-b)))
+    (buffer-kill! ml--hr-b)))))
 
 (deftest 'a-reload-rebuilds-the-buffers-you-can-see-unless-the-refresh-is-off
   "a setup fn calls helpers the same save can change without touching define-mode; a session whose setup is expensive opts out"

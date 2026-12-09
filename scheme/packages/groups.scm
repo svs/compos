@@ -869,6 +869,7 @@ is forgotten and that group falls back to creation order in the switcher."
          (color (or (group-color-hex (buffer-tab-color b))
                     (and record (group-color-hex (group-record-color record))))))
     (modeline-cache-set! b 'group name 'group-color color)
+    (buffer-epoch-current! b 'modeline-group)
     name))
 
 ;;; Tab colors. A buffer may wear a color of its own on its header tab, one
@@ -885,11 +886,11 @@ is forgotten and that group falls back to creation order in the switcher."
 (define (buffer-set-tab-color! buf slot)
   (buffer-set-local! buf 'tab-color (and (group-color-slot? slot) slot))
   (buffer-modeline-group-refresh! buf)
-  ;; the lists that show it redraw their rows
+  ;; the visible lists that show it redraw their rows
   (for-each (lambda (b)
-              (when (and (list-mode-of b) (buffer-shown? b))
+              (when (list-mode-of b)
                 (list-render! b #t)))
-            (buffer-list))
+            (visible-buffers-all))
   (buffer-tab-color buf))
 
 (define (buffer-tab-color-target)
@@ -938,8 +939,8 @@ is forgotten and that group falls back to creation order in the switcher."
 (add-hook! 'buffer-refresh-hook 'group--display-on-refresh!)
 
 (define (modeline-groups-refresh!)
-  ;; the list can name a buffer that sleeps or died: a local set there exits
-  (for-each buffer-modeline-group-refresh! (filter buffer-exists? (buffer-list)))
+  ;; refresh visible buffers now; hidden buffers refresh lazily when shown
+  (buffer-invalidate-all! 'modeline-group buffer-modeline-group-refresh!)
   #t)
 
 ;; Install derived color locals for buffers that predate this package reload.
@@ -1469,8 +1470,7 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; those facts for the width available in the bar.
 (define (frame-group-label-refresh!)
   (group-frame-style-set! (selected-frame) (frame-local 'current-group))
-  (groups--tabs-bump!)
-  (modeline-groups-refresh!))
+  (groups--tabs-bump!))
 
 ;; a reattached frame keeps its group in its frame-locals, but the Elixir
 ;; frame behind it is new and its label is empty — so push it on attach

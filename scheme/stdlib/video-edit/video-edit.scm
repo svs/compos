@@ -2166,11 +2166,12 @@ A take said again after the pause is a retake: its first words match words just 
 (define (video-edit--cut-here) (buffer-local-value 'video-edit-cut (current-buffer)))
 
 (define (video-edit--cut-redraw-all! edit)
-  (for-each (lambda (b) (when (and (equal? (buffer-local-value 'mode-name b) "video-edit-cut-mode")
-                                   (pair? (buffer-local-value 'video-edit-cut b))
-                                   (equal? (car (buffer-local-value 'video-edit-cut b)) edit))
-                          (video-edit-cut-page-draw! b)))
-            (buffer-list)))
+  (for-each (lambda (b)
+              (when (and (pair? (buffer-local-value 'video-edit-cut b))
+                         (equal? (car (buffer-local-value 'video-edit-cut b)) edit))
+                (buffer-when-shown! b 'video-edit-cut
+                  (lambda () (video-edit-cut-page-draw! b)))))
+            (filter buffer-exists? (buffer-find '(modes ("video-edit-cut-mode"))))))
 
 (advice-add! 'video-edit--refresh-views! 'around 'video-edit-cut-pages
   (lambda (next buf . args) (let ((r (apply next (cons buf args)))) (video-edit--cut-redraw-all! buf) r)))

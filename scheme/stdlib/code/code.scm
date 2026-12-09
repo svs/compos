@@ -1020,12 +1020,12 @@
 
 (defgroup 'code "Coding with an agent.")
 
-;; re-apply to every live code-mode buffer so a customize change takes hold
+;; re-apply to visible code-mode buffers now and hidden ones when shown
+(define (code-mode--refresh-buffer! buf)
+  (when (minor-mode-on? buf "code-mode") (workspace-mode-apply! "code-mode" buf)))
+
 (define (code-mode--refresh! _v)
-  (for-each
-    (lambda (buf)
-      (when (minor-mode-on? buf "code-mode") (workspace-mode-apply! "code-mode" buf)))
-    (buffer-list)))
+  (buffer-invalidate-all! 'code-mode code-mode--refresh-buffer!))
 
 (defcustom 'code-presets '(compos)
   "Tool presets loaded whenever code-mode is active. `compos` is the editor's own tool registry, which is what lets the agent read and write buffers. Set a symbol list such as '(compos web) in ~/.compos/ai-config.scm."

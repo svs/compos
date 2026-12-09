@@ -190,9 +190,10 @@
   (ignore-errors
     (lambda ()
       (for-each (lambda (b)
-                  (when (equal? (buffer-local-value 'mode-name b) "todo-detail-mode")
-                    (todo--detail-render! b)))
-                (buffer-list)))))
+                  (if (buffer-shown? b)
+                      (todo--detail-render! b)
+                      (buffer-mark-dirty! b 'todo-detail)))
+                (filter buffer-exists? (buffer-find '(modes ("todo-detail-mode"))))))))
 
 (define (agent-listen--put! l)
   (event-listener-start! (agent-listen--spec-for l))

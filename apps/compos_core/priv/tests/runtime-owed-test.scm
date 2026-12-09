@@ -59,3 +59,28 @@
         (check-equal! (task-await (task-spawn (lambda () (if (buffer-waking?) 'waking 'not))) 5000) 'not
                       "another job wakes none")))
     (check-false! (buffer-waking?) "and it ends")))
+
+(define *zz-epoch-hits* '())
+(define (zz--epoch-hit! b) (set! *zz-epoch-hits* (cons b *zz-epoch-hits*)))
+
+(deftest 'buffer-invalidate-all-skips-hidden-buffers-until-shown
+  "buffer-invalidate-all! runs on visible buffers now and runs on hidden buffers once when shown"
+  (lambda ()
+    (let ((shown (test-buffer! "zz-epoch-shown" "one"))
+          (hidden (test-buffer! "zz-epoch-hidden" "two"))
+          (prev (window-buffer (active-window))))
+      (delete-other-windows!)
+      (switch-to-buffer! shown)
+      (set! *zz-epoch-hits* '())
+      (buffer-invalidate-all! 'zz-epoch-test zz--epoch-hit!)
+      (check-true! (and (member shown *zz-epoch-hits*) #t) "visible buffer refreshed immediately")
+      (check-false! (and (member hidden *zz-epoch-hits*) #t) "hidden buffer was not refreshed")
+      (switch-to-buffer! hidden)
+      (check-true! (and (member hidden *zz-epoch-hits*) #t) "hidden buffer refreshed when shown")
+      (let ((count (length (filter (lambda (x) (equal? x hidden)) *zz-epoch-hits*))))
+        (buffer-refresh-pending! hidden)
+        (check-equal! (length (filter (lambda (x) (equal? x hidden)) *zz-epoch-hits*)) count
+                      "showing again without a new bump does not re-run"))
+      (when (and prev (buffer-exists? prev)) (switch-to-buffer! prev))
+      (buffer-kill! shown)
+      (buffer-kill! hidden))))

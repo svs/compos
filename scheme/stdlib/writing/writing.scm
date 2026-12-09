@@ -17,14 +17,14 @@
 (defgroup 'writing "Distraction-free writing.")
 
 ;; Re-apply presentation and layout separately: neither one implies the other.
+(define (writing--refresh-buffer! buf)
+  (when (minor-mode-on? buf "writing-mode")
+    (workspace-mode-apply! "writing-mode" buf))
+  (when (minor-mode-on? buf "writing-layout")
+    (writing--layout-apply! buf)))
+
 (define (writing--refresh! _v)
-  (for-each
-    (lambda (buf)
-      (when (minor-mode-on? buf "writing-mode")
-        (workspace-mode-apply! "writing-mode" buf))
-      (when (minor-mode-on? buf "writing-layout")
-        (writing--layout-apply! buf)))
-    (buffer-list)))
+  (buffer-invalidate-all! 'writing writing--refresh-buffer!))
 
 (defcustom 'writing-measure "120ch"
   "Column width of the centered text measure (any CSS length)."

@@ -528,11 +528,9 @@
   (*pdf-clear-render-cache!* path)
   (for-each
     (lambda (buf)
-      (when (and (equal? (pdf--buffer-path buf) path)
-                 (member (buffer-local-value 'mode-name buf)
-                         '("pdf-reader-mode" "pdf-edit-mode")))
-        (pdf--render! buf #t)))
-    (buffer-list))
+      (when (equal? (pdf--buffer-path buf) path)
+        (buffer-when-shown! buf 'pdf-render (lambda () (pdf--render! buf #t)))))
+    (filter buffer-exists? (buffer-find '(modes ("pdf-reader-mode" "pdf-edit-mode")))))
   path)
 
 (define (pdf--action verb label key)

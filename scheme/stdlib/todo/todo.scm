@@ -537,7 +537,7 @@
 (define todo-redraw-quiet-ms 1500)
 
 (define (todo--detail-buffers)
-  (filter (lambda (b) (equal? (buffer-local-value 'mode-name b) "todo-detail-mode")) (buffer-list)))
+  (filter buffer-exists? (buffer-find '(modes ("todo-detail-mode")))))
 
 (define (todo--changed!)
   (debounce! 'todo-changed todo-redraw-quiet-ms

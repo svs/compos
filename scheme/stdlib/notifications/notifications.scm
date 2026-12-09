@@ -94,7 +94,7 @@ first, so a notice that waits for you is not pushed off by status updates"
 
 (define (notifications--lists)
   "every notifications list, one per group"
-  (filter (lambda (n) (equal? (buffer-local-value 'mode-name n) "notifications-mode")) (buffer-list)))
+  (filter buffer-exists? (buffer-find '(modes ("notifications-mode")))))
 
 (define (notifications-done! seq)
   "the notice SEQ is dealt with: off the screen, out of the bell and the list"

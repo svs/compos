@@ -557,11 +557,13 @@
     (when (buffer-known? l)
       (list-refresh! l)
       (for-each (lambda (b)
-                  (let ((r (buffer-local-value 'ai-row b)))
-                    (when r (ai--render-page! b (if (equal? (plist-get r 'kind) "model")
-                                                    (or (find (lambda (x) (equal? (plist-get x 'id) (plist-get r 'id))) (ai--model-rows)) r)
-                                                    r)))))
-                (filter (lambda (b) (equal? (buffer-local-value 'mode-name b) "ai-detail-mode")) (buffer-list))))))
+                  (buffer-when-shown! b 'ai-detail
+                    (lambda ()
+                      (let ((r (buffer-local-value 'ai-row b)))
+                        (when r (ai--render-page! b (if (equal? (plist-get r 'kind) "model")
+                                                        (or (find (lambda (x) (equal? (plist-get x 'id) (plist-get r 'id))) (ai--model-rows)) r)
+                                                        r)))))))
+                (filter buffer-exists? (buffer-find '(modes ("ai-detail-mode"))))))))
 
 (define (ai--on-change buf) (ai--redraw!))
 (add-hook! 'llm-config-changed-hook 'ai--on-change)

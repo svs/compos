@@ -627,7 +627,8 @@
   ;; the painter replaces morg's source faces; left on, every construct
   ;; wore its face twice (the code span read f-morg-code f-morg-code)
   (overlay-set! buf 'morg '())
-  (markdown--apply! buf))
+  (markdown--apply! buf)
+  (buffer-epoch-current! buf 'markdown-mermaid))
 
 (define (markdown-paint-off! buf)
   (buffer-set-local! buf 'markdown-paint #f)
@@ -636,14 +637,15 @@
   (when (and (boundp 'morg-refontify!) (buffer-derived-mode? buf "morg-mode"))
     (morg-refontify! buf)))
 
-;; a diagram that lands repaints the drawn pages that hold a mermaid block
+(define (markdown--mermaid-refresh! b)
+  (when (and (buffer-exists? b) (buffer-local-value 'markdown-paint b)
+             (string-contains? (buffer-text b) "```mermaid"))
+    (markdown-refontify! b)))
+
+;; a diagram that lands repaints visible drawn pages now and hidden ones when shown
 (mermaid-on-drawn! "markdown"
   (lambda ()
-    (for-each (lambda (b)
-                (when (and (buffer-exists? b) (buffer-local-value 'markdown-paint b)
-                           (string-contains? (buffer-text b) "```mermaid"))
-                  (markdown-refontify! b)))
-              (buffer-list))))
+    (buffer-invalidate-all! 'markdown-mermaid markdown--mermaid-refresh!)))
 
 (public! 'markdown-paint-on! "(markdown-paint-on! BUF) — draw BUF's Markdown in place (preview-mode's painter)")
 (public! 'markdown-paint-off! "(markdown-paint-off! BUF) — take the in-place drawing off BUF")

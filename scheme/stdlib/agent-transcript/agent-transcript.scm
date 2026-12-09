@@ -1439,6 +1439,33 @@
                   (if hit (cadr hit) (chat-view-block buf b open))))
               raw))))))
 
+(define (chat-view--waits-card buf)
+  "() or the one card saying what chat BUF waits on you for, from its turn summary;
+a blocked chat's card ends with Unblock, so the last thing on screen is the way on"
+  (let ((why (buffer-local-value 'chat-goal-why buf))
+        (goal (buffer-local-value 'chat-goal-status buf)))
+    (cond
+      ((or (buffer-local-value 'chat-turn-active buf)
+           (pair? (or (buffer-local-value 'chat-questions buf) '())))
+       '())
+      ((and (eq? goal 'needs-you) (string? why) (not (equal? (string-trim why) "")))
+       (list (list 'tag "c-question" 'class "ag-question ag-filed-question" 'attrs '(("kind" "waits"))
+                   'children
+                   (list (chat-view--text "c-headline" "ag-question-title" (string-append "Waits on you: " why))
+                         (chat-view--text "c-hint" "ag-question-hint" "Type your answer below.")))))
+      ((eq? goal 'blocked)
+       (list (list 'tag "c-question" 'class "ag-question ag-filed-question" 'attrs '(("kind" "blocked"))
+                   'children
+                   (list (chat-view--text "c-headline" "ag-question-title"
+                           (if (and (string? why) (not (equal? (string-trim why) "")))
+                               (string-append "Blocked: " why)
+                               "Blocked"))
+                         (list 'tag "c-answers" 'class "ag-question-answers"
+                               'children (list (chat-view--button "ag-btn answer" "chat-unblock" "Unblock")))
+                         (chat-view--text "c-hint" "ag-question-hint"
+                           "Unblock sends what you typed below, or tells it to carry on.")))))
+      (else '()))))
+
 (define (chat-view--filed-question q)
   "the card of a question this chat filed, Q being (ID QUESTION SUGGEST LABELS):
 one button per option, Answer… for your own words, Open for its page"
@@ -1480,6 +1507,9 @@ one button per option, Answer… for your own words, Open for its page"
     ;; the open questions this chat filed with questions-ask!: questions.scm
     ;; keeps 'chat-questions, and a click answers there as in M-x questions
     (map chat-view--filed-question (or (buffer-local-value 'chat-questions buf) '()))
+    ;; a chat whose turn ended waiting on you and that filed nothing: what it
+    ;; waits for sits here, over the input, so it is never up the transcript
+    (chat-view--waits-card buf)
     ;; the row is always there, blank when idle: it hides during a tool
     ;; call and comes back for thinking, and a row that comes and goes
     ;; moves the input up and down under the reader
@@ -1632,6 +1662,20 @@ one button per option, Answer… for your own words, Open for its page"
 (define-command "chat-help" "How to talk to an agent chat: sending, the queue, steering and the keys"
   (lambda () (help-doc! "Agent chats" chat-help--text)))
 
+(define (chat-unblock! buf)
+  "chat BUF is blocked no more: it leaves the Blocked section and is sent the draft in its input, else a word to carry on"
+  (let ((draft (string-trim (or (chat-input-text buf) ""))))
+    (buffer-set-local! buf 'chat-goal-status 'idle)
+    (buffer-set-local! buf 'chat-goal-why "")
+    (run-hook-with-args 'chat-status-hook buf 'idle "")
+    (with-current-buffer buf
+      (lambda ()
+        (chat-replace-input! buf (if (equal? draft "") "Unblocked: carry on." draft))
+        (run-command "agent-send")))
+    (chat-view-sync! buf)
+    buf))
+(public! 'chat-unblock! "(chat-unblock! BUF) -- chat BUF leaves Blocked and is sent the draft in its input, else a word to carry on")
+
 (add-hook! (list 'block-click 'chat)
   (lambda (buf id)
     (cond
@@ -1654,6 +1698,9 @@ one button per option, Answer… for your own words, Open for its page"
        #t)
       ((string-prefix? "chat-queued-now:" id)
        (chat-send-queued-now! buf (substring-bytes id 16 (string-byte-length id)))
+       #t)
+      ((equal? id "chat-unblock")
+       (chat-unblock! buf)
        #t)
       ((string-prefix? "chat-image-drop:" id)
        (chat-image-drop! buf (string->number (substring-bytes id 16 (string-byte-length id))))

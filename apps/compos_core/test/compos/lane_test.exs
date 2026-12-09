@@ -10,7 +10,7 @@ defmodule Compos.LaneTest do
   use ExUnit.Case, async: false
   import ExUnit.CaptureLog
 
-  alias Compos.Core.{Lane, Session}
+  alias Compos.Core.{Buffer, Lane, Session}
 
   test "a job whose caller died before its turn is skipped, and a live caller still runs" do
     lane = {:lane_test, System.unique_integer([:positive])}
@@ -229,6 +229,98 @@ defmodule Compos.LaneTest do
 
     send(worker, :timeout)
     assert_receive {:DOWN, ^ref, :process, ^worker, :normal}, 1_000
+  end
+
+  test "for_buffer gives each grouped buffer its own lane so they run concurrently" do
+    g = "grp:lane-test-#{System.unique_integer([:positive])}"
+    a = "zz-lane-a-#{System.unique_integer([:positive])}"
+    b = "zz-lane-b-#{System.unique_integer([:positive])}"
+    {:ok, _} = Compos.Core.create_buffer(a)
+    {:ok, _} = Compos.Core.create_buffer(b)
+    Buffer.set_local(a, "group", g)
+    Buffer.set_local(b, "group", g)
+
+    on_exit(fn ->
+      if Buffer.exists?(a), do: Compos.Core.kill_buffer(a)
+      if Buffer.exists?(b), do: Compos.Core.kill_buffer(b)
+    end)
+
+    assert Lane.for_buffer(a) == {:buffer, a}
+    assert Lane.for_buffer(b) == {:buffer, b}
+
+    me = self()
+
+    holder =
+      spawn(fn ->
+        Lane.run(
+          Lane.for_buffer(a),
+          fn _ ->
+            send(me, {:a_holding, self()})
+            receive do: (:release -> {:reply, :released})
+          end,
+          5_000,
+          "hold a"
+        )
+      end)
+
+    on_exit(fn -> if Process.alive?(holder), do: Process.exit(holder, :kill) end)
+    assert_receive {:a_holding, a_job}, 1_000
+
+    assert Lane.run(Lane.for_buffer(b), fn _ -> {:reply, :b_ran} end, 1_000, "run b") == :b_ran
+    send(a_job, :release)
+  end
+
+  test "fire_change runs grouped buffers off :ui and minibuffers on :ui" do
+    g = "grp:fc-test-#{System.unique_integer([:positive])}"
+    buf = "zz-fc-buf-#{System.unique_integer([:positive])}"
+    mb = " *minibuf-fc-#{System.unique_integer([:positive])}*"
+    {:ok, _} = Compos.Core.create_buffer(buf)
+    {:ok, _} = Compos.Core.create_buffer(mb)
+    Buffer.set_local(buf, "group", g)
+    Buffer.set_local(mb, "mode-name", "minibuffer-mode")
+
+    on_exit(fn ->
+      if Buffer.exists?(buf), do: Compos.Core.kill_buffer(buf)
+      if Buffer.exists?(mb), do: Compos.Core.kill_buffer(mb)
+    end)
+
+    me = self()
+    change = [%{pos: 0, inserted: "x", deleted: 0, source: :editor}]
+    {:ok, cb} = Session.call_named("eval-string", ["(lambda (p i d s) p)"])
+
+    ui_holder =
+      spawn(fn ->
+        Lane.run(
+          :ui,
+          fn _ ->
+            send(me, {:ui_held, self()})
+            receive do: (:release -> {:reply, :ok})
+          end,
+          5_000,
+          "hold ui"
+        )
+      end)
+
+    on_exit(fn -> if Process.alive?(ui_holder), do: Process.exit(ui_holder, :kill) end)
+    assert_receive {:ui_held, ui_job}, 1_000
+
+    # A regular buffer's change callback runs on its own lane even while :ui is blocked.
+    spawn(fn ->
+      res = Session.fire_change(cb, buf, change)
+      send(me, {:buf_done, res})
+    end)
+
+    assert_receive {:buf_done, :ok}, 1_000
+
+    # A minibuffer's change callback stays on :ui and waits until :ui is free.
+    spawn(fn ->
+      res = Session.fire_change(cb, mb, change)
+      send(me, {:mb_done, res})
+    end)
+
+    refute_receive {:mb_done, _}, 100
+    send(ui_job, :release)
+    assert_receive {:mb_done, :ok}, 1_000
   end
 
   defp wait_registered(lane) do

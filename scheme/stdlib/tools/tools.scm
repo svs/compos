@@ -2204,13 +2204,60 @@ a command's stamp is the stamp of the procedure it binds"
           (else (loop (cdr ps) (+ line (buffer--newlines new) (buffer--newlines (car ps)))
                       (cons line acc) (+ n 1))))))
 
+;; the byte offset of the one occurrence of NEEDLE in TEXT, or an error string.
+;; The three sentences below are the whole reason these helpers exist: a
+;; model that gets "occurs 3 times" fixes its own call on the next round.
+(define (buffer--one-hit-in text needle what)
+  (let ((hits (- (length (string-split text needle)) 1)))
+    (cond ((equal? hits 0)
+           (string-append "error: " what
+                          " not found — read the buffer and copy it exactly"))
+          ((> hits 1)
+           (string-append "error: " what " occurs "
+                          (number->string hits)
+                          " times — include surrounding text to make it unique"))
+          (else (string-index text needle)))))
+
+(define (buffer--one-hit b needle what)
+  (cond ((not (buffer-exists? b)) (string-append "no such buffer: " b))
+        ((equal? needle "") (string-append "error: " what " must be non-empty"))
+        (else (buffer--one-hit-in (buffer-text b) needle what))))
+
+;; Compute an edit against one (version, text) snapshot and commit it with
+;; version compare-and-swap inside the buffer process. A concurrent edit
+;; retries on a fresh snapshot so the write never lands at a stale offset.
+(define (buffer--cas-edit! b fn)
+  (if (not (buffer-exists? b))
+      (string-append "no such buffer: " b)
+      (let loop ((tries 4))
+        (let* ((ver (buffer-version b))
+               (text (buffer-text b))
+               (plan (fn text)))
+          (if (string? plan)
+              plan
+              (let ((pos (car plan))
+                    (len (cadr plan))
+                    (repl (caddr plan))
+                    (report (nth 3 plan)))
+                (if (buffer-replace-range! b pos len repl ver)
+                    (report pos)
+                    (if (> tries 1)
+                        (loop (- tries 1))
+                        "error: buffer changed concurrently -- retry the edit"))))))))
+
 (define (buffer-replace! b old new)
-  (let ((pos (buffer--one-hit b old "old text")))
-    (if (string? pos)
-        pos
-        (begin
-          (buffer-replace-range! b pos (string-byte-length old) new)
-          (string-append "edited " (buffer--after b pos (string-byte-length new)))))))
+  (cond ((not (buffer-exists? b)) (string-append "no such buffer: " b))
+        ((equal? old "") "error: old text must be non-empty")
+        (else
+          (buffer--cas-edit! b
+            (lambda (text)
+              (let ((pos (buffer--one-hit-in text old "old text")))
+                (if (string? pos)
+                    pos
+                    (list pos (string-byte-length old) new
+                          (lambda (at)
+                            (string-append "edited "
+                                           (buffer--after b at (string-byte-length new))))))))))))
 
 ;;; --- the rest of edit-file semantics ------------------------------------------
 ;;; buffer-replace! is the one-hit edit. These four are the operations an
@@ -2219,63 +2266,67 @@ a command's stamp is the stamp of the procedure it binds"
 ;;; addresses the buffer by TEXT the agent has read, never by offset, and
 ;;; every one reports what it did in a sentence the model can act on.
 
-;; the byte offset of the one occurrence of NEEDLE, or an error string.
-;; The three sentences below are the whole reason these helpers exist: a
-;; model that gets "occurs 3 times" fixes its own call on the next round.
-(define (buffer--one-hit b needle what)
-  (cond ((not (buffer-exists? b)) (string-append "no such buffer: " b))
-        ((equal? needle "") (string-append "error: " what " must be non-empty"))
-        (else
-          (let ((hits (- (length (string-split (buffer-text b) needle)) 1)))
-            (cond ((equal? hits 0)
-                   (string-append "error: " what
-                                  " not found — read the buffer and copy it exactly"))
-                  ((> hits 1)
-                   (string-append "error: " what " occurs "
-                                  (number->string hits)
-                                  " times — include surrounding text to make it unique"))
-                  (else (string-index (buffer-text b) needle)))))))
-
 (define (buffer-replace-all! b old new)
   (cond ((not (buffer-exists? b)) (string-append "no such buffer: " b))
         ((equal? old "") "error: old must be non-empty")
         (else
-          (let* ((text (buffer-text b))
-                 (hits (- (length (string-split text old)) 1)))
-            (if (= hits 0)
-                "error: old text not found — read the buffer and copy it exactly"
-                (begin
-                  ;; One buffer message, whatever the number of hits: another
-                  ;; Scheme evaluator cannot observe the delete half of a
-                  ;; replacement or interleave an edit between the halves.
-                  (buffer-replace-range!
-                    b 0 (string-byte-length text)
-                    (string-join (string-split text old) new))
-                  (string-append "replaced " (number->string hits)
-                                 (if (= hits 1) " occurrence" " occurrences")
-                                 " on " (buffer--hit-lines (string-split text old) new))))))))
+          (buffer--cas-edit! b
+            (lambda (text)
+              (let* ((pieces (string-split text old))
+                     (hits (- (length pieces) 1)))
+                (if (= hits 0)
+                    "error: old text not found — read the buffer and copy it exactly"
+                    ;; One buffer message with version CAS: another Scheme evaluator
+                    ;; cannot observe the delete half or interleave an edit.
+                    (list 0 (string-byte-length text)
+                          (string-join pieces new)
+                          (lambda (_at)
+                            (string-append "replaced " (number->string hits)
+                                           (if (= hits 1) " occurrence" " occurrences")
+                                           " on " (buffer--hit-lines pieces new)))))))))))
 
 (define (buffer-insert-before! b anchor text)
-  (let ((pos (buffer--one-hit b anchor "anchor")))
-    (if (string? pos)
-        pos
-        (begin (buffer-insert! b pos text)
-               (string-append "inserted " (buffer--after b pos (string-byte-length text)))))))
+  (cond ((not (buffer-exists? b)) (string-append "no such buffer: " b))
+        ((equal? anchor "") "error: anchor must be non-empty")
+        (else
+          (buffer--cas-edit! b
+            (lambda (cur)
+              (let ((pos (buffer--one-hit-in cur anchor "anchor")))
+                (if (string? pos)
+                    pos
+                    (list pos 0 text
+                          (lambda (at)
+                            (string-append "inserted "
+                                           (buffer--after b at (string-byte-length text))))))))))))
 
 (define (buffer-insert-after! b anchor text)
-  (let ((pos (buffer--one-hit b anchor "anchor")))
-    (if (string? pos)
-        pos
-        (let ((at (+ pos (string-byte-length anchor))))
-          (buffer-insert! b at text)
-          (string-append "inserted " (buffer--after b at (string-byte-length text)))))))
+  (cond ((not (buffer-exists? b)) (string-append "no such buffer: " b))
+        ((equal? anchor "") "error: anchor must be non-empty")
+        (else
+          (buffer--cas-edit! b
+            (lambda (cur)
+              (let ((pos (buffer--one-hit-in cur anchor "anchor")))
+                (if (string? pos)
+                    pos
+                    (let ((at (+ pos (string-byte-length anchor))))
+                      (list at 0 text
+                            (lambda (p)
+                              (string-append "inserted "
+                                             (buffer--after b p (string-byte-length text)))))))))))))
 
 (define (buffer-delete-text! b old)
-  (let ((pos (buffer--one-hit b old "text")))
-    (if (string? pos)
-        pos
-        (begin (buffer-delete-range! b pos (string-byte-length old))
-               (string-append "deleted, now " (buffer--after b pos 0))))))
+  (cond ((not (buffer-exists? b)) (string-append "no such buffer: " b))
+        ((equal? old "") "error: text must be non-empty")
+        (else
+          (buffer--cas-edit! b
+            (lambda (cur)
+              (let ((pos (buffer--one-hit-in cur old "text")))
+                (if (string? pos)
+                    pos
+                    (list pos (string-byte-length old) ""
+                          (lambda (at)
+                            (string-append "deleted, now "
+                                           (buffer--after b at 0)))))))))))
 
 (category! 'editing)
 (public! 'buffer-replace!

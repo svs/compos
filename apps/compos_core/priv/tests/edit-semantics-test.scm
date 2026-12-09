@@ -118,3 +118,16 @@
       (check-false! (buffer-narrow-range buf) "the view widens")
       (check-false! (llm-context-range buf) "and model context always widens")
       (t--drop-edit!))))
+
+(deftest 'replace-range-version-cas-refuses-stale-version
+  "a version-guarded buffer-replace-range! refuses a stale version without editing"
+  (lambda ()
+    (let* ((buf (t--edit-buffer "one two\n"))
+           (v (buffer-version buf)))
+      (check-true! (buffer-replace-range! buf 0 3 "ONE" v)
+                   "matching version commits")
+      (check-equal! (buffer-text buf) "ONE two\n" "the replacement landed")
+      (check-false! (buffer-replace-range! buf 0 3 "STALE" v)
+                    "stale version refuses")
+      (check-equal! (buffer-text buf) "ONE two\n" "the stale edit changed nothing")
+      (t--drop-edit!))))

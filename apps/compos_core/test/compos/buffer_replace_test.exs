@@ -93,4 +93,28 @@ defmodule Compos.BufferReplaceTest do
     Buffer.undo(buf)
     assert Buffer.text(buf) == "hello world\n"
   end
+
+  test "expected_version accepts the current version and refuses a stale one" do
+    buf = buffer("alpha beta\n")
+    v = Buffer.version(buf)
+
+    assert :ok = Buffer.replace_range(buf, 0, 5, "ALPHA", source: :editor, expected_version: v)
+    assert Buffer.text(buf) == "ALPHA beta\n"
+
+    assert {:error, :conflict} =
+             Buffer.replace_range(buf, 0, 5, "STALE", source: :editor, expected_version: v)
+
+    assert Buffer.text(buf) == "ALPHA beta\n"
+  end
+
+  test "buffer-replace-range! with expected version returns #t on match and #f on conflict" do
+    buf = buffer("hello world\n")
+    v = Buffer.version(buf)
+
+    assert eval!(~s{(buffer-replace-range! "#{buf}" 0 5 "hi" #{v})}) == "#t"
+    assert Buffer.text(buf) == "hi world\n"
+
+    assert eval!(~s{(buffer-replace-range! "#{buf}" 0 2 "stale" #{v})}) == "#f"
+    assert Buffer.text(buf) == "hi world\n"
+  end
 end

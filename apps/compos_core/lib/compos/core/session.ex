@@ -2330,19 +2330,22 @@ defmodule Compos.Core.Session do
 
   # debounce coalesces bursts: first pos, all inserted text, total deleted
   @doc "The Reactor's door for an `on-change!` rule: apply CALLBACK to the change args."
-  # A change callback of a buffer in a group runs on the group's lane, not
-  # :ui: a hook that repaints a big file an agent keeps editing must not hold
-  # up keystrokes and windows. Within one group the order holds. A buffer in
-  # no group (a prompt, the minibuffer) stays on :ui: isearch and completion
-  # react to its edits in step with the keys.
+  # A change callback of a prompt or minibuffer stays on :ui so isearch and
+  # completion react to its edits in step with the keys. Every other buffer
+  # runs on its own buffer lane so a hook that repaints a big file an agent
+  # edits does not hold up keystrokes, windows, or other buffers.
   def fire_change(callback, buf, changes) do
-    lane =
-      case Lane.for_buffer(buf) do
-        {:group, _} = l -> l
-        _ -> :ui
-      end
-
+    lane = if prompt_buffer?(buf), do: :ui, else: Lane.for_buffer(buf)
     apply_callback(callback, change_args(changes), nil, lane, buf)
+  end
+
+  defp prompt_buffer?(buf) do
+    String.starts_with?(buf, " *minibuf") or
+      (Buffer.exists?(buf) and Buffer.get_local(buf, "mode-name") == "minibuffer-mode")
+  rescue
+    _ -> false
+  catch
+    :exit, _ -> false
   end
 
   def fire_change(callback, changes), do: apply_callback(callback, change_args(changes))

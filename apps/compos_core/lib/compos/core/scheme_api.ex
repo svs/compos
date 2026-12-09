@@ -876,10 +876,20 @@ defmodule Compos.Core.SchemeAPI do
           :void
         end,
       {"buffer-replace-range!",
-       "(buffer-replace-range! BUF POS LEN TEXT) — replace LEN bytes at byte POS with TEXT as one undo step; ignores read-only."} =>
-        fn [name, pos, len, text] ->
-          :ok = Buffer.replace_range(name, pos, len, text, source: :editor)
-          :void
+       "(buffer-replace-range! BUF POS LEN TEXT [VERSION]) - replace LEN bytes at byte POS with TEXT as one undo step; ignores read-only. With VERSION, refuse without editing when the buffer moved past VERSION and return #f (else #t)."} =>
+        fn
+          [name, pos, len, text] ->
+            :ok = Buffer.replace_range(name, pos, len, text, source: :editor)
+            :void
+
+          [name, pos, len, text, version] when is_integer(version) ->
+            case Buffer.replace_range(name, pos, len, text,
+                   source: :editor,
+                   expected_version: version
+                 ) do
+              :ok -> true
+              {:error, :conflict} -> false
+            end
         end,
       {"buffer-set-text!",
        "(buffer-set-text! BUF TEXT [READ-ONLY?]) — make BUF (created when missing) hold TEXT alone, past read-only; with READ-ONLY? given, set the flag after."} =>

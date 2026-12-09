@@ -606,9 +606,19 @@ defmodule Compos.Core.Buffer do
   def declare_marker_local(name, local, type \\ :advance) when type in [:advance, :stay],
     do: GenServer.call(via(name), {:declare_marker_local, local, type})
 
-  @doc "Replace LEN bytes at POS with TEXT as one undo step."
-  def replace_range(name, pos, len, text, opts \\ []),
-    do: GenServer.call(via(name), {:replace_range, pos, len, text, source(opts), author(opts)})
+  @doc """
+  Replace LEN bytes at POS with TEXT as one undo step.
+
+  Pass `expected_version: v` to check the buffer version inside the buffer
+  process before mutating; a stale version returns `{:error, :conflict}`.
+  """
+  def replace_range(name, pos, len, text, opts \\ []) do
+    GenServer.call(
+      via(name),
+      {:replace_range, pos, len, text, source(opts), author(opts),
+       Keyword.get(opts, :expected_version)}
+    )
+  end
 
   @doc "Delete n chars forward from point (negative = backward). Returns deleted text."
   def delete_char(name, n \\ 1, opts \\ []),
@@ -1617,6 +1627,7 @@ defmodule Compos.Core.Buffer do
   defp on_call({:insert_at, _, _, :user, _, _locals}, _f, %{read_only: true} = s), do: ro(s)
   defp on_call({:delete_range, _, _, :user, _}, _f, %{read_only: true} = s), do: ro(s)
   defp on_call({:replace_range, _, _, _, :user, _}, _f, %{read_only: true} = s), do: ro(s)
+  defp on_call({:replace_range, _, _, _, :user, _, _}, _f, %{read_only: true} = s), do: ro(s)
   defp on_call({:delete_char, _, :user, _}, _f, %{read_only: true} = s), do: ro(s)
 
   defp on_call({:line_of, pos}, _from, state) do
@@ -1722,10 +1733,16 @@ defmodule Compos.Core.Buffer do
     end
   end
 
-  defp on_call({:replace_range, pos, len, text, src, author}, _from, state) do
+  defp on_call({:replace_range, pos, len, text, src, author}, from, state),
+    do: on_call({:replace_range, pos, len, text, src, author, nil}, from, state)
+
+  defp on_call({:replace_range, pos, len, text, src, author, expected_version}, _from, state) do
     size = Rope.byte_size(state.rope)
 
     cond do
+      is_integer(expected_version) and state.version != expected_version ->
+        {:reply, {:error, :conflict}, state}
+
       pos < 0 or len < 0 or pos + len > size ->
         {:reply, {:error, :out_of_bounds}, state}
 

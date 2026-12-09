@@ -234,3 +234,66 @@
       (check-contains! (buffer-text buf) "x + 2" "two is untouched")
       (check-contains! (buffer-text buf) "x + 1" "one is untouched")
       (buffer-kill! buf))))
+
+(deftest 'parallel-callers-keep-separate-outline-anchors
+  "a second agent's code-outline must not overwrite the first agent's anchors"
+  (lambda ()
+    (let ((buf (t--code-ts! "zz-code-anchor-multi" t--code-elixir)))
+      (with-edit-author "agent:a"
+        (lambda () (code-outline buf)))
+      (with-edit-author "agent:b"
+        (lambda ()
+          (buffer-insert! buf 42 "    x + 0\n")
+          (code-outline buf)))
+      (with-edit-author "agent:a"
+        (lambda ()
+          (check-contains! (code-replace! buf 6 "def two(x) do\n    x * 2\n  end")
+                           "replaced the call at line 6, now lines 7-9"
+                           "agent a's anchor survived agent b's outline")))
+      (check-contains! (buffer-text buf) "x * 2" "agent a's edit landed on two")
+      (check-contains! (buffer-text buf) "x + 0" "agent b's edit survived")
+      (buffer-kill! buf))))
+
+(deftest 'code-replace-refuses-when-the-definition-body-changed-since-code-read
+  "a conflicting edit inside the same definition must not be overwritten silently"
+  (lambda ()
+    (let ((buf (t--code-ts! "zz-code-mvcc" t--code-elixir)))
+      (with-edit-author "agent:a"
+        (lambda ()
+          (code-outline buf)
+          (code-read buf 6)))
+      (with-edit-author "agent:b"
+        (lambda ()
+          (buffer-replace! buf "x + 2" "x + 99")))
+      (with-edit-author "agent:a"
+        (lambda ()
+          (check-contains! (code-replace! buf 6 "def two(x) do\n    x * 2\n  end")
+                           "changed since you read it"
+                           "stale read is refused")
+          (check-contains! (buffer-text buf) "x + 99" "agent b's edit stays intact")
+          (check-contains! (code-read buf 6) "x + 99" "re-read sees the new body")
+          (check-contains! (code-replace! buf 6 "def two(x) do\n    x * 2\n  end")
+                           "replaced the call at line 6"
+                           "replace succeeds after re-read")))
+      (check-contains! (buffer-text buf) "x * 2" "the fresh edit landed")
+      (buffer-kill! buf))))
+
+(deftest 'code-replace-succeeds-after-code-read-when-edits-land-above
+  "an unrelated edit above the definition does not invalidate code-read"
+  (lambda ()
+    (let ((buf (t--code-ts! "zz-code-mvcc-above" t--code-elixir)))
+      (with-edit-author "agent:a"
+        (lambda ()
+          (code-outline buf)
+          (code-read buf 6)))
+      (with-edit-author "agent:b"
+        (lambda ()
+          (buffer-insert! buf 42 "    x + 0\n")))
+      (with-edit-author "agent:a"
+        (lambda ()
+          (check-contains! (code-replace! buf 6 "def two(x) do\n    x * 2\n  end")
+                           "replaced the call at line 6, now lines 7-9"
+                           "replace follows anchor when body is unchanged")))
+      (check-contains! (buffer-text buf) "x * 2" "new body landed")
+      (check-contains! (buffer-text buf) "x + 0" "edit above survived")
+      (buffer-kill! buf))))

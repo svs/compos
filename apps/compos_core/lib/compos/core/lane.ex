@@ -1,17 +1,17 @@
 defmodule Compos.Core.Lane do
   @moduledoc """
-  Group-local execution lanes for Scheme.
+  Execution lanes for Scheme.
 
   A lane is a serial worker process. Scheme executions in one lane run in
-  order; executions in different lanes run concurrently — the BEAM
+  order; executions in different lanes run concurrently - the BEAM
   preempts them. The `:ui` lane is the Emacs main thread: keystrokes and
   minibuffer callbacks. Agent, LLM, and RPC work runs in its own lane, so
   a long tool call or MCP wait never delays a keystroke.
 
-  Lane keys: `:ui`, `{:group, g}`, `{:buffer, name}`, `{:rpc, pid}`,
-  `{:agent, slug}` — any term. `for_buffer/1` resolves a buffer to its
-  group lane, so every buffer of one project shares one lane and
-  cross-buffer invariants inside the group hold.
+  Lane keys: `:ui`, `{:buffer, name}`, `{:rpc, pid}`, `{:agent, slug}` -
+  any term. `for_buffer/1` gives each buffer its own `{:buffer, name}`
+  lane, so a slow job in one buffer does not delay other buffers in the
+  same group.
 
   Workers start lazily and are `:temporary`: `kill/1` (C-g on a runaway
   eval) just discards the process — the Scheme world lives in the shared
@@ -21,7 +21,7 @@ defmodule Compos.Core.Lane do
 
   require Logger
 
-  alias Compos.Core.{Buffer, SchemeHeap}
+  alias Compos.Core.SchemeHeap
 
   @registry Compos.Core.LaneRegistry
   @supervisor Compos.Core.LaneSupervisor
@@ -150,20 +150,9 @@ defmodule Compos.Core.Lane do
   end
 
   @doc """
-  The lane a buffer's Scheme belongs to: the buffer's group when it has
-  one, else the buffer itself.
+  The lane a buffer's Scheme belongs to: one serial lane per buffer.
   """
-  def for_buffer(name) do
-    # one local, not the whole map: a large local copies with the map
-    case Buffer.exists?(name) && Buffer.get_local(name, "group") do
-      g when is_binary(g) -> {:group, g}
-      _ -> {:buffer, name}
-    end
-  rescue
-    _ -> {:buffer, name}
-  catch
-    :exit, _ -> {:buffer, name}
-  end
+  def for_buffer(name), do: {:buffer, name}
 
   defp whereis(key) do
     case Registry.lookup(@registry, key) do

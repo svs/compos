@@ -732,23 +732,71 @@
 ;; name a function now names the whole file. The check refuses; without it the
 ;; replacement would silently swallow everything.
 ;;
-;; One outline at a time. Each call replaces the map, because the lines an
-;; agent holds come from the outline it last read.
+;; One outline map per caller (keyed by current-edit-author, or "user"), so
+;; parallel agents on the same buffer do not overwrite each other's anchors.
+;; Each row is (LINE ANCHOR NAME READ-TEXT).
+(define *code-anchor-max-callers* 8)
+
+(define (code--caller-key)
+  (or (and (boundp 'current-edit-author) (current-edit-author)) "user"))
+
+(define (code--anchor-table buf)
+  (let ((raw (buffer-local-value 'code-anchors buf)))
+    ;; A buffer from before reload may hold a flat ((LINE ANCHOR NAME) ...) list.
+    (cond ((not (pair? raw)) '())
+          ((number? (caar raw)) (list (list "user" raw)))
+          (else raw))))
+
+(define (code--caller-anchors buf)
+  (let ((entry (assoc (code--caller-key) (code--anchor-table buf))))
+    (if entry (cadr entry) '())))
+
+(define (code--save-caller-anchors! buf rows)
+  (let* ((key (code--caller-key))
+         (updated (take (alist-put (code--anchor-table buf) key rows)
+                        *code-anchor-max-callers*)))
+    (when (boundp 'desktop-skip!) (desktop-skip! buf 'code-anchors))
+    (buffer-set-local! buf 'code-anchors updated)))
+
 (define (code--remember-anchors! buf nodes rows)
-  (buffer-set-local! buf 'code-anchors
+  (code--save-caller-anchors! buf
     (let loop ((ns nodes) (rs rows) (acc '()))
       (if (or (null? ns) (null? rs))
           (reverse acc)
           (loop (cdr ns) (cdr rs)
                 (cons (list (car (car rs))
                             (buffer-anchor buf (code--start (car ns)))
-                            (caddr (car rs)))
+                            (caddr (car rs))
+                            #f)
                       acc))))))
 
-;; buffer-local answers #f when the outline has never run here.
+(define (code--remember-read! buf line n text)
+  (let* ((rows (code--caller-anchors buf))
+         (old (assoc line rows))
+         (anchor (or (and old (nth 1 old))
+                     (buffer-anchor buf (code--start n))))
+         (name (or (and old (nth 2 old))
+                   (code--name (code--head buf n))))
+         (row (list line anchor name text)))
+    (code--save-caller-anchors! buf (cons row (alist-delete rows line)))))
+
+(define (code--update-after-replace! buf line start new)
+  (let* ((rows (code--caller-anchors buf))
+         (old (assoc line rows)))
+    (when old
+      (let* ((first-line (car (string-split new "\n")))
+             (name (or (code--name first-line) (nth 2 old)))
+             (row (list line (buffer-anchor buf start) name new)))
+        (code--save-caller-anchors! buf (cons row (alist-delete rows line)))))))
+
+;; buffer-local answers #f when the outline or read has never run for this caller.
 (define (code--anchor-row buf line)
-  (let ((anchors (buffer-local-value 'code-anchors buf)))
-    (and anchors (assoc line anchors))))
+  (let ((anchors (code--caller-anchors buf)))
+    (and (pair? anchors) (assoc line anchors))))
+
+(define (code--anchor-read-text buf line)
+  (let ((row (code--anchor-row buf line)))
+    (and row (>= (length row) 4) (nth 3 row))))
 
 (define (code--outline-rows buf)
   (let* ((text (buffer-text buf))
@@ -850,20 +898,42 @@
          (not (equal? (nth 2 row) (code--name (code--head buf n)))))))
 
 (define (code-read buf line)
-  (code--with-node buf line (lambda (n) (code--text buf n))))
+  (code--with-node buf line
+    (lambda (n)
+      (let ((text (code--text buf n)))
+        (code--remember-read! buf line n text)
+        text))))
 
 (effects! '(write))
 
 (define (code-replace! buf line new)
-  (code--with-node buf line
-    (lambda (n)
-      (let ((start (code--start n))
-            (kind (code--kind n)))
-        ;; One buffer message: parallel readers see the old definition or
-        ;; the new one, never the empty interval between delete and insert.
-        (buffer-replace-range! buf start (- (code--end n) start) new)
-        (string-append "replaced the " kind " at line " (number->string line)
-                       ", now " (buffer--after buf start (string-byte-length new)))))))
+  (let loop ((tries 4))
+    (let* ((ver (and (buffer-exists? buf) (buffer-version buf)))
+           (res
+             (code--with-node buf line
+               (lambda (n)
+                 (let ((start (code--start n))
+                       (kind (code--kind n))
+                       (read-text (code--anchor-read-text buf line)))
+                   (if (and read-text (not (equal? (code--text buf n) read-text)))
+                       (string-append "refused: " (code--anchor-name buf line)
+                                      " at line " (number->string line)
+                                      " changed since you read it -- call (code-read BUF "
+                                      (number->string line) ") and reapply your edit")
+                       ;; One buffer message with version CAS: parallel readers see the
+                       ;; old definition or the new one, and a concurrent edit retries
+                       ;; instead of landing at a stale offset.
+                       (if (buffer-replace-range! buf start (- (code--end n) start) new ver)
+                           (begin
+                             (code--update-after-replace! buf line start new)
+                             (string-append "replaced the " kind " at line " (number->string line)
+                                            ", now " (buffer--after buf start (string-byte-length new))))
+                           'conflict)))))))
+      (if (equal? res 'conflict)
+          (if (> tries 1)
+              (loop (- tries 1))
+              "error: buffer changed concurrently -- retry the edit")
+          res))))
 
 ;;; --- sexp selection: the smallest expression around a text anchor -------------
 ;;; The definition API addresses whole definitions. These two address any
@@ -957,15 +1027,24 @@
 (effects! '(write))
 
 (define (code-sexp-replace! buf anchor new &optional levels)
-  (code--structurally buf
-    (lambda ()
-      (let ((n (code--sexp-node buf anchor levels)))
-        (if (string? n)
-            n
-            (let ((start (code--start n)))
-              (buffer-replace-range! buf start (- (code--end n) start) new)
-              (string-append "replaced the " (code--kind n)
-                             ", now " (buffer--after buf start (string-byte-length new)))))))))
+  (let loop ((tries 4))
+    (let* ((ver (and (buffer-exists? buf) (buffer-version buf)))
+           (res
+             (code--structurally buf
+               (lambda ()
+                 (let ((n (code--sexp-node buf anchor levels)))
+                   (if (string? n)
+                       n
+                       (let ((start (code--start n)))
+                         (if (buffer-replace-range! buf start (- (code--end n) start) new ver)
+                             (string-append "replaced the " (code--kind n)
+                                            ", now " (buffer--after buf start (string-byte-length new)))
+                             'conflict))))))))
+      (if (equal? res 'conflict)
+          (if (> tries 1)
+              (loop (- tries 1))
+              "error: buffer changed concurrently -- retry the edit")
+          res))))
 
 (effects! '(read))
 (public! 'code-outline

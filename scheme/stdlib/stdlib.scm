@@ -32,7 +32,9 @@
 (for-each (lambda (d) (unless (member d load-path) (set! load-path (append load-path (list d)))))
           (stdlib-dirs))
 
-;; the stock set, in load order: (FEATURE) or (FEATURE "dir/file.scm")
+;; the stock set, in load order: (FEATURE), found on load-path by its bare
+;; name. Never (FEATURE "dir/file.scm"): a hot deploy's overlay carries
+;; stdlib files flat, and a DIR/FILE name there stops the whole stdlib loading
 (define stdlib-stock
   '(;; the page anchors every app reads by; core's lists and components call it once booted
     (anchor)
@@ -93,12 +95,12 @@
     (mcp-hub)
     (mcp)
     (models)
-    (morg-kinds "morg/morg-kinds.scm")
+    (morg-kinds)
     (morg)
     (markdown-mode)
     ;; the writing surface: a centered measure, the font and line height of prose
     (writing)
-    (writing-companion "writing/writing-companion.scm")
+    (writing-companion)
     ;; ship a group to another daemon: M-x group-export, group-import, group-send
     (group-transfer)
     (cua)
@@ -140,8 +142,8 @@
     (cap)
     (cap-watch)
     (cap-dir)
-    (morg-tangle "morg/morg-tangle.scm")
-    (morg-show-source "morg/morg-show-source.scm")))
+    (morg-tangle)
+    (morg-show-source)))
 
 (for-each (lambda (e) (if (pair? (cdr e)) (require (car e) (cadr e)) (require (car e))))
           stdlib-stock)

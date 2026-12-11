@@ -970,11 +970,18 @@
 (app-entry! "questions")
 
 (define (questions-visit! id)
-  "(questions-visit! ID) -- open M-x questions with question ID's page; what a click on its notice does"
+  "(questions-visit! ID) -- open question ID's page (or its chat when live) in an existing pane without opening the sidebar or adding a column; what a click on its notice does"
   (let ((q (questions-get id)))
-    (if (and q (questions--live? q)) (questions--open-chat! q)
-        (begin (run-command "questions")
-               (if q (questions-show! q) (message "That question is closed"))))))
+    (cond ((not q) (message "That question is closed"))
+          ((questions--live? q) (questions--open-chat! q))
+          (else
+            (let ((page (questions--page! q)))
+              (questions--claim! page 'detail)
+              (questions--wa-fetch! q #f)
+              (if (window-showing (questions--listing))
+                  (let ((win (questions--show-page! page)))
+                    (when (and win (window-exists? win)) (select-window! win)))
+                  (switch-to-buffer-in-group! page)))))))
 
 (effects! '(read))
 (public! 'questions-open "(questions-open) -- every open question for the user as plists, the one due first on top")

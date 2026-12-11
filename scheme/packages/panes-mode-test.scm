@@ -451,3 +451,102 @@
                   (check-true! (and (member b (panes-window-buffers after (panes-mode-window after "zz-ats-detail-mode"))) #t)
                                "both detail buffers share that window"))))
             (lambda () (pmt-done! (list a b c)))))))))
+
+(deftest 'panes-resize-columns-updates-shares-and-keeps-focus
+  "panes-resize-columns! sets dragged column shares, keeps focus, and survives two-pane plain snap"
+  (lambda ()
+    (with-fresh-group "zz-panes-drag"
+      (lambda (id)
+        (let ((a (pmt-buffer! "zz-dr-a" "text-mode"))
+              (b (pmt-buffer! "zz-dr-b" "text-mode"))
+              (c (pmt-buffer! "zz-dr-c" "text-mode")))
+          (unwind-protect
+            (lambda ()
+              (for-each (lambda (x) (buffer-add-group! x id)) (list a b c))
+              (switch-to-group! id)
+              (panes-apply! (panes-default-layout (list a b c) panes--buffer-mode))
+              (let ((wa (window-showing a))
+                    (wb (window-showing b))
+                    (wc (window-showing c)))
+                (select-window! wc)
+                (check-true! (panes-resize-columns! (list (list wa 0.25) (list wb 0.45) (list wc 0.30)) wa wb)
+                             "drag resize returned true")
+                (let ((sh (panes-layout-shares (panes-layout) #t)))
+                  (check-true! (< (abs (- (car sh) 0.25)) 0.001) "first column share updated")
+                  (check-true! (< (abs (- (cadr sh) 0.45)) 0.001) "second column share updated")
+                  (check-true! (< (abs (- (caddr sh) 0.30)) 0.001) "third column stayed 0.30"))
+                (check-equal! (active-window) wc "active window did not move during drag"))
+              ;; equal shares dragged on an asymmetric named layout (two-pane) must not snap back
+              (panes-apply! (panes-set-layout (panes-default-layout (list a b) panes--buffer-mode) 'two-pane))
+              (let ((wa (window-showing a)) (wb (window-showing b)))
+                (panes-resize-columns! (list (list wa 0.5) (list wb 0.5)) wa wb)
+                (let ((sh (panes-layout-shares (panes-layout) #t)))
+                  (check-true! (< (abs (- (car sh) 0.5)) 0.002) "two-pane kept dragged 50/50 split")))
+              ;; invalid inputs change nothing
+              (check-false! (panes-resize-columns! '()) "empty column list returns #f")
+              (check-false! (panes-resize-columns! (list (list 999999 0.5))) "unknown window returns #f"))
+            (lambda () (pmt-done! (list a b c)))))))))
+
+(deftest 'panes-resize-columns-handles-sidebar-and-stacked-columns
+  "dragging the sidebar border saves clamped sidebar-width; dragging panes keeps sidebar-width; stacked column resizes by head"
+  (lambda ()
+    (with-fresh-group "zz-panes-drag-side"
+      (lambda (id)
+        (let ((a (pmt-buffer! "zz-drs-a" "text-mode"))
+              (b (pmt-buffer! "zz-drs-b" "text-mode"))
+              (c (pmt-buffer! "zz-drs-c" "text-mode"))
+              (side (pmt-buffer! "zz-drs-side" "text-mode"))
+              (orig-w sidebar-width))
+          (unwind-protect
+            (lambda ()
+              (buffer-set-local! side 'sidebar-status 'sidebar)
+              (for-each (lambda (x) (buffer-add-group! x id)) (list a b c side))
+              (switch-to-group! id)
+              ;; stack b under a in column 1, c in column 2
+              (let* ((l0 (panes-default-layout (list a c) panes--buffer-mode))
+                     (p1 (car (panes-pane-ids l0)))
+                     (sp (panes-split-below l0 p1))
+                     (l1 (car (panes-add-window (car sp) (cadr sp) b "text-mode"))))
+                (panes-apply! l1))
+              (sidebar-show! side)
+              (let ((sw (sidebar-window))
+                    (wa (window-showing a))
+                    (wb (window-showing b))
+                    (wc (window-showing c)))
+                (select-window! wc)
+                ;; drag sidebar divider past 0.5 -> clamps to 0.5 and keeps focus
+                (panes-resize-columns! (list (list sw 0.65) (list wb 0.20) (list wc 0.15)) sw wb)
+                (check-equal! sidebar-width 0.5 "sidebar width clamped to 0.5")
+                (check-equal! (active-window) wc "focus stayed on right pane")
+                ;; drag divider between stacked column (wb) and right column (wc): sidebar-width untouched
+                (panes-resize-columns! (list (list sw 0.30) (list wb 0.35) (list wc 0.15)) wb wc)
+                (check-equal! sidebar-width 0.5 "dragging pane divider left sidebar-width untouched")
+                (let ((sh (panes-layout-shares (panes-layout) #t)))
+                  (check-true! (< (abs (- (car sh) 0.7)) 0.002) "stacked column head took 0.35/(0.35+0.15)")
+                  (check-true! (< (abs (- (cadr sh) 0.3)) 0.002) "right column took 0.15/(0.35+0.15)"))))
+            (lambda ()
+              (when (sidebar-window) (sidebar-close!))
+              (customize-save! 'sidebar-width orig-w)
+              (pmt-done! (list a b c side)))))))))
+
+(deftest 'frame-reattach-restores-panes-after-idle-expiry
+  "when a frame reattaches with a fresh single window while its model holds multiple panes, frame-attached! restores the panes"
+  (lambda ()
+    (with-fresh-group "zz-panes-reattach"
+      (lambda (id)
+        (let ((a (pmt-buffer! "zz-ra-a" "markdown-mode"))
+              (c (pmt-buffer! "zz-ra-c" "chat-mode")))
+          (unwind-protect
+            (lambda ()
+              (pmt-two-panes! id a c)
+              (check-equal! (map cadr (window-list)) (list a c) "starts with two panes")
+              ;; simulate idle frame expiry + fresh 1-window attach without changing the model
+              (let ((saved (panes-layout)))
+                (window-arrange! (list 'h '(1) (list (list (window-id-new!) a))))
+                (check-equal! (length (window-list)) 1 "frame collapsed to one fresh leaf")
+                (check-equal! (panes-layout) saved "model still remembers both panes")
+                (check-true! (and (member 'panes--frame-attached! (hook-functions 'frame-attach-hook)) #t)
+                             "panes--frame-attached! is registered on frame-attach-hook")
+                (panes--frame-attached!)
+                (check-equal! (map cadr (window-list)) (list a c) "panes--frame-attached! restored both panes")))
+            (lambda () (pmt-done! (list a c)))))))))

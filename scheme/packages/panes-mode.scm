@@ -1441,6 +1441,26 @@
                     (panes--layout-store! id (panes-unique-buffers after)))))))
         joined))))
 
+(define (panes--frame-attached!)
+  "A client attached this frame: when the frame's live windows do not match
+   its model (for example, a tab reattaching after idle frame expiry made a
+   fresh single leaf), draw the group's layout again so panes and sidebar
+   come back."
+  (let* ((l (or (panes-layout) (and (frame-group) (panes--seed! (frame-group)))))
+         (ws (map car (window-list)))
+         (missing?
+           (and l (pair? (panes-panes l))
+                (find (lambda (p)
+                        (let ((ks (panes-keys p)))
+                          (if (pair? ks)
+                              (not (member (car ks) ws))
+                              (not (member (plist-get p 'blank) ws)))))
+                      (panes-panes l)))))
+    (when missing?
+      (panes-apply! (panes-validate l buffer-known?)))))
+
+(add-hook! 'frame-attach-hook 'panes--frame-attached!)
+
 (define (panes-mode--install!)
   "The hooks, installed. It draws nothing. The doors are no part of it:
    select-window! and window-set-buffer! (window.scm) and
@@ -1452,6 +1472,7 @@
   (add-hook! 'group-joined-hook 'panes--joined!)
   (add-hook! 'post-command-hook 'panes--place-joined!)
   (add-hook! '(buffer-kill-repair panes) 'panes--kill-repair!)
+  (add-hook! 'frame-attach-hook 'panes--frame-attached!)
   ;; an install over an older one drops the hooks that read the frame back,
   ;; and the rename hook: a model of ids needs nothing on a rename; and the
   ;; advice that once made the doors and the layout history
@@ -1753,6 +1774,81 @@
 (catalog-meta! 'function "define-layout!" 'effects '(write))
 (public! 'panes-display-beside! "(panes-display-beside! BUF OWNER) — show BUF in the pane beside OWNER's, never over it; answers the window" 'windows)
 (catalog-meta! 'function "panes-display-beside!" 'effects '(write display))
+
+(define (panes--column-head layout pid)
+  "The id of the first pane in PID's column, or PID."
+  (let ((col (find (lambda (c) (member pid (map (lambda (p) (plist-get p 'id)) c)))
+                   (panes-columns layout))))
+    (if (pair? col) (plist-get (car col) 'id) pid)))
+
+(define (panes--avoid-plain-snap layout heads)
+  "When LAYOUT's named spec sets custom shares and every column holds
+   the same share, nudge the first column slightly so panes-layout-shares
+   keeps the dragged shares instead of snapping back to the layout default."
+  (let* ((spec (panes-layout-spec (panes-layout-name layout)))
+         (f (and spec (plist-get spec 'shares)))
+         (ps (map car (panes-columns layout)))
+         (raw (map (lambda (p) (panes--positive (plist-get p 'share))) ps)))
+    (if (and (procedure? f)
+             (pair? heads)
+             (>= (length raw) 2)
+             (let ((first (car raw)))
+               (null? (filter (lambda (s) (> (abs (- s first)) 1e-5)) raw))))
+        (let* ((hid (car heads))
+               (hp (panes-pane layout hid))
+               (hs (and hp (panes--positive (plist-get hp 'share)))))
+          (if hs (panes-set-share layout hid (+ hs 1e-4)) layout))
+        layout)))
+
+(define (panes-resize-columns! pairs &optional left right)
+  "Apply dragged column widths from PAIRS, a list of (WIN SHARE) entries.
+   LEFT and RIGHT are the adjacent window ids across the dragged divider.
+   Updates sidebar-width when the drag touches the sidebar, sets each
+   pane column's share, redraws once, and keeps the active window selected."
+  (let* ((me (active-window))
+         (sw (and (boundp 'sidebar-window) (sidebar-window)))
+         (dragged-side? (and sw (or (equal? left sw) (equal? right sw))))
+         (side-pair (and sw (assoc sw pairs)))
+         (side-changed? #f))
+    (when (and dragged-side?
+               side-pair
+               (pair? (cdr side-pair))
+               (number? (cadr side-pair))
+               (> (cadr side-pair) 0)
+               (boundp 'sidebar-set-width!))
+      (sidebar-set-width! (cadr side-pair) #t)
+      (set! side-changed? #t))
+    (let ((l (panes-layout)))
+      (cond
+        (l
+         (let loop ((xs pairs) (acc l) (heads '()))
+           (if (null? xs)
+               (if (or (pair? heads) side-changed?)
+                   (let ((final (panes--avoid-plain-snap acc (reverse heads))))
+                     (panes-apply! final)
+                     (when (and me (window-exists? me) (not (equal? me (active-window))))
+                       (select-window! me))
+                     #t)
+                   #f)
+               (let* ((item (car xs))
+                      (win (and (pair? item) (car item)))
+                      (share (and (pair? item) (pair? (cdr item)) (cadr item))))
+                 (if (or (equal? win sw) (not (number? share)) (<= share 0))
+                     (loop (cdr xs) acc heads)
+                     (let* ((k (panes-key-of-handle acc win))
+                            (pid (or (and k (panes-pane-of acc k))
+                                     (panes--empty-pane-of win)))
+                            (hid (and pid (panes--column-head acc pid))))
+                       (if (and hid (not (member hid heads)))
+                           (loop (cdr xs) (panes-set-share acc hid share) (cons hid heads))
+                           (loop (cdr xs) acc heads))))))))
+        (side-changed?
+         (when (and (boundp 'sidebar--redraw!) (sidebar-window)) (sidebar--redraw!))
+         #t)
+        (else #f)))))
+
+(public! 'panes-resize-columns! "(panes-resize-columns! PAIRS [LEFT RIGHT]) - set column widths from (WIN SHARE) pairs after a mouse drag" 'windows)
+(catalog-meta! 'function "panes-resize-columns!" 'effects '(write display))
 
 ;;; --- the pane home and the pane card -------------------------------------
 ;;

@@ -275,3 +275,84 @@
                     "uniform non-1 shares still follow two-chat")
       (check-equal! (panes-layout-shares resized #t) (list (/ 2 3) (/ 1 3))
                     "unequal hand-resized shares stay"))))
+
+(deftest 'column-count-is-never-grown-automatically
+  "under capacity (2 panes in two-chat), display-beside, display-apart, detail, get-other-window and show-in-other-work-window never add a 3rd column"
+  (lambda ()
+    (with-fresh-group "zz-panes-no-grow"
+      (lambda (id)
+        (let ((a (pmt-buffer! "zz-ng-list" "zz-list-mode"))
+              (b (pmt-buffer! "zz-ng-chat" "zz-chat-mode"))
+              (d (pmt-buffer! "zz-ng-detail" "zz-detail-mode"))
+              (e (pmt-buffer! "zz-ng-extra" "zz-extra-mode")))
+          (unwind-protect
+            (lambda ()
+              (for-each (lambda (x) (buffer-add-group! x id)) (list a b d e))
+              (let* ((l (pmt-two-panes! id a b))
+                     (l2 (panes-set-capacity (panes--put l 'layout 'two-chat) 3)))
+                (panes-apply! l2)
+                (check-equal! (panes-pane-count (panes-layout)) 2 "starts with 2 panes under capacity 3")
+                (select-window! (window-showing a))
+                (check-true! (number? (get-other-window)) "get-other-window returns an existing pane")
+                (check-equal! (panes-pane-count (panes-layout)) 2 "get-other-window adds no column")
+                (panes-display-beside! d a)
+                (check-equal! (panes-pane-count (panes-layout)) 2 "display-beside adds no column")
+                (check-equal! (window-buffer (active-window)) a "focus stays on list")
+                (check-equal! (map cadr (window-list)) (list a d) "detail opened beside list, never covering it")
+                (panes-display-apart! e (list a))
+                (check-equal! (panes-pane-count (panes-layout)) 2 "display-apart adds no column")
+                (show-in-other-work-window! b)
+                (check-equal! (panes-pane-count (panes-layout)) 2 "show-in-other-work-window adds no column")))
+            (lambda () (pmt-done! (list a b d e)))))))))
+
+(deftest 'detail-prefers-blank-pane-over-covering-busy-pane
+  "list in p1, blank in p2, chat in p3 (even with a hidden detail window behind p3): detail opens in blank p2 and leaves chat and list untouched"
+  (lambda ()
+    (with-fresh-group "zz-panes-detail-blank"
+      (lambda (id)
+        (let ((lst (pmt-buffer! "zz-db-list" "zz-list-mode"))
+              (chat (pmt-buffer! "zz-db-chat" "zz-chat-mode"))
+              (d1 (pmt-buffer! "zz-db-d1" "zz-detail-mode"))
+              (d2 (pmt-buffer! "zz-db-d2" "zz-detail-mode")))
+          (unwind-protect
+            (lambda ()
+              (for-each (lambda (x) (buffer-add-group! x id)) (list lst chat d1 d2))
+              (let* ((l (pmt-two-panes! id lst chat))
+                     (p1 (car (panes-pane-ids l)))
+                     (p2-added (panes-add-empty-pane l p1))
+                     (l (car p2-added))
+                     (p3 (caddr (panes-pane-ids l)))
+                     ;; put a hidden detail window behind chat in p3
+                     (l (car (panes-add-window l p3 d1 "zz-detail-mode" #t))))
+                (panes-apply! l)
+                (select-window! (window-showing lst))
+                (display-buffer-detail! d2 lst)
+                (check-equal! (panes-pane-count (panes-layout)) 3 "column count stays 3")
+                (check-equal! (map cadr (window-list)) (list lst d2 chat)
+                              "detail filled the blank middle pane without covering list or chat")
+                (check-equal! (window-buffer (active-window)) lst "focus stayed on list")))
+            (lambda () (pmt-done! (list lst chat d1 d2)))))))))
+
+(deftest 'agent-unrequested-display-and-switch-stay-silent
+  "under an agent edit author, unrequested display-buffer and switch-to-buffer! never hijack windows or change column count"
+  (lambda ()
+    (with-fresh-group "zz-panes-agent-silent"
+      (lambda (id)
+        (let ((a (pmt-buffer! "zz-as-user" "zz-user-mode"))
+              (b (pmt-buffer! "zz-as-other" "zz-other-mode")))
+          (unwind-protect
+            (lambda ()
+              (for-each (lambda (x) (buffer-add-group! x id)) (list a b))
+              (switch-to-group! id)
+              (delete-other-windows!)
+              (switch-to-buffer-here! a)
+              (panes--enter-group!)
+              (let ((before-wins (window-list))
+                    (before-active (active-window)))
+                (with-edit-author "agent:zz-silent"
+                  (lambda ()
+                    (check-false! (display-buffer b) "unrequested display-buffer refused")
+                    (check-false! (switch-to-buffer! b) "unrequested switch-to-buffer! refused")))
+                (check-equal! (window-list) before-wins "user windows untouched")
+                (check-equal! (active-window) before-active "user focus untouched")))
+            (lambda () (pmt-done! (list a b)))))))))

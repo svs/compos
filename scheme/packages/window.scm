@@ -207,6 +207,7 @@
 (define (window-outside-panes? win)
   (and win
        (or (equal? win (float-window))
+           (and (boundp 'sidebar-window?) (sidebar-window? win))
            (and (boundp 'sidebar-window) (equal? win (sidebar-window))))
        #t))
 
@@ -608,37 +609,58 @@
   ;; mode goes to its own window, and the show lands there, not on WIN
   (when (and (string? buf) (buffer-known? buf) (boundp 'buffer-promote!))
     (buffer-promote! buf))
-  (let* ((win (if (and (boundp 'sidebar-window)
-                       (equal? win (sidebar-window))
-                       (not (and (boundp '*sidebar-placing*) *sidebar-placing*))
-                       (boundp 'sidebar--target-pane))
-                  (or (sidebar--target-pane) win)
-                  win))
-         (win (or (and (boundp 'panes--door?) (panes--door?) (panes--show-follows! win buf))
-                  win))
-         (before (window--before win))
-         (ok (raw-window-set-buffer! win buf (if *window-show-records* #t 'quiet))))
-    (when ok (window--visited! win before buf))
-    ok))
+  (let ((in-sidebar (and (boundp 'sidebar-window?) (sidebar-window? win))))
+    (cond
+      ;; Only sidebar buffers can occupy the sidebar. Redirect ordinary buffers
+      ;; to a pane, or refuse when no pane exists.
+      ((and in-sidebar (boundp 'sidebar-buffer?) (not (sidebar-buffer? buf)))
+       (let ((target (and (boundp 'sidebar--target-pane) (sidebar--target-pane))))
+         (if (and target (not (equal? target win))
+                  (not (and (boundp 'sidebar-window?) (sidebar-window? target))))
+             (window-set-buffer! target buf)
+             #f)))
+      ;; A sidebar buffer targeted at the sidebar outside sidebar--placing!
+      ;; goes through sidebar-show! so sidebar keys and memory stay in sync.
+      ((and in-sidebar (not (and (boundp '*sidebar-placing*) *sidebar-placing*)))
+       (and (boundp 'sidebar-show!) (sidebar-show! buf) #t))
+      (else
+       (let* ((win (or (and (not in-sidebar)
+                            (boundp 'panes--door?) (panes--door?)
+                            (panes--show-follows! win buf))
+                       win))
+              (before (window--before win))
+              (ok (raw-window-set-buffer! win buf (if *window-show-records* #t 'quiet))))
+         (when ok (window--visited! win before buf))
+         ok)))))
 
 (define (window-switch-buffer! buf)
   "(window-switch-buffer! BUF) -> BUF: raw switch of the selected window that restores a dormant BUF inline"
   (if (buffer-context?)
       (raw-window-switch-buffer! buf)
-      (let* ((win (active-window))
-             (before (window--before win))
-             (r (raw-window-switch-buffer! buf)))
-        (window--visited! win before buf)
-        r)))
+      (let ((win (active-window)))
+        (if (and (boundp 'sidebar-window?) (sidebar-window? win)
+                 (boundp 'sidebar-buffer?) (not (sidebar-buffer? buf)))
+            (let ((target (and (boundp 'sidebar--target-pane) (sidebar--target-pane))))
+              (if (and target (not (equal? target win))
+                       (not (and (boundp 'sidebar-window?) (sidebar-window? target))))
+                  (begin (select-window! target)
+                         (window-switch-buffer! buf))
+                  #f))
+            (let* ((before (window--before win))
+                   (r (raw-window-switch-buffer! buf)))
+              (window--visited! win before buf)
+              r)))))
 
 ;; a look: BUF shows in WIN with no history and no MRU bump, and the record
 ;; says what it covers, so the end of the look puts that back
 (define (window-preview-buffer! buf &optional win)
   "(window-preview-buffer! BUF [WIN]) -> #t: show BUF in WIN (default: the selected window) without MRU or history changes"
   (let* ((win (or win (active-window)))
-         (shown (window--buffer-of win))
-         (raw (window-record win 'restore))
-         (rec (window--restore-record win))
+         (blocked (and (boundp 'sidebar-window?) (sidebar-window? win)
+                       (boundp 'sidebar-buffer?) (not (sidebar-buffer? buf))))
+         (shown (and (not blocked) (window--buffer-of win)))
+         (raw (and shown (window-record win 'restore)))
+         (rec (and shown (window--restore-record win)))
          (point (and shown (window-point win)))
          (ok (and shown (buffer-known? buf) (raw-window-set-buffer! win buf #f))))
     (when ok
@@ -685,7 +707,13 @@
                (shown (map cadr (filter (lambda (o) (and (equal? (caddr o) frame)
                                                          (not (equal? (cadr o) name))))
                                         rows)))
-               (own (find (lambda (b) (and (not (member b shown)) (buffer-exists? b))) back)))
+               (side? (and (boundp 'sidebar-window?) (sidebar-window? win frame)))
+               (own (find (lambda (b)
+                            (and (not (member b shown))
+                                 (buffer-exists? b)
+                                 (or (not side?)
+                                     (and (boundp 'sidebar-buffer?) (sidebar-buffer? b)))))
+                          back)))
           (when own (raw-window-set-buffer! win own #f))))
       backs)
     (lambda ()
@@ -765,7 +793,13 @@
     (let* ((tree (if same? (nth 5 slot) (and (equal? where 'frame) (arrangement-push! 'preview))))
            (shown
              (cond
-               ((equal? where 'here) (window-preview-buffer! buf from) from)
+               ((equal? where 'here)
+                (let ((target (if (and (boundp 'sidebar-window?) (sidebar-window? from)
+                                       (boundp 'sidebar-buffer?) (not (sidebar-buffer? buf))
+                                       (boundp 'sidebar--target-pane))
+                                  (sidebar--target-pane)
+                                  from)))
+                  (when (and target (window-preview-buffer! buf target)) target)))
                ((equal? where 'other)
                 ;; the last look's window is this one's only while it still
                 ;; shows that look: once its own buffer came back, the claim
@@ -1047,25 +1081,31 @@
 ;; gains a pane with the most recent buffer not on screen, and that pane
 ;; answers. Otherwise the window whose buffer the user saw longest ago.
 (define (get-other-window)
-  ;; the model opens a pane while the layout has room; else the window you
-  ;; looked at longest ago
-  ;; an agent's own chat is never the other window: showing there hides it
+  ;; Pick an existing work pane other than ME (never the sidebar, float,
+  ;; dock, or an agent's own chat). Prefer an empty pane, else the pane
+  ;; seen longest ago. Never add a new column.
   (let* ((me (active-window))
-         (l (panes-layout))
          (chat (and (boundp 'llm-tool-buffer) (llm-tool-buffer)))
          (others (filter (lambda (r)
                            (not (or (equal? (car r) me)
                                     (window-outside-panes? (car r))
                                     (window-dock? (car r) (cadr r))
                                     (and chat (equal? (cadr r) chat)))))
-                         (window-list))))
+                         (window-list)))
+         (empty (find (lambda (r) (string-prefix? " *pane*" (cadr r))) others)))
     (define (seen r) (or (buffer-last-seen (cadr r)) 0))
-    (if (or (null? others) (and l (panes-under-capacity? l)))
-        (panes--split-window!)
-        (let loop ((rs (cdr others)) (best (car others)))
-          (cond ((null? rs) (car best))
-                ((< (seen (car rs)) (seen best)) (loop (cdr rs) (car rs)))
-                (else (loop (cdr rs) best)))))))
+    (cond (empty (car empty))
+          ((pair? others)
+           (let loop ((rs (cdr others)) (best (car others)))
+             (cond ((null? rs) (car best))
+                   ((< (seen (car rs)) (seen best)) (loop (cdr rs) (car rs)))
+                   (else (loop (cdr rs) best)))))
+          ((and me
+                (not (window-outside-panes? me))
+                (not (window-dock? me (window-buffer me)))
+                (not (and chat (equal? (window-buffer me) chat))))
+           me)
+          (else #f))))
 
 ;; show NAME where the chain says, selecting nothing; the window, or #f
 (define (display-buffer-run-actions name alist actions)
@@ -1087,14 +1127,11 @@
 (define (display-buffer-agent-refuses? name alist)
   (and (agent-edit-author? (current-edit-author))
        (not (plist-get alist 'requested))
-       (buffer-known? name)
-       (or (buffer-path name) (buffer-local-value 'context-only name))
        #t))
 
 (define (display-buffer-agent-refusal name)
-  (message (string-append
-             "An agent shows a buffer only in the other window: "
-             "(display-buffer-other-window! NAME). Link: " (buffer-link name))))
+  ;; Agent editing is silent: never interrupt the user's echo area or windows.
+  #f)
 
 (define (display-buffer name &optional alist)
   (if (display-buffer-agent-refuses? name (or alist '()))
@@ -1192,23 +1229,27 @@
 
 ;; any work window that is not ME: the float is not one
 (define (other-work-window-id me)
-  (let ((float (float-window)))
-    (let loop ((ws (window-list)))
-      (cond ((null? ws) #f)
-            ((and (not (equal? (car (car ws)) me))
-                  (not (equal? (car (car ws)) float)))
-             (car (car ws)))
-            (else (loop (cdr ws)))))))
+  (let loop ((ws (window-list)))
+    (cond ((null? ws) #f)
+          ((and (not (equal? (car (car ws)) me))
+                (not (window-outside-panes? (car (car ws))))
+                (not (window-dock? (car (car ws)) (cadr (car ws)))))
+           (car (car ws)))
+          (else (loop (cdr ws))))))
 
-;; show NAME as your own beside the listing, never on top of it: the
-;; other work window when there is one, else a split beside this one
-;; (Emacs find-file-other-window). Selects the window it used.
+;; show NAME as your own beside the listing, never on top of it and never
+;; adding a new column. Selects the window it used.
 (define (show-in-other-work-window! name)
   (let* ((me (active-window))
-         (w (other-work-window-id me)))
+         (owner (window-buffer me)))
     (cond ((display-foreign? name) (pop-to-buffer name))
-          (w (select-window! w) (switch-to-buffer-here! name))
-          (else (split-window! 'h 0.5) (other-window!) (switch-to-buffer-here! name)))
+          ((boundp 'panes-display-beside!)
+           (let ((w (panes-display-beside! name owner)))
+             (when (and w (window-exists? w)) (select-window! w))))
+          (else
+            (let ((w (other-work-window-id me)))
+              (when w (select-window! w))
+              (switch-to-buffer-here! name))))
     (active-window)))
 
 ;; C-x 4 f: visit a file and show it only in another window (Emacs
@@ -1508,7 +1549,10 @@
   ;; history, else shows the next work buffer
   (let* ((cur (window-buffer win))
          (history (window-eligible-history win)))
-    (cond ((panes-quit! win) #t)
+    (cond ((and (boundp 'sidebar-window?) (sidebar-window? win)
+                (boundp 'sidebar--release-window!))
+           (sidebar--release-window! win cur))
+          ((panes-quit! win) #t)
           ((pair? history)
            (display-buffer-in-window! win (car history))
            (set-window-restore! win #f)

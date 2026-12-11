@@ -661,14 +661,16 @@
 
 (define (panes--place-by-mode! buf kind)
   "panes-place! when the selection is not in an empty pane."
-  (let* ((layout (panes--ensure-layout!))
+  (let* ((was-win (active-window))
+         (in-side (and (boundp 'sidebar-window?) (sidebar-window? was-win)))
+         (layout (panes--ensure-layout!))
          (mode (panes--buffer-mode buf))
          (pane (panes--selected-pane layout))
          ;; a visit lands where you are, as switch-to-buffer! says: this
          ;; window when it has BUF's mode, else this pane's window of that
          ;; mode, else a new one at the front of this pane. A display keeps
          ;; one window per mode across the panes.
-         (here (panes-key-of-handle layout (active-window)))
+         (here (panes-key-of-handle layout was-win))
          (shown (if (and (equal? kind 'visit) mode pane)
                     (panes-visit-buffer layout buf mode here pane)
                     (panes-show-buffer layout buf mode pane)))
@@ -678,7 +680,7 @@
          (beside (and (not (equal? kind 'visit)) mode pane here
                       (equal? (panes-pane-of (car shown) (cadr shown)) pane)
                       (not (equal? (cadr shown) here))
-                      (let ((cur (window-buffer (active-window))))
+                      (let ((cur (window-buffer was-win)))
                         (and (string? cur) (not (equal? cur buf)) (list-mode-of cur)))
                       (panes-pane-beside layout pane)))
          (shown (if beside
@@ -686,6 +688,9 @@
                     shown))
          (after (if (equal? kind 'visit) (panes-focus-window (car shown) (cadr shown)) (car shown)))
          (layout (panes-apply! after)))
+    (when (and (not (equal? kind 'visit)) in-side (window-exists? was-win)
+               (not (equal? (active-window) was-win)))
+      (select-window! was-win))
     (window-log-note! "panes" kind buf mode "->" (cadr shown))
     (panes-handle layout (cadr shown))))
 
@@ -701,49 +706,86 @@
 
 (define (panes--show-in-pane-by-mode! to buf note &optional stay)
   "panes--show-in-pane! when the selection is not in an empty pane."
-  (let* ((mode (panes--buffer-mode buf))
+  (let* ((was-win (active-window))
+         (in-side (and (boundp 'sidebar-window?) (sidebar-window? was-win)))
+         (mode (panes--buffer-mode buf))
          (l (car to)) (pid (cadr to))
-         (same (or (find (lambda (k) (equal? (panes-window-mode l k) mode)) (panes-pane-keys l pid))
-                   ;; a mode keeps one window across the panes: a Dired opened
-                   ;; from the chat's pane goes to the Dired window beside it
-                   (and (not stay)
-                        (or (find (lambda (k) (equal? (panes-window-mode l k) mode)) (panes-windows-holding l buf))
-                            (panes-mode-window l mode)))))
-         (placed (if same
-                     (list (if (member buf (panes-window-buffers l same))
-                               (panes-show l same buf)
-                               (panes-show (panes-drop-buffer l buf) same buf))
-                           same)
-                     (panes-add-window (panes-drop-buffer l buf) pid buf mode)))
+         (empty? (null? (panes-pane-keys l pid)))
+         (hidden-home (and empty? mode
+                           (let ((h (panes-mode-window l mode)))
+                             (and h (not (member h (panes-top-windows l))) h))))
+         (same (and (not empty?)
+                    (or (find (lambda (k) (equal? (panes-window-mode l k) mode)) (panes-pane-keys l pid))
+                        ;; a mode keeps one window across the panes: a Dired opened
+                        ;; from the chat's pane goes to the Dired window beside it
+                        (and (not stay)
+                             (or (find (lambda (k) (equal? (panes-window-mode l k) mode)) (panes-windows-holding l buf))
+                                 (panes-mode-window l mode))))))
+         (placed (cond (hidden-home
+                        (let ((shown (panes-show-buffer l buf mode)))
+                          (list (panes-move-window (car shown) (cadr shown) pid) (cadr shown))))
+                       (same
+                        (list (if (member buf (panes-window-buffers l same))
+                                  (panes-show l same buf)
+                                  (panes-show (panes-drop-buffer l buf) same buf))
+                              same))
+                       (else
+                        (panes-add-window (panes-drop-buffer l buf) pid buf mode))))
          ;; the window comes to the front of its pane; the focus stays in
          ;; the pane the frame has selected, not one the model last noted
          (here (panes--selected-pane l))
          (l (panes-raise (car placed) (cadr placed)))
          (l (if (and here (panes-pane l here)) (panes-set-focus l here) l))
          (drawn (panes-apply! l)))
+    (when (and in-side (window-exists? was-win) (not (equal? (active-window) was-win)))
+      (select-window! was-win))
     (window-log-note! note buf "->" (cadr placed))
     (panes-handle drawn (cadr placed))))
 
-(define (panes-display-beside! buf owner)
-  "A display of BUF in the pane beside OWNER's, never on top of OWNER:
-   the pane after it, else a new pane after it while the layout has
-   room, else the pane before it. In that pane BUF takes the window of
-   its mode, else a new window at the front. The focus stays. Without
-   a pane beside, or when OWNER is in no window, a plain display.
-   Answers the window's handle, or #f."
-  (let* ((l (panes--ensure-layout!))
+(define (panes--beside-candidates l owner)
+  "Existing panes beside OWNER in preference order, never adding a column.
+   When OWNER is in a pane, excludes that pane (right panes, then left panes
+   nearest first). When OWNER is outside panes (e.g. sidebar), returns all
+   panes, nearest the sidebar edge first."
+  (let* ((ids (panes-pane-ids l))
          (ok (and owner (panes-find l owner)))
          (from (and ok (panes-pane-of l ok)))
-         (ids (panes-pane-ids l))
-         (i (and from (panes--index-of from ids)))
-         (to (cond ((not i) #f)
-                   ((< (+ i 1) (length ids)) (list l (list-ref ids (+ i 1))))
-                   ((panes-under-capacity? l) (panes-add-pane l (+ i 1)))
-                   ((> i 0) (list l (list-ref ids (- i 1))))
-                   (else #f))))
-    (if (not to)
+         (i (and from (panes--index-of from ids))))
+    (cond (i (append (list-tail ids (+ i 1)) (reverse (take ids i))))
+          ((and (boundp 'sidebar-side) (equal? sidebar-side "right")) (reverse ids))
+          (else ids))))
+
+(define (panes--pick-beside-pane l candidates mode)
+  "Most logical existing pane in CANDIDATES for a buffer of MODE:
+   visible pane of MODE, else empty pane, else pane holding a waiting window
+   of MODE, else the nearest candidate pane."
+  (and (pair? candidates)
+       (or (find (lambda (pid)
+                   (let ((ks (panes-pane-keys l pid)))
+                     (and (pair? ks) (equal? (panes-window-mode l (car ks)) mode))))
+                 candidates)
+           (find (lambda (pid) (null? (panes-pane-keys l pid))) candidates)
+           (let ((home (and mode
+                            (find (lambda (k)
+                                    (and (equal? (panes-window-mode l k) mode)
+                                         (member (panes-pane-of l k) candidates)))
+                                  (panes-window-keys l)))))
+             (and home (panes-pane-of l home)))
+           (car candidates))))
+
+(define (panes-display-beside! buf owner)
+  "A display of BUF in an existing pane beside OWNER, never covering OWNER
+   when another pane exists and never adding a new column. Picks a visible
+   pane of BUF's mode, else an empty pane, else a waiting pane of BUF's
+   mode, else the nearest pane beside OWNER. The focus stays. Answers the
+   window's handle, or #f."
+  (let* ((l (panes--ensure-layout!))
+         (mode (panes--buffer-mode buf))
+         (cands (panes--beside-candidates l owner))
+         (pid (panes--pick-beside-pane l cands mode)))
+    (if (not pid)
         (panes-display! buf)
-        (panes--show-in-pane! to buf (string-append "panes display beside " (or owner ""))))))
+        (panes--show-in-pane! (list l pid) buf (string-append "panes display beside " (or owner "")) #t))))
 
 (define (panes-apart-panes avoid)
   "The panes that are not the selected one and show none of the buffers
@@ -767,17 +809,15 @@
   (panes--show-in-pane! (list (panes--ensure-layout!) pid) buf "panes display in pane"))
 
 (define (panes-display-apart! buf avoid)
-  "A display of BUF in the first of panes-apart-panes, else in a new
-   pane at the end while the layout has room. The focus stays. With no
-   such pane, a plain display. Answers the window's handle, or #f."
+  "A display of BUF in an existing pane from panes-apart-panes, never
+   adding a new column. The focus stays. With no such pane, a plain
+   display. Answers the window's handle, or #f."
   (let* ((l (panes--ensure-layout!))
          (free (panes-apart-panes avoid))
-         (to (cond ((pair? free) (list l (car free)))
-                   ((panes-under-capacity? l) (panes-add-pane l))
-                   (else #f))))
-    (if (not to)
+         (pid (panes--pick-beside-pane l free (panes--buffer-mode buf))))
+    (if (not pid)
         (panes-display! buf)
-        (panes--show-in-pane! to buf "panes display apart"))))
+        (panes--show-in-pane! (list l pid) buf "panes display apart" #t))))
 
 (define (panes-visit! buf)
   "A visit: BUF shows and its window takes the focus. Answers the
@@ -941,10 +981,13 @@
 (define (panes--delete-window!)
   "C-x 0: the pane of the selected window goes, and its windows wait
    behind the windows of the pane that takes the focus, so no buffer
-   leaves the layout. In the last pane the window goes behind the others
-   in its pane, when another window waits there. An empty pane's blank
-   window takes its pane. Answers #f, and nothing changes, for the sole
-   window."
+   leaves the layout. In the sidebar, closes the sidebar. In the last
+   pane the window goes behind the others in its pane, when another
+   window waits there. An empty pane's blank window takes its pane.
+   Answers #f, and nothing changes, for the sole window."
+  (if (and (boundp 'sidebar-window?) (sidebar-window? (active-window))
+           (boundp 'sidebar-close!))
+      (begin (sidebar-close!) #t)
   (let* ((l (panes--ensure-layout!))
          (me (active-window))
          (k (panes-key-of-handle l me))
@@ -963,7 +1006,7 @@
                       (else l))))
     ;; Emacs deletes the window: its frame window goes, its buffers stay open
     (and (not (equal? after l))
-         (begin (panes-apply! after) #t))))
+         (begin (panes-apply! after) #t)))))
 
 (define (panes--delete-other-windows!)
   "C-x 1: the focused pane is the one pane. The windows of the other
@@ -1434,19 +1477,45 @@
 
 (define (panes--shift-window! dir)
   "S-<arrow>: the focused window moves to the front of the pane DIR of
-   it (left, right, up or down), and that pane takes the focus. With
-   pane-shift-merge-same-mode on, a window of the same mode in that
+   it (left, right, up or down), and that pane takes the focus. From the
+   sidebar, moving inward raises the buffer out of the sidebar (removing
+   its sidebar toggle) and places it at the front of the adjacent pane.
+   With pane-shift-merge-same-mode on, a window of the same mode in that
    pane takes the moved stack on top of its own instead. A move never
    makes a pane: at the edge, a message and #f. A pane it leaves empty
    stays, and shows the empty pane. #t when it moved."
   (let* ((l (panes--ensure-layout!))
-         (key (panes-key-of-handle l (active-window)))
-         (to (and key (panes--pane-toward l dir)))
-         (mode (and to pane-shift-merge-same-mode (panes-window-mode l key)))
-         (same (and mode (find (lambda (k) (equal? (panes-window-mode l k) mode)) (panes-pane-keys l to)))))
-    (cond ((not to) (message "No pane that way") #f)
-          (same (panes-apply! (panes-focus-window (panes-merge-window l key same) same)) #t)
-          (else (panes-apply! (panes-set-focus (panes-move-window l key to) to)) #t))))
+         (side (and (boundp 'sidebar-window) (sidebar-window)))
+         (edge (and side (if (equal? sidebar-side "right") 'right 'left))))
+    (if (and side (equal? (active-window) side))
+        (let ((ids (panes-pane-ids l)))
+          (if (and (member dir '(left right)) (not (equal? dir edge)) (pair? ids))
+              (let* ((buf (window-buffer side))
+                     (to (if (equal? edge 'left) (car ids) (car (reverse ids))))
+                     (mode (panes--buffer-mode buf)))
+                (when (boundp 'sidebar--raise-buffer!)
+                  (sidebar--raise-buffer! buf))
+                (let* ((l2 (panes--ensure-layout!))
+                       (same (and pane-shift-merge-same-mode
+                                  (find (lambda (k) (equal? (panes-window-mode l2 k) mode))
+                                        (panes-pane-keys l2 to)))))
+                  (if same
+                      (panes-apply! (panes-focus-window (panes-show l2 same buf) same))
+                      (let ((made (panes-add-window l2 to buf mode)))
+                        (panes-apply!
+                          (panes-focus-window
+                            (panes--update-pane (car made) to (lambda (p) (panes--put p 'blank #f)))
+                            (cadr made))))))
+                (message (string-append buf " moved out of the sidebar"))
+                #t)
+              (begin (message "No pane that way") #f)))
+        (let* ((key (panes-key-of-handle l (active-window)))
+               (to (and key (panes--pane-toward l dir)))
+               (mode (and to pane-shift-merge-same-mode (panes-window-mode l key)))
+               (same (and mode (find (lambda (k) (equal? (panes-window-mode l k) mode)) (panes-pane-keys l to)))))
+          (cond ((not to) (message "No pane that way") #f)
+                (same (panes-apply! (panes-focus-window (panes-merge-window l key same) same)) #t)
+                (else (panes-apply! (panes-set-focus (panes-move-window l key to) to)) #t))))))
 
 ;;; --- motion between panes ------------------------------------------------------
 ;;; The panes are one row: left and previous are the pane before, right and

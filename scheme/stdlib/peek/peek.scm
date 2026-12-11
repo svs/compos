@@ -55,26 +55,35 @@
         l held))
 
 (define (peek--pane l owner here mode)
-  "Where a peek of OWNER's row goes: (LAYOUT PANE MADE?). The pane of a
-   window of MODE, the row's mode, where a visit would put it; else the
-   pane after OWNER's, else a new pane after it while there is room, else
-   the pane before, else OWNER's own pane. An OWNER in no pane, as a
-   prompt's list, peeks over HERE. #f with no pane at all."
+  "Where a peek of OWNER's row goes: (LAYOUT PANE MADE?). Never adds a
+   new column. Picks a pane of MODE (not OWNER's), else an empty pane,
+   else the pane after OWNER's, else the pane before, else OWNER's own
+   pane. When OWNER is outside panes (e.g. sidebar or prompt), picks a
+   pane of MODE, else an empty pane, else HERE, else the nearest pane."
   (let* ((ok (panes-find l owner))
          (from (if ok (panes-pane-of l ok) here))
          (ids (panes-pane-ids l))
          (i (and from (panes--index-of from ids)))
-         (home (and ok mode
+         (other-ids (if (and ok i)
+                        (append (list-tail ids (+ i 1)) (reverse (take ids i)))
+                        (if (and (boundp 'sidebar-side) (equal? sidebar-side "right"))
+                            (reverse ids)
+                            ids)))
+         (home (and mode
                     (find (lambda (k) (and (equal? (panes-window-mode l k) mode)
-                                           (not (equal? (panes-pane-of l k) from))))
-                          (panes-window-keys l)))))
-    (cond ((not i) #f)
-          ((not ok) (list l from #f))
+                                           (member (panes-pane-of l k) other-ids)))
+                          (panes-window-keys l))))
+         (empty (find (lambda (pid) (null? (panes-pane-keys l pid))) other-ids)))
+    (cond ((null? ids) #f)
+          ((not ok)
+           (cond (home (list l (panes-pane-of l home) #f))
+                 (empty (list l empty #f))
+                 (from (list l from #f))
+                 (else (list l (car other-ids) #f))))
+          ((not i) #f)
           (home (list l (panes-pane-of l home) #f))
-          ((< (+ i 1) (length ids)) (list l (list-ref ids (+ i 1)) #f))
-          ((panes-under-capacity? l)
-           (let ((a (panes-add-pane l (+ i 1)))) (list (car a) (cadr a) #t)))
-          ((> i 0) (list l (list-ref ids (- i 1)) #f))
+          (empty (list l empty #f))
+          ((pair? other-ids) (list l (car other-ids) #f))
           (else (list l from #f)))))
 
 (effects! '(read))
@@ -142,12 +151,16 @@
 ;; --- show, swap, dismiss, keep -------------------------------------------
 
 (define (peek--show! owner target)
-  (let* ((l (panes--ensure-layout!))
+  (let* ((was-win (active-window))
+         (in-side (and (boundp 'sidebar-window?) (sidebar-window? was-win)))
+         (l (panes--ensure-layout!))
          (placed (and l (peek-place l owner target (panes--selected-pane l)))))
     (and placed
          (let* ((key (cadr placed))
                 (asleep (peek--asleep? target))
                 (drawn (panes-apply! (car placed))))
+           (when (and in-side (window-exists? was-win) (not (equal? (active-window) was-win)))
+             (select-window! was-win))
            ;; over: the peek took the front of its list's own pane
            (let* ((l (car placed)) (ok (panes-find l owner))
                   (over (and ok (not (equal? ok key)) (equal? (panes-pane-of l ok) (panes-pane-of l key)))))
@@ -159,7 +172,9 @@
            (or (panes-handle drawn key) #t)))))
 
 (define (peek--swap! target)
-  (let* ((s (peek-state)) (old (plist-get s 'buffer)) (key (plist-get s 'key))
+  (let* ((was-win (active-window))
+         (in-side (and (boundp 'sidebar-window?) (sidebar-window? was-win)))
+         (s (peek-state)) (old (plist-get s 'buffer)) (key (plist-get s 'key))
          (l (panes-layout))
          (held (peek--holders l target key))
          (asleep (peek--asleep? target))
@@ -167,6 +182,8 @@
          (l (panes-set-mode l key (panes--buffer-mode target)))
          (l (peek--restore-held l old (plist-get s 'held)))
          (drawn (panes-apply! l)))
+    (when (and in-side (window-exists? was-win) (not (equal? (active-window) was-win)))
+      (select-window! was-win))
     (set-frame-local! 'peek (plist-put (plist-put (plist-put s 'buffer target) 'asleep asleep) 'held held))
     (peek--left! old (plist-get s 'asleep))
     (peek--arm! target (plist-get s 'over))
@@ -205,9 +222,16 @@
                  (ok (and (buffer-known? owner) (panes-find l owner)))
                  (l (if ok (panes-set-window-point l ok owner (with-current-buffer owner (lambda () (point)))) l))
                  (l (if (and to-owner ok) (panes-set-focus l (panes-pane-of l ok)) l)))
-            (if (equal? (plist-get s 'group) (panes--group-key))
-                (panes-apply! l)
-                (panes--layout-store! (plist-get s 'group) l)))))
+            (let* ((was-win (active-window))
+                   (in-side (and (boundp 'sidebar-window?) (sidebar-window? was-win))))
+              (if (equal? (plist-get s 'group) (panes--group-key))
+                  (panes-apply! l)
+                  (panes--layout-store! (plist-get s 'group) l))
+              (cond ((and to-owner (not ok) (boundp 'sidebar-buffer)
+                          (equal? owner (sidebar-buffer)) (sidebar-window))
+                     (select-window! (sidebar-window)))
+                    ((and in-side (window-exists? was-win) (not (equal? (active-window) was-win)))
+                     (select-window! was-win)))))))
       (peek--left! (plist-get s 'buffer) (plist-get s 'asleep)))))
 
 (define (peek-keep! &optional go)

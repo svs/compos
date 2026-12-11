@@ -1187,13 +1187,12 @@
 
 (define (panes-pane-beside layout pane)
   "Where a display from PANE goes so that it does not cover PANE:
-   (LAYOUT PANE-ID). The next pane, else a new pane after PANE while
-   there is room, else the pane before, else #f."
+   (LAYOUT PANE-ID). The next existing pane, else the pane before, else
+   #f. Never adds a column."
   (let* ((ids (panes-pane-ids layout))
          (i (and pane (panes--index-of pane ids))))
     (cond ((not i) #f)
           ((< (+ i 1) (length ids)) (list layout (list-ref ids (+ i 1))))
-          ((panes-under-capacity? layout) (panes-add-pane layout (+ i 1)))
           ((> i 0) (list layout (list-ref ids (- i 1))))
           (else #f))))
 
@@ -1215,14 +1214,16 @@
   "BUF shows, new or known: (LAYOUT KEY). The window of MODE that holds
    BUF, else MODE's window, takes BUF to its front and comes to the
    front of its pane; it does not leave that pane. When MODE has no
-   window, a new one opens where the user is: in PANE, else in the
-   first pane, else in a new pane."
-  (let ((key (or (find (lambda (k) (equal? (panes-window-mode layout k) mode))
-                       (panes-windows-holding layout buf))
-                 (panes-mode-window layout mode)))
-        (ids (panes-pane-ids layout)))
+   window, a new one opens where the user is: in PANE, else in an empty
+   pane, else in the first pane, else in a new pane."
+  (let* ((key (or (find (lambda (k) (equal? (panes-window-mode layout k) mode))
+                        (panes-windows-holding layout buf))
+                  (panes-mode-window layout mode)))
+         (ids (panes-pane-ids layout))
+         (empty (and (not pane) (find (lambda (pid) (null? (panes-pane-keys layout pid))) ids))))
     (cond (key (list (panes-join-mode (panes-show layout key buf) buf mode) key))
           ((and pane (panes-pane layout pane)) (panes-add-window layout pane buf mode))
+          (empty (panes-add-window layout empty buf mode))
           ((pair? ids) (panes-add-window layout (car ids) buf mode))
           (else (let ((added (panes-add-pane layout)))
                   (panes-add-window (car added) (cadr added) buf mode))))))

@@ -3922,6 +3922,15 @@
   (when (and (not (buffer-context?)) (boundp 'buffer-join-here!))
     (buffer-join-here! buf))
   (cond ((buffer-context?) (switch-to-buffer-here! buf))
+        ;; A sidebar buffer always opens in the sidebar, never in a pane.
+        ((and (boundp 'sidebar-buffer?) (sidebar-buffer? buf)
+              (boundp 'sidebar-show!))
+         (let ((win (sidebar-show! buf)))
+           (when (and win (window-exists? win))
+             (unless (and (boundp 'sidebar-window?) (sidebar-window? (active-window)))
+               (set-frame-local! 'sidebar-return (active-window)))
+             (select-window! win))
+           buf))
         ;; The window model places it (panes-mode.scm). The visit records the
         ;; use on the window that landed it: BUF leads the recent order, as
         ;; switch-to-buffer! promised before the order had its own store, also
@@ -3942,27 +3951,38 @@
 
 ;; the switch itself: the selected window shows BUF, whatever its group
 (define (switch-to-buffer-here! buf)
-  ;; A sidebar never opens ordinary buffers: step into a real pane first.
+  ;; Only sidebar buffers can occupy the sidebar: step into a real pane first.
   (when (and (not (buffer-context?))
-             (boundp 'sidebar-window)
-             (equal? (active-window) (sidebar-window))
-             (not (and (boundp '*sidebar-placing*) *sidebar-placing*))
+             (boundp 'sidebar-window?)
+             (sidebar-window? (active-window))
+             (boundp 'sidebar-buffer?)
+             (not (sidebar-buffer? buf))
              (boundp 'sidebar--target-pane))
     (let ((target (sidebar--target-pane)))
-      (when (and target (not (equal? target (active-window))))
+      (when (and target (not (equal? target (active-window)))
+                 (not (sidebar-window? target)))
         (select-window! target))))
-  ;; the window model places BUF first (panes-mode.scm)
-  (when (boundp 'panes--show-here!) (panes--show-here! buf))
-  (let ((restoring (not (buffer-exists? buf)))
-        (float (float-window)))
-    (window-switch-buffer! buf)
-    (when restoring (restore-buffer-runtime! buf))
-    ;; a buffer floats only in the float: shown anywhere else it is an
-    ;; ordinary buffer again, whatever class it carried
-    (when (and (float--class? buf) (not (equal? (active-window) float)))
-      (window-float-class! buf #f))
-    (window-state-changed!)
-    buf))
+  (if (and (not (buffer-context?))
+           (boundp 'sidebar-window?)
+           (sidebar-window? (active-window))
+           (boundp 'sidebar-buffer?)
+           (not (sidebar-buffer? buf)))
+      #f
+      (begin
+        ;; the window model places BUF first (panes-mode.scm)
+        (when (and (boundp 'panes--show-here!)
+                   (not (and (boundp 'sidebar-window?) (sidebar-window? (active-window)))))
+          (panes--show-here! buf))
+        (let ((restoring (not (buffer-exists? buf)))
+              (float (float-window)))
+          (window-switch-buffer! buf)
+          (when restoring (restore-buffer-runtime! buf))
+          ;; a buffer floats only in the float: shown anywhere else it is an
+          ;; ordinary buffer again, whatever class it carried
+          (when (and (float--class? buf) (not (equal? (active-window) float)))
+            (window-float-class! buf #f))
+          (unless (buffer-context?) (window-state-changed!))
+          buf))))
 
 (define *auto-mode-alist*
   '((".scm" "scheme-mode") (".el" "scheme-mode")
@@ -5639,15 +5659,16 @@
          (buf (raw-find-file name (not session-only?) (not unread?))))
     (when new
       (buffer-created! buf)
+      ;; find-file is the quiet loading boundary used by agent read/edit
+      ;; tools: mark context-only before auto-mode runs any mode hooks.
+      ;; A real user visit below promotes this canonical buffer.
+      (when (boundp (quote buffer-context-only!))
+        (buffer-context-only! buf))
       ;; a buffer has a mode from the moment it holds the file, shown
       ;; or not: meta.db, the panes and the lists read it, and the visit
       ;; that shows it later finds the mode already set
       (unless unread?
-        (ignore-errors (lambda () (with-current-buffer buf (lambda () (auto-mode name))))))
-      ;; find-file is the quiet loading boundary used by agent read/edit
-      ;; tools. A real user visit below promotes this canonical buffer.
-      (when (boundp (quote buffer-context-only!))
-        (buffer-context-only! buf)))
+        (ignore-errors (lambda () (with-current-buffer buf (lambda () (auto-mode name)))))))
     buf))
 
 (define (path-split input)
@@ -6598,15 +6619,16 @@
 (effects! '(write execute))
 
 (define (command--app-rows rows)
-  ;; the apps M-x launches, as ROWS draws their entry commands. A web page
-  ;; draws a prompt without its tabs, so M-x there has the commands only
+  ;; the apps M-x launches, as ROWS draws their entry commands. Only a phone
+  ;; frame shows the Apps/Commands tabs; desktop and web pages show commands only
   (if (or (not (boundp 'app-registry-entries))
+          (not (and (boundp 'frame-local) (frame-local 'phone)))
           (and (boundp '*chrome-from-page*) *chrome-from-page*))
       '()
       (map (lambda (e) (or (assoc (car e) rows) e)) (app-registry-entries))))
 
 (define-command "execute-extended-command"
-  "Launch an app, or run a command by name: a tab for each"
+  "Run a command by name; on mobile, show tabs for apps and commands"
   (lambda ()
     ;; M-x itself finishes before its minibuffer callback runs. Preserve the
     ;; raw prefix across that boundary, then consume it after the selected

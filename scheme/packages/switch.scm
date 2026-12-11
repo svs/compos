@@ -781,12 +781,15 @@
 
 (define (switch-window-buffers &optional mode-only)
   (let* ((win (active-window))
+         (side? (and (boundp 'sidebar-window?) (sidebar-window? win)))
          (here (window-buffer win))
          (mode (and mode-only (buffer-local-value 'mode-name here))))
     (filter (lambda (name)
               (and (string? name)
                    (not (equal? name here))
                    (buffer-known? name)
+                   ;; A sidebar walk visits only sidebar buffers.
+                   (or (not side?) (and (boundp 'sidebar-buffer?) (sidebar-buffer? name)))
                    ;; a buffer that moved to another group stays in this
                    ;; window's history; the walk stays in the group
                    (window-history-member? win name)

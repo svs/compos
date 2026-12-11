@@ -177,6 +177,9 @@
                                  (window-eligible-history win))))
                   (cond
                     ((equal? win (float-window)) (float-close!))
+                    ((and (boundp 'sidebar-window?) (sidebar-window? win)
+                          (boundp 'sidebar--release-window!))
+                     (sidebar--release-window! win child))
                     ((and rec (equal? (car rec) 'window) (> (length (window-list)) 1))
                      (delete-window-id! win))
                     ((pair? past)

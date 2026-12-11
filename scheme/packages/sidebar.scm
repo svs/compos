@@ -56,10 +56,20 @@
   (assoc (sidebar--group) (or (frame-local 'sidebars) '())))
 
 (define (sidebar--remember! buf open)
-  (let ((g (sidebar--group)))
+  (let ((g (sidebar--group))
+        (keep (and (sidebar-buffer? buf) buf)))
     (set-frame-local! 'sidebars
-      (cons (list g buf open)
+      (cons (list g keep (and keep open))
             (filter (lambda (e) (not (equal? (car e) g))) (or (frame-local 'sidebars) '()))))))
+
+;; #t when WIN is the sidebar window of FRAME (default: WIN's frame or the selected frame).
+(define (sidebar-window? win &optional frame)
+  (and win
+       (let* ((f (or frame (and (boundp 'frame-of-window) (frame-of-window win)) (selected-frame)))
+              (sw (and f (if (and (boundp 'frame-local-in) (not (equal? f (selected-frame))))
+                             (frame-local-in f 'sidebar-window)
+                             (frame-local 'sidebar-window)))))
+         (and sw (equal? win sw)))))
 
 ;; the sidebar window of this frame, while it is on screen for the group
 ;; the frame shows, else #f
@@ -80,18 +90,22 @@
   (cond
     ((and (boundp '*group-look-group*) *group-look-group*)
      (let ((e (assoc *group-look-group* (or (frame-local 'sidebars) '()))))
-       (and e (caddr e) (string? (cadr e)) (buffer-known? (cadr e))
+       (and e (caddr e) (string? (cadr e)) (sidebar-buffer? (cadr e))
             (list (window-id-new!) (cadr e)))))
     ((and (boundp '*group-look-active*) *group-look-active*) #f)
     (else
       (let ((w (sidebar-window)))
-        (cond (w w)
+        (cond ((and w (sidebar-buffer? (window-buffer w))) w)
+              (w
+               (sidebar--keys! (window-buffer w) #f)
+               (set-frame-local! 'sidebar-window #f)
+               #f)
               (else
                (let ((stale (frame-local 'sidebar-window)))
                  (when (and stale (assoc stale (window-list)))
                    (sidebar--keys! (window-buffer stale) #f)))
                (let ((e (sidebar--entry)))
-                 (and e (caddr e) (string? (cadr e)) (buffer-known? (cadr e))
+                 (and e (caddr e) (string? (cadr e)) (sidebar-buffer? (cadr e))
                       (let ((id (window-id-new!))
                             (buf (cadr e)))
                         (sidebar--keys! buf #t)
@@ -139,7 +153,8 @@
 ;; focus stays where it was, also in the sidebar
 (define (sidebar--redraw!)
   (let ((me (active-window)))
-    (when (boundp 'panes-apply!) (panes-apply! (panes-layout)))
+    (when (and (boundp 'panes-apply!) (panes-layout))
+      (panes-apply! (panes-layout)))
     (when (and me (window-exists? me) (not (equal? me (active-window))))
       (select-window! me))))
 
@@ -202,38 +217,39 @@
                                 (and (not (window-outside-panes? (car r)))
                                      (not (window-dock? (car r) (cadr r)))))
                               (window-list))))
-        (and (pair? non-side) (car (car non-side))))
-      (get-other-window)))
+        (and (pair? non-side) (car (car non-side))))))
 
 (define (sidebar-show! buf)
-  (let ((me (active-window))
-        (w (sidebar-window))
-        (stale (frame-local 'sidebar-window))
-        (unpaned (sidebar--unpane! buf))
-        (created #f))
-    (when w (sidebar--keys! (window-buffer w) #f))
-    (sidebar--keys! buf #t)
-    ;; another group's sidebar the draw did not take away goes first
-    (when (and (not w) stale (assoc stale (window-list)) (pair? (cdr (window-list))))
-      (delete-window-id! stale))
-    (if w
-        (unless (equal? (window-buffer w) buf)
-          (sidebar--placing! (lambda () (window-set-buffer! w buf))))
-        ;; the raw split, not split-window!, which adds a pane to the
-        ;; model; the draw then puts the new window on its edge
-        (let ((before (map car (window-list))))
-          (builtin-split-window! 'h (- 1 (sidebar--share)))
-          (set! w (find (lambda (x) (not (member x before))) (map car (window-list))))
-          (when w
-            (sidebar--placing! (lambda () (window-set-buffer! w buf)))
-            (set-frame-local! 'sidebar-window w)
-            (set-frame-local! 'sidebar-group (sidebar--group))
-            (set! created #t))))
-    (sidebar--remember! buf #t)
-    (when (or created unpaned) (sidebar--redraw!))
-    (when (and me (window-exists? me) (not (equal? me w))) (select-window! me))
-    (window-state-changed!)
-    w))
+  (if (not (sidebar-buffer? buf))
+      #f
+      (let ((me (active-window))
+            (w (sidebar-window))
+            (stale (frame-local 'sidebar-window))
+            (unpaned (sidebar--unpane! buf))
+            (created #f))
+        (when w (sidebar--keys! (window-buffer w) #f))
+        (sidebar--keys! buf #t)
+        ;; another group's sidebar the draw did not take away goes first
+        (when (and (not w) stale (assoc stale (window-list)) (pair? (cdr (window-list))))
+          (delete-window-id! stale))
+        (if w
+            (unless (equal? (window-buffer w) buf)
+              (sidebar--placing! (lambda () (window-set-buffer! w buf))))
+            ;; the raw split, not split-window!, which adds a pane to the
+            ;; model; the draw then puts the new window on its edge
+            (let ((before (map car (window-list))))
+              (builtin-split-window! 'h (- 1 (sidebar--share)))
+              (set! w (find (lambda (x) (not (member x before))) (map car (window-list))))
+              (when w
+                (set-frame-local! 'sidebar-window w)
+                (set-frame-local! 'sidebar-group (sidebar--group))
+                (sidebar--placing! (lambda () (window-set-buffer! w buf)))
+                (set! created #t))))
+        (sidebar--remember! buf #t)
+        (when (or created unpaned) (sidebar--redraw!))
+        (when (and me (window-exists? me) (not (equal? me w))) (select-window! me))
+        (window-state-changed!)
+        w)))
 
 ;; Close the sidebar. The focus goes back to the window it came from when
 ;; it was in the sidebar.
@@ -269,9 +285,79 @@
 ;; The frame entered another group (group-layout-enter!): the draw left
 ;; the sidebar of the group it left behind, and the group it entered gets
 ;; its own back when it had one open.
+;; Live sidebar buffers in WIN's history, excluding EXCLUDE.
+(define (sidebar--prev-sidebar-buffers win &optional exclude)
+  (filter (lambda (b)
+            (and (string? b)
+                 (not (equal? b exclude))
+                 (sidebar-buffer? b)))
+          (window-prev-buffers win)))
+
+;; Release the sidebar window from DYING (default: its current buffer).
+;; Shows the previous sidebar buffer in WIN, or closes the sidebar when none exists.
+(define (sidebar--release-window! win &optional dying)
+  (let ((cur (or dying (window-buffer win))))
+    (cond
+      ((equal? win (sidebar-window))
+       (let ((rest (sidebar--prev-sidebar-buffers win cur)))
+         (if (pair? rest)
+             (let ((next (car rest)))
+               (sidebar--keys! cur #f)
+               (sidebar--placing! (lambda () (window-set-buffer! win next)))
+               (sidebar--keys! next #t)
+               (set-window-prev-buffers! win (cdr rest))
+               (set-window-restore! win #f)
+               (sidebar--remember! next #t)
+               (window-state-changed!)
+               #t)
+             (begin
+               (sidebar-close!)
+               (not (window-exists? win))))))
+      ((equal? win (frame-local 'sidebar-window))
+       (sidebar--keys! cur #f)
+       (set-frame-local! 'sidebar-window #f)
+       (when (and (assoc win (window-list)) (pair? (cdr (window-list))))
+         (delete-window-id! win))
+       (not (window-exists? win)))
+      (else #f))))
+
+;; Before NAME dies, release any sidebar window showing NAME so neither
+;; group kill repair nor Elixir's fallback places an ordinary buffer there.
+(define (sidebar--kill-repair! name)
+  (let ((run-all
+          (lambda ()
+            (let ((cur-frame (selected-frame)))
+              (for-each
+                (lambda (f)
+                  (let ((sw (if (equal? f cur-frame)
+                                (frame-local 'sidebar-window)
+                                (and (boundp 'frame-local-in) (frame-local-in f 'sidebar-window)))))
+                    (when sw
+                      (let ((run (lambda ()
+                                   (when (and (window-exists? sw) (equal? (window-buffer sw) name))
+                                     (sidebar--release-window! sw name))
+                                   (when (and (window-exists? sw)
+                                              (member name (window-prev-buffers sw)))
+                                     (set-window-prev-buffers! sw
+                                       (filter (lambda (b) (not (equal? b name)))
+                                               (window-prev-buffers sw)))))))
+                        (if (equal? f cur-frame)
+                            (run)
+                            (unwind-protect
+                              (lambda () (select-frame! f) (run))
+                              (lambda () (when (member cur-frame (frame-list))
+                                           (select-frame! cur-frame)))))))))
+                (frame-list))))))
+    (if (and (boundp 'buffer-context?) (buffer-context?) (boundp 'with-frame-windows))
+        (with-frame-windows run-all)
+        (run-all)))
+  #f)
+
+(add-hook! '(buffer-kill-repair sidebar) 'sidebar--kill-repair!)
+
 (define (sidebar-group-entered!)
   (let ((e (sidebar--entry)))
-    (when (and e (caddr e) (string? (cadr e)) (buffer-known? (cadr e)) (not (sidebar-window)))
+    (when (and e (caddr e) (string? (cadr e)) (sidebar-buffer? (cadr e)) (not (sidebar-window)))
       (sidebar-show! (cadr e)))))
 
 ;;; --- the display ---------------------------------------------------------------
@@ -359,17 +445,28 @@
          (rest (filter (lambda (r) (not (equal? r ref))) sidebar-buffers)))
     (customize-save! 'sidebar-buffers (if on? (append rest (list ref)) rest))))
 
+;; Make BUF an ordinary buffer (not a sidebar buffer) and save the choice.
+;; Releases the sidebar window when BUF is shown there, else cleans BUF from
+;; the sidebar's history.
+(define (sidebar--raise-buffer! buf)
+  (let ((sw (sidebar-window)))
+    (buffer-set-local! buf 'sidebar-status 'raised)
+    (sidebar--save-listed! buf #f)
+    (when sw
+      (if (equal? (window-buffer sw) buf)
+          (sidebar--release-window! sw buf)
+          (set-window-prev-buffers! sw
+            (filter (lambda (b) (not (equal? b buf))) (window-prev-buffers sw)))))))
+
 ;; Put this buffer in the sidebar, or take the sidebar's buffer out: it
-;; shows in the window you came from and the sidebar closes.
+;; shows in the window you came from and the sidebar steps back or closes.
 (define-command "sidebar-toggle-type" "Put this buffer in the sidebar, or make the sidebar's buffer an ordinary one"
   (lambda ()
     (let ((buf (current-buffer)))
       (if (sidebar-buffer? buf)
-          (begin
-            (buffer-set-local! buf 'sidebar-status 'raised)
-            (sidebar--save-listed! buf #f)
-            (when (equal? (sidebar-buffer) buf)
-              (sidebar-close!)
+          (let ((was-shown (equal? (sidebar-buffer) buf)))
+            (sidebar--raise-buffer! buf)
+            (when was-shown
               (switch-to-buffer-here! buf))
             (message (string-append buf " is an ordinary buffer now")))
           (begin
@@ -398,6 +495,8 @@
   "(sidebar-buffer? NAME) — #t when NAME shows in the sidebar: its own status, else sidebar-buffers")
 (public! 'sidebar-window
   "(sidebar-window) — the sidebar window of this frame, or #f")
+(public! 'sidebar-window?
+  "(sidebar-window? WIN [FRAME]) - #t when WIN is the sidebar window of FRAME")
 (public! 'sidebar-buffer
   "(sidebar-buffer) — the buffer the sidebar shows, or #f")
 

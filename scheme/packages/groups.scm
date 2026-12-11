@@ -4150,7 +4150,8 @@ is forgotten and that group falls back to creation order in the switcher."
   (let ((places
           (fold
             (lambda (found row)
-              (if (equal? (cadr row) name)
+              (if (and (equal? (cadr row) name)
+                       (not (and (boundp 'sidebar-window?) (sidebar-window? (car row) (caddr row)))))
                   (let ((frame (caddr row)))
                     (cons (list (car row) frame (group-kill-window-group frame name))
                           found))

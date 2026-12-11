@@ -353,10 +353,31 @@
              ;; a saved chat has no mode until it loads, so the show cannot
              ;; find its kin: a window of the listed mode takes it here
              (let* ((home (window-showing view))
-                    (kin (find (lambda (w) (and (not (equal? w home)) (equal? (window-mode w) mode)))
-                               (map car (window-list)))))
+                    (l (and (boundp 'panes-layout) (panes-layout)))
+                    (home-pane (and l home (let ((k (panes-key-of-handle l home))) (and k (panes-pane-of l k)))))
+                    (kin (find (lambda (w) (and (not (equal? w home))
+                                                (not (window-outside-panes? w))
+                                                (equal? (window-mode w) mode)))
+                               (map car (window-list))))
+                    (empty (and (not kin) l
+                                (let ((ep (find (lambda (pid)
+                                                  (and (not (equal? pid home-pane))
+                                                       (null? (panes-pane-keys l pid))))
+                                                (panes-pane-ids l))))
+                                  (and ep (plist-get (panes-pane l ep) 'blank)))))
+                    (mode-pane (and (not kin) (not empty) l
+                                    (let ((k (find (lambda (k)
+                                                     (and (equal? (panes-window-mode l k) mode)
+                                                          (not (equal? (panes-pane-of l k) home-pane))))
+                                                   (panes-window-keys l))))
+                                      (and k (panes-pane-of l k))))))
                (cond (kin (select-window! kin))
-                     (home (select-window! home) (select-window! (get-other-window)))))
+                     ((and empty (window-exists? empty)) (select-window! empty))
+                     (mode-pane (panes-apply! (panes-set-focus l mode-pane)))
+                     (home
+                      (select-window! home)
+                      (let ((other (get-other-window)))
+                        (when (and other (window-exists? other)) (select-window! other))))))
              (open-row row))
             (else
              (run-command "ibuffer-visit")

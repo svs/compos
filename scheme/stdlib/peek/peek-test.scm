@@ -25,16 +25,17 @@
       (check-equal! (pk-shown (peek--without pl (pk-state placed "*list*" "row.txt")))
                     '("*list*" "b.txt") "dismiss shows the pane as it was"))))
 
-(deftest 'a-peek-makes-a-pane-when-there-is-room-and-dismiss-removes-it
-  "one pane under capacity: the peek adds a pane after the list, and that pane goes with the peek"
+(deftest 'a-peek-never-adds-a-column-when-under-capacity
+  "one pane under capacity: the peek respects the column count and adds no pane"
   (lambda ()
     (let* ((l (panes-set-capacity (pk-row "*list*") 3))
            (placed (peek-place l "*list*" "row.txt" "p1"))
            (pl (car placed)))
-      (check-equal! (panes-pane-count pl) 2 "a pane was added")
-      (check-true! (caddr placed) "the peek made it")
-      (check-equal! (panes-pane-count (peek--without pl (pk-state placed "*list*" "row.txt"))) 1
-                    "dismiss removes the pane it made"))))
+      (check-equal! (panes-pane-count pl) 1 "no column was added")
+      (check-false! (caddr placed) "made is #f")
+      (check-equal! (pk-shown pl) '("row.txt") "the peek reuses the sole pane")
+      (check-equal! (pk-shown (peek--without pl (pk-state placed "*list*" "row.txt"))) '("*list*")
+                    "dismiss puts the list back"))))
 
 (deftest 'with-no-room-a-peek-covers-the-list
   "one pane at capacity 1: the peek goes over the list, and dismiss brings the list back to the front"

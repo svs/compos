@@ -142,16 +142,18 @@
         (check-true! (not (subagents-row? "*scratch*")) "nor any other buffer")))))
 
 (deftest 'subagents-ret-shows-the-child-in-the-other-window
-  "RET displays the chat and leaves the point in the table"
+  "RET displays the chat in an existing other window and leaves the point in the table without adding a column"
   (lambda ()
     (zz-sub-scene
       (lambda (gid)
         (zz-sub-setup! gid "live" #t)
         (run-command "subagents")
+        (split-window! 'h 0.5)
         (list-goto-index! "*subagents*" 0)
         (check-equal! (list-current "*subagents*") "zz-sub-kid-a-slug"
                       "the point is on the first edge")
         (run-command "subagents-visit")
+        (check-equal! (length (window-list)) 2 "no extra column was added")
         (check-true! (window-showing "zz-sub-kid-a")
                      "the child shows in a window")
         (check-equal! (window-buffer (active-window)) "*subagents*"

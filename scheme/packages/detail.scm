@@ -163,13 +163,20 @@
          ;; already where you stand, or already in another window: a display
          ;; never moves a buffer that is on screen
          (shown (if (equal? (window-buffer me) name) me (window-showing-other name me)))
-         ;; else over the list's last detail, or any detail of it on screen
+         ;; else over a detail of this list already on screen, or the list's
+         ;; remembered detail window only while it still holds that mode or a blank pane
          (last (and (not shown)
-                    (or (detail-window o)
-                        (find (lambda (w)
+                    (or (find (lambda (w)
                                 (and (not (equal? w me))
                                      (equal? (buffer-relation (window-buffer w) 'detail) o)))
-                              (display--work-windows)))))
+                              (display--work-windows))
+                        (let ((dw (detail-window o)))
+                          (and dw
+                               (let ((db (window-buffer dw))
+                                     (m (buffer-local-value 'mode-name name)))
+                                 (or (string-prefix? " *pane*" db)
+                                     (and m (equal? (buffer-local-value 'mode-name db) m))))
+                               dw)))))
          ;; else it opens in the pane beside its list, never on top of it.
          ;; A detail shown is no use: C-x b's order stays until you go to it
          (win (let ((was *window-show-records*))

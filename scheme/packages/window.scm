@@ -1364,7 +1364,8 @@
   (and (string? b) (buffer-known? b)
        (not (string-prefix? " " b))
        (not (buffer-local-value 'context-only b))
-       (not (float--class? b))))
+       (not (float--class? b))
+       (not (and (boundp 'sidebar-buffer?) (sidebar-buffer? b)))))
 
 (define window-fill-source (lambda () (buffer-list-mru)))
 (define window-fill-member? (lambda (buffer) #t))

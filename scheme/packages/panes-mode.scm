@@ -805,8 +805,11 @@
 
 (define (panes-display-in-pane! buf pid)
   "A display of BUF in pane PID: the window of its mode there, else a
-   new window at the front. The focus stays. Answers the window's handle."
-  (panes--show-in-pane! (list (panes--ensure-layout!) pid) buf "panes display in pane"))
+   new window at the front. Sidebar buffers go to the sidebar instead.
+   The focus stays. Answers the window's handle."
+  (if (and (boundp 'sidebar-buffer?) (sidebar-buffer? buf) (boundp 'sidebar-show!))
+      (sidebar-show! buf)
+      (panes--show-in-pane! (list (panes--ensure-layout!) pid) buf "panes display in pane")))
 
 (define (panes-display-apart! buf avoid)
   "A display of BUF in an existing pane from panes-apart-panes, never
@@ -829,14 +832,21 @@
   (panes-place! buf 'display))
 
 (define (panes-consolidate!)
-  "Consolidate on the model: every mode one window. The buffers of the frame's group that
-   no window holds join too, except context-only ones. The selected
-   window stays selected when it still exists. Answers that window."
+  "Consolidate on the model: every open mode gets one window. Loose
+   eligible buffers of those open modes join their mode's window; modes
+   with no open window and sidebar buffers never enter panes. The
+   selected window stays selected when it still exists. Answers that
+   window."
   (let* ((me (active-window))
-         ;; the group's buffers no window holds any more join behind their mode's window
          (g (frame-group))
-         (after (panes-consolidate (panes--ensure-layout!) panes--buffer-mode #f
-                                   (filter (lambda (b) (not (buffer-context-only? b))) (group-buffers g #t)))))
+         (base (panes--ensure-layout!))
+         ;; sidebar buffers do not belong in panes
+         (clean (if (boundp 'sidebar-buffer?)
+                    (fold (lambda (l b) (if (sidebar-buffer? b) (panes-remove-buffer l b) l))
+                          base (panes-buffers base))
+                    base))
+         (extra (filter fill-candidate? (group-buffers g #t)))
+         (after (panes-consolidate clean panes--buffer-mode #f extra)))
     (window-log-note! "panes consolidate")
     (panes-apply! (let ((k (panes-key-of-handle after me))) (if k (panes-focus-window after k) after)))
     (message (string-append "Consolidated into " (number->string (length (panes-window-keys after))) " windows"))

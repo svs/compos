@@ -375,3 +375,53 @@
               (check-equal! (map cadr (window-list)) (list doc c2) "chat opened in the chat-mode pane, leaving doc intact")
               (check-equal! (window-buffer (active-window)) c2 "focus moved to the notified chat"))
             (lambda () (pmt-done! (list doc c1 c2)))))))))
+
+(deftest 'consolidate-never-creates-windows-for-unopened-modes-or-sidebars
+  "panes-consolidate! merges open modes and joins loose buffers of those modes, never creating windows for unopened modes or pulling sidebar buffers into panes"
+  (lambda ()
+    (with-fresh-group "zz-panes-cons-clean"
+      (lambda (id)
+        (let ((doc (pmt-buffer! "zz-cc-doc" "markdown-mode"))
+              (c1 (pmt-buffer! "zz-cc-c1" "chat-mode"))
+              (c2 (pmt-buffer! "zz-cc-c2" "chat-mode"))
+              (dormant (pmt-buffer! "zz-cc-old" "zz-dormant-mode"))
+              (side (pmt-buffer! "zz-cc-side" "zz-side-mode")))
+          (unwind-protect
+            (lambda ()
+              (buffer-set-local! side 'sidebar-status 'sidebar)
+              (for-each (lambda (x) (buffer-add-group! x id)) (list doc c1 c2 dormant side))
+              (pmt-two-panes! id doc c1)
+              (panes-consolidate!)
+              (let ((after (panes-layout)))
+                (check-equal! (length (panes-window-keys after)) 2
+                              "only the 2 open modes have windows; unopened mode and sidebar did not spawn windows")
+                (check-true! (and (member c2 (panes-window-buffers after (panes-mode-window after "chat-mode"))) #t)
+                             "loose chat buffer joined existing chat-mode window")
+                (check-false! (panes-mode-window after "zz-dormant-mode") "unopened mode got no window")
+                (check-false! (member side (panes-buffers after)) "sidebar buffer stayed out of panes")))
+            (lambda () (pmt-done! (list doc c1 c2 dormant side)))))))))
+
+(deftest 'app-open-routes-sidebar-listing-to-sidebar
+  "app-open! opens a sidebar listing in the sidebar and its detail in an existing pane beside it"
+  (lambda ()
+    (with-fresh-group "zz-panes-app-side"
+      (lambda (id)
+        (let ((chat (pmt-buffer! "zz-as-chat" "chat-mode"))
+              (side (pmt-buffer! "zz-as-list" "zz-list-mode"))
+              (det (pmt-buffer! "zz-as-det" "zz-detail-mode")))
+          (unwind-protect
+            (lambda ()
+              (buffer-set-local! side 'sidebar-status 'sidebar)
+              (for-each (lambda (x) (buffer-add-group! x id)) (list chat side det))
+              (let* ((l (panes-default-layout (list chat) panes--buffer-mode))
+                     (added (panes-add-empty-pane l #f)))
+                (switch-to-group! id)
+                (panes-apply! (car added)))
+              (app-open! side det)
+              (check-equal! (sidebar-buffer) side "listing opened in sidebar")
+              (check-false! (member side (panes-buffers (panes-layout))) "listing never entered panes")
+              (check-true! (and (window-showing det) #t) "detail opened beside sidebar")
+              (check-equal! (panes-pane-count (panes-layout)) 2 "column count stayed 2"))
+            (lambda ()
+              (when (sidebar-window) (sidebar-close!))
+              (pmt-done! (list chat side det)))))))))

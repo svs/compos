@@ -941,8 +941,8 @@
    1. A window takes the mode of the buffer it shows now, not the one
       it was made with.
    2. Each of EXTRA that the layout does not hold, of a mode in MODES,
-      joins the back of its mode's window, else a new window behind
-      the last pane.
+      joins the back of its mode's existing window; modes with no window
+      in the layout do not spawn new windows.
    3. A mode with buffers but no window gets an empty window, behind
       the pane of the first window that holds a buffer of that mode.
    MODES, when given, limits steps 2 and 3 to those modes."
@@ -960,13 +960,11 @@
                              (if (or (not m) (member b held) (and modes (not (member m modes))))
                                  (loop l (cdr bs) held)
                                  (let ((home (panes-mode-window l m)))
-                                   (loop (cond (home
-                                                (panes--update-window l home
-                                                  (lambda (w) (panes--put w 'buffers (append (or (plist-get w 'buffers) '()) (list (panes--id b)))))))
-                                               ((pair? (panes-panes l))
-                                                (car (panes-add-window l (plist-get (car (reverse (panes-panes l))) 'id) b m #t)))
-                                               (else l))
-                                         (cdr bs) (cons b held))))))))
+                                   (loop (if home
+                                             (panes--update-window l home
+                                               (lambda (w) (panes--put w 'buffers (append (or (plist-get w 'buffers) '()) (list (panes--id b))))))
+                                             l)
+                                         (cdr bs) (if home (cons b held) held))))))))
              (wanted (panes--uniq (filter (lambda (m) (and m (or (not modes) (member m modes))))
                                           (map mode-of (panes-buffers layout))))))
         (fold (lambda (l m)

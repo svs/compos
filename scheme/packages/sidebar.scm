@@ -170,14 +170,20 @@
         (when (minor-mode-on? buf "sidebar-window-mode")
           (disable-minor-mode! buf "sidebar-window-mode")))))
 
+;; Set sidebar-width to WIDTH (kept from 0.1 to 0.5). Redraws and
+;; echoes the width unless QUIET? is true. Answers the clamped width.
+(define (sidebar-set-width! width &optional quiet?)
+  (let ((w (max 0.1 (min 0.5 (if (number? width) width (sidebar--share))))))
+    (customize-save! 'sidebar-width w)
+    (unless quiet?
+      (when (sidebar-window) (sidebar--redraw!))
+      (message (string-append "Sidebar " (number->string (inexact->exact (round (* 100 w)))) "% wide")))
+    w))
+
 ;; The sidebar wider by DELTA of the frame, narrower when DELTA is
 ;; negative, kept from 0.1 to 0.5; sidebar-width keeps it. Answers the width.
 (define (sidebar-resize! delta)
-  (let ((w (max 0.1 (min 0.5 (+ (sidebar--share) delta)))))
-    (customize-save! 'sidebar-width w)
-    (when (sidebar-window) (sidebar--redraw!))
-    (message (string-append "Sidebar " (number->string (inexact->exact (round (* 100 w)))) "% wide"))
-    w))
+  (sidebar-set-width! (+ (sidebar--share) delta)))
 
 ;; BUF leaves the panes model: a sidebar buffer has no window in a pane, so
 ;; previous-buffer and the pane's window cycle never bring it out of the
@@ -505,6 +511,8 @@
 (effects! '(write display))
 (public! 'sidebar-show!
   "(sidebar-show! NAME) — show NAME in the sidebar, opening it; the focus stays")
+(public! 'sidebar-set-width!
+  "(sidebar-set-width! WIDTH [QUIET?]) - set sidebar-width to WIDTH (0.1 to 0.5), redrawing unless QUIET?")
 (public! 'sidebar-resize!
   "(sidebar-resize! DELTA) — the sidebar wider by DELTA of the frame, narrower when negative; keeps it in sidebar-width")
 (public! 'sidebar-close!

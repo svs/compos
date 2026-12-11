@@ -9,8 +9,14 @@ defmodule Compos.MinibufferHistoryTest do
     Editor.minibuffer_close()
     Editor.set_pending([])
     Compos.TestHelpers.one_window!()
+    {:ok, _} = Compos.Core.Session.eval("(set-frame-local! 'phone #f)")
     Editor.set_window_buffer("hist-#{System.unique_integer([:positive])}")
-    on_exit(fn -> Editor.minibuffer_close() end)
+
+    on_exit(fn ->
+      Editor.minibuffer_close()
+      Compos.Core.Session.eval("(set-frame-local! 'phone #f)")
+    end)
+
     :ok
   end
 
@@ -20,9 +26,11 @@ defmodule Compos.MinibufferHistoryTest do
     type("transpose-chars")
     press(["RET"])
 
-    # reopen: it leads the unfiltered list of the Commands tab
-    press(["M-x", "<right>"])
+    # reopen: it leads the unfiltered desktop command list with no tabs
+    press(["M-x"])
     mb = Editor.render_state().minibuffer
+    assert mb.tabs == []
+    assert mb.tabs_html == nil
     assert [%{label: "transpose-chars"} | _] = mb.candidates
     press(["C-g"])
 
@@ -31,13 +39,27 @@ defmodule Compos.MinibufferHistoryTest do
     type("delete-other-windows")
     press(["RET"])
 
-    press(["M-x", "<right>"])
+    press(["M-x"])
     mb = Editor.render_state().minibuffer
     assert [%{label: "delete-other-windows"}, %{label: "transpose-chars"} | _] = mb.candidates
     press(["C-g"])
   end
 
-  test "M-x opens on the apps; text that names no app goes on in the commands" do
+  test "desktop M-x shows commands directly without Apps/Commands tabs" do
+    press(["M-x"])
+    mb = Editor.render_state().minibuffer
+    assert mb.tabs == []
+    assert mb.tabs_html == nil
+    assert mb.total > 50
+
+    type("transpose-chars")
+    assert hd(Editor.render_state().minibuffer.candidates).label == "transpose-chars"
+    assert Editor.render_state().minibuffer.tabs == []
+    press(["C-g"])
+  end
+
+  test "mobile M-x opens on the apps; text that names no app goes on in the commands" do
+    {:ok, _} = Compos.Core.Session.eval("(set-frame-local! 'phone #t)")
     tab = fn -> Enum.find(Editor.render_state().minibuffer.tabs, & &1.current).label end
     labels = fn -> Enum.map(Editor.render_state().minibuffer.candidates, & &1.label) end
 
@@ -64,7 +86,8 @@ defmodule Compos.MinibufferHistoryTest do
     press(["C-g"])
   end
 
-  test "text that names an app finds the commands too, below the apps" do
+  test "mobile M-x text that names an app finds the commands too, below the apps" do
+    {:ok, _} = Compos.Core.Session.eval("(set-frame-local! 'phone #t)")
     labels = fn -> Enum.map(Editor.render_state().minibuffer.candidates, & &1.label) end
 
     press(["M-x"])
@@ -94,8 +117,9 @@ defmodule Compos.MinibufferHistoryTest do
 
     # and the prompt shows that order: with no history, the first candidate
     # is a real "a" command, not the one mode whose name is capitalised
-    press(["M-x", "<right>"])
+    press(["M-x"])
     mb = Editor.render_state().minibuffer
+    assert mb.tabs == []
     refute hd(mb.candidates).label == "Dired"
     press(["C-g"])
   end

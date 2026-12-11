@@ -17,7 +17,7 @@ defmodule Compos.Ui.MobileLiveTest do
   # answers for it: fixed rows, and taps that leave a message to read.
   @policy ~S"""
   (begin
-    (define (phone-attach!) #t)
+    (define (phone-attach!) (set-frame-local! 'phone #t) #t)
     (define (phone-view buf) (list "ph-test-group" (and buf (string-prefix? "ph-chat" buf) #t) #f))
     (define (phone-chats q cur)
       (let ((keep (lambda (rows) (filter (lambda (r) (string-contains? (cadr r) q)) rows))))

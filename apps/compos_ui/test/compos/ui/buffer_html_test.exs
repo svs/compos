@@ -113,4 +113,45 @@ defmodule Compos.Ui.BufferHtmlTest do
     assert rendered["html"] =~ "gated-card"
     assert rendered["html"] =~ "Live card"
   end
+
+  test "AppServer _compos/render rewrites editor asset URLs to the request tailnet host" do
+    app_buf = "*zz-bh-remote-app-#{System.unique_integer([:positive])}*"
+    target_buf = "*zz-bh-remote-target-#{System.unique_integer([:positive])}*"
+    {:ok, _} = Compos.Core.create_buffer(app_buf)
+    {:ok, _} = Compos.Core.create_buffer(target_buf)
+    Buffer.append(app_buf, "<html><body>ok</body></html>", source: :editor)
+    Buffer.set_local(app_buf, "render-mode", "app")
+    Buffer.set_local(app_buf, "app-allow-render", true)
+    Buffer.append(target_buf, "<img src=\"/logo\" alt=\"logo\">", source: :editor)
+    Buffer.set_local(target_buf, "render-mode", "html")
+
+    on_exit(fn ->
+      Compos.Core.kill_buffer(app_buf)
+      Compos.Core.kill_buffer(target_buf)
+    end)
+
+    body = Jason.encode!(%{buffers: [target_buf]})
+
+    http_conn =
+      conn(:post, url(app_buf, "/_compos/render"), body)
+      |> Map.put(:host, "100.93.101.79")
+      |> Map.put(:remote_ip, {100, 93, 101, 79})
+      |> AppServer.call(AppServer.init([]))
+
+    assert http_conn.status == 200
+    %{"buffers" => [rendered]} = Jason.decode!(http_conn.resp_body)
+    assert rendered["html"] =~ ~s(src="http://100.93.101.79:)
+    refute rendered["html"] =~ "localhost"
+
+    https_conn =
+      conn(:post, url(app_buf, "/_compos/render"), body)
+      |> Map.put(:remote_ip, {127, 0, 0, 1})
+      |> put_req_header("x-forwarded-host", "100.93.101.79")
+      |> put_req_header("x-forwarded-proto", "https")
+      |> AppServer.call(AppServer.init([]))
+
+    assert https_conn.status == 200
+    %{"buffers" => [https_rendered]} = Jason.decode!(https_conn.resp_body)
+    assert https_rendered["html"] =~ ~s(src="https://100.93.101.79/logo)
+  end
 end

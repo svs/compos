@@ -112,6 +112,7 @@
   --z-behind: -1;          /* a copy drawn under the live panes */
   --z-raise: 1;            /* over its siblings in the same box */
   --z-window-chip: 4;      /* a control in a window corner */
+  --z-split-handle: 6;     /* drag handle between side-by-side windows */
   --z-completion: 15;      /* the completion popup over the text */
   --z-completion-doc: 16;  /* its doc card, over the popup */
   --z-window-badge: 18;    /* a label over a window */
@@ -299,6 +300,34 @@ body {
   display: flex; min-width: 0; min-height: 0;
 }
 .split-child > * { flex: 1; min-width: 0; min-height: 0; }
+.split-child > .split-handle {
+  flex: 0 0 0; width: 0; min-width: 0; position: relative;
+  align-self: stretch; overflow: visible; user-select: none;
+  z-index: var(--z-split-handle); touch-action: none;
+}
+.split-child:has(> .window.popup) > .split-handle,
+.split-child:has(> .window.popup) + .split-child > .split-handle {
+  display: none;
+}
+.split-handle::before {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 6px;
+  width: var(--chrome-gap, 0); padding-left: 12px; box-sizing: content-box;
+  transform: translateX(-100%); cursor: col-resize;
+}
+.split-handle::after {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 0;
+  width: 2px; padding-right: var(--chrome-gap, 0); box-sizing: content-box;
+  transform: translateX(-50%);
+  background: var(--accent-fg, var(--border-bg));
+  background-clip: content-box;
+  opacity: 0; transition: opacity 120ms ease; pointer-events: none;
+}
+.split-handle:hover::after { opacity: 0.55; }
+.split-handle.dragging::after { opacity: 1; }
+body.split-resizing, body.split-resizing * {
+  cursor: col-resize !important; user-select: none !important;
+}
+body.split-resizing iframe { pointer-events: none !important; }
 /* A float (the card, a shaped prompt) stays in the window tree, so
    editor commands can reach it. Its split leaves the visual flow. The
    sibling then fills that split. The float measures itself against

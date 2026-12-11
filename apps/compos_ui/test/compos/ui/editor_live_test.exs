@@ -573,6 +573,8 @@ defmodule Compos.Ui.EditorLiveTest do
     keys(view, ["M-x"])
     assert has_element?(view, ".mb-input-row .prompt", "M-x")
     assert has_element?(view, ".mb-cand.selected")
+    refute has_element?(view, "#mb-label-row [data-pick]")
+    refute has_element?(view, ".mb-tabs-hint")
 
     # candidate order is recency-first, so filter before asserting a name
     type(view, "backwardchar")
@@ -740,6 +742,58 @@ defmodule Compos.Ui.EditorLiveTest do
     assert has_element?(view, ".split.h")
     keys(view, ["C-x", "1"])
     refute has_element?(view, ".split.h")
+  end
+
+  test "horizontal splits render a resize handle and commit dragged column shares", %{conn: conn} do
+    {:ok, view, _} = live(conn, "/")
+    frame = frame_id(view)
+    base = Compos.Core.Editor.render_state(frame).tree.buffer
+    other = "ui-drag-other-#{System.unique_integer([:positive])}"
+    Compos.Core.create_buffer(other)
+
+    on_exit(fn ->
+      {:ok, _} = Compos.Core.Session.eval("(test-one-window!)")
+      if Compos.Core.Buffer.exists?(other), do: Compos.Core.kill_buffer(other)
+    end)
+
+    Compos.Core.Input.run(frame, fn ->
+      Compos.Core.Session.eval("""
+      (begin
+        (panes-tile! 'columns (list "#{base}" "#{other}"))
+        (select-window! (window-showing "#{other}")))
+      """)
+    end)
+
+    assert eventually(fn -> has_element?(view, ".split.h > .split-child + .split-child > .split-handle[data-split-handle='h']") end)
+
+    state = Compos.Core.Editor.render_state(frame)
+    assert %{type: :split, dir: :h, children: [%{id: left_id}, %{id: right_id}]} = state.tree
+    assert state.active == right_id
+
+    render_hook(view, "window_resize_drag", %{
+      "columns" => [[left_id, 0.3], [right_id, 0.7]],
+      "left" => left_id,
+      "right" => right_id
+    })
+
+    after_state = Compos.Core.Editor.render_state(frame)
+    assert_in_delta after_state.tree.ratio, 0.3, 0.01
+    assert after_state.active == right_id
+    assert has_element?(view, ~s(.split-child[style*="flex: 0.3"]))
+
+    # Malformed payloads are ignored safely
+    render_hook(view, "window_resize_drag", %{"columns" => [["bad", -1]]})
+    assert_in_delta Compos.Core.Editor.render_state(frame).tree.ratio, 0.3, 0.01
+
+    # Vertical splits do not render a horizontal width drag handle
+    Compos.Core.Input.run(frame, fn ->
+      Compos.Core.Session.eval("(begin (run-command \"delete-other-windows\") (run-command \"split-window-below\"))")
+    end)
+
+    assert eventually(fn -> has_element?(view, ".split.v") end)
+    refute has_element?(view, ".split-handle[data-split-handle='h']")
+
+    assert conn |> get("/split-resize.js") |> response(200) =~ "window.splitResize"
   end
 
   # a LiveView mount attaches its own frame, so the float is shown in that
@@ -1068,6 +1122,37 @@ defmodule Compos.Ui.EditorLiveTest do
     view |> element(".transient-panel .transient-legend[phx-click='key']", "apply and close") |> render_click()
     refute has_element?(view, ".transient-panel")
     assert {:ok, "\"gemini-neon\""} = Compos.Core.Session.eval(~s{(buffer-local-value 'llm-model "#{buf}")}, frame)
+  end
+
+  test "app-mode iframe src uses the browser's tailnet host and ignores untrusted origins", %{conn: conn} do
+    name = "*zz-app-tailnet-#{System.unique_integer([:positive])}*"
+    {:ok, _} = Compos.Core.create_buffer(name)
+    Compos.Core.Buffer.append(name, "<html><body>tailnet app</body></html>", source: :editor)
+    Compos.Core.Buffer.set_local(name, "render-mode", "app")
+    on_exit(fn -> Compos.Core.kill_buffer(name) end)
+
+    tailnet_conn = %{conn | host: "100.93.101.79", port: 4004}
+    {:ok, view, _html} = live(tailnet_conn, "/b/#{URI.encode(name, &URI.char_unreserved?/1)}")
+    [src] = attrs(view, "iframe.app-preview", "src")
+    assert String.starts_with?(src, "http://100.93.101.79:")
+    assert src =~ Compos.Ui.AppServer.token()
+
+    https_conn =
+      conn
+      |> put_connect_params(%{"origin" => "https://100.93.101.79"})
+
+    {:ok, https_view, _html} = live(https_conn, "/b/#{URI.encode(name, &URI.char_unreserved?/1)}")
+    [https_src] = attrs(https_view, "iframe.app-preview", "src")
+    assert String.starts_with?(https_src, "https://100.93.101.79:")
+
+    evil_conn =
+      conn
+      |> put_connect_params(%{"origin" => "https://evil.example"})
+
+    {:ok, evil_view, _html} = live(evil_conn, "/b/#{URI.encode(name, &URI.char_unreserved?/1)}")
+    [evil_src] = attrs(evil_view, "iframe.app-preview", "src")
+    assert String.starts_with?(evil_src, "http://127.0.0.1:")
+    refute evil_src =~ "evil.example"
   end
 
   defp eventually(fun, tries \\ 60) do

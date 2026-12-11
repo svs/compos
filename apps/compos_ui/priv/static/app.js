@@ -3118,6 +3118,7 @@
         };
         this.mouseH = (e) => {
           this._mouseDown = false;
+          if (window.splitResize && window.splitResize.isBusy()) return;
           if (e.button !== 0) return;
           if (e.target.closest && e.target.closest("button, [phx-click]")) return;
           const sel = window.getSelection();
@@ -3211,6 +3212,7 @@
         window.composKeys.scroll.call(this, signal);
 
         window.composKeys.focus.call(this, signal);
+        if (window.splitResize) window.splitResize.attach(this, signal);
         this.attachInputSink();
 
         if (!document.hasFocus()) document.body.classList.add("unfocused");
@@ -3416,10 +3418,12 @@
         if (window.stripSlide) window.stripSlide.after();
         if (window.windowMotion) window.windowMotion.after();
         if (window.rowMotion) window.rowMotion.after();
+        if (window.splitResize) window.splitResize.after();
       }
     },
     params: () => ({
       _csrf_token: csrf,
+      origin: window.location.origin,
       // per-tab frame id; one-shot migration claims the old
       // per-profile key for the first tab that connects
       frame:

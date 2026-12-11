@@ -62,7 +62,7 @@ defmodule Compos.Ui.BufferHtml do
           modified: decorated.modified,
           version: decorated.version,
           ts: System.monotonic_time(:millisecond),
-          html: rewrite_asset_urls(html)
+          html: rewrite_asset_urls(html, Keyword.get(opts, :editor_url))
         }
     end
   catch
@@ -280,8 +280,8 @@ defmodule Compos.Ui.BufferHtml do
     end
   end
 
-  defp rewrite_asset_urls(html) when is_binary(html) do
-    base = :persistent_term.get(:compos_editor_url, "http://localhost:4004")
+  defp rewrite_asset_urls(html, editor_url) when is_binary(html) do
+    base = editor_url || :persistent_term.get(:compos_editor_url, "http://localhost:4004")
 
     html
     |> String.replace(~s(src="/local-image/), ~s(src="#{base}/local-image/))

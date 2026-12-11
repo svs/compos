@@ -116,6 +116,48 @@ defmodule Compos.Ui.AppServerTest do
     assert String.ends_with?(AppServer.app_url(b, 7), "/?v=7")
   end
 
+  test "app_url uses the browser origin host and scheme for non-loopback clients", %{buffer: b} do
+    assert AppServer.app_url(b, 2, URI.parse("http://localhost:4004")) =~ "http://127.0.0.1:"
+    assert AppServer.app_url(b, 2, URI.parse("https://localhost:4004")) =~ "http://127.0.0.1:"
+    assert AppServer.app_url(b, 2, URI.parse("http://compos.localhost:4004")) =~ "http://127.0.0.1:"
+    assert AppServer.app_url(b, 2, URI.parse("http://127.0.0.1:4004")) =~ "http://127.0.0.1:"
+    assert AppServer.app_url(b, 2, URI.parse("http://[::1]:4004")) =~ "http://[::1]:"
+
+    assert AppServer.app_url(b, 2, URI.parse("http://100.93.101.79:4004")) =~ "http://100.93.101.79:"
+    assert AppServer.app_url(b, 2, URI.parse("http://box.tail0.ts.net:4004")) =~ "http://box.tail0.ts.net:"
+    assert AppServer.app_url(b, 2, URI.parse("https://box.tail0.ts.net")) =~ "https://box.tail0.ts.net:"
+    assert AppServer.app_url(b, 2, URI.parse("http://[fd7a:115c:a1e0::1]:4004")) =~ "http://[fd7a:115c:a1e0::1]:"
+  end
+
+  test "admits loopback and tailnet addresses and refuses LAN and public addresses", %{buffer: b} do
+    from = fn ip ->
+      conn(:get, url(b, "/"))
+      |> Map.put(:remote_ip, ip)
+      |> AppServer.call(AppServer.init([]))
+    end
+
+    assert from.({127, 0, 0, 1}).status == 200
+    assert from.({100, 93, 101, 79}).status == 200
+    assert from.({0xFD7A, 0x115C, 0xA1E0, 0, 0, 0, 0, 1}).status == 200
+
+    assert from.({192, 168, 1, 20}).status == 403
+    assert from.({8, 8, 8, 8}).status == 403
+  end
+
+  test "start_app_listener binds the endpoint bind IP rather than hardcoding loopback" do
+    old = Application.get_env(:compos_ui, Compos.Ui.Endpoint, [])
+    Application.put_env(:compos_ui, Compos.Ui.Endpoint, Keyword.put(old, :http, ip: {0, 0, 0, 0}, port: 4046))
+
+    on_exit(fn -> Application.put_env(:compos_ui, Compos.Ui.Endpoint, old) end)
+
+    assert {:ok, pid} = Compos.Ui.Application.start_app_listener(0)
+    Process.unlink(pid)
+    on_exit(fn -> if Process.alive?(pid), do: ThousandIsland.stop(pid) end)
+
+    assert {:ok, {{0, 0, 0, 0}, port}} = ThousandIsland.listener_info(pid)
+    assert port > 0
+  end
+
   test "the app bridge answers nothing for an app no package owns", %{buffer: b} do
     assert get(url(b, "/_compos/app")).status == 404
   end

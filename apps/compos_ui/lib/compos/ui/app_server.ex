@@ -2,8 +2,9 @@ defmodule Compos.Ui.AppServer do
   @moduledoc """
   The origin an HTML app runs in.
 
-  The editor is one origin (localhost:4004). A previewed app is a different
-  one (127.0.0.1:4005). The browser keeps the two apart, so the app runs its
+  The editor is one origin (port 4004). A previewed app is a different
+  one (port 4005, on 127.0.0.1 for loopback or the same trusted host on a
+  tailnet). The browser keeps the two apart, so the app runs its
   own JavaScript, keeps its own storage, and cannot read the editor. This
   server answers three things and nothing else: the live text of a buffer
   in "app" render-mode, the files beside that buffer's file (or in the
@@ -20,17 +21,49 @@ defmodule Compos.Ui.AppServer do
 
   alias Compos.Core.{Buffer, Session}
 
+  plug(Compos.Ui.Reach)
   plug(:match)
   plug(:dispatch)
 
   @doc "The boot token. The Application puts it; every URL repeats it."
   def token, do: :persistent_term.get(:compos_app_token, "")
 
-  @doc "The URL of BUFFER's app document. GEN busts the browser cache."
-  def app_url(buffer, gen) do
+  @doc """
+  The URL of BUFFER's app document. GEN busts the browser cache.
+
+  ORIGIN is the `%URI{}` the browser used to reach the editor, or nil.
+  Loopback spellings (`localhost`, `*.localhost`, `127.0.0.1`) keep
+  `http://127.0.0.1:<port>`. Any other host uses that host and its scheme on
+  the app port.
+  """
+  def app_url(buffer, gen, origin \\ nil) do
     port = Application.get_env(:compos_ui, :app_port) || 4005
     name = URI.encode(buffer, &URI.char_unreserved?/1)
-    "http://127.0.0.1:#{port}/a/#{token()}/b/#{name}/?v=#{gen}"
+    {scheme, host} = app_origin(origin)
+    "#{scheme}://#{host}:#{port}/a/#{token()}/b/#{name}/?v=#{gen}"
+  end
+
+  defp app_origin(%URI{scheme: scheme, host: host}) when is_binary(host) and host != "" do
+    host = String.downcase(host)
+
+    cond do
+      host == "localhost" or String.ends_with?(host, ".localhost") or host == "127.0.0.1" ->
+        {"http", "127.0.0.1"}
+
+      host in ["::1", "[::1]"] ->
+        {"http", "[::1]"}
+
+      true ->
+        scheme = if scheme == "https", do: "https", else: "http"
+        {scheme, format_host(host)}
+    end
+  end
+
+  defp app_origin(_), do: {"http", "127.0.0.1"}
+
+  defp format_host(host) do
+    bare = host |> String.trim_leading("[") |> String.trim_trailing("]")
+    if String.contains?(bare, ":"), do: "[#{bare}]", else: bare
   end
 
   get "/a/:tok/_compos/bridge.js" do
@@ -154,10 +187,12 @@ defmodule Compos.Ui.AppServer do
   defp render_buffers(conn, body) do
     case Jason.decode(body) do
       {:ok, %{"buffers" => list}} when is_list(list) ->
+        editor_url = editor_url_for(conn)
+
         rendered =
           list
           |> Enum.take(48)
-          |> Enum.map(&render_one_buffer/1)
+          |> Enum.map(&render_one_buffer(&1, editor_url))
           |> Enum.reject(&is_nil/1)
 
         conn
@@ -170,18 +205,73 @@ defmodule Compos.Ui.AppServer do
     end
   end
 
-  defp render_one_buffer(name) when is_binary(name), do: Compos.Ui.BufferHtml.render(name)
+  defp render_one_buffer(name, editor_url) when is_binary(name),
+    do: Compos.Ui.BufferHtml.render(name, editor_url: editor_url)
 
-  defp render_one_buffer(%{"name" => name} = spec) when is_binary(name) do
+  defp render_one_buffer(%{"name" => name} = spec, editor_url) when is_binary(name) do
     opts = [
       point: if(is_integer(spec["point"]), do: spec["point"]),
-      rows: if(is_integer(spec["rows"]), do: spec["rows"], else: 32)
+      rows: if(is_integer(spec["rows"]), do: spec["rows"], else: 32),
+      editor_url: editor_url
     ]
 
     Compos.Ui.BufferHtml.render(name, opts)
   end
 
-  defp render_one_buffer(_), do: nil
+  defp render_one_buffer(_, _editor_url), do: nil
+
+  defp editor_url_for(conn) do
+    forwarded_host = header_first(conn, "x-forwarded-host")
+    forwarded_proto = header_first(conn, "x-forwarded-proto")
+
+    host =
+      case forwarded_host do
+        h when is_binary(h) -> parse_forwarded_host(h)
+        _ -> conn.host
+      end
+
+    scheme =
+      case forwarded_proto do
+        s when s in ["http", "https"] -> s
+        _ -> to_string(conn.scheme)
+      end
+
+    port =
+      Application.get_env(:compos_ui, Compos.Ui.Endpoint, [])
+      |> Keyword.get(:http, [])
+      |> Keyword.get(:port, 4004)
+
+    host = if is_binary(host), do: String.downcase(host), else: ""
+
+    cond do
+      host == "" or loopback_host?(host) or not Compos.Ui.Reach.local_origin?(%URI{host: host}) ->
+        :persistent_term.get(:compos_editor_url, "http://localhost:#{port}")
+
+      scheme == "https" ->
+        "https://#{format_host(host)}"
+
+      true ->
+        "http://#{format_host(host)}:#{port}"
+    end
+  end
+
+  defp loopback_host?(host) do
+    host in ["localhost", "127.0.0.1", "::1", "[::1]"] or String.ends_with?(host, ".localhost")
+  end
+
+  defp header_first(conn, name) do
+    case get_req_header(conn, name) do
+      [value | _] -> value |> String.split(",") |> hd() |> String.trim()
+      _ -> nil
+    end
+  end
+
+  defp parse_forwarded_host(raw) do
+    case URI.parse("http://" <> raw) do
+      %URI{host: host} when is_binary(host) and host != "" -> host
+      _ -> nil
+    end
+  end
 
   defp safe_path(buffer, rest) do
     Enum.find_value(app_roots(buffer), fn root ->

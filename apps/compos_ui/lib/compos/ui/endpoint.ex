@@ -14,7 +14,10 @@ defmodule Compos.Ui.Endpoint do
   # joined there. The origin check does the same job without it: the
   # machine's own spellings pass, and a page you visit is refused.
   socket("/live", Phoenix.LiveView.Socket,
-    websocket: [check_origin: {Compos.Ui.Reach, :local_origin?, []}]
+    websocket: [
+      check_origin: {Compos.Ui.Reach, :local_origin?, []},
+      connect_info: [:uri, :x_headers]
+    ]
   )
 
   # every spelling of this machine is this machine: the Tauri shell dials
@@ -60,7 +63,7 @@ defmodule Compos.Ui.Endpoint do
   plug(Plug.Static,
     at: "/",
     from: :compos_ui,
-    only: ~w(manifest.webmanifest icons images composml.css editor.css app.js keys strip-slide.js window-motion.js row-motion.js rope.js rope.wasm predict.js fullscreen.js media-stop.js appearance.js ghostty.js mobile.css mobile.js)
+    only: ~w(manifest.webmanifest icons images composml.css editor.css app.js keys strip-slide.js window-motion.js split-resize.js row-motion.js rope.js rope.wasm predict.js fullscreen.js media-stop.js appearance.js ghostty.js mobile.css mobile.js)
   )
 
   if code_reloading? do

@@ -66,6 +66,7 @@ defmodule Compos.Ui.EditorLive do
       socket =
         assign(socket,
           frame: fid,
+          client_origin: client_origin(socket),
           subscribed: MapSet.new(),
           line_cache: %{},
           tabs: @no_tabs,
@@ -86,6 +87,7 @@ defmodule Compos.Ui.EditorLive do
       {:ok,
        assign(socket,
          frame: nil,
+         client_origin: nil,
          state: nil,
          subscribed: MapSet.new(),
          line_cache: %{},
@@ -479,6 +481,30 @@ defmodule Compos.Ui.EditorLive do
       # a window that changed width is a window configuration change: the
       # editor says so, and Scheme decides what has to be drawn again
       Compos.Core.Session.eval("(when (boundp 'window-config-changed!) (window-config-changed!))")
+
+      {:noreply, socket |> drain() |> refresh()}
+    else
+      {:noreply, socket}
+    end
+  end
+
+  # Mouse drag of a horizontal split divider: validate the [win, share] pairs
+  # and hand the resize policy to Scheme (panes-resize-columns!).
+  def handle_event("window_resize_drag", %{"columns" => cols} = p, socket) when is_list(cols) do
+    pairs =
+      for [win, share] <- cols,
+          id = safe_int(win),
+          is_integer(id),
+          is_number(share) and share > 0 and share <= 1.0,
+          do: [id, share / 1]
+
+    if pairs != [] do
+      left = safe_int(p["left"]) || false
+      right = safe_int(p["right"]) || false
+
+      Input.run(socket.assigns.frame, fn ->
+        Compos.Core.Session.call_named("panes-resize-columns!", [pairs, left, right])
+      end)
 
       {:noreply, socket |> drain() |> refresh()}
     else
@@ -908,7 +934,8 @@ defmodule Compos.Ui.EditorLive do
         previous_leaves(socket.assigns[:state] && socket.assigns.state.tree),
         socket.assigns.line_cache,
         state.faces,
-        caret_owner
+        caret_owner,
+        Map.get(socket.assigns, :client_origin)
       )
 
     state = %{state | tree: with_mode_line(tree, chrome(state, "mode-line-format"))}
@@ -1041,6 +1068,71 @@ defmodule Compos.Ui.EditorLive do
 
   defp with_mode_line(node, _default), do: node
 
+  # The scheme and host the browser used to reach the editor. App iframes
+  # load from this host on the app port instead of hardcoding 127.0.0.1.
+  defp client_origin(socket) do
+    from_connect_params(socket) || from_connect_info(socket)
+  end
+
+  defp from_connect_params(socket) do
+    with %{"origin" => raw} when is_binary(raw) <- get_connect_params(socket),
+         %URI{scheme: scheme, host: host} when scheme in ["http", "https"] and is_binary(host) <-
+           URI.parse(raw),
+         normalized = %URI{scheme: scheme, host: String.downcase(host)},
+         true <- Compos.Ui.Reach.local_origin?(normalized) do
+      normalized
+    else
+      _ -> nil
+    end
+  end
+
+  defp from_connect_info(socket) do
+    uri = get_connect_info(socket, :uri)
+    x_headers = get_connect_info(socket, :x_headers) || []
+
+    forwarded_host = header_first(x_headers, "x-forwarded-host")
+    forwarded_proto = header_first(x_headers, "x-forwarded-proto")
+
+    host =
+      case forwarded_host do
+        h when is_binary(h) -> parse_forwarded_host(h)
+        _ -> uri && uri.host
+      end
+
+    scheme =
+      case forwarded_proto do
+        s when s in ["http", "https"] -> s
+        _ -> (uri && uri.scheme) || "http"
+      end
+
+    with true <- is_binary(host) and host != "",
+         normalized = %URI{scheme: scheme, host: String.downcase(host)},
+         true <- Compos.Ui.Reach.local_origin?(normalized) do
+      normalized
+    else
+      _ -> nil
+    end
+  end
+
+  defp header_first(headers, name) do
+    Enum.find_value(headers, fn
+      {k, v} when is_binary(k) and is_binary(v) ->
+        if String.downcase(k) == name do
+          v |> String.split(",") |> hd() |> String.trim()
+        end
+
+      _ ->
+        nil
+    end)
+  end
+
+  defp parse_forwarded_host(raw) do
+    case URI.parse("http://" <> raw) do
+      %URI{host: host} when is_binary(host) and host != "" -> host
+      _ -> nil
+    end
+  end
+
   defp line_param(params) do
     case Integer.parse(to_string(params["line"] || "")) do
       {n, ""} when n > 0 -> n
@@ -1078,7 +1170,8 @@ defmodule Compos.Ui.EditorLive do
   payload (the handheld view). ACTIVE is the window that owns the caret,
   nil while a prompt is up. Returns the decorated tree and the cache.
   """
-  def decorate_tree(tree, cache, faces, active), do: decorate(tree, cache, faces, active)
+  def decorate_tree(tree, cache, faces, active, origin \\ nil),
+    do: decorate(tree, cache, faces, active, origin)
 
   # two-level cache: the raw line split is keyed by buffer VERSION only, so
   # cursor motion never re-splits the buffer; span decoration (cursor/region/
@@ -1091,32 +1184,32 @@ defmodule Compos.Ui.EditorLive do
 
   defp previous_leaves(_), do: %{}
 
-  defp decorate_display(%{type: :split} = split, previous, cache, faces, active) do
+  defp decorate_display(%{type: :split} = split, previous, cache, faces, active, origin) do
     {children, cache} =
-      Enum.map_reduce(split.children, cache, &decorate_display(&1, previous, &2, faces, active))
+      Enum.map_reduce(split.children, cache, &decorate_display(&1, previous, &2, faces, active, origin))
 
     {%{split | children: children}, cache}
   end
 
-  defp decorate_display(%{type: :leaf} = leaf, previous, cache, faces, active) do
+  defp decorate_display(%{type: :leaf} = leaf, previous, cache, faces, active, origin) do
     old = previous[leaf.id]
 
     if old && old.buffer == leaf.buffer &&
          (Map.get(leaf, :display_updating, false) || Events.display_updating?(leaf.buffer)) do
       {old, cache}
     else
-      decorate(leaf, cache, faces, active)
+      decorate(leaf, cache, faces, active, origin)
     end
   end
 
-  defp decorate(%{type: :split} = split, cache, faces, active) do
+  defp decorate(%{type: :split} = split, cache, faces, active, origin) do
     {children, cache} =
-      Enum.map_reduce(split.children, cache, &decorate(&1, &2, faces, active))
+      Enum.map_reduce(split.children, cache, &decorate(&1, &2, faces, active, origin))
 
     {%{split | children: children}, cache}
   end
 
-  defp decorate(%{type: :leaf, render_mode: "terminal"} = leaf, cache, _faces, _active) do
+  defp decorate(%{type: :leaf, render_mode: "terminal"} = leaf, cache, _faces, _active, _origin) do
     {Map.put(leaf, :lines, []), cache}
   end
 
@@ -1125,7 +1218,7 @@ defmodule Compos.Ui.EditorLive do
   # markdown keys on point too: the preview is editable, so the reader must
   # see where the next keystroke lands. html does not — an authored
   # document gets no marker injected into it.
-  defp decorate(%{type: :leaf, render_mode: rm} = leaf, cache, faces, _active)
+  defp decorate(%{type: :leaf, render_mode: rm} = leaf, cache, faces, _active, _origin)
        when rm in ["html", "markdown"] do
     pt = if rm == "markdown", do: leaf.point, else: 0
     mark = if rm == "markdown", do: leaf.mark, else: nil
@@ -1157,19 +1250,19 @@ defmodule Compos.Ui.EditorLive do
 
   # an app is not rendered here at all: the app origin serves it, and the
   # window holds only the frame that points at it
-  defp decorate(%{type: :leaf, render_mode: "app"} = leaf, cache, _faces, _active) do
-    {Map.merge(leaf, %{lines: [], app_url: AppServer.app_url(leaf.buffer, leaf.app_gen)}), cache}
+  defp decorate(%{type: :leaf, render_mode: "app"} = leaf, cache, _faces, _active, origin) do
+    {Map.merge(leaf, %{lines: [], app_url: AppServer.app_url(leaf.buffer, leaf.app_gen, origin)}), cache}
   end
 
   # a live web page: the site's own origin serves it, so the window holds
   # only the frame that points at it
-  defp decorate(%{type: :leaf, render_mode: "web"} = leaf, cache, _faces, _active) do
+  defp decorate(%{type: :leaf, render_mode: "web"} = leaf, cache, _faces, _active, _origin) do
     {Map.put(leaf, :lines, []), cache}
   end
 
   # Scheme selects browser-file-mode. The view only signs its local path and
   # gives the browser an inert frame in which to use its native media viewer.
-  defp decorate(%{type: :leaf, render_mode: "file", path: path} = leaf, cache, _faces, _active)
+  defp decorate(%{type: :leaf, render_mode: "file", path: path} = leaf, cache, _faces, _active, _origin)
        when is_binary(path) do
     {Map.merge(leaf, %{lines: [], file_url: LocalFile.url(path)}), cache}
   end
@@ -1186,7 +1279,7 @@ defmodule Compos.Ui.EditorLive do
   # reuses the whole converted tree. The children of an isolated list keep
   # their views by their own plist and bytes, so a changed tree gives each
   # unchanged child the same term, and the list component skips it.
-  defp decorate(%{type: :leaf, render_mode: "blocks"} = leaf, cache, _faces, _active) do
+  defp decorate(%{type: :leaf, render_mode: "blocks"} = leaf, cache, _faces, _active, _origin) do
     # a large tree arrives as the read model's stand-in: equal stand-ins
     # name the same tree, so a hit costs no copy and no deep compare
     ref = Map.get(leaf, :blocks) || []
@@ -1244,7 +1337,7 @@ defmodule Compos.Ui.EditorLive do
   end
 
   # A text window: the rows of its viewport, from the core display model.
-  defp decorate(%{type: :leaf} = leaf, cache, _faces, active) do
+  defp decorate(%{type: :leaf} = leaf, cache, _faces, active, _origin) do
     {leaf, entry} =
       Compos.Core.Display.window(leaf, cache[leaf.id],
         caret_owner: active,
@@ -2348,15 +2441,24 @@ defmodule Compos.Ui.EditorLive do
   defp motion_float?(_), do: false
 
   defp tree(%{node: %{type: :split}} = assigns) do
-    assigns = assign(assigns, ratio: Map.get(assigns.node, :ratio, 0.5))
+    [first, second] = assigns.node.children
+
+    assigns =
+      assign(assigns,
+        ratio: Map.get(assigns.node, :ratio, 0.5),
+        first: first,
+        second: second,
+        can_resize: assigns.node.dir == :h and not motion_float?(first) and not motion_float?(second)
+      )
 
     ~M"""
     <c-split class={"split #{@node.dir}"}>
       <c-group class="split-child" style={"flex: #{@ratio} 1 0%"}>
-        <.tree node={Enum.at(@node.children, 0)} active={@active} completion={@completion} />
+        <.tree node={@first} active={@active} completion={@completion} />
       </c-group>
       <c-group class="split-child" style={"flex: #{1.0 - @ratio} 1 0%"}>
-        <.tree node={Enum.at(@node.children, 1)} active={@active} completion={@completion} />
+        <c-group :if={@can_resize} class="split-handle" data-split-handle="h" aria-hidden="true"></c-group>
+        <.tree node={@second} active={@active} completion={@completion} />
       </c-group>
     </c-split>
     """
@@ -2518,8 +2620,8 @@ defmodule Compos.Ui.EditorLive do
       <% else %>
       <%= if @node.render_mode == "app" and Map.has_key?(@node, :app_url) do %>
         <%!-- An app runs its own scripts, so it must not share the editor's
-             origin: it is served from 127.0.0.1:4005, and the parent is
-             localhost:4004. allow-same-origin here grants the app its OWN
+             origin: it is served from the app port (4005), separate from the
+             editor port (4004). allow-same-origin here grants the app its OWN
              origin, which buys it storage and relative URLs; the browser
              still refuses it every reach into this page. src, not srcdoc,
              for the same reason — a srcdoc document inherits us. --%>

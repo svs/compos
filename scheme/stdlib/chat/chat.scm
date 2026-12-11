@@ -1536,7 +1536,11 @@
   (let* ((turns (reverse (chat-record-turns (chat-model-record buf))))
          (all-asks (map (lambda (p) (car (cdr p)))
                         (filter (lambda (p) (equal? (car p) "user")) turns)))
-         (real-asks (filter (lambda (a) (not (equal? (string-trim a) "Continue."))) all-asks))
+         (real-asks (filter (lambda (a)
+                              (let ((t (string-trim a)))
+                                (and (not (equal? t "Continue."))
+                                     (not (and (boundp 'agent-wake-source) (agent-wake-source t))))))
+                            all-asks))
          (asks (if (null? real-asks) all-asks real-asks)))
     (if (null? asks)
         (chat-summary--tail buf)
@@ -1580,12 +1584,24 @@
 
 ;; The prompt for one log entry. The log is read top to bottom as the
 ;; story of the chat, so each entry says what was done and what came of it.
-(define (chat-summary--turn-prompt passage &optional goal topic)
+(define (chat-summary--recent-done buf)
+  "Recent completed turn summaries (oldest first, up to 4), so the judge knows what earlier turns already finished."
+  (let* ((log (or (buffer-local-value 'chat-summary-log buf) '()))
+         (recent (reverse (take log 4))))
+    (string-join
+      (filter (lambda (s) (not (equal? s "")))
+              (map (lambda (entry)
+                     (let ((txt (and (pair? entry) (pair? (cdr entry)) (cadr entry))))
+                       (if (string? txt) (string-append "- " (chat-summary--clip (string-trim txt) 180)) "")))
+                   recent))
+      "\n")))
+
+(define (chat-summary--turn-prompt passage &optional goal topic done-earlier)
   (string-append
     "You write one entry of a work log for a chat between a person and a"
-    " coding agent, and you judge where the chat stands against its goal."
-    " Below is the chat's goal, then the person's latest request and the"
-    " agent's work on it.\n"
+    " coding agent, and you judge where the chat stands against the latest"
+    " request and goal. Below is the chat's goal, what earlier turns already"
+    " finished, then the latest turn.\n"
     "Answer with exactly four lines and nothing else.\n"
     "TITLE: three to six words naming the subject (files, features, people).\n"
     "DESC: what the agent did and what came of it, in past tense, as one or"
@@ -1595,11 +1611,16 @@
     " what for. Do not start with The agent, The assistant or The user;"
     " start with the verb, e.g. Added X to Y; the picker now shows Z.\n"
     "STATUS: one word, a dash, and a reason of at most ten words. Judge"
-    " whether the chat reached its goal, not whether a turn is running."
+    " whether the latest request is satisfied, using DONE EARLIER so you"
+    " never treat already-finished work as still pending. If the person"
+    " asked a question or status check and the assistant answered it, that"
+    " is success even when other work in the chat is separate or uncommitted."
     " The word is one of:\n"
-    "  working: the goal is not reached yet; more work remains, not blocked"
-    " and not waiting on the person.\n"
-    "  success: the goal is reached; the agent finished it or answered it.\n"
+    "  working: ONLY when the assistant left the latest request visibly"
+    " unfinished (stopped mid-step, promised a next action it has not run,"
+    " or is still executing a multi-step build), not blocked and not waiting"
+    " on the person.\n"
+    "  success: the latest request is finished or answered.\n"
     "  blocked: the goal cannot move forward because of an error, failure,"
     " or missing access the agent cannot fix.\n"
     "  needs-you: the agent's last message asks the person a question, or for"
@@ -1614,6 +1635,9 @@
     " SAME. With no current topic, name the topic.\n"
     "Plain text only: no markdown, no emoji. Write in the passage's language."
     "\n\nGOAL:\n" (if (and (string? goal) (not (equal? goal ""))) goal "(unknown)")
+    (if (and (string? done-earlier) (not (equal? (string-trim done-earlier) "")))
+        (string-append "\n\nDONE EARLIER:\n" done-earlier)
+        "")
     "\n\nCURRENT TOPIC:\n" (if (and (string? topic) (not (equal? topic ""))) topic "(none yet)")
     "\n\nPASSAGE:\n" passage))
 
@@ -1775,7 +1799,11 @@
       (string-append
         (if (equal? ask "")
             ""
-            (string-append "The person asked: " (chat-summary--clip ask 400) "\n\n"))
+            (string-append
+              (if (and (boundp 'agent-wake-source) (agent-wake-source ask))
+                  "System wake: "
+                  "The person asked: ")
+              (chat-summary--clip ask 400) "\n\n"))
         ;; Tools ran before the final reply; placing them first stops the judge
         ;; from reading a completed tool call as still pending after the reply.
         (if (null? tools)
@@ -1871,7 +1899,7 @@
                      (resolve (lambda ()
                                 (or (and (string? cid) (boundp 'chat-buffer) (chat-buffer cid))
                                     (and (buffer-known? buf) buf)))))
-                (llm-with-model (chat-summary--turn-prompt passage (chat-summary--goal buf) (chat-topic-current buf))
+                (llm-with-model (chat-summary--turn-prompt passage (chat-summary--goal buf) (chat-topic-current buf) (chat-summary--recent-done buf))
                                 chat-summary-model
                   (lambda (raw)
                     (let ((target (resolve)))

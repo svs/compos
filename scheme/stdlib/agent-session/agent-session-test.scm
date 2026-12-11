@@ -285,11 +285,12 @@
       (check-true! (menu-bar-leader? buf) "SPC leads the menu bar there")
       (buffer-kill! buf))))
 
-(deftest 'chat-auto-continue-stops-after-cap-and-respects-guards
-  "auto-continue caps consecutive runs, resets on non-working status, and skips cancelled turns, listeners, and pending permissions"
+(deftest 'chat-auto-continue-runs-as-agent-action-and-respects-guards
+  "auto-continue fires via agent-continue! (agent action, not user input), stops on no-tool nudge replies, caps consecutive runs, and skips cancelled turns, listeners, and pending permissions"
   (lambda ()
     (let ((buf (t--as-chat! '()))
-          (calls 0)
+          (calls '())
+          (user-calls 0)
           (listeners '())
           (perm #f))
       (buffer-set-local! buf 'agent-slug "zz-ac-slug")
@@ -301,69 +302,93 @@
                   (list 'agent-info (lambda (_s) (if perm '(permission (rpc-id 1)) '())))
                   (list 'agent-listeners (lambda (&optional _b) listeners))
                   (list 'questions-of-chat (lambda (_id) '()))
-                  (list 'chat-continue! (lambda (_b) (set! calls (+ calls 1)))))
+                  (list 'chat-continue! (lambda (_b) (set! user-calls (+ user-calls 1))))
+                  (list 'agent-continue! (lambda (_b note) (set! calls (append calls (list note))))))
             (lambda ()
               ;; cancelled or failed turn does not arm auto-continue
               (chat-auto-continue--turn-end! buf #t "cancelled")
               (chat-auto-continue--status! buf 'working "still open")
-              (check-equal! calls 0 "cancelled turn does not auto-continue")
+              (check-equal! (length calls) 0 "cancelled turn does not auto-continue")
               (chat-auto-continue--turn-end! buf #f "error")
               (chat-auto-continue--status! buf 'working "still open")
-              (check-equal! calls 0 "failed turn does not auto-continue")
+              (check-equal! (length calls) 0 "failed turn does not auto-continue")
               ;; active listener holds auto-continue
               (set! listeners '((id "l1")))
               (chat-auto-continue--turn-end! buf #t "end_turn")
               (chat-auto-continue--status! buf 'working "waiting")
-              (check-equal! calls 0 "active listener blocks auto-continue")
+              (check-equal! (length calls) 0 "active listener blocks auto-continue")
               (set! listeners '())
               ;; pending permission holds auto-continue
               (set! perm #t)
               (chat-auto-continue--turn-end! buf #t "end_turn")
               (chat-auto-continue--status! buf 'working "waiting")
-              (check-equal! calls 0 "pending permission blocks auto-continue")
+              (check-equal! (length calls) 0 "pending permission blocks auto-continue")
               (set! perm #f)
-              ;; clean turns fire up to chat-auto-continue-max (2), then stop
+              ;; clean turns fire via agent-continue! up to chat-auto-continue-max (2), then stop
               (chat-auto-continue--turn-end! buf #t "end_turn")
-              (chat-auto-continue--status! buf 'working "step 1")
-              (check-equal! calls 1 "first auto-continue runs")
+              (chat-auto-continue--status! buf 'working "tests still need a run")
+              (check-equal! (length calls) 1 "first auto-continue runs as agent action")
+              (check-equal! (car calls) "Continue: tests still need a run" "carries judge reason")
+              (check-equal! user-calls 0 "never impersonates user via chat-continue!")
               ;; firing disarmed this turn, so a duplicate status does not fire twice
               (chat-auto-continue--status! buf 'working "duplicate")
-              (check-equal! calls 1 "disarmed after firing once")
+              (check-equal! (length calls) 1 "disarmed after firing once")
+              ;; if an [agent] continue reply ran zero tools, stop immediately
+              (buffer-set-local! buf 'chat-wire-turns
+                (list (list 'role "assistant" 'blocks (list (list "text" "Nothing left to do.")))
+                      (list 'role "user" 'blocks (list (list "text" "[agent] Continue: tests still need a run")))))
+              (chat-auto-continue--turn-end! buf #t "end_turn")
+              (chat-auto-continue--status! buf 'working "still thinks working")
+              (check-equal! (length calls) 1 "stops when [agent] nudge produced no tool calls")
+              ;; clear wire turns and confirm normal second auto-continue + cap
+              (buffer-set-local! buf 'chat-wire-turns '())
               (chat-auto-continue--turn-end! buf #t "end_turn")
               (chat-auto-continue--status! buf 'working "step 2")
-              (check-equal! calls 2 "second auto-continue runs")
+              (check-equal! (length calls) 2 "second auto-continue runs")
               (chat-auto-continue--turn-end! buf #t "end_turn")
               (chat-auto-continue--status! buf 'working "step 3")
-              (check-equal! calls 2 "third consecutive auto-continue stops at cap")
+              (check-equal! (length calls) 2 "third consecutive auto-continue stops at cap")
               ;; non-working status resets the counter
               (chat-auto-continue--status! buf 'needs-you "asking user")
               (check-equal! (buffer-local-value 'chat-auto-continue-count buf) 0 "non-working resets count")
               (chat-auto-continue--turn-end! buf #t "end_turn")
               (chat-auto-continue--status! buf 'working "fresh")
-              (check-equal! calls 3 "runs again after reset"))))
+              (check-equal! (length calls) 3 "runs again after reset")
+              ;; [agent] Continue renders as author=agent notice, not a YOU user bubble
+              (let ((node (chat-view--agent-notice "[agent] Continue: step 2")))
+                (check-equal! (cadr (assoc "author" (plist-get node 'attrs))) "agent"
+                              "renders as an agent action notice")))))
         (lambda () (buffer-kill! buf))))))
 
-(deftest 'chat-summary-turn-passage-keeps-ending-and-orders-tools-first
-  "long replies keep their opening and closing question, tools appear before the reply, and bare Continue. does not crowd out the brief"
+(deftest 'chat-summary-turn-passage-keeps-ending-and-includes-done-earlier
+  "long replies keep their ending, tools appear before prose, wakes are labeled cleanly, and DONE EARLIER carries prior summaries"
   (lambda ()
     (let* ((buf (t--as-chat! '()))
            (filler (apply string-append (make-list 70 "middle details about the design. ")))
            (reply (string-append "Opening answer. " filler "Should I start building Tier 1 now?")))
       (unwind-protect
         (lambda ()
+          (buffer-set-local! buf 'chat-summary-log
+            (list (list 2 "Built Tier 1 security-gate.scm and passed 5 suites." 'success "done")
+                  (list 1 "Turned off chat-trust marking." 'success "done")))
           (buffer-set-local! buf 'chat-wire-turns
             (list
               (list 'role "assistant" 'blocks (list (list "text" reply)))
               (list 'role "assistant" 'blocks (list (list "tool-use" "c1" "eval-scheme-read") (list "tool-result" "c1")))
-              (list 'role "user" 'blocks (list (list "text" "Continue.")))
+              (list 'role "user" 'blocks (list (list "text" "[agent] Continue: check")))
               (list 'role "user" 'blocks (list (list "text" "Design the paranoid gate")))))
           (let* ((passage (chat-summary--turn-passage buf))
                  (tool-pos (string-index passage "The assistant ran eval-scheme-read, then replied:"))
                  (open-pos (string-index passage "Opening answer."))
                  (end-pos (string-index passage "Should I start building Tier 1 now?"))
-                 (brief (chat-summary--brief buf)))
+                 (brief (chat-summary--brief buf))
+                 (done (chat-summary--recent-done buf))
+                 (prompt (chat-summary--turn-prompt passage brief "security" done)))
             (check-true! (and tool-pos #t) "tools line states the tool ran before the reply")
             (check-true! (and open-pos (< tool-pos open-pos)) "tools appear before reply prose")
             (check-true! (and end-pos #t) "closing question survives middle clipping")
-            (check-equal! brief "Design the paranoid gate" "bare Continue. nudges do not pollute brief")))
+            (check-contains! passage "System wake: [agent] Continue: check" "programmatic wake is not labeled The person asked")
+            (check-equal! brief "Design the paranoid gate" "[agent] wakes do not pollute brief")
+            (check-contains! prompt "DONE EARLIER:" "prompt carries prior completed work")
+            (check-contains! prompt "Built Tier 1 security-gate.scm" "judge sees earlier finished tasks")))
         (lambda () (buffer-kill! buf))))))

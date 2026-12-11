@@ -1048,10 +1048,6 @@
                                 (chat-view--button "ag-btn session" "chat-cmd:agent-permission-turn" "This turn")
                                 (chat-view--button "ag-btn session" "chat-cmd:agent-permission-3-turns" "3 turns")
                                 (chat-view--button "ag-btn session" "chat-cmd:agent-permission-chat" "This chat"))
-                          ;; an event marked the chat untrusted: the user may vouch for it
-                          (if (and (boundp (quote permission-outside-text?)) (permission-outside-text? buf))
-                              (list (chat-view--button "ag-btn session" "chat-cmd:agent-permission-trust-chat" "Trust chat"))
-                              '())
                           ;; only a chat that works an open task can grant for it
                           (if (and (boundp (quote mcp-proxy--chat-task)) (mcp-proxy--chat-task buf))
                               (list (chat-view--button "ag-btn session" "chat-cmd:agent-permission-for-task" "This task"))

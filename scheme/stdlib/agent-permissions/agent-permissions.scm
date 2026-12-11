@@ -3,8 +3,9 @@
 ;;; This module owns permission verdicts, profiles, backend mode sync, and
 ;;; answers. Agent runtime and transcript functions remain in agent.scm.
 
-;; the rule engine every gate below reads
+;; the rule engine and always-on paranoid security gate every gate below reads
 (load "permission-rules.scm")
+(load "security-gate.scm")
 
 (domain! 'permissions)
 (effects! '(write))
@@ -209,10 +210,8 @@
 ;; a local write still run.
 (define *permission-send-effects* '("external" "spend" "destroy" "unknown" "execute"))
 
-(define (permission-outside-text? buf)
-  (and buf (buffer-exists? buf)
-       (not (eq? (buffer-local-value 'chat-trusted? buf) #t))
-       (eq? (buffer-local-value 'untrusted? buf) #t)))
+;; Binary chat trust (untrusted? / chat-trusted?) is retired; security-gate.scm
+;; enforces an always-on paranoid posture on every turn instead.
 
 (define (permission-send-effects? fx)
   (and (pair? fx)
@@ -274,11 +273,10 @@
            (profile (and buf (buffer-exists? buf)
                          (buffer-local-value 'agent-permission-profile buf))))
       (cond ((profile-denies? profile text) 'reject)
-            ;; a turn an outsider's words started may not send unasked,
-            ;; whatever the stance and whatever "always" said before
-            ((and (permission-outside-text? buf)
-                  (permission-may-send? title kind raw))
-             'ask)
+            ;; deterministic secret and credential leak tripwire (0ms, never bypassable)
+            ((and (boundp 'security-gate-secret-hit)
+                  (security-gate-secret-hit title kind raw))
+             'reject)
             ;; the rule engine (permission-rules.scm): the deny patterns,
             ;; the user's Always answers at every scope, and every rule the
             ;; user wrote in M-x permissions. It sits under the profile and
@@ -567,8 +565,6 @@
          (raw (plist-get ask 'raw))
          (call (plist-get ask 'call)))
     (and pbuf child
-         (not (permission-outside-text? child))
-         (not (permission-outside-text? pbuf))
          (if (plist-get ask 'editor)
              (and call (mcp-proxy-would-run? parent (car call) (cadr call)))
              (let ((hit (permission-decide-all (permission-request-actions title kind raw)
@@ -724,19 +720,8 @@
   (lambda () (permission--answer-always! '(turns 3)))
   'modes '(chat-mode))
 
-(define (chat-trust! buf)
-  ;; the user vouches for the chat: no event marks it untrusted again, and
-  ;; the mark it wears now goes
-  (buffer-set-local! buf 'chat-trusted? #t)
-  (buffer-set-local! buf 'untrusted? #f)
-  buf)
-(public! 'chat-trust! "(chat-trust! BUF) — the user trusts the chat BUF: no event marks it untrusted again, and its mark goes now")
-
-(define-command "agent-permission-trust-chat" "Trust this chat: allow the pending request, and no event marks the chat untrusted again"
-  (lambda ()
-    (chat-trust! (current-buffer))
-    (agent-answer-permission! (agent-slug-of (current-buffer)) "allow_once" "allow"))
-  'modes '(chat-mode))
+;; chat-trust! and agent-permission-trust-chat are retired; security-gate.scm
+;; replaces binary chat trust with an always-on paranoid gate.
 
 (define-command "agent-permission-chat" "Allow this kind of call in this chat from now on"
   (lambda () (permission--answer-always! 'chat))

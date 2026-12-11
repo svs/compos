@@ -2585,30 +2585,6 @@ a command's stamp is the stamp of the procedure it binds"
                        (else args-json))))
     (list verb (mcp-proxy--clip target 300))))
 
-;; why the outsider gate asks: the calls in CODE whose effects can send,
-;; spend or destroy, as " — apropos: external". The card shows the first
-;; line of the code only, and the call that asked is often further down.
-(define (mcp-proxy--outsider-reason code)
-  (let* ((forms (and code (ignore-errors (lambda () (scheme-read code)))))
-         (calls (if (and (pair? forms) (boundp (quote permission-send-effects?)))
-                    (mcp-proxy--calls forms)
-                    '()))
-         (hits (filter (lambda (n)
-                         (let ((e (catalog-entry (quote function) n)))
-                           (and e (permission-send-effects? (plist-get e (quote effects))))))
-                       calls))
-         (names (fold (lambda (acc n) (if (member n acc) acc (append acc (list n)))) '() hits)))
-    (cond ((pair? (mcp-proxy--shell-commands (if (pair? forms) forms '()))) " - it runs a shell command")
-          ((pair? names)
-           (string-append " - "
-             (string-join
-               (map (lambda (n)
-                      (string-append n ": "
-                        (string-join (plist-get (catalog-entry (quote function) n) (quote effects)) " ")))
-                    names)
-               ", ")))
-          (else ""))))
-
 (define (mcp-proxy--ask-title slug name args-json raw)
   ;; the card names what the rule engine asked for, and the rule: the old
   ;; title took the first risky word anywhere in the text, so a payload that
@@ -2623,17 +2599,13 @@ a command's stamp is the stamp of the procedure it binds"
                              (permission--str (plist-get a 'function)))
                          "  (" (permission-describe-rule (cadr hit)) ")"))
         (let ((code (and (equal? name "eval-scheme") (mcp-proxy--code args-json))))
-          (if (and buf (boundp (quote permission-outside-text?)) (permission-outside-text? buf))
-              ;; the outsider gate: a turn an event or a message started may
-              ;; not run what can send, spend or destroy without the user
-              (string-append "in a turn you did not start"
-                             (mcp-proxy--outsider-reason code)
-                             ": " (mcp-proxy--clip (first-line (or code raw)) 200))
-              (string-append name ": " (mcp-proxy--clip (first-line (or code raw)) 200)))))))
+          (string-append name ": " (mcp-proxy--clip (first-line (or code raw)) 200))))))
 
 (define (mcp-proxy--ask slug name args-json author raw)
-  (let* ((token (eval-defer!))
-         (buf (agent-buf slug))
+  (mcp-proxy--ask-with-token (eval-defer!) slug name args-json author raw))
+
+(define (mcp-proxy--ask-with-token token slug name args-json author raw)
+  (let* ((buf (agent-buf slug))
          (call (list raw name args-json))
          (ms (permission-ask-ms slug name args-json)))
     ;; the card holds no arguments; the parent that may answer it needs them
@@ -2722,17 +2694,27 @@ a command's stamp is the stamp of the procedure it binds"
                 (and rule (equal? (cadr rule) 'refuse)
                      (decide-refusal kind)))))))
 
+(define (mcp-proxy--security-judge slug name args-json author raw)
+  (let* ((token (eval-defer!))
+         (buf (agent-buf slug))
+         (payload (or (and (equal? name "eval-scheme") (mcp-proxy--code args-json)) raw)))
+    (security-gate-judge-async! buf slug name "tool" payload
+      (lambda (res)
+        (let ((verdict (plist-get res 'verdict))
+              (reason (or (plist-get res 'reason) "")))
+          (cond
+            ((eq? verdict 'allow)
+             (mcp-proxy--run-approved token name args-json author))
+            ((eq? verdict 'ask)
+             (mcp-proxy--ask-with-token token slug name args-json author raw))
+            (else
+             (eval-resolve! token
+               (base64-encode (security-gate-refusal reason))))))))
+    'pending))
+
 (define (mcp-proxy--verdict slug name args-json raw)
   "allow, allow-always, ask or a refusal for one proxied call of the chat SLUG"
   (cond
-    ;; permit? sees no chat on this lane, so the mark of
-    ;; a turn an outsider started is read here
-    ((and slug (boundp (quote permission-outside-text?))
-          (permission-outside-text? (agent-buf slug))
-          (permission-may-send? name "tool"
-            (or (and (equal? name "eval-scheme") (mcp-proxy--code args-json))
-                raw)))
-     'ask)
     ;; the rule engine: every rule, at every scope
     ((mcp-proxy--engine-verdict slug name args-json raw))
     (else (mcp-proxy--shell-ask name args-json
@@ -2759,17 +2741,32 @@ a command's stamp is the stamp of the procedure it binds"
          (slug (or (and author (string-prefix? "agent:" author)
                         (substring author 6 (string-length author)))
                    (agent-slug-of (current-buffer))))
+         (buf (and slug (agent-info slug) (agent-buf slug)))
+         (payload (or (and (equal? name "eval-scheme") (mcp-proxy--code args-json)) raw))
+         ;; track untrusted read surfaces on the chat
+         (_ (when (and buf (boundp (quote security-gate-note-read!)))
+              (security-gate-note-read! buf name args-json)))
          ;; a read the gate refuses and can say in Scheme runs as Scheme
          (answer (and (equal? name "eval-scheme")
                       (boundp (quote decide-shell-read-answer))
                       (decide-shell-read-answer (mcp-proxy--code args-json))))
          (refusal (and (not answer) (mcp-proxy--shell-refusal name args-json slug)))
-         (verdict (if (or answer refusal)
+         (secret-hit (and (not answer) (not refusal)
+                          (boundp (quote security-gate-secret-hit))
+                          (security-gate-secret-hit name "tool" payload)))
+         (verdict (if (or answer refusal secret-hit)
                       'deny
                       (mcp-proxy--verdict slug name args-json raw))))
     (cond
       (answer (base64-encode answer))
       (refusal (base64-encode refusal))
+      (secret-hit
+       (when (boundp (quote security-gate--log!))
+         (security-gate--log! buf 'deny 'secret 0 (string-append name ": " (mcp-proxy--clip payload 120)) secret-hit))
+       (base64-encode (security-gate-refusal secret-hit)))
+      ((and buf (boundp (quote security-gate-should-judge?))
+            (security-gate-should-judge? buf name "tool" payload verdict))
+       (mcp-proxy--security-judge slug name args-json author raw))
       ((member verdict '(allow allow-always))
        (mcp-proxy--run name args-json author))
       ((and (equal? verdict 'ask) slug (agent-info slug))

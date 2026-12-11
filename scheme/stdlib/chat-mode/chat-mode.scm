@@ -2088,8 +2088,6 @@ the chat."
     chat-derived-name
     agent-connector agent-model agent-effort
     chat-presets prompt-disabled-parts agent-env chat-permission-mode render-mode default-directory
-    ;; the user's Trust chat answer outlives a restart
-    chat-trusted?
     ;; the directory the spawner chose; group companions never override it
     chat-directory
     agent-permission-profile window-class header-line
@@ -2150,6 +2148,8 @@ the chat."
     agent-session agent-session-connector agent-session-loadable
     ;; and the goal status the newest summary judged
     chat-goal-status chat-goal-why
+    ;; trusted user intent and untrusted read sources for security-gate.scm
+    security-trusted-intent security-tainted-sources
     ;; this chat had a runtime and something took it away, so chats-start-all
     ;; knows what to open again. A conversation local, not a global: the flag
     ;; outlives a daemon restart the way chat-turn-active does, and a reset

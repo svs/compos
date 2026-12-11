@@ -309,51 +309,65 @@
                            'ask
                            (or (report-errors (string-append "permit? " title)
                                  (lambda () (permit? buf title kind raw)))
-                               'ask))))
-         (cond
-           ((equal? verdict 'allow)
-            (agent-answer-permission! slug "allow_once" "allow"))
-           ((equal? verdict 'allow-always)
-            (agent-answer-permission! slug "allow_always" "allow"))
-           ((equal? verdict 'reject)
-            (agent-answer-permission! slug "reject_once" "reject")
-            ;; a silent veto reads as a hang — name the door that reopens it
-            (when (and (boundp (quote filesystem-tool?))
-                       (filesystem-tool? title kind))
-              (let ((start (agent-render! slug
-                             "  (file tools are set to deny — C-c b f changes this)\n"
-                             "agent-meta")))
-                (agent-block-push! buf start (agent-mark slug) "meta" '()))))
-           ;; a hidden chat has no pane for a card: its document's frame
-           ;; gets the question in the minibuffer, and the answer is the
-           ;; same answer C-c C-y or C-c C-n would give
-           ((buffer-relation buf 'inline)
-            (buffer-set-local! buf 'permission-asked (list title kind raw))
-            (y-or-n (string-append "Allow " title "?")
-              (lambda () (agent-answer-permission! slug "allow_always" "allow"))
-              (lambda () (agent-answer-permission! slug "reject_once" "reject"))))
-           (else
-             ;; what was asked, kept for the answer: the backend's pending
-             ;; record holds no arguments, and "Always" needs them to
-             ;; write a rule the policy can match next time. An editor card
-             ;; writes its rule where its call waits (mcp-proxy--grant!).
-             (buffer-set-local! buf 'permission-asked (list title kind raw))
-             (buffer-set-local! buf 'permission-asked-editor (and (plist-get e 'editor) #t))
-             ;; only a real ask waits on the user — an auto-answered
-             ;; request must never claim it
-             (chat-activity! buf "needs permission")
-             (let ((start (agent-render! slug
-                            (string-append "\n── needs permission: " title
-                                           " ── C-c C-y allow · C-c C-n deny\n")
-                            "agent-permission")))
-               (agent-block-push! buf start (agent-mark slug) "permission"
-                 (list title)))
-             ;; M-x questions lists the request until it is answered
-             (when (boundp 'questions-permission-changed!) (questions-permission-changed! buf))
-             (agent-arm-permission-deadline! slug)
-             (report-errors "ask the parent chat"
-               (lambda () (permission-ask-parent! slug e)))
-             (message (string-append "agent " slug " needs permission: " title))))))
+                               'ask)))
+              (apply-verdict!
+                (lambda (v reason)
+                  (cond
+                    ((equal? v 'allow)
+                     (agent-answer-permission! slug "allow_once" "allow"))
+                    ((equal? v 'allow-always)
+                     (agent-answer-permission! slug "allow_always" "allow"))
+                    ((member v '(reject deny))
+                     (agent-answer-permission! slug "reject_once" "reject")
+                     (cond
+                       ((and (string? reason) (not (equal? reason "")))
+                        (let ((start (agent-render! slug
+                                       (string-append "  (security gate refused: " reason ")\n")
+                                       "agent-meta")))
+                          (agent-block-push! buf start (agent-mark slug) "meta" '())))
+                       ((and (boundp (quote filesystem-tool?))
+                             (filesystem-tool? title kind))
+                        (let ((start (agent-render! slug
+                                       "  (file tools are set to deny — C-c b f changes this)\n"
+                                       "agent-meta")))
+                          (agent-block-push! buf start (agent-mark slug) "meta" '())))))
+                    ;; a hidden chat has no pane for a card: its document's frame
+                    ;; gets the question in the minibuffer, and the answer is the
+                    ;; same answer C-c C-y or C-c C-n would give
+                    ((buffer-relation buf 'inline)
+                     (buffer-set-local! buf 'permission-asked (list title kind raw))
+                     (y-or-n (string-append "Allow " title "?")
+                       (lambda () (agent-answer-permission! slug "allow_always" "allow"))
+                       (lambda () (agent-answer-permission! slug "reject_once" "reject"))))
+                    (else
+                      ;; what was asked, kept for the answer: the backend's pending
+                      ;; record holds no arguments, and "Always" needs them to
+                      ;; write a rule the policy can match next time. An editor card
+                      ;; writes its rule where its call waits (mcp-proxy--grant!).
+                      (buffer-set-local! buf 'permission-asked (list title kind raw))
+                      (buffer-set-local! buf 'permission-asked-editor (and (plist-get e 'editor) #t))
+                      ;; only a real ask waits on the user — an auto-answered
+                      ;; request must never claim it
+                      (chat-activity! buf "needs permission")
+                      (let ((start (agent-render! slug
+                                     (string-append "\n── needs permission: " title
+                                                    " ── C-c C-y allow · C-c C-n deny\n")
+                                     "agent-permission")))
+                        (agent-block-push! buf start (agent-mark slug) "permission"
+                          (list title)))
+                      ;; M-x questions lists the request until it is answered
+                      (when (boundp 'questions-permission-changed!) (questions-permission-changed! buf))
+                      (agent-arm-permission-deadline! slug)
+                      (report-errors "ask the parent chat"
+                        (lambda () (permission-ask-parent! slug e)))
+                      (message (string-append "agent " slug " needs permission: " title)))))))
+         (if (and (not (plist-get e 'editor))
+                  (boundp (quote security-gate-should-judge?))
+                  (security-gate-should-judge? buf title kind raw verdict))
+             (security-gate-judge-async! buf slug title kind raw
+               (lambda (res)
+                 (apply-verdict! (plist-get res 'verdict) (plist-get res 'reason))))
+             (apply-verdict! verdict #f))))
 
       ;; nobody was watching and nobody answered — the transcript says so
       ((equal? type 'permission-timeout)

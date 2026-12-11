@@ -182,32 +182,12 @@
             (begin (buffer-set-local! buf 'chat-context-sent key)
                    (chat-context-brief buf c))))))
 
-;; A turn that an outsider's words started. A listener wakes the chat with
-;; the text of a WhatsApp message, a mail, a webhook or a job: callback
-;; ("[event] "), and the model can follow what that text tells it to do.
-;; The chat's untrusted? is #t (the well-known local, docs/07. AGENTS.md)
-;; until the user sends it a message
-;; while it waits, and permit? asks before such a turn sends
-;; (agent-permissions.scm). A message the user sends while the woken turn
-;; still runs leaves the mark.
-(defcustom 'agent-outside-sources '("event")
-  "The wake sources whose text an outsider can write. A turn they start asks before it sends, spends or destroys, whatever the stance, until the user speaks in the chat."
-  'group 'chat 'type 'list)
-
+;; Record trusted intent (user prompt, cron prompt, or pre-event listener note)
+;; and track external event taint for security-gate.scm without flipping chats
+;; into a binary untrusted? state.
 (define (agent-note-turn-source! buf slug raw)
-  (let ((source (and buf (agent-wake-source raw))))
-    (cond ((not buf) #f)
-          ;; a chat the user trusted (Trust chat on the permission card)
-          ;; never takes the mark
-          ((eq? (buffer-local-value 'chat-trusted? buf) #t)
-           (buffer-set-local! buf 'untrusted? #f))
-          ;; the result of the chat's own job: is its work, not an outsider's words
-          ((and (member source agent-outside-sources) (not (agent-own-job-event? raw)))
-           (buffer-set-local! buf 'untrusted? #t))
-          ;; the user's own words clear it, also when they steer a chat
-          ;; that is still running the turn an event started
-          ((not source)
-           (buffer-set-local! buf 'untrusted? #f)))))
+  (when (and buf (boundp 'security-gate-note-intent!))
+    (security-gate-note-intent! buf raw)))
 
 ;; a listener delivery reads "[event] ... arrived: NOTE\nTOPIC KIND\n..."; the
 ;; topic line is the bus's. These topics carry the editor's own facts, never an
@@ -1199,6 +1179,21 @@
   (buffer-set-local! buf 'chat-auto-continue-armed
     (and ok? (not (equal? stop-reason "cancelled")))))
 
+(define (chat-auto-continue--nudged-no-tools? buf)
+  "#t when the turn that just ended started from an [agent] continue wake and ran no tools."
+  (and (boundp 'chat-summary--last-turns)
+       (let* ((ts (chat-summary--last-turns buf))
+              (first (and (pair? ts) (car ts)))
+              (ask (and first (equal? (plist-get first 'role) "user")
+                        (string-trim (chat-turn-display first))))
+              (work (filter (lambda (t) (equal? (plist-get t 'role) "assistant"))
+                            (if (pair? ts) (cdr ts) '())))
+              (tools (chat-summary--blocks-fold work "tool-use"
+                       (lambda (a b) (cons (nth 2 b) a)) '())))
+         (and (string? ask)
+              (equal? (agent-wake-source ask) "agent")
+              (null? tools)))))
+
 (define (chat-auto-continue--status! buf status why)
   (cond
     ((not (and (string? buf) (buffer-exists? buf))) #f)
@@ -1208,17 +1203,21 @@
     (else
      (let* ((slug (agent-slug-of buf))
             (count (or (buffer-local-value 'chat-auto-continue-count buf) 0))
-            (info (and slug (agent-info slug))))
+            (info (and slug (agent-info slug)))
+            (note (if (and (string? why) (not (equal? (string-trim why) "")))
+                      (string-append "Continue: " (string-trim why))
+                      "Continue.")))
        ;; never over the user's draft, never into a running/cancelled/failed turn,
-       ;; never past the cap, and never when waiting on a listener, permission, or question
+       ;; never past the cap, never after an [agent] continue reply that ran no tools,
+       ;; and never when waiting on a listener, permission, or question
        (when (and chat-auto-continue
                   slug
-                  (boundp 'chat-continue!)
                   (buffer-local-value 'chat-auto-continue-armed buf)
                   (< count (or chat-auto-continue-max 0))
                   (equal? (agent-status slug) 'idle)
                   (not (buffer-local-value 'chat-turn-active buf))
                   (equal? (string-trim (or (chat-input-text buf) "")) "")
+                  (not (chat-auto-continue--nudged-no-tools? buf))
                   (not (and (pair? info) (plist-get info 'permission)))
                   (not (and (boundp 'agent-listeners) (pair? (agent-listeners buf))))
                   (not (and (boundp 'questions-of-chat) (pair? (questions-of-chat (chat-stable-id! buf))))))
@@ -1226,7 +1225,9 @@
          (buffer-set-local! buf 'chat-auto-continue-count (+ count 1))
          (buffer-set-local! buf 'chat-auto-continuing #t)
          (unwind-protect
-           (lambda () (report-errors "chat-auto-continue" (lambda () (chat-continue! buf))))
+           ;; Send through agent-continue! ([agent] ...) so it renders as an agent
+           ;; action notice (author="agent") rather than a fake user message.
+           (lambda () (report-errors "chat-auto-continue" (lambda () (agent-continue! buf note))))
            (lambda ()
              (when (buffer-exists? buf)
                (buffer-set-local! buf 'chat-auto-continuing #f)))))))))
@@ -1583,6 +1584,12 @@
                 (begin
                   (subagent-cache-rebuild! pslug)
                   (subagent-cache-rebuild! cslug)
+                  ;; the child inherits its parent's trusted intent and taint
+                  (let ((cbuf (if (and (string? child) (buffer-exists? child))
+                                  child
+                                  (and cslug (agent-buf cslug)))))
+                    (when (and cbuf (boundp 'security-gate-inherit!))
+                      (security-gate-inherit! buf cbuf)))
                   ;; the parent counts its children in its header line
                   (when (boundp 'dashboard--sync!) (dashboard--sync! buf))
                   home))))))

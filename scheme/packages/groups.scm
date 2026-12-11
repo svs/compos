@@ -1880,9 +1880,12 @@ is forgotten and that group falls back to creation order in the switcher."
     (when (and id (not (equal? id (frame-group))))
       (switch-to-group! id))
     (let ((w (window-showing b)))
-      (if (and w (window-exists? w))
-          (select-window! w)
-          (switch-to-buffer! b)))
+      (cond ((and w (window-exists? w)) (select-window! w))
+            ((and (boundp 'sidebar-buffer?) (sidebar-buffer? b)) (pop-to-buffer b))
+            ((boundp 'panes--place-by-mode!)
+             (let ((win (panes--place-by-mode! b 'display)))
+               (when (and win (window-exists? win)) (select-window! win))))
+            (else (pop-to-buffer b))))
     id))
 
 ;;; --- a sealed group ---------------------------------------------------------------

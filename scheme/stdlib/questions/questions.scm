@@ -887,11 +887,8 @@
   questions--digits)
 
 (define (questions--show-beside! c page)
-  "show the asking chat C in the pane after the question PAGE's, else the one before; never adds or splits a pane. Answers the window"
-  (let* ((l (panes--ensure-layout!)) (k (panes-find l page)) (from (and k (panes-pane-of l k)))
-         (ids (panes-pane-ids l)) (i (and from (panes--index-of from ids)))
-         (to (cond ((not i) #f) ((< (+ i 1) (length ids)) (list-ref ids (+ i 1))) ((> i 0) (list-ref ids (- i 1))) (else #f))))
-    (and to (panes--show-in-pane! (list l to) c "questions chat beside the page" #t))))
+  "show the asking chat C in an existing pane beside PAGE using mode affinity; never adds or splits a pane. Answers the window"
+  (panes-display-beside! c page))
 
 (define-command "questions-visit" "Show this question's page, and the chat that asked it where it asked; the focus stays"
   (lambda ()

@@ -356,3 +356,22 @@
                 (check-equal! (window-list) before-wins "user windows untouched")
                 (check-equal! (active-window) before-active "user focus untouched")))
             (lambda () (pmt-done! (list a b)))))))))
+
+(deftest 'notification-visit-respects-mode-affinity
+  "clicking a notification for a chat while focused in a markdown pane opens the chat in the chat-mode pane without disturbing markdown or adding columns"
+  (lambda ()
+    (with-fresh-group "zz-panes-notif-affine"
+      (lambda (id)
+        (let ((doc (pmt-buffer! "zz-na-doc" "markdown-mode"))
+              (c1 (pmt-buffer! "zz-na-c1" "chat-mode"))
+              (c2 (pmt-buffer! "zz-na-c2" "chat-mode")))
+          (unwind-protect
+            (lambda ()
+              (for-each (lambda (x) (buffer-add-group! x id)) (list doc c1 c2))
+              (pmt-two-panes! id doc c1)
+              (select-window! (window-showing doc))
+              (switch-to-buffer-in-group! c2)
+              (check-equal! (panes-pane-count (panes-layout)) 2 "column count stays 2")
+              (check-equal! (map cadr (window-list)) (list doc c2) "chat opened in the chat-mode pane, leaving doc intact")
+              (check-equal! (window-buffer (active-window)) c2 "focus moved to the notified chat"))
+            (lambda () (pmt-done! (list doc c1 c2)))))))))

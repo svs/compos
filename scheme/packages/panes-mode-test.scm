@@ -425,3 +425,29 @@
             (lambda ()
               (when (sidebar-window) (sidebar-close!))
               (pmt-done! (list chat side det)))))))))
+
+(deftest 'detail-family-consolidates-across-page-kinds
+  "detail buffers of different page modes that share a detail-family consolidate into one window"
+  (lambda ()
+    (with-fresh-group "zz-panes-det-fam"
+      (lambda (id)
+        (let ((a (pmt-buffer! "zz-df-cand" "zz-cand-mode"))
+              (b (pmt-buffer! "zz-df-app" "zz-app-mode"))
+              (c (pmt-buffer! "zz-df-chat" "chat-mode")))
+          (unwind-protect
+            (lambda ()
+              (buffer-set-local! a 'detail-family "zz-ats-detail-mode")
+              (buffer-set-local! b 'detail-family "zz-ats-detail-mode")
+              (for-each (lambda (x) (buffer-add-group! x id)) (list a b c))
+              (let* ((l (panes-default-layout (list a b c) (lambda (x) (buffer-local-value 'mode-name x)))))
+                (switch-to-group! id)
+                (panes-apply! l)
+                (panes-consolidate!)
+                (let ((after (panes-layout)))
+                  (check-equal! (length (panes-window-keys after)) 2
+                                "both detail kinds consolidated into one detail-family window plus chat")
+                  (check-true! (and (panes-mode-window after "zz-ats-detail-mode") #t)
+                               "detail-family window exists")
+                  (check-true! (and (member b (panes-window-buffers after (panes-mode-window after "zz-ats-detail-mode"))) #t)
+                               "both detail buffers share that window"))))
+            (lambda () (pmt-done! (list a b c)))))))))

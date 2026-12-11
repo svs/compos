@@ -183,12 +183,14 @@
 ;;; --- the frame as a layout ---------------------------------------------------------
 
 (define (panes--buffer-mode b)
-  "The mode of buffer B, fundamental-mode when it names none; #f when B
+  "The mode of buffer B (preferring its detail-family so app detail kinds
+   share one window), fundamental-mode when it names none; #f when B
    is not the name of a known buffer. A file read but not yet shown has
    no mode until its visit sets one: it takes the mode auto-mode will give
    it, so a .chat file opens in the chat window, not a new fundamental one."
   (and (string? b) (buffer-known? b)
-       (or (buffer-local-value 'mode-name b)
+       (or (buffer-local-value 'detail-family b)
+           (buffer-local-value 'mode-name b)
            (let ((path (buffer-file-name b)))
              (and (string? path)
                   ;; a sleeping file buffer has no process to ask: its name
@@ -845,6 +847,14 @@
                     (fold (lambda (l b) (if (sidebar-buffer? b) (panes-remove-buffer l b) l))
                           base (panes-buffers base))
                     base))
+         ;; off-screen windows whose buffers are all asleep do not accumulate across consolidates
+         (tops (panes-top-windows clean))
+         (clean (fold (lambda (l k)
+                        (if (and (not (member k tops))
+                                 (not (find buffer-exists? (panes-window-buffers l k))))
+                            (panes-remove-window l k)
+                            l))
+                      clean (panes-window-keys clean)))
          (extra (filter fill-candidate? (group-buffers g #t)))
          (after (panes-consolidate clean panes--buffer-mode #f extra)))
     (window-log-note! "panes consolidate")

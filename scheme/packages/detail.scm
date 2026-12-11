@@ -173,9 +173,12 @@
                         (let ((dw (detail-window o)))
                           (and dw
                                (let ((db (window-buffer dw))
-                                     (m (buffer-local-value 'mode-name name)))
+                                     (m (or (buffer-local-value 'detail-family name)
+                                            (buffer-local-value 'mode-name name)))
+                                     (dm (or (buffer-local-value 'detail-family (window-buffer dw))
+                                             (buffer-local-value 'mode-name (window-buffer dw)))))
                                  (or (string-prefix? " *pane*" db)
-                                     (and m (equal? (buffer-local-value 'mode-name db) m))))
+                                     (and m (equal? dm m))))
                                dw)))))
          ;; else it opens in the pane beside its list, never on top of it.
          ;; A detail shown is no use: C-x b's order stays until you go to it

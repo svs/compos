@@ -2182,14 +2182,9 @@
        (buffer-exists? buf)
        (buffer-read-only? buf)))
 
-;; BUF is in the movement state: it exists and is not in the editing state.
-;; Its keys (SPC for the menu bar, { and } for the window) are for a buffer
-;; you read, or a terminal that has not taken the keyboard. In a buffer you
-;; can type in a typed key types, whatever its state: landing in a file and
-;; typing a space must give a space, not the menus
+;; BUF is in the movement state: it exists and is not in the editing state
 (define (keymap--movement? buf)
-  (and (string? buf) (buffer-exists? buf) (not (editing-state? buf))
-       (or (buffer-read-only? buf) (buffer-local-value 'takes-keyboard buf) #f)))
+  (and (string? buf) (buffer-exists? buf) (not (editing-state? buf))))
 
 (define (keymap--movement-hit? buf seq)
   (and (keymap--answers? keymap--movement seq) (keymap--movement? buf)))

@@ -1434,15 +1434,13 @@
 ;; every chat-mode buffer is that kind, before its keys are installed too
 (chat-surface-kind! "chat-mode" (chat-surface-spec-agent))
 
-;; C-g and ESC leave the input for the movement state; they never stop the
-;; reply: C-c C-c stops it. A chat is a place you type, so SPC is a space
-;; there in either state, and never the menu bar's leader (mode-keys! below)
+;; C-g and ESC leave the input for the movement state, where SPC leads the
+;; menu bar; they never stop the reply: C-c C-c stops it
 (mode-quit! "chat-mode"
-  (lambda (buf) (message "C-c C-c stops the reply") #t))
+  (lambda (buf) (message "SPC opens the menus; type to write") #t))
 
 (mode-keys! "chat-mode"
   '(
-    ("SPC" "self-insert-command")
     ("DEL" "chat-delete-backward")
     ("C-d" "chat-delete-forward")
     ("RET" "agent-send")

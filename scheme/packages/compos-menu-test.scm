@@ -32,7 +32,7 @@
                       "setup, then the tutorial")))))
 
 (deftest 'menu-bar-leads-in-the-movement-state
-  "SPC leads the menu bar in a buffer you read; in a buffer you can type in SPC types, landed on or not"
+  "a buffer in the movement state leads the menu bar with SPC, read-only or not; in the editing state SPC types"
   (lambda ()
     (let ((buf "*compos-menu-test-read-only*"))
       (buffer-create buf)
@@ -44,7 +44,7 @@
           (let ((editing (menu-bar-leader? buf)))
             (buffer-kill! buf)
             (check-equal! read-only #t "read-only: SPC leads the menu bar")
-            (check-equal! landed #f "writable, just landed on: SPC types")
+            (check-equal! landed #t "writable, just landed on: SPC leads the menu bar")
             (check-equal! editing #f "writable, in the editing state: SPC types")))))))
 
 (deftest 'compos-menu-has-buffers-chats-and-layouts-without-groups

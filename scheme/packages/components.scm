@@ -298,7 +298,7 @@
                       (list "c-tab-label c-action-label" (string-append " " name)))))))
 
 (defcomponent 'ui/tabs
-  "One row of choices over the same view, with the current one marked. A tab is (CLICK LABEL [CURRENT? [KEY]]). As a part of the page the row brings its own keys: a tab's KEY takes it, and the arrows step. With LEADER (\"SPC\"), the row starts with that key once, the names draw in lowercase and each KEY is the letter marked inside its name: LEADER KEY takes the tab. Every prompt with tabs draws its row so."
+  "One row of choices over the same view, with the current one marked. A tab is (CLICK LABEL [CURRENT? [KEY]]). As a part of the page the row brings its own keys: a tab's KEY takes it, and the arrows step. For a window header tab bar, call header-tabs!. With LEADER (\"SPC\"), the row starts with that key once, the names draw in lowercase and each KEY is the letter marked inside its name: LEADER KEY takes the tab. Every prompt with tabs draws its row so."
   '((tabs list required) (class string optional) (leader string optional))
   '(tabs (("history" "history" #t "1") ("job" "job" #f "2")))
   (lambda (p)
@@ -338,7 +338,12 @@
     (or (and (pair? d) (plist-get d 'tabs)) '())))
 
 (define (tabs--take! tab)
-  (run-hook-with-args-until-success 'block-click (current-buffer) (car tab)))
+  (let ((buf (current-buffer))
+        (id (car tab)))
+    (or (run-hook-with-args-until-success 'block-click buf id)
+        ;; a tab whose click is a command name runs here when no hook claims it
+        (and (string? id) (command-fn id)
+             (begin (run-command id) #t)))))
 
 (define (tabs--key! key)
   ;; a key no tab of the row wears is the page's own again: the digits of
@@ -353,14 +358,108 @@
           ((and (> (length (car ts)) 3) (equal? (nth 3 (car ts)) key)) (tabs--take! (car ts)))
           (else (loop (cdr ts))))))
 
-(define (tabs--step! d)
-  (let* ((ts (tabs--here))
-         (n (length ts))
+(define (tabs--step-list! ts d)
+  (let* ((n (length ts))
          (i (let loop ((xs ts) (i 0))
               (cond ((null? xs) 0) ((and (> (length (car xs)) 2) (nth 2 (car xs))) i) (else (loop (cdr xs) (+ i 1)))))))
     (if (= n 0)
         (message "No tabs here")
         (tabs--take! (nth (modulo (+ i d n) n) ts)))))
+
+(define (tabs--step! d) (tabs--step-list! (tabs--here) d))
+
+;; the tabs of the first ui/tabs block in BLOCKS, or '()
+(define (tabs--in-blocks blocks)
+  (let walk ((bs (if (list? blocks) blocks '())))
+    (cond ((null? bs) '())
+          ((not (pair? (car bs))) (walk (cdr bs)))
+          (else
+            (let* ((b (car bs))
+                   (d (plist-get b 'anchor-data))
+                   (ts (and (pair? d) (symbol? (car d)) (plist-get d 'tabs))))
+              (if (pair? ts)
+                  ts
+                  (let* ((kids (plist-get b 'children))
+                         (in-kids (if (list? kids) (walk kids) '())))
+                    (if (pair? in-kids) in-kids (walk (cdr bs))))))))))
+
+(define (header-tabs--of buf)
+  (if (and (string? buf) (buffer-exists? buf))
+      (tabs--in-blocks (buffer-local-value 'header-line-blocks buf))
+      '()))
+
+(define (header-tabs--step! d)
+  (let ((ts (header-tabs--of (current-buffer))))
+    (if (pair? ts)
+        (tabs--step-list! ts d)
+        (message "No header tabs here"))))
+
+(define (header-tabs--parse args)
+  (let* ((has-cmds? (and (pair? args) (or (string? (car args)) (not (car args)))
+                         (pair? (cdr args)) (or (string? (cadr args)) (not (cadr args)))))
+         (rest (if has-cmds? (cddr args) args))
+         (opts (cond ((null? rest) '())
+                     ((and (null? (cdr rest)) (pair? (car rest))) (car rest))
+                     (else rest)))
+         (next-cmd (or (and has-cmds? (car args))
+                       (plist-get opts 'next)
+                       "header-tabs-next"))
+         (prev-cmd (or (and has-cmds? (cadr args))
+                       (plist-get opts 'prev)
+                       "header-tabs-prev")))
+    (list next-cmd prev-cmd (plist-get opts 'class) (plist-get opts 'leader))))
+
+;; Put a ui/tabs row in BUF's window header line and wire left/right arrows.
+;; Performs all four steps every tabbed page needs: desktop-skip + header-line-blocks,
+;; dashboard--sync! on change, arrow-keys on, and anchor-right/anchor-left remaps
+;; plus local arrow bindings when the mode does not already bind them.
+(define (header-tabs! buf tabs &rest args)
+  (when (and (string? buf) (buffer-exists? buf))
+    (let* ((parsed (header-tabs--parse args))
+           (next-cmd (car parsed))
+           (prev-cmd (cadr parsed))
+           (cls (caddr parsed))
+           (leader (cadddr parsed))
+           (blocks (if (pair? tabs)
+                       (list (component 'ui/tabs
+                               (append (if cls (list 'class cls) '())
+                                       (if leader (list 'leader leader) '())
+                                       (list 'tabs tabs))))
+                       '())))
+      (desktop-skip! buf 'header-line-blocks)
+      (desktop-skip! buf 'header-tabs-cmds)
+      (unless (equal? blocks (or (buffer-local-value 'header-line-blocks buf) '()))
+        (buffer-set-local! buf 'header-line-blocks blocks)
+        (when (boundp 'dashboard--sync!) (dashboard--sync! buf)))
+      (if (pair? tabs)
+          (let ((cmds (list next-cmd prev-cmd)))
+            (unless (buffer-local-value 'arrow-keys buf)
+              (buffer-set-local! buf 'arrow-keys #t))
+            (local-remap*! buf "anchor-right" next-cmd)
+            (local-remap*! buf "anchor-left" prev-cmd)
+            (unless (equal? (keymap-lookup buf "<right>") next-cmd)
+              (local-set-key* buf "<right>" next-cmd))
+            (unless (equal? (keymap-lookup buf "<left>") prev-cmd)
+              (local-set-key* buf "<left>" prev-cmd))
+            (unless (equal? (buffer-local-value 'header-tabs-cmds buf) cmds)
+              (buffer-set-local! buf 'header-tabs-cmds cmds)))
+          (let ((prev (buffer-local-value 'header-tabs-cmds buf)))
+            (when (pair? prev)
+              (local-remap*! buf "anchor-right" #f)
+              (local-remap*! buf "anchor-left" #f)
+              (when (equal? (assoc "<right>" (keymap-bindings buf)) (list "<right>" (car prev)))
+                (local-unset-key* buf "<right>"))
+              (when (equal? (assoc "<left>" (keymap-bindings buf)) (list "<left>" (cadr prev)))
+                (local-unset-key* buf "<left>"))
+              (buffer-set-local! buf 'header-tabs-cmds #f))))
+      blocks)))
+
+(domain! 'ui)
+(effects! '(write))
+(public! 'header-tabs!
+  "(header-tabs! BUF TABS [NEXT-CMD PREV-CMD] [OPTS...]) — show TABS as a ui/tabs row in BUF's window header line, sync the header, enable arrow-keys, and wire <right>/<left> and anchor-right/anchor-left to NEXT-CMD/PREV-CMD (default header-tabs-next/header-tabs-prev). OPTS accepts 'class and 'leader; '() clears the header tabs.")
+(define-command "header-tabs-next" "Take the next tab of this buffer's header tab bar" (lambda () (header-tabs--step! 1)))
+(define-command "header-tabs-prev" "Take the previous tab of this buffer's header tab bar" (lambda () (header-tabs--step! -1)))
 
 (define-keymap! "tabs-map")
 (define-command "tabs-next" "Take the next tab of the row at point" (lambda () (tabs--step! 1)))

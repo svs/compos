@@ -2783,9 +2783,14 @@
 (public! 'local-remap! "(local-remap! FROM TO) — in the current buffer, every key bound to FROM runs TO.")
 (define (local-remap! from to) (local-remap*! (current-buffer) from to))
 
-(public! 'local-remap*! "(local-remap*! BUF FROM TO) — in buffer BUF, every key bound to FROM runs TO.")
+(public! 'local-remap*! "(local-remap*! BUF FROM TO) — in buffer BUF, every key bound to FROM runs TO; #f removes the remap.")
 (define (local-remap*! buf from to)
-  (keymap--fact! buf 'remaps (alist-put (or (keymap--fact buf 'remaps) '()) from to)))
+  (let* ((cur (or (keymap--fact buf 'remaps) '()))
+         (was (assoc from cur)))
+    (cond ((not to)
+           (when was (keymap--fact! buf 'remaps (alist-delete cur from))))
+          ((and was (equal? (cadr was) to)) #f)
+          (else (keymap--fact! buf 'remaps (alist-put cur from to))))))
 
 (public! 'buffer-minor-maps!
   "(buffer-minor-maps! BUF NAMES) — the minor-mode keymaps in force in BUF, first wins, ahead of its own map.")

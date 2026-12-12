@@ -346,20 +346,18 @@
 ;; raw, the source, and preview, the rendered page, the one shown lit.
 ;; C-c C-v toggles them. In the movement state the left and right arrows
 ;; take the raw and the preview tab; editing, they move point as ever.
+(define (preview-tab-row on)
+  (list (list "preview-tab-raw" "raw" (not on))
+        (list "preview-tab-preview" "preview" on)))
+
 (define (preview-tab-blocks on)
-  (list (component 'ui/tabs
-          (list 'class "preview-tabs"
-                'tabs (list (list "preview-tab-raw" "raw" (not on))
-                            (list "preview-tab-preview" "preview" on))))))
+  (list (component 'ui/tabs (list 'class "preview-tabs" 'tabs (preview-tab-row on)))))
 
 (define (preview-tabs-sync! buf on)
   (when (buffer-derived-mode? buf "morg-mode")
-    (unless (buffer-local-value 'arrow-keys buf) (buffer-set-local! buf 'arrow-keys #t))
-    (desktop-skip! buf 'header-line-blocks)
-    (let ((blocks (preview-tab-blocks on)))
-      (unless (equal? blocks (buffer-local-value 'header-line-blocks buf))
-        (buffer-set-local! buf 'header-line-blocks blocks)
-        (dashboard--sync! buf)))))
+    (header-tabs! buf (preview-tab-row on)
+                  "preview-tab-next" "preview-tab-prev"
+                  'class "preview-tabs")))
 
 (define (preview-view! buf on)
   (unless (equal? on (minor-mode-on? buf "preview-mode"))

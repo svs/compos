@@ -37,3 +37,22 @@
                            (site-app-imenu-rows *t-site-app-buf*))
                       '((2 "tab" "Candidate") (3 "part" "   Skills") (5 "part" "   Notes") (2 "tab" "Job"))
                       "the tab that is not open has no parts")))))
+
+(deftest 'site-app-detail-header-sync-wires-header-tabs-and-arrows
+  "site-app-detail-header-sync! installs header ui/tabs, arrow-keys, and anchor-right/anchor-left remaps"
+  (lambda ()
+    (t--site-app-page
+      (lambda ()
+        (with-current-buffer *t-site-app-buf*
+          (lambda ()
+            (set-mode! "site-app-detail-mode")
+            (enable-minor-mode! *t-site-app-buf* "anchor-mode")
+            (site-app-detail-header-sync! *t-site-app-buf*)
+            (check-true! (pair? (buffer-local-value 'header-line-blocks *t-site-app-buf*))
+                         "header-line-blocks holds the ui/tabs row")
+            (check-true! (buffer-local-value 'arrow-keys *t-site-app-buf*)
+                         "arrow-keys is enabled on the detail buffer")
+            (check-equal! (keymap--remap *t-site-app-buf* "anchor-right") "site-app-detail-tab-next"
+                          "anchor-right remaps to site-app-detail-tab-next")
+            (check-equal! (keymap--remap *t-site-app-buf* "anchor-left") "site-app-detail-tab-prev"
+                          "anchor-left remaps to site-app-detail-tab-prev")))))))

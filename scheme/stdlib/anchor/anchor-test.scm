@@ -224,3 +224,27 @@
                         "anchor-mode-map does not bind anchor-read-next")
           (check-false! (member "anchor-read-previous" anchor-cmds)
                         "anchor-mode-map does not bind anchor-read-previous"))))))
+
+(deftest 'anchor-sideways-steps-header-tabs-on-single-column-page
+  "anchor-right and anchor-left step header ui/tabs on a single-column page and fall back to char motion without them"
+  (lambda ()
+    (t--anchor-with
+      (lambda ()
+        (let ((picked '()))
+          (add-hook! (list 'block-click 'zz-anchor-ht)
+            (lambda (b id)
+              (and (equal? b *t-anchor-buf*) (string-prefix? "zz-ah:" id)
+                   (begin (set! picked (cons id picked)) #t))))
+          (unwind-protect
+            (lambda ()
+              (goto-char! 2)
+              (run-command "anchor-right")
+              (check-equal! (buffer-point *t-anchor-buf*) 3 "without header tabs, anchor-right moves a char")
+              (buffer-set-local! *t-anchor-buf* 'header-line-blocks
+                (list (component 'ui/tabs '(tabs (("zz-ah:one" "One" #t) ("zz-ah:two" "Two" #f))))))
+              (run-command "anchor-right")
+              (check-equal! (car picked) "zz-ah:two" "with header ui/tabs, anchor-right steps forward")
+              (run-command "anchor-left")
+              (check-equal! (car picked) "zz-ah:two" "with header ui/tabs, anchor-left wraps backward"))
+            (lambda ()
+              (remove-hook! (list 'block-click 'zz-anchor-ht) #f))))))))

@@ -351,14 +351,17 @@
 
 ;; one row of tabs over every perf view; the Chrome profiles are imenu's
 ;; tabs in the browsers list, not the header's. ON is system, compos or browsers
+(define (perf--tabs-row on)
+  (list (list "perf-tab-system" "system" (equal? on "system") "s")
+        (list "perf-tab-compos" "compos memory" (equal? on "compos") "c")
+        (list "perf-tab-browsers" "browsers" (equal? on "browsers") "b")
+        (list "perf-tab-history" "history" (equal? on "history") "h")))
+
 (define (perf--tabs-on on)
   (component 'ui/tabs
     (list 'class "perf-tabs"
           'leader "SPC"
-          'tabs (list (list "perf-tab-system" "system" (equal? on "system") "s")
-                      (list "perf-tab-compos" "compos memory" (equal? on "compos") "c")
-                      (list "perf-tab-browsers" "browsers" (equal? on "browsers") "b")
-                      (list "perf-tab-history" "history" (equal? on "history") "h")))))
+          'tabs (perf--tabs-row on))))
 
 (define (perf--tabs buf) (perf--tabs-on (perf--tab buf)))
 
@@ -366,12 +369,10 @@
 (define *perf-tab-order* '("system" "compos" "browsers" "history"))
 
 (define (perf--header-sync! buf tab)
-  (desktop-skip! buf 'header-line-blocks)
   (perf--which-key-labels! buf '())
-  (let ((blocks (list (perf--tabs-on tab))))
-    (unless (equal? blocks (buffer-local-value 'header-line-blocks buf))
-      (buffer-set-local! buf 'header-line-blocks blocks)
-      (when (boundp 'dashboard--sync!) (dashboard--sync! buf)))))
+  (header-tabs! buf (perf--tabs-row tab)
+                "perf-tab-next" "perf-tab-prev"
+                'class "perf-tabs" 'leader "SPC"))
 
 ;; which-key names what each SPC key takes: the tab, or the profile, not the
 ;; command that takes it. EXTRA is ((KEY LABEL) ...) after perf's own three

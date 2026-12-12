@@ -974,27 +974,21 @@
   (site-app-tab-letters (map (lambda (t) (site-app-capitalize (plist-get t 'label))) tabs)))
 
 (define (site-app-detail-header-sync! buf)
-  (desktop-skip! buf 'header-line-blocks)
   (let* ((tabs (if (site-app-get buf 'data) (site-app-detail-tabs buf) '()))
          (active (site-app-detail-active buf))
          (keys (site-app-detail-tab-keys tabs))
-         (blocks (if (null? tabs)
-                     '()
-                     (list (component 'ui/tabs
-                             (list 'class "sa-detail-tabs"
-                                   'leader "SPC"
-                                   'tabs (map (lambda (t k)
-                                                (list (string-append site-app-tab-click (plist-get t 'id))
-                                                      (site-app-capitalize (plist-get t 'label))
-                                                      (equal? (plist-get t 'id) active)
-                                                      k))
-                                              tabs keys))))))
+         (rows (map (lambda (t k)
+                      (list (string-append site-app-tab-click (plist-get t 'id))
+                            (site-app-capitalize (plist-get t 'label))
+                            (equal? (plist-get t 'id) active)
+                            k))
+                    tabs keys))
          (labels (map (lambda (t k) (list (string-append "SPC " k) (site-app-capitalize (plist-get t 'label)))) tabs keys)))
     (unless (equal? labels (buffer-local-value 'which-key-labels buf))
       (buffer-set-local! buf 'which-key-labels labels))
-    (unless (equal? blocks (buffer-local-value 'header-line-blocks buf))
-      (buffer-set-local! buf 'header-line-blocks blocks)
-      (when (boundp 'dashboard--sync!) (dashboard--sync! buf)))))
+    (header-tabs! buf rows
+                  "site-app-detail-tab-next" "site-app-detail-tab-prev"
+                  'class "sa-detail-tabs" 'leader "SPC")))
 
 (define-command "site-app-detail-tab-key" "Show the tab of this page whose letter follows SPC"
   (lambda ()

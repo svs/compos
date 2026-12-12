@@ -104,7 +104,9 @@
       (let* ((declared (tab-bars buf))
              (head (let ((f (and (list-mode-of buf) (list-opt buf 'head-blocks))))
                      (if (procedure? f) (or (f buf) '()) '())))
+             (hdr (let ((h (buffer-local-value 'header-line-blocks buf))) (if (list? h) h '())))
              (blocks (append (if (list? head) head (list head))
+                             hdr
                              (let ((r (buffer-local-value 'render-blocks buf))) (if (list? r) r '())))))
         (let loop ((bars (tab-bars--block-tabs blocks))
                    (seen (apply append (map (lambda (bar) (map car (cadr bar))) declared)))

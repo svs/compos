@@ -459,7 +459,10 @@
          (cur (anchor-at buf (buffer-point buf))))
     (cond
       ((not (find (lambda (a) (not (= 1 (anchor--column a)))) as))
-       (run-command (if (> dir 0) "forward-char" "backward-char")))
+       ;; a single-column page whose header carries ui/tabs steps those tabs
+       (if (and (boundp 'header-tabs--of) (pair? (header-tabs--of buf)))
+           (header-tabs--step! dir)
+           (run-command (if (> dir 0) "forward-char" "backward-char"))))
       ((not cur) (message "No anchor here"))
       (else
        (let* ((col (anchor--column cur))

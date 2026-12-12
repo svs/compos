@@ -2703,13 +2703,9 @@ task that matches, and every ancestor of one so it keeps its place, as
       (local-remap*! buf "anchor-previous" "todo-detail-fold-all"))
     (anchor-sync! buf)
     ;; the tabs head the window; the arrows step them
-    (unless (buffer-local-value 'arrow-keys buf) (buffer-set-local! buf 'arrow-keys #t))
-    ;; the header line is cached: a new tab row has to say so, or the old
-    ;; active tab stays lit
-    (let ((head (list (component 'ui/tabs (list 'class "todo-detail-tabs" 'tabs (todo--detail-tab-row buf))))))
-      (unless (equal? head (buffer-local-value 'header-line-blocks buf))
-        (buffer-set-local! buf 'header-line-blocks head)
-        (dashboard--sync! buf)))
+    (header-tabs! buf (todo--detail-tab-row buf)
+                  "todo-detail-tab-next" "todo-detail-tab-prev"
+                  'class "todo-detail-tabs")
     ;; the page's keys: the same keys bar the list carries
     (buffer-set-local! buf 'footer-line-blocks
       (list (component 'ui/keys-bar
@@ -2949,10 +2945,6 @@ task that matches, and every ancestor of one so it keeps its place, as
   'modes '(todo-detail-mode))
 
 (define (todo--detail-setup!)
-  ;; left and right step the tabs; anchor-mode's map sits in front of ours
-  (local-remap! "anchor-right" "todo-detail-tab-next")
-  (local-remap! "anchor-left" "todo-detail-tab-prev")
-  (desktop-skip! (current-buffer) 'header-line-blocks)
   (desktop-skip! (current-buffer) 'render-blocks)
   (desktop-skip! (current-buffer) 'footer-line-blocks)
   (todo--detail-render! (current-buffer)))

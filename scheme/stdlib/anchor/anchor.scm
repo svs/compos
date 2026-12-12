@@ -480,7 +480,7 @@
   (lambda () (anchor--sideways! -1))
   'modes '(anchor-mode))
 
-;; The reading walk, M-<up> and M-<down>. An anchor always comes first,
+;; The reading walk, anchor-read-next and anchor-read-previous. An anchor always comes first,
 ;; however far: the page chose its stops. Past the last one the key pages,
 ;; so the rest of a long part still reads. A page is counted in rows as
 ;; drawn: a line wraps at the window's width, so one paragraph can be many.
@@ -695,7 +695,7 @@
   ;; a page that indexes itself (every tab of a site page) keeps its index
   (unless (buffer-local-value 'imenu-index-function buf)
     (buffer-set-local! buf 'imenu-index-function 'anchor-imenu-rows))
-  ;; Anchor navigation must win over generic scrolling in other minor maps.
+  ;; Anchor navigation (TAB/S-TAB) must win over other minor maps.
   (let ((maps (buffer-minor-maps buf)))
     (buffer-minor-maps! buf
       (cons "anchor-mode-map"
@@ -720,10 +720,6 @@
 (minor-mode-keys! "anchor-mode"
   '(("TAB" "anchor-next")
     ("S-TAB" "anchor-previous")
-    ("M-<down>" "anchor-read-next")
-    ("M-<up>" "anchor-read-previous")
-    ("M-down" "anchor-read-next")
-    ("M-up" "anchor-read-previous")
     ("M-g a" "anchor-jump")
     ("<right>" "anchor-right")
     ("<left>" "anchor-left")
@@ -734,7 +730,7 @@
     ("=" "anchor-scale-increase")))
 
 (mode-doc! "anchor-mode"
-  "The page's parts, one key apart. `TAB` goes to the next anchor and `S-TAB` to the previous one. `M-<down>` and `M-<up>` do too, and page past the last anchor. `M-g a` goes to one by name. `-` shows less of the part at point and `+` more, as far as it declares; outside a part they zoom the page. The anchor point stands in puts its own keys in front of the buffer's, so the same letter can mean a different thing in each part of the page.")
+  "The page's parts, one key apart. `TAB` goes to the next anchor and `S-TAB` to the previous one; `M-<down>` and `M-<up>` stay free for scrolling the other window. `M-g a` goes to one by name. `-` shows less of the part at point and `+` more, as far as it declares; outside a part they zoom the page. The anchor point stands in puts its own keys in front of the buffer's, so the same letter can mean a different thing in each part of the page.")
 
 (define-command "anchor-mode" "Walk this buffer's anchors, each with its own keys"
   (lambda () (toggle-minor-mode! "anchor-mode")))

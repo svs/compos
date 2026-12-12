@@ -205,3 +205,22 @@
         (disable-minor-mode! *t-anchor-buf* "anchor-mode")
         (check-false! (buffer-local-value 'anchor-current-name *t-anchor-buf*)
                       "turning anchor-mode off names none")))))
+
+(deftest 'anchor-mode-leaves-scroll-other-window-free
+  "anchor-mode does not shadow any global scroll-other-window key"
+  (lambda ()
+    (t--anchor-with
+      (lambda ()
+        (let ((scroll-keys (filter (lambda (p)
+                                     (member (cadr p) '("scroll-other-window" "scroll-other-window-down")))
+                                   (global-keys)))
+              (anchor-cmds (map cadr (keymap-bindings "anchor-mode-map"))))
+          (check-true! (pair? scroll-keys) "global scroll-other-window keys exist")
+          (for-each (lambda (p)
+                      (check-false! (keymap-lookup "anchor-mode-map" (car p))
+                                    (string-append "anchor-mode-map leaves " (cadr p) " unshadowed")))
+                    scroll-keys)
+          (check-false! (member "anchor-read-next" anchor-cmds)
+                        "anchor-mode-map does not bind anchor-read-next")
+          (check-false! (member "anchor-read-previous" anchor-cmds)
+                        "anchor-mode-map does not bind anchor-read-previous"))))))

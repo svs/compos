@@ -1178,7 +1178,7 @@
 (define (site-app-claim block first last &optional name)
   ;; the anchor is what makes the renderer mark the block data-current, and
   ;; the view scrolls to follow that mark. NAME makes the block a stop of
-  ;; anchor-mode too, so M-<up> and M-<down> walk the page by its parts
+  ;; anchor-mode too, so TAB and S-TAB walk the page by its parts
   ;; the anchor is the block's id in the view too, so it must be unique: a
   ;; part starts on its heading's line, and a shared id makes the view patch
   ;; the wrong node. Its span and its kind tell the two apart.

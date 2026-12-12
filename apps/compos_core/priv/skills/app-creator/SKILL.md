@@ -316,7 +316,7 @@ Every buffer of the app draws its keys: the listing and each page. A key that wo
 
 ### Anchor the content, never the controls
 
-Draw every detail page with `(anchor-page! BUF BLOCKS)`. It gives each part of the page a text line and an anchor, and each row inside a part (a table row, a stat, a list or key-value row) a line of its own, turns on `anchor-mode`, and keeps point across redraws. Without it a page's text is a short summary, and `C-v`, `C-n` and `M-<down>` do not move the page at all. Set `render-blocks` by hand only for a page that numbers its own lines.
+Draw every detail page with `(anchor-page! BUF BLOCKS)`. It gives each part of the page a text line and an anchor, and each row inside a part (a table row, a stat, a list or key-value row) a line of its own, turns on `anchor-mode`, and keeps point across redraws. Without it a page's text is a short summary, and `C-v`, `C-n` and `TAB` do not move the page at all. Set `render-blocks` by hand only for a page that numbers its own lines.
 
 The page declares its anchors with `anchor-set!` after every draw and turns on `anchor-mode`. An anchor is a stop for reading, so:
 
@@ -326,7 +326,7 @@ The page declares its anchors with `anchor-set!` after every draw and turns on `
 - No breadcrumbs or position line on the page. The listing is the navigation.
 - End the page with a mark under the last part (a rule and `end`), so the reader knows there is no more.
 
-`M-<down>` and `M-<up>` walk the anchors, and an anchor always comes first however far it is. Past the last one they page. From the listing, the same keys walk the page beside it: move the detail window's own point (`window-set-point!`), not only its buffer's, or nothing visible happens.
+`TAB` and `S-TAB` walk the anchors on the page, leaving `M-<down>` and `M-<up>` free to scroll the other window. From the listing, `M-<down>` and `M-<up>` walk the page beside it: move the detail window's own point (`window-set-point!`), not only its buffer's, or nothing visible happens.
 
 Agents read a page the same way: `(buffer-outline BUF)` first, then `(buffer-section BUF NAME)`. A page with no anchors is a wall to them too.
 

@@ -1056,7 +1056,7 @@
           '(("SPC" "scroll-up-command") ("S-SPC" "scroll-down-command") ("DEL" "scroll-down-command")
             ("<down>" "ai-scroll-line-down") ("<up>" "ai-scroll-line-up")
             ("C-n" "ai-scroll-line-down") ("C-p" "ai-scroll-line-up"))))
-(mode-doc! "ai-detail-mode" (string-append "One row of the AI app as a page. SPC and S-SPC scroll it a screen, the arrows and C-n, C-p a few lines, M-<down> and M-<up> part by part. " *ai-doc*))
+(mode-doc! "ai-detail-mode" (string-append "One row of the AI app as a page. SPC and S-SPC scroll it a screen, the arrows and C-n, C-p a few lines, TAB and S-TAB part by part. " *ai-doc*))
 (detail-name! "ai-detail-mode"
   (lambda (buf) (let ((r (buffer-local-value 'ai-row buf))) (string-append "*" (if r (plist-get r 'name) buf) "*"))))
 

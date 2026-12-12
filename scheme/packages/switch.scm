@@ -835,6 +835,10 @@ the next row down. STEP is kept for the callers."
   "Choose another buffer from this window's title"
   (lambda () (switch-window-buffer-pick! 1)))
 
+(define-command "switch-window-mode-buffer"
+  "Choose another buffer of this mode from this window, the ones Cmd-[ and Cmd-] walk"
+  (lambda () (switch-window-buffer-pick! 1 #t)))
+
 
 ;; A window is a stack of paper: its buffers, the newest on top. A walk
 ;; goes down or up the stack with no prompt. Each step shows the next

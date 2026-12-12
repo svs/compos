@@ -386,8 +386,8 @@
         (check-true! (string-contains? markdown "** jj")
                      "jj rows keep their distinguishing label"))
       (check-equal! (plist-get (t--dash-wide (dashboard-line-blocks buf)) 'click)
-                    "summary-log"
-                    "the wide segment opens the log")
+                    "switch-window-mode-buffer"
+                    "the title lists this window's buffers of its mode")
       (set! *jj-lines* lines)
       (set! *jj-dir-roots* roots)
       (set! *jj-history* hist)

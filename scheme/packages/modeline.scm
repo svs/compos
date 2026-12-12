@@ -126,7 +126,7 @@
    for a ground, and the group's colour on the text, so the pin still says
    which group without a filled chip shouting over the title. A window at
    rest hollows the pin to a hairline. */
-.dseg-group-badge { flex: 0 0 auto; display: flex; align-items: center;
+.dseg-group-badge { flex: 0 1000 auto; display: flex; align-items: center;
                     padding: 3px var(--s6) 4px; min-width: 0;
                     border: 1px solid transparent;
                     background: var(--accent-wash); }
@@ -167,6 +167,7 @@
   .dash-persistent { column-gap: 6px; }
   .dash-persistent .dseg-fill { min-width: 0; }
   .dash-persistent .dseg-tabs { flex-shrink: 4; }
+  .dash-persistent.dash-persistent .dseg-group-badge .dseg-v { max-width: 10ch; }
 }
 .dash-persistent:has(.dseg-meta) { flex-wrap: wrap; row-gap: 4px; }
 .dseg-fill, .dseg-verbosity, .dseg-tabs, .dash-state-mark, .dseg-action { order: 1; }
@@ -191,10 +192,10 @@
    medium, one line, its exact characters. The mode's glyph leads it in
    the accent, and a hairline carries the eye from the name to the tail. */
 .dash-persistent .dseg-chat-title { flex: 0 1 auto; min-width: 8ch; display: flex; align-items: baseline; gap: var(--s4); }
-/* a row that wraps breaks before it shrinks: the title asks for no width of
-   its own and grows to its text, so a long one is cut and the controls
-   beside it stay on the top row */
-.dash-persistent:has(.dseg-meta) .dseg-chat-title { flex: 1000 1 0; max-width: max-content; }
+/* the title is the most important thing in the header: it takes its whole
+   text first. The group badge gives way before it, and the controls wrap
+   to the row beneath before the title is cut */
+.dash-persistent:has(.dseg-meta) .dseg-chat-title { flex: 0 1 auto; min-width: 12ch; }
 .dash-persistent .dseg-chat-title[glyph]::before {
   content: attr(glyph); flex: none; font-family: var(--font-mono);
   font-size: var(--fs-ui); color: var(--accent); }
@@ -1107,14 +1108,19 @@
                                                      (list (list 'tag "c-text" 'class "dseg-path"
                                                                  'text dir)))))
                        (plist-get base 'children))))
-    (list 'tag "c-action"
-          'class (plist-get base 'class)
-          'children children
-          'click "summary-log"
-          'attrs (append (if key (list (list "name" key)) '())
-                         (if glyph (list (list "glyph" glyph)) '())
-                         (list (list "target" "summary-log")
-                               (list "title" "open the summary log"))))))
+    ;; the title lists this window's buffers of its mode, the ones Cmd-[
+    ;; and Cmd-] walk; any other wide segment opens the summary log
+    (let ((cmd (if title-class "switch-window-mode-buffer" "summary-log")))
+      (list 'tag "c-action"
+            'class (plist-get base 'class)
+            'children children
+            'click cmd
+            'attrs (append (if key (list (list "name" key)) '())
+                           (if glyph (list (list "glyph" glyph)) '())
+                           (list (list "target" cmd)
+                                 (list "title" (if title-class
+                                                   "other buffers of this mode (⌘[ ⌘])"
+                                                   "open the summary log"))))))))
 
 ;; the file or directory a buffer shows, as (NAME DIR): the last segment of
 ;; its path, and the path above it with the home directory written as ~.

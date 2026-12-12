@@ -269,10 +269,10 @@
                 (check-equal! (buffer-local-value 'chat-queued buf) '("hello?") "the queue holds the message once"))))))
       (buffer-kill! buf))))
 
-;; C-g and ESC put a chat in the movement state, where SPC leads the menu
-;; bar; the editing state takes it back to typing.
+;; C-g and ESC put a chat in the movement state. A chat is a place you type:
+;; SPC types a space there in either state, and never leads the menu bar.
 (deftest 'chat-quit-enters-the-movement-state
-  "keyboard-quit in a chat leaves the editing state, where SPC leads the menu bar; the editing state types"
+  "keyboard-quit in a chat leaves the editing state, and SPC still types"
   (lambda ()
     (let ((buf "*zz-chat-window*"))
       (test-buffer! buf "")
@@ -282,7 +282,8 @@
       ;; the post-command step a key press runs after the command
       (with-current-buffer buf (lambda () (run-command "keyboard-quit") (editing--after-command! "keyboard-quit")))
       (check-false! (editing-state? buf) "the quit leaves the editing state")
-      (check-true! (menu-bar-leader? buf) "SPC leads the menu bar there")
+      (check-false! (menu-bar-leader? buf) "SPC still types there")
+      (check-equal! (keymap-lookup "chat-mode-map" "SPC") "self-insert-command" "as a space")
       (buffer-kill! buf))))
 
 (deftest 'chat-auto-continue-runs-as-agent-action-and-respects-guards

@@ -7336,8 +7336,11 @@
   (when (> (string-length text) 0) (insert! text))
   #t)
 
+;; Text the browser writes without a key (an autocorrect, a word from an
+;; input method, a letter typed over a selection) is editing as much as a
+;; key is: it arms the editing state, or SPC would lead the menu bar next
 (define (input-intent! type from to text)
-  (let ()
+  (let ((done
     (cond
       ((run-hook-with-args-until-success (list 'input-intent type) from to text) #t)
       ((member type '("insertText" "insertReplacementText" "insertCompositionText"
@@ -7365,6 +7368,8 @@
       (else
         (message (string-append "Unhandled input intent: " type))
         #f))))
+    (when done (editing--after-command! "input-intent"))
+    done))
 
 ;; one gate for clicks that run a command (dup #24). A transcript button
 ;; sends a command name; the modeline-info segment sends its buffer. The

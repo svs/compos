@@ -143,3 +143,14 @@
                   "and the Shift chords on the pane walk")
     (editing-state-off! t--es-a)
     (buffer-kill! t--es-a)))
+
+(deftest 'typed-text-without-a-key-enters-the-editing-state
+  "an input intent (an autocorrect, a word from an input method) arms the editing state as a key does"
+  (lambda ()
+    (let ((buf "*zz-es-intent*"))
+      (test-buffer! buf "")
+      (editing-state-off! buf)
+      (with-current-buffer buf (lambda () (input-intent! "insertReplacementText" 0 0 "hello")))
+      (check-equal! (buffer-text buf) "hello" "the text went in")
+      (check-true! (editing-state? buf) "and the buffer is in the editing state, where SPC types")
+      (buffer-kill! buf))))

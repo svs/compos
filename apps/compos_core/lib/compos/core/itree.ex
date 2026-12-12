@@ -94,7 +94,7 @@ defmodule Compos.Core.Itree do
   end
 
   @doc "Every range in begin order, at its true position."
-  def to_list(t), do: t |> walk(0, []) |> Enum.reverse()
+  def to_list(t), do: t |> walk(0, []) |> :lists.reverse([])
 
   defp walk(nil, _, acc), do: acc
 
@@ -108,7 +108,7 @@ defmodule Compos.Core.Itree do
   The ranges that touch START..STOP, in begin order: `begin < STOP` and
   `end > START`. A point at START counts. A point at STOP does not.
   """
-  def query(t, start, stop), do: t |> q(start, stop, 0, []) |> Enum.reverse()
+  def query(t, start, stop), do: t |> q(start, stop, 0, []) |> :lists.reverse([])
 
   defp q(nil, _, _, _, acc), do: acc
 

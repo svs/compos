@@ -16,6 +16,7 @@ Rules for the agent:
 |---|---|---|
 | Erlang/OTP and Elixir 1.19 or later | the daemon | `elixir --version` |
 | Rust (`cargo`) | the compile builds the MCP shim, `native/compos_mcp_shim` | `cargo --version` |
+| Elan | `mix test` compiles the interval-tree laws | `elan --version` |
 | Node and `npm` | the agent connectors install with `npm install -g` | `npm --version` |
 | git | the clone | `git --version` |
 | Google Chrome | the client window | the app opens |

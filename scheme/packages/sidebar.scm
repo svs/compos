@@ -569,69 +569,157 @@
 (define (sidebar--dark?)
   (and (boundp 'theme-dark?) (theme-dark?)))
 
+(define (sidebar--hex-val ch)
+  (let ((c (char->integer (char-downcase ch))))
+    (cond ((and (>= c 48) (<= c 57)) (- c 48))
+          ((and (>= c 97) (<= c 102)) (+ 10 (- c 97)))
+          (else #f))))
+
+(define (sidebar--hex-lum hex)
+  (and (string? hex) (= (string-length hex) 7) (equal? (substring hex 0 1) "#")
+       (let ((r1 (sidebar--hex-val (string-ref hex 1)))
+             (r2 (sidebar--hex-val (string-ref hex 2)))
+             (g1 (sidebar--hex-val (string-ref hex 3)))
+             (g2 (sidebar--hex-val (string-ref hex 4)))
+             (b1 (sidebar--hex-val (string-ref hex 5)))
+             (b2 (sidebar--hex-val (string-ref hex 6))))
+         (and r1 r2 g1 g2 b1 b2
+              (/ (+ (* (+ (* r1 16) r2) 299)
+                    (* (+ (* g1 16) g2) 587)
+                    (* (+ (* b1 16) b2) 114))
+                 1000)))))
+
+(define (sidebar--face-lum face)
+  (let ((bg (and (boundp 'face-attribute) (face-attribute face 'bg))))
+    (or (sidebar--hex-lum bg)
+        (let ((spec (and (boundp 'theme-face-spec) (theme-face-spec face))))
+          (and spec (sidebar--hex-lum (plist-get (cdr spec) 'bg)))))))
+
+;; Choose the 3D lighting model from theme luminance:
+;; - 'light: recessed darker drawer well with dark overhang shadow and bright bevels
+;; - 'recessed-dark: mid-dark themes (emacs-dark, zenburn) with headroom below paper-bg
+;; - 'sculpted-dark: near-black dark themes (compos-dark, paper-night, beginner) where
+;;   stepping darker hits black; the rail rises as a sculpted 3D slate panel casting
+;;   an outward shadow across the workspace seam with crisp specular bevels.
+(define (sidebar--surface-mode)
+  (if (not (sidebar--dark?))
+      'light
+      (let ((dl (sidebar--face-lum 'default))
+            (pl (sidebar--face-lum 'paper)))
+        (if (or (and dl (< dl 25)) (and pl (< pl 25)))
+            'sculpted-dark
+            'recessed-dark))))
+
 (define (sidebar--css)
-  (let* ((dark? (sidebar--dark?))
+  (let* ((mode (sidebar--surface-mode))
+         (dark? (not (eq? mode 'light)))
+         (sculpted? (eq? mode 'sculpted-dark))
+         (ground (if sculpted?
+                     "var(--sidebar-bg, color-mix(in srgb, oklch(from var(--paper-bg) calc(l + 0.052) c h) 96%, var(--accent-fg)))"
+                     "var(--sidebar-bg, oklch(from var(--paper-bg) calc(max(0.04, l - 0.048)) c h))"))
+         (ground-outer (if sculpted?
+                           "var(--sidebar-bg, color-mix(in srgb, oklch(from var(--paper-bg) calc(l + 0.072) c h) 95%, var(--accent-fg)))"
+                           "var(--sidebar-bg, oklch(from var(--paper-bg) calc(max(0.05, l - 0.030)) c h))"))
+         (ground-inner (if sculpted?
+                           "color-mix(in srgb, oklch(from var(--paper-bg) calc(l + 0.032) c h) 97%, var(--accent-fg))"
+                           "oklch(from var(--sidebar-ground) calc(max(0.02, l - 0.026)) c h)"))
+         (edge (if sculpted?
+                   "color-mix(in srgb, var(--border-bg) 55%, rgba(255, 255, 255, 0.30))"
+                   "color-mix(in srgb, var(--border-bg) 85%, var(--default-fg) 15%)"))
          (shadow-edge (if dark? "rgba(0, 0, 0, 0.78)" "rgba(0, 0, 0, 0.22)"))
          (shadow-near (if dark? "rgba(0, 0, 0, 0.62)" "rgba(0, 0, 0, 0.16)"))
          (shadow-far (if dark? "rgba(0, 0, 0, 0.38)" "rgba(0, 0, 0, 0.09)"))
          (shadow-top (if dark? "rgba(0, 0, 0, 0.44)" "rgba(0, 0, 0, 0.12)"))
-         (bevel-hi (if dark? "rgba(255, 255, 255, 0.07)" "rgba(255, 255, 255, 0.72)"))
-         (bevel-lo (if dark? "rgba(0, 0, 0, 0.48)" "rgba(0, 0, 0, 0.12)"))
-         (row-bg (if dark?
-                     "color-mix(in srgb, var(--hl-line-bg) 82%, rgba(255, 255, 255, 0.06))"
-                     "color-mix(in srgb, var(--window-bg) 86%, var(--hl-line-bg))"))
+         (bevel-hi (cond (sculpted? "rgba(255, 255, 255, 0.11)")
+                         (dark? "rgba(255, 255, 255, 0.07)")
+                         (else "rgba(255, 255, 255, 0.72)")))
+         (bevel-lo (cond (sculpted? "rgba(0, 0, 0, 0.56)")
+                         (dark? "rgba(0, 0, 0, 0.48)")
+                         (else "rgba(0, 0, 0, 0.12)")))
+         (chrome-bg (if sculpted? "rgba(0, 0, 0, 0.22)" "transparent"))
+         (left-box-shadow (if sculpted?
+                              "2px 0 6px rgba(0, 0, 0, 0.80), 10px 0 26px rgba(0, 0, 0, 0.85), 22px 0 42px -10px rgba(0, 0, 0, 0.65)"
+                              "none"))
+         (right-box-shadow (if sculpted?
+                               "-2px 0 6px rgba(0, 0, 0, 0.80), -10px 0 26px rgba(0, 0, 0, 0.85), -22px 0 42px -10px rgba(0, 0, 0, 0.65)"
+                               "none"))
+         (left-overlay (if sculpted?
+                           "inset -1px 0 0 rgba(255, 255, 255, 0.16), inset -10px 0 18px -14px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.12), inset 1px 0 0 rgba(255, 255, 255, 0.06), inset 0 -1px 0 rgba(0, 0, 0, 0.55)"
+                           "inset -1px 0 0 var(--sidebar-shadow-edge), inset -8px 0 14px -6px var(--sidebar-shadow-near), inset -28px 0 32px -20px var(--sidebar-shadow-far), inset 0 8px 12px -8px var(--sidebar-shadow-top), inset 1px 0 0 var(--sidebar-bevel-hi)"))
+         (right-overlay (if sculpted?
+                            "inset 1px 0 0 rgba(255, 255, 255, 0.16), inset 10px 0 18px -14px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.12), inset -1px 0 0 rgba(255, 255, 255, 0.06), inset 0 -1px 0 rgba(0, 0, 0, 0.55)"
+                            "inset 1px 0 0 var(--sidebar-shadow-edge), inset 8px 0 14px -6px var(--sidebar-shadow-near), inset 28px 0 32px -20px var(--sidebar-shadow-far), inset 0 8px 12px -8px var(--sidebar-shadow-top), inset -1px 0 0 var(--sidebar-bevel-hi)"))
+         (left-active-overlay (if sculpted?
+                                  "inset -1px 0 0 color-mix(in srgb, var(--accent) 45%, rgba(255, 255, 255, 0.22)), inset 0 1px 0 rgba(255, 255, 255, 0.14), inset 2px 0 0 var(--accent), inset 0 -1px 0 rgba(0, 0, 0, 0.55)"
+                                  "inset -1px 0 0 var(--sidebar-shadow-edge), inset -6px 0 10px -6px var(--sidebar-shadow-near), inset -20px 0 24px -18px var(--sidebar-shadow-far), inset 0 6px 10px -8px var(--sidebar-shadow-top), inset 2px 0 0 var(--accent)"))
+         (right-active-overlay (if sculpted?
+                                   "inset 1px 0 0 color-mix(in srgb, var(--accent) 45%, rgba(255, 255, 255, 0.22)), inset 0 1px 0 rgba(255, 255, 255, 0.14), inset -2px 0 0 var(--accent), inset 0 -1px 0 rgba(0, 0, 0, 0.55)"
+                                   "inset 1px 0 0 var(--sidebar-shadow-edge), inset 6px 0 10px -6px var(--sidebar-shadow-near), inset 20px 0 24px -18px var(--sidebar-shadow-far), inset 0 6px 10px -8px var(--sidebar-shadow-top), inset -2px 0 0 var(--accent)"))
+         (left-grad (if sculpted? "155deg" "to right"))
+         (right-grad (if sculpted? "205deg" "to left"))
+         (row-bg (cond (sculpted? "color-mix(in srgb, var(--hl-line-bg) 78%, rgba(255, 255, 255, 0.10))")
+                       (dark? "color-mix(in srgb, var(--hl-line-bg) 82%, rgba(255, 255, 255, 0.06))")
+                       (else "color-mix(in srgb, var(--window-bg) 86%, var(--hl-line-bg))")))
          (row-active-bg (if dark?
                             "color-mix(in srgb, var(--hl-line-bg) 88%, var(--accent-fg) 12%)"
                             "color-mix(in srgb, var(--window-bg) 90%, var(--accent-fg) 10%)"))
-         (row-hover-bg (if dark? "rgba(255, 255, 255, 0.035)" "rgba(0, 0, 0, 0.035)"))
-         (row-shadow (if dark?
-                         "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.42)"
-                         "inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 3px rgba(0, 0, 0, 0.10)"))
-         (row-active-shadow (if dark?
-                                "inset 2px 0 0 var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 2px 6px rgba(0, 0, 0, 0.48)"
-                                "inset 2px 0 0 var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.90), 0 2px 5px rgba(0, 0, 0, 0.12)")))
+         (row-hover-bg (if dark? "rgba(255, 255, 255, 0.045)" "rgba(0, 0, 0, 0.035)"))
+         (row-shadow (cond (sculpted? "inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 6px rgba(0, 0, 0, 0.55)")
+                           (dark? "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.42)")
+                           (else "inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 3px rgba(0, 0, 0, 0.10)")))
+         (row-active-shadow (cond (sculpted? "inset 2px 0 0 var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 8px rgba(0, 0, 0, 0.60)")
+                                  (dark? "inset 2px 0 0 var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 2px 6px rgba(0, 0, 0, 0.48)")
+                                  (else "inset 2px 0 0 var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.90), 0 2px 5px rgba(0, 0, 0, 0.12)"))))
     (string-append
       ":root {\n"
-      "  --sidebar-ground: var(--sidebar-bg, oklch(from var(--paper-bg) calc(max(0.04, l - 0.048)) c h));\n"
-      "  --sidebar-ground-outer: var(--sidebar-bg, oklch(from var(--paper-bg) calc(max(0.05, l - 0.030)) c h));\n"
-      "  --sidebar-ground-inner: oklch(from var(--sidebar-ground) calc(max(0.02, l - 0.026)) c h);\n"
-      "  --sidebar-edge: color-mix(in srgb, var(--border-bg) 85%, var(--default-fg) 15%);\n"
+      "  --sidebar-ground: " ground ";\n"
+      "  --sidebar-ground-outer: " ground-outer ";\n"
+      "  --sidebar-ground-inner: " ground-inner ";\n"
+      "  --sidebar-edge: " edge ";\n"
       "  --sidebar-shadow-edge: " shadow-edge ";\n"
       "  --sidebar-shadow-near: " shadow-near ";\n"
       "  --sidebar-shadow-far: " shadow-far ";\n"
       "  --sidebar-shadow-top: " shadow-top ";\n"
       "  --sidebar-bevel-hi: " bevel-hi ";\n"
       "  --sidebar-bevel-lo: " bevel-lo ";\n"
+      "  --sidebar-chrome-bg: " chrome-bg ";\n"
       "  --sidebar-row-bg: " row-bg ";\n"
       "  --sidebar-row-active-bg: " row-active-bg ";\n"
       "  --sidebar-row-hover-bg: " row-hover-bg ";\n"
       "  --sidebar-row-shadow: " row-shadow ";\n"
       "  --sidebar-row-active-shadow: " row-active-shadow ";\n"
       "}\n"
-      "/* Dock flush to the frame edges in gap themes and add a catchlight on the workspace seam. */\n"
+      "/* Dock flush to the frame edges in gap themes and elevate stacking for outward shadows. */\n"
+      ".split.h > .split-child:has(> c-window.window.sidebar) {\n"
+      "  position: relative;\n"
+      "  z-index: var(--z-raise, 1);\n"
+      "}\n"
       ".split.h > .split-child:has(> c-window.window.sidebar-left) {\n"
       "  margin: calc(-1 * var(--chrome-gap, 0px)) 0 calc(-1 * var(--chrome-gap, 0px)) calc(-1 * var(--chrome-gap, 0px));\n"
       "}\n"
       ".split.h > .split-child:has(> c-window.window.sidebar-right) {\n"
       "  margin: calc(-1 * var(--chrome-gap, 0px)) calc(-1 * var(--chrome-gap, 0px)) calc(-1 * var(--chrome-gap, 0px)) 0;\n"
       "}\n"
-      ".split.h > .split-child:has(> c-window.window.sidebar-left) + .split-child {\n"
-      "  border-left: 1px solid var(--sidebar-bevel-hi);\n"
-      "}\n"
-      ".split.h > .split-child:has(+ .split-child > c-window.window.sidebar-right) {\n"
-      "  border-right: 1px solid var(--sidebar-bevel-hi);\n"
-      "}\n"
+      (if sculpted?
+          ""
+          (string-append
+            ".split.h > .split-child:has(> c-window.window.sidebar-left) + .split-child {\n"
+            "  border-left: 1px solid var(--sidebar-bevel-hi);\n"
+            "}\n"
+            ".split.h > .split-child:has(+ .split-child > c-window.window.sidebar-right) {\n"
+            "  border-right: 1px solid var(--sidebar-bevel-hi);\n"
+            "}\n"))
       ".split.h > .split-child:has(> c-window.window.sidebar-right) {\n"
       "  border-left-width: 0;\n"
       "}\n"
-      "/* Recessed rail surface with directional ambient falloff into the workspace shadow. */\n"
+      "/* Rail surface with directional 3D lighting. */\n"
       "c-window.window.sidebar,\n"
       "c-window.window.sidebar.inactive,\n"
       "c-window.window.sidebar.active,\n"
       "c-window.window.sidebar.active:has(> .dash-top .dash-state-focus),\n"
       "c-window.window.sidebar.active:has(> .dash-top .dash-state-editing) {\n"
       "  --surface-pane: var(--sidebar-ground);\n"
-      "  --surface-chrome: transparent;\n"
+      "  --surface-chrome: var(--sidebar-chrome-bg);\n"
       "  --surface-sunken: var(--sidebar-ground-inner);\n"
       "  --surface-select: var(--sidebar-row-bg);\n"
       "  --edge: var(--sidebar-edge);\n"
@@ -647,16 +735,18 @@
       "c-window.window.sidebar.sidebar-left.active,\n"
       "c-window.window.sidebar.sidebar-left.active:has(> .dash-top .dash-state-focus),\n"
       "c-window.window.sidebar.sidebar-left.active:has(> .dash-top .dash-state-editing) {\n"
-      "  background: linear-gradient(to right, var(--sidebar-ground-outer) 0%, var(--sidebar-ground) 72%, var(--sidebar-ground-inner) 100%);\n"
+      "  background: linear-gradient(" left-grad ", var(--sidebar-ground-outer) 0%, var(--sidebar-ground) 65%, var(--sidebar-ground-inner) 100%);\n"
       "  border-right: 1px solid var(--sidebar-edge);\n"
+      "  box-shadow: " left-box-shadow ";\n"
       "}\n"
       "c-window.window.sidebar.sidebar-right,\n"
       "c-window.window.sidebar.sidebar-right.inactive,\n"
       "c-window.window.sidebar.sidebar-right.active,\n"
       "c-window.window.sidebar.sidebar-right.active:has(> .dash-top .dash-state-focus),\n"
       "c-window.window.sidebar.sidebar-right.active:has(> .dash-top .dash-state-editing) {\n"
-      "  background: linear-gradient(to left, var(--sidebar-ground-outer) 0%, var(--sidebar-ground) 72%, var(--sidebar-ground-inner) 100%);\n"
+      "  background: linear-gradient(" right-grad ", var(--sidebar-ground-outer) 0%, var(--sidebar-ground) 65%, var(--sidebar-ground-inner) 100%);\n"
       "  border-left: 1px solid var(--sidebar-edge);\n"
+      "  box-shadow: " right-box-shadow ";\n"
       "}\n"
       "c-window.window.sidebar.inactive {\n"
       "  --text-strong: var(--body-fg);\n"
@@ -667,7 +757,7 @@
       "  --ok: var(--ok-fg);\n"
       "  --warn: var(--warn-fg);\n"
       "}\n"
-      "/* Continuous 3D overhang cast shadow overlay across header, rows, and footer. */\n"
+      "/* Continuous 3D bevel and shadow overlay across header, rows, and footer. */\n"
       "c-window.window.sidebar.sidebar-left:not(.workspace-pending)::before,\n"
       "c-window.window.sidebar.sidebar-right:not(.workspace-pending)::before {\n"
       "  content: \"\";\n"
@@ -677,18 +767,18 @@
       "  z-index: var(--z-window-chip, 4);\n"
       "}\n"
       "c-window.window.sidebar.sidebar-left:not(.workspace-pending)::before {\n"
-      "  box-shadow: inset -1px 0 0 var(--sidebar-shadow-edge), inset -8px 0 14px -6px var(--sidebar-shadow-near), inset -28px 0 32px -20px var(--sidebar-shadow-far), inset 0 8px 12px -8px var(--sidebar-shadow-top), inset 1px 0 0 var(--sidebar-bevel-hi);\n"
+      "  box-shadow: " left-overlay ";\n"
       "}\n"
       "c-window.window.sidebar.sidebar-right:not(.workspace-pending)::before {\n"
-      "  box-shadow: inset 1px 0 0 var(--sidebar-shadow-edge), inset 8px 0 14px -6px var(--sidebar-shadow-near), inset 28px 0 32px -20px var(--sidebar-shadow-far), inset 0 8px 12px -8px var(--sidebar-shadow-top), inset -1px 0 0 var(--sidebar-bevel-hi);\n"
+      "  box-shadow: " right-overlay ";\n"
       "}\n"
       "c-window.window.sidebar.sidebar-left.active:not(.workspace-pending)::before {\n"
-      "  box-shadow: inset -1px 0 0 var(--sidebar-shadow-edge), inset -6px 0 10px -6px var(--sidebar-shadow-near), inset -20px 0 24px -18px var(--sidebar-shadow-far), inset 0 6px 10px -8px var(--sidebar-shadow-top), inset 2px 0 0 var(--accent);\n"
+      "  box-shadow: " left-active-overlay ";\n"
       "}\n"
       "c-window.window.sidebar.sidebar-right.active:not(.workspace-pending)::before {\n"
-      "  box-shadow: inset 1px 0 0 var(--sidebar-shadow-edge), inset 6px 0 10px -6px var(--sidebar-shadow-near), inset 20px 0 24px -18px var(--sidebar-shadow-far), inset 0 6px 10px -8px var(--sidebar-shadow-top), inset -2px 0 0 var(--accent);\n"
+      "  box-shadow: " right-active-overlay ";\n"
       "}\n"
-      "/* Integrated chromeless rail header with etched 3D groove. */\n"
+      "/* Integrated rail header with etched 3D groove. */\n"
       "c-window.window.sidebar .dash-top,\n"
       "c-window.window.sidebar.active .dash-top {\n"
       "  background: transparent;\n"
@@ -697,7 +787,7 @@
       "c-window.window.sidebar c-headerline.dash-persistent,\n"
       "c-window.window.sidebar.inactive c-headerline.dash-persistent,\n"
       "c-window.window.sidebar.active c-headerline.dash-persistent {\n"
-      "  background: transparent;\n"
+      "  background: var(--sidebar-chrome-bg);\n"
       "  color: var(--text-soft);\n"
       "  padding: 6px 12px;\n"
       "  border-top: 1px solid transparent;\n"
@@ -706,7 +796,7 @@
       "  --dash-ink: var(--text-soft);\n"
       "}\n"
       "c-window.window.sidebar.active c-headerline.dash-persistent {\n"
-      "  background: color-mix(in srgb, var(--accent) 8%, transparent);\n"
+      "  background: color-mix(in srgb, var(--accent) 10%, var(--sidebar-chrome-bg));\n"
       "  color: var(--text-strong);\n"
       "  border-top: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);\n"
       "  --dash-ink: var(--text-strong);\n"
@@ -735,9 +825,9 @@
       "  padding: 4px 12px;\n"
       "  font-size: var(--fs-label);\n"
       "}\n"
-      "/* Recessed keys bar and quiet footer strip so workspace modelines stop at the seam. */\n"
+      "/* Integrated keys bar and slim footer strip so workspace modelines stop at the seam. */\n"
       "c-window.window.sidebar .buffer-footer {\n"
-      "  background: transparent;\n"
+      "  background: var(--sidebar-chrome-bg);\n"
       "  border-top: 1px solid var(--sidebar-bevel-lo);\n"
       "  box-shadow: inset 0 1px 0 var(--sidebar-bevel-hi);\n"
       "  color: var(--text-faint);\n"
@@ -746,7 +836,7 @@
       "c-window.window.sidebar c-modeline.modeline,\n"
       "c-window.window.sidebar.inactive c-modeline.modeline,\n"
       "c-window.window.sidebar.active c-modeline.modeline {\n"
-      "  background: transparent;\n"
+      "  background: var(--sidebar-chrome-bg);\n"
       "  color: var(--text-faint);\n"
       "  border-top: 1px solid var(--sidebar-bevel-lo);\n"
       "  border-bottom: 0;\n"
@@ -762,7 +852,7 @@
       "c-window.window.sidebar c-modeline.modeline .ml-pos {\n"
       "  display: none;\n"
       "}\n"
-      "/* Tactile lifted selection plate inside the recessed sidebar well. */\n"
+      "/* Tactile lifted selection plate inside the sidebar. */\n"
       "c-window.window.sidebar .semantic-item.selected,\n"
       "c-window.window.sidebar .lg-row.selected,\n"
       "c-window.window.sidebar .line.hl-line {\n"

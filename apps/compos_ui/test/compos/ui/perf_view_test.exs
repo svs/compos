@@ -37,7 +37,8 @@ defmodule Compos.Ui.PerfViewTest do
 
     assert html =~ ~r/<c-group[^>]*class="perf-panel"/
     assert html =~ "Lanes · contention"
-    assert html =~ ~r/class="perf-lrow perf-phead"/
-    assert html =~ ~s(<style id="style-perf">) or html =~ ".perf-lrow {"
+    assert html =~ ~r/<c-table[^>]*perf-lanes-table/
+    assert html =~ ~r/class="c-tr c-thead"/
+    assert html =~ ~s(<style id="style-perf">) or html =~ ".perf-panel {"
   end
 end

@@ -401,7 +401,23 @@
 ;;; inside it. The client knows no diff words; every class name and every
 ;;; piece of text the view shows is chosen HERE.
 
+(define (diff--header-tabs-sync! buf)
+  (let* ((layout (diff-layout buf))
+         (only? (and (buffer-local-value 'diff-conflict-only buf) (diff--has-conflicts? layout)))
+         (visible (if only? (diff--conflict-cards layout) layout))
+         (commits (if only? '() (or (buffer-local-value 'diff-commits buf) '())))
+         (active (diff--active-tab buf visible commits)))
+    (header-tabs! buf
+      (list (list "diff-tab-changes"
+                  (string-append "Changes (" (number->string (length visible)) ")")
+                  (equal? active "changes") "c")
+            (list "diff-tab-history"
+                  (string-append "History (" (number->string (length commits)) ")")
+                  (equal? active "history") "h"))
+      'class "diff-tabs")))
+
 (define (diff--reblock! buf)
+  (diff--header-tabs-sync! buf)
   (buffer-set-local! buf 'render-blocks (diff--blocks buf)))
 
 ;;; A merge conflict is a card whose status came back "conflict" (git.scm
@@ -470,16 +486,7 @@
         (list (list 'tag "div" 'class "diff-head"
                     'text (string-trim (string-append "Head:  " where "  " at)))))))) 
 
-(define (diff--tabs-block active change-count commit-count)
-  (component 'ui/tabs
-    (list 'class "diff-tabs"
-          'tabs
-          (list (list "diff-tab-changes"
-                      (string-append "Changes (" (number->string change-count) ")")
-                      (equal? active "changes") "1")
-                (list "diff-tab-history"
-                      (string-append "History (" (number->string commit-count) ")")
-                      (equal? active "history") "2")))))
+
 
 (define (diff--blocks buf)
   (let* ((layout (diff-layout buf))
@@ -503,7 +510,6 @@
     (append
       (list (diff--keymap-block))
       (diff--head-block buf)
-      (list (diff--tabs-block active (length visible) (length commits)))
       content)))
 
 ;; everything above the first card or section header: a revision's own

@@ -273,17 +273,16 @@
 
 ;;; --- the panel ---------------------------------------------------------------------
 
-(define (perf--lane-row r)
+(define (perf--lane-cells r)
   (let ((busy (list-ref r 2)) (wait-max (list-ref r 3)) (wait-sum (list-ref r 4)))
-    (perf--div "perf-lrow"
-      (perf--txt "perf-name" (list-ref r 0))
-      (perf--txt "perf-num" (number->string (list-ref r 1)))
-      (perf--txt "perf-num perf-strong" (number->string busy))
-      (perf--txt "perf-num" (number->string (quotient (* 100 busy) *perf-lane-window-ms*)))
-      (perf--txt (string-append "perf-num " (perf--wait-class wait-max)) (number->string wait-max))
-      (perf--txt (string-append "perf-num " (perf--wait-class wait-sum)) (number->string wait-sum))
-      (perf--txt "perf-num" (number->string (list-ref r 5)))
-      (perf--txt "perf-dim" (string-append (number->string (list-ref r 6)) " ms · " (list-ref r 7))))))
+    (list (list (list-ref r 0) "perf-name")
+          (number->string (list-ref r 1))
+          (list (number->string busy) "perf-strong")
+          (number->string (quotient (* 100 busy) *perf-lane-window-ms*))
+          (list (number->string wait-max) (perf--wait-class wait-max))
+          (list (number->string wait-sum) (perf--wait-class wait-sum))
+          (number->string (list-ref r 5))
+          (list (string-append (number->string (list-ref r 6)) " ms · " (list-ref r 7)) "perf-dim"))))
 
 (define (perf--lanes-panel lanes)
   (perf--div "perf-panel"
@@ -291,14 +290,12 @@
       (perf--txt "perf-strong" "Lanes · contention")
       (perf--txt "perf-spacer" "")
       (perf--txt "" (string-append "ms · last " (number->string (quotient *perf-lane-window-ms* 1000)) " s")))
-    (perf--div "perf-lrow perf-phead"
-      (perf--txt "" "lane") (perf--txt "perf-num" "jobs") (perf--txt "perf-num" "busy")
-      (perf--txt "perf-num" "busy %") (perf--txt "perf-num" "wait max") (perf--txt "perf-num" "wait sum")
-      (perf--txt "perf-num" "backlog") (perf--txt "" "slowest job"))
-    (perf--div "perf-list"
-      (if (null? lanes)
-          (list (component 'ui/empty '(text "no lane jobs in the window")))
-          (map perf--lane-row lanes)))))
+    (component 'ui/table
+      (list 'class "perf-table perf-lanes-table"
+            'columns '(("lane") ("jobs" right) ("busy" right) ("busy %" right)
+                       ("wait max" right) ("wait sum" right) ("backlog" right) ("slowest job"))
+            'rows (map perf--lane-cells lanes)
+            'empty "no lane jobs in the window"))))
 
 (define (perf--pct part whole)
   (if (> whole 0) (min 100 (quotient (* 100 part) whole)) 0))
@@ -308,13 +305,12 @@
     (list 'tag "div" 'class (string-append "perf-meter-fill " class)
           'attrs (list (list "style" (string-append "width:" (number->string pct) "%"))))))
 
-(define (perf--app-row r total-kib)
+(define (perf--app-cells r total-kib)
   (let ((pct (perf--pct (cadr r) total-kib)))
-    (perf--div "perf-arow"
-      (perf--txt "perf-name" (car r))
-      (perf--txt "perf-num perf-dim" (number->string (caddr r)))
-      (perf--txt "perf-num perf-strong" (perf--bytes (* 1024 (cadr r))))
-      (perf--meter pct (cond ((>= pct 20) "perf-hot") ((>= pct 8) "perf-warm") (else ""))))))
+    (list (list (car r) "perf-name")
+          (list (number->string (caddr r)) "perf-dim")
+          (list (perf--bytes (* 1024 (cadr r))) "perf-strong")
+          (perf--meter pct (cond ((>= pct 20) "perf-hot") ((>= pct 8) "perf-warm") (else ""))))))
 
 (define (perf--memory-panel buf)
   (let* ((m (or (buffer-local-value 'perf-mem buf) '(0 0 0)))
@@ -327,13 +323,11 @@
         (perf--txt "perf-spacer" "")
         (perf--txt "" (perf--mem-summary buf)))
       (perf--meter pct (cond ((>= pct 90) "perf-hot") ((>= pct 75) "perf-warm") (else "")))
-      (perf--div "perf-arow perf-phead"
-        (perf--txt "" "app") (perf--txt "perf-num" "procs") (perf--txt "perf-num" "memory")
-        (perf--txt "" "share of ram"))
-      (perf--div "perf-list"
-        (if (null? apps)
-            (list (component 'ui/empty '(text "reading ps")))
-            (map (lambda (r) (perf--app-row r (quotient total 1024))) apps))))))
+      (component 'ui/table
+        (list 'class "perf-table perf-apps-table"
+              'columns '(("app") ("procs" right) ("memory" right) ("share of ram"))
+              'rows (map (lambda (r) (perf--app-cells r (quotient total 1024))) apps)
+              'empty "reading ps")))))
 
 ;; --- browsers: the memory of every Chrome tab, profile by profile -----------
 ;; One extension call per connected profile; each answers its tabs with the
@@ -357,28 +351,19 @@
         (list "perf-tab-browsers" "browsers" (equal? on "browsers") "b")
         (list "perf-tab-history" "history" (equal? on "history") "h")))
 
-(define (perf--tabs-on on)
-  (component 'ui/tabs
-    (list 'class "perf-tabs"
-          'leader "SPC"
-          'tabs (perf--tabs-row on))))
 
-(define (perf--tabs buf) (perf--tabs-on (perf--tab buf)))
 
 ;; the tabs live in the header line, over every perf tab alike
 (define *perf-tab-order* '("system" "compos" "browsers" "history"))
 
 (define (perf--header-sync! buf tab)
-  (perf--which-key-labels! buf '())
   (header-tabs! buf (perf--tabs-row tab)
                 "perf-tab-next" "perf-tab-prev"
-                'class "perf-tabs" 'leader "SPC"))
+                'class "perf-tabs"))
 
-;; which-key names what each SPC key takes: the tab, or the profile, not the
-;; command that takes it. EXTRA is ((KEY LABEL) ...) after perf's own three
+;; which-key names what each SPC profile digit takes; header-tabs! owns the tab labels
 (define (perf--which-key-labels! buf extra)
-  (let ((labels (map (lambda (p) (list (string-append "SPC " (car p)) (cadr p)))
-                     (append '(("s" "system") ("c" "compos memory") ("b" "browsers")) extra))))
+  (let ((labels (map (lambda (p) (list (string-append "SPC " (car p)) (cadr p))) extra)))
     (unless (equal? labels (buffer-local-value 'which-key-labels buf))
       (buffer-set-local! buf 'which-key-labels labels))))
 
@@ -471,37 +456,33 @@
         (for-each (lambda (id) (browser-call "close" (list 'profile profile 'tab id) (lambda (_) #t))) ids)
         (when k (k (length ids)))))))
 
-(define (perf--process-row r total)
+(define (perf--process-cells r total)
   (let* ((bytes (perf--get r 'memory 0))
          (pct (perf--pct bytes total)))
-    (perf--div "perf-arow perf-vrow"
-      (perf--txt "perf-name" (perf--process-name r))
-      (perf--txt "perf-num perf-dim" (perf--get r 'pid ""))
-      (perf--txt "perf-num perf-strong" (perf--bytes bytes))
-      (perf--meter pct (cond ((>= pct 20) "perf-hot") ((>= pct 8) "perf-warm") (else ""))))))
+    (list (list (perf--process-name r) "perf-name")
+          (list (perf--get r 'pid "") "perf-dim")
+          (list (perf--bytes bytes) "perf-strong")
+          (perf--meter pct (cond ((>= pct 20) "perf-hot") ((>= pct 8) "perf-warm") (else ""))))))
 
-(define (perf--ets-row r total)
+(define (perf--ets-cells r total)
   (let* ((bytes (list-ref r 3))
          (pct (perf--pct bytes total)))
-    (perf--div "perf-arow perf-vrow"
-      (perf--txt "perf-name" (string-append (car r) "  " (cadr r)))
-      (perf--txt "perf-num perf-dim" (number->string (caddr r)))
-      (perf--txt "perf-num perf-strong" (perf--bytes bytes))
-      (perf--meter pct (cond ((>= pct 20) "perf-hot") ((>= pct 8) "perf-warm") (else ""))))))
+    (list (list (string-append (car r) "  " (cadr r)) "perf-name")
+          (list (number->string (caddr r)) "perf-dim")
+          (list (perf--bytes bytes) "perf-strong")
+          (perf--meter pct (cond ((>= pct 20) "perf-hot") ((>= pct 8) "perf-warm") (else ""))))))
 
 ;; MEM is the memory plist of (vm-sample); ETS the rows of (vm-ets)
 (define (perf--ets-section mem ets)
   (let ((total (perf--get mem 'total 0)))
     (list
-      (perf--div "perf-arow perf-vrow perf-phead"
-        (perf--txt "" "ets table  owner") (perf--txt "perf-num" "rows") (perf--txt "perf-num" "memory")
-        (perf--txt "" "share of total"))
-      (perf--div "perf-list"
-        (if (null? ets)
-            (list (component 'ui/empty (list 'text (if (boundp 'vm-ets)
-                                                         "no ets tables"
-                                                         "vm-ets is not loaded: the daemon has not compiled it yet"))))
-            (map (lambda (r) (perf--ets-row r total)) ets))))))
+      (component 'ui/table
+        (list 'class "perf-table perf-ets-table"
+              'columns '(("ets table  owner") ("rows" right) ("memory" right) ("share of total"))
+              'rows (map (lambda (r) (perf--ets-cells r total)) ets)
+              'empty (if (boundp 'vm-ets)
+                         "no ets tables"
+                         "vm-ets is not loaded: the daemon has not compiled it yet"))))))
 
 ;; MEM is the memory plist of (vm-sample); ROWS are the rows of (vm-processes)
 (define (perf--vm-panel mem rows ets)
@@ -511,13 +492,11 @@
         (perf--txt "perf-strong" "Memory · compos")
         (perf--txt "perf-spacer" "")
         (perf--txt "" (perf--vm-summary mem)))
-      (perf--div "perf-arow perf-vrow perf-phead"
-        (perf--txt "" "process") (perf--txt "perf-num" "pid") (perf--txt "perf-num" "memory")
-        (perf--txt "" "share of total"))
-      (perf--div "perf-list"
-        (if (null? rows)
-            (list (component 'ui/empty '(text "no processes")))
-            (map (lambda (r) (perf--process-row r total)) (perf--by-memory rows))))
+      (component 'ui/table
+        (list 'class "perf-table perf-vm-table"
+              'columns '(("process") ("pid" right) ("memory" right) ("share of total"))
+              'rows (map (lambda (r) (perf--process-cells r total)) (perf--by-memory rows))
+              'empty "no processes"))
       (perf--ets-section mem ets))))
 
 (define (perf--footer buf)
@@ -648,13 +627,7 @@
     ("p" "previous-line")
     ("q" "quit-window")))
 
-;; SPC leads perf's tabs: s, c and b, the letters marked in their names.
-;; A keymap of its own, so SPC is a prefix wherever point is and which-key
-;; shows what follows it
-(define-keymap! "perf-leader-map")
-(for-each (lambda (p) (define-key "perf-leader-map" (car p) (cadr p)))
-  '(("s" "perf-tab-system") ("c" "perf-tab-compos") ("b" "perf-tab-browsers") ("h" "perf-tab-history")))
-(bind-prefix! "perf-mode-map" "SPC" "perf-leader-map")
+;; header-tabs! wires SPC s/c/b/h and ←/→ on perf's header tab bar
 
 (mode-doc! "perf-mode"
   "Lane contention, sampled every perf-tick-ms. One row per lane that ran a job in the last 30 seconds, the lane that waited longest first: its jobs, the time they took, its share of the window, the longest and the total time a job sat queued behind earlier jobs on the lane, the deepest the queue got, and its slowest job. Below it, the host memory in use and the apps holding the most of it, every process of one .app counted as one app. The compos memory tab shows the memory the BEAM allocated for this daemon, split into processes, ets, binary, code and other, the perf-vm-process-rows BEAM processes that hold the most memory, and the perf-vm-ets-rows ETS tables that hold the most, each with its owner and row count. The browsers tab is the list of every Chrome window and tab with its memory. The history tab charts the daemon memory and the leak suspects (reactor roots, agent lanes, buffers) over the last perf-history-hours, from the SQLite history perf-history-record! fills every perf-history-ms. The tabs sit in the header line: <left> and <right> step them; s, c, b and h (or SPC s, SPC c, SPC b, SPC h), the letter marked in its name, take one, and so do 1, 2, 3 and 4. A key perf does not bind names perf's keys. g samples now, P pauses, q quits.")
@@ -761,7 +734,7 @@
               (string-append (number->string (length tabs)) " tabs in " (number->string wins) " windows")))
       " · ")))
 
-(define (perf--browsers-head buf)
+(define (perf--browsers-header-tabs buf)
   (perf--sample-chrome! buf)
   (let ((keys (perf--profile-keys (perf--profile-tab-names))))
     (perf--which-key-labels! buf (map (lambda (nk) (list (cadr nk) (car nk))) keys))
@@ -774,7 +747,7 @@
                     (when (keymap-lookup "perf-browsers-leader-map" d)
                       (keymap-unset! "perf-browsers-leader-map" d))))
               *perf-profile-digits*))
-  (list (perf--tabs-on "browsers")))
+  (list (perf--tabs-row "browsers") "perf-tab-next" "perf-tab-prev" 'class "perf-tabs"))
 
 ;; the Chrome profiles are tabs inside the buffer, over the list's own head:
 ;; the list draws as list-mode's grid so its head can hold a block
@@ -826,6 +799,8 @@
     (component 'ui/tabs
       (list 'class "perf-profile-tabs"
             'leader "SPC"
+            'prev "browsers-profile-prev"
+            'next "browsers-profile-next"
             'tabs (map (lambda (nk) (list (string-append "perf-profile:" (car nk)) (car nk) (equal? (car nk) on) (cadr nk)))
                        (perf--profile-keys (perf--profile-tab-names)))))))
 
@@ -852,7 +827,7 @@
                             "k closes the tab, or on a window row the whole window. RET brings a tab to the front. "
                             "/ narrows, g reads the tabs again, q quits.")
                      'buffer *perf-browsers-buffer*
-                     'head-blocks perf--browsers-head
+                     'header-tabs perf--browsers-header-tabs
                      'plain #f
                      'composml-head perf--browsers-body-head
                      'meta perf--chrome-meta
@@ -871,7 +846,7 @@
            (mode-parent! "perf-browsers-mode" "browsers-mode")
            ;; SPC leads both rows here: perf's letters, then the profiles'
            ;; numbers. Its own map: the list's SPC (mark) must not answer first
-           (define-keymap! "perf-browsers-leader-map" "perf-leader-map")
+           (define-keymap! "perf-browsers-leader-map" "menu-bar-leader-map")
            (bind-prefix! (mode-keymap "perf-browsers-mode") "SPC" "perf-browsers-leader-map")
            #t))))
 
@@ -1029,21 +1004,13 @@
 .perf-spacer { flex: 1; }
 .perf-strong { color: var(--default-fg); font-weight: 600; }
 .perf-dim { color: var(--dim-fg); }
-span.perf-hot { color: var(--perf-red-fg, #c24a3a); }
-span.perf-warm { color: var(--perf-amber-fg, #b07a2a); }
-.perf-list { flex: 1; min-height: 0; overflow-y: auto; }
-.perf-lrow { display: grid; grid-template-columns: minmax(0, 1.2fr) 48px 64px 56px 72px 72px 64px minmax(0, 2fr); gap: 10px; align-items: center; padding: 4px 12px; border-bottom: 1px dotted var(--border-bg); font-size: 12px; }
-.perf-lrow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.perf-phead { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim-fg); border-bottom: 1px solid var(--border-bg); }
+.perf-hot { color: var(--perf-red-fg, #c24a3a); }
+.perf-warm { color: var(--perf-amber-fg, #b07a2a); }
 .perf-name { color: var(--default-fg); }
-.perf-arow { display: grid; grid-template-columns: minmax(0, 1.4fr) 56px 88px minmax(0, 2fr); gap: 10px; align-items: center; padding: 4px 12px; border-bottom: 1px dotted var(--border-bg); font-size: 12px; }
-.perf-arow.perf-brow { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) 56px 80px minmax(0, 1.2fr) 64px; }
 .perf-whead { text-transform: none; letter-spacing: 0; font-size: 11px; padding: 4px 12px; background: var(--hl-line-bg); }
 .perf-kill { justify-content: flex-end; }
-.perf-arow.perf-vrow { grid-template-columns: minmax(0, 1.4fr) 104px 88px minmax(0, 2fr); }
-.perf-arow > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .perf-meter { height: 8px; margin: 6px 12px; border: 1px solid var(--border-bg); background: var(--hl-line-bg); }
-.perf-arow .perf-meter { margin: 0; }
+.perf-table .perf-meter { margin: 0; }
 .perf-meter-fill { height: 100%; background: var(--dim-fg); }
 .perf-meter-fill.perf-warm { background: var(--perf-amber-fg, #b07a2a); }
 .perf-meter-fill.perf-hot { background: var(--perf-red-fg, #c24a3a); }

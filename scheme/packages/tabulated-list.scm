@@ -469,6 +469,8 @@
     ("/" "list-filter") ("f" "list-facets") ("\\" "list-filter-pop")
     ("<" "list-cycle-grouping") (">" "list-cycle-sorting")
     ("n" "list-next") ("p" "list-prev")
+    ("<down>" "list-next") ("<up>" "list-prev")
+    ("<next>" "list-page-down")
     ("m" "list-toggle-mark")
     ("u" "list-unmark") ("U" "list-unmark-all") ("*" "list-mark-all")
     ("x" "list-execute") ("g" "list-revert")))
@@ -2497,7 +2499,10 @@
        (let ((cl (list-column-lines buf))) (and (pair? cl) (null? (cdr cl))))))
 
 (define (list-own-composml buf)
-  (or (list-opt buf 'composml) (and (list-grid? buf) list-grid-row)))
+  (or (list-opt buf 'composml)
+      (let ((item-fn (list-opt buf 'item)))
+        (and item-fn (lambda (b row) (component 'ui/list-item (item-fn b row)))))
+      (and (list-grid? buf) list-grid-row)))
 
 ;; a face is the class the text view gives it: f-NAME, the face's own CSS
 (define (list-face-class face) (and (string? face) (not (equal? face "")) (string-append "f-" face)))
@@ -2526,12 +2531,29 @@
                                      (if (string? face) (list (list-face-class face)) '())
                                      (if kind (list (string-append "lg-" kind)) '()))
                              " ")))
-    (if (and (equal? kind "badge") (not (equal? text "")))
-        (list 'tag "span" 'class class
-              'segs (list (list (string-join (cons "c-badge lg-pill" (map list-style-name (cdr names))) " ") text)))
-        (if (pair? face)
-            (list 'tag "span" 'class class 'segs (list-face-segs text face))
-            (list 'tag "span" 'class class 'text text)))))
+    (cond ((and (equal? kind "avatar") (not (equal? text "")))
+           (if (or (string-prefix? "http://" text) (string-prefix? "https://" text)
+                   (string-prefix? "/" text) (string-prefix? "data:" text))
+               (list 'tag "span" 'class class
+                     'children (list (list 'tag "img" 'class "lg-avatar"
+                                           'attrs (list (list "src" text) (list "alt" "") (list "referrerpolicy" "no-referrer")))))
+               (list 'tag "span" 'class class
+                     'children (list (list 'tag "span" 'class "lg-avatar lg-avatar-tile"
+                                           'text (list-item--initials text))))))
+          ((and (equal? kind "icon") (not (equal? text "")))
+           (if (or (string-prefix? "http://" text) (string-prefix? "https://" text)
+                   (string-prefix? "/" text) (string-prefix? "data:" text))
+               (list 'tag "span" 'class class
+                     'children (list (list 'tag "img" 'class "lg-icon"
+                                           'attrs (list (list "src" text) (list "alt" "") (list "referrerpolicy" "no-referrer")))))
+               (list 'tag "span" 'class class 'text text)))
+          ((and (equal? kind "badge") (not (equal? text "")))
+           (list 'tag "span" 'class class
+                 'segs (list (list (string-join (cons "c-badge lg-pill" (map list-style-name (cdr names))) " ") text))))
+          ((pair? face)
+           (list 'tag "span" 'class class 'segs (list-face-segs text face)))
+          (else
+           (list 'tag "span" 'class class 'text text)))))
 
 (define (list-grid-template cols . flex)
   ;; the visible columns on their widths. FLEX, when given, holds one flag
@@ -2581,7 +2603,7 @@
                                 (cons (list (car ks) (car cs) (and (pair? fs) (car fs))) out)))))))
     ;; a grid has no mark column: the row says it is marked, and the page
     ;; tints the whole row ([marked=true] in composml.css)
-    (list 'tag "div" 'class "lg-row"
+    (list 'tag "c-item" 'class "lg-row"
           'attrs (append (list (list "style" (list-grid-template (map car shown) (map caddr shown))))
                          (let ((m (list-mark-of buf row)))
                            (if (equal? m " ") '()
@@ -2629,7 +2651,7 @@
           (if (equal? meta "") '()
               (list (list 'tag "div" 'class "lg-head-line f-dim"
                           'segs (list-spans->segs meta (cadr meta-line)))))
-          (if (list-opt buf 'hide-column-labels) '()
+          (if (or (list-opt buf 'hide-column-labels) (list-opt buf 'item)) '()
               (list (list 'tag "div" 'class "lg-row lg-head"
                           'attrs (list (list "style" (list-grid-template cols flex)))
                           'children (map (lambda (c) (list 'tag "span" 'class "lg-cell" 'text (string-append (car c) (list-sort-mark buf c)))) cols))))))))
@@ -2641,6 +2663,9 @@
 /* a marked row is tinted whole: a grid has no mark column to show it */
 .lg-row[marked=true] { background: var(--list-marked-bg, color-mix(in srgb, var(--accent-fg, #7aa2f7) 22%, transparent)); }
 .lg-row > .lg-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.lg-avatar { width: 24px; height: 24px; border-radius: 50%; object-fit: cover; display: inline-block; vertical-align: middle; background: var(--hl-line-bg); }
+.lg-avatar-tile { display: inline-grid; place-items: center; font-size: 10px; font-weight: 600; background: color-mix(in srgb, var(--accent-fg) 18%, var(--hl-line-bg)); color: var(--accent-fg); }
+.lg-icon { width: 20px; height: 20px; border-radius: 4px; object-fit: contain; display: inline-block; vertical-align: middle; background: var(--hl-line-bg); }
 .lg-head { color: var(--dim-fg); text-transform: uppercase; border-bottom: 1px solid var(--border-bg); }
 /* the header's grid measures as the rows' do (a ch and the 1ch gap are the
    row's font), so its columns sit over theirs; only its text is smaller */
@@ -2971,52 +2996,143 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
 (catalog-meta! 'function "list-tree" 'effects '(pure))
 
 (defcomponent 'ui/list-view
-  "The rows of a tree list inside any page, drawn as a list draws them: one grid row a row, its CELLS as (TEXT FACE) under COLUMNS, the grid-template-columns. The NEST cell (0 by default) takes the indent of the row's depth, and a folded row says how many it hides (▸ +N), as list-nest-prefix does. ROWS are plists: KEY, PARENT (a key, or none for a root), CELLS, CLICK, and LINES and ANCHOR-NAME, which the drawn row takes. FOLDED holds the keys of the folded rows; the mode keeps it and refolds on TAB, as a list does."
-  '((rows list required) (columns string optional) (nest integer optional) (folded list optional) (class string optional))
+  "A flat or tree list inside any page, with built-in up/down/n/p and RET navigation via list-view-map. ROWS are plists: KEY, PARENT (optional), CELLS ((TEXT [FACE]) or text), CLICK, LINES, ANCHOR-NAME, and CLASS. Optional COLUMNS sets grid-template-columns, HEADER draws column titles, SELECTED highlights a row by KEY or index, NEST sets the indent column (0), and FOLDED lists folded keys."
+  '((rows list required) (columns string optional) (header list optional) (selected any optional) (nest integer optional) (folded list optional) (class string optional))
   '(columns "minmax(0,7ch) minmax(min(20ch,40%),1fr)" nest 1
     rows ((key "a" cells (("doing" "") ("Design" "")))
           (key "b" parent "a" cells (("done" "") ("Wireframes" "")))
           (key "c" cells (("todo" "") ("Build" "")))))
   (lambda (p)
-    (let ((tree (list-tree (component--get p 'rows '())
-                           (lambda (r) (plist-get r 'key))
-                           (lambda (r) (plist-get r 'parent))
-                           (component--get p 'folded '())))
-          (nest (component--get p 'nest 0))
-          (columns (component--get p 'columns #f)))
-      (list 'tag "c-list"
-            'class (string-append "c-list-view semantic-list " (component--get p 'class ""))
-            'attrs '(("role" "tree"))
-            'children
-            (map (lambda (cell)
-                   (let* ((r (car cell)) (depth (cadr cell)) (hidden (caddr cell))
+    (let* ((tree (list-tree (component--get p 'rows '())
+                            (lambda (r) (plist-get r 'key))
+                            (lambda (r) (plist-get r 'parent))
+                            (component--get p 'folded '())))
+           (nest (component--get p 'nest 0))
+           (columns (component--get p 'columns #f))
+           (header (component--get p 'header #f))
+           (selected (component--get p 'selected #f))
+           (nav-rows (filter pair?
+                       (map (lambda (cell)
+                              (let* ((r (car cell)) (ls (plist-get r 'lines)))
+                                (and (pair? ls) (list (car ls) (plist-get r 'click) (plist-get r 'key)))))
+                            tree)))
+           (nav-data (and (pair? nav-rows) (list 'list-view nav-rows)))
+           (head-row (and (pair? header)
+                          (list (list 'tag "c-grid-row"
+                                      'class "lg-row lg-head c-list-view-head"
+                                      'attrs (if columns (list (list "style" (string-append "grid-template-columns:" columns))) '())
+                                      'children (map (lambda (h)
+                                                       (let ((text (if (pair? h) (car h) h))
+                                                             (cls (if (and (pair? h) (pair? (cdr h))) (cadr h) "")))
+                                                         (list 'tag "c-label"
+                                                               'class (if (equal? cls "") "lg-cell c-dim" (string-append "lg-cell c-dim " cls))
+                                                               'text (or text ""))))
+                                                     header)))))
+           (row-blocks
+             (let loop ((cells tree) (idx 0) (out '()))
+               (if (null? cells)
+                   (reverse out)
+                   (let* ((cell (car cells))
+                          (r (car cell)) (depth (cadr cell)) (hidden (caddr cell))
+                          (sel? (and (not (eq? selected #f))
+                                     (or (equal? selected (plist-get r 'key))
+                                         (equal? selected idx))))
+                          (rcls (plist-get r 'class))
                           (prefix (string-append (if (> depth 0) (list-nest-indent depth) "")
                                                  (if (and hidden (> hidden 0)) (string-append "▸ +" (number->string hidden) " ") ""))))
-                     (append
-                       (list 'tag "div"
-                             'class "lg-row c-list-view-row"
-                             'attrs (append (list (list "role" "treeitem") (list "depth" (number->string depth)))
-                                            (if columns (list (list "style" (string-append "grid-template-columns:" columns))) '()))
-                             'children
-                             (let loop ((cs (or (plist-get r 'cells) '())) (i 0) (out '()))
-                               (if (null? cs) (reverse out)
-                                   (let* ((c (car cs))
-                                          (text (if (pair? c) (car c) c))
-                                          (face (if (and (pair? c) (pair? (cdr c))) (cadr c) "")))
-                                     (loop (cdr cs) (+ i 1)
-                                           (cons (list 'tag "span"
-                                                       'class (if (equal? face "") "lg-cell" (string-append "lg-cell f-" face))
-                                                       'text (if (= i nest) (string-append prefix (or text "")) (or text "")))
-                                                 out))))))
-                       (if (plist-get r 'click) (list 'click (plist-get r 'click)) '())
-                       (if (plist-get r 'lines) (list 'lines (plist-get r 'lines)) '())
-                       (if (plist-get r 'anchor-name) (list 'anchor-name (plist-get r 'anchor-name)) '()))))
-                 tree)))))
+                     (loop (cdr cells) (+ idx 1)
+                           (cons
+                             (if (plist-get r 'title)
+                                 (let* ((item (component 'ui/list-item
+                                                (append r (list 'class (string-append (or rcls "") (if sel? " selected" ""))))))
+                                        (base (if (and (plist-get r 'lines) nav-data)
+                                                  (append item (list 'anchor-keymap "list-view-map" 'anchor-data nav-data))
+                                                  item)))
+                                   base)
+                                 (append
+                                   (list 'tag "c-item"
+                                         'class (string-append "lg-row c-list-view-row"
+                                                               (if sel? " selected" "")
+                                                               (if rcls (string-append " " rcls) ""))
+                                         'attrs (append (list (list "role" "treeitem") (list "depth" (number->string depth)))
+                                                        (if sel? '(("aria-selected" "true")) '())
+                                                        (if columns (list (list "style" (string-append "grid-template-columns:" columns))) '()))
+                                         'children
+                                         (let cloop ((cs (or (plist-get r 'cells) '())) (i 0) (cout '()))
+                                           (if (null? cs) (reverse cout)
+                                               (let* ((c (car cs))
+                                                      (text (if (pair? c) (car c) c))
+                                                      (face (if (and (pair? c) (pair? (cdr c))) (cadr c) "")))
+                                                 (cloop (cdr cs) (+ i 1)
+                                                        (cons (list 'tag "c-grid-cell"
+                                                                    'class (if (equal? face "") "lg-cell" (string-append "lg-cell f-" face))
+                                                                    'text (if (= i nest) (string-append prefix (or text "")) (or text "")))
+                                                              cout))))))
+                                   (if (plist-get r 'click) (list 'click (plist-get r 'click)) '())
+                                   (if (plist-get r 'lines) (list 'lines (plist-get r 'lines)) '())
+                                   (if (plist-get r 'anchor-name) (list 'anchor-name (plist-get r 'anchor-name)) '())
+                                   (if (and (plist-get r 'lines) nav-data)
+                                       (list 'anchor-keymap "list-view-map" 'anchor-data nav-data)
+                                       '())))
+                             out)))))))
+      (append
+        (list 'tag "c-list"
+              'class (string-append "c-list-view semantic-list " (component--get p 'class ""))
+              'attrs '(("role" "tree"))
+              'children (append (or head-row '()) row-blocks))
+        (if nav-data (list 'anchor-keymap "list-view-map" 'anchor-data nav-data) '())))))
+
+(define (list-view--here)
+  (let* ((buf (current-buffer))
+         (a (and (boundp 'anchor-at) (anchor-at buf (buffer-point buf))))
+         (d (and a (anchor-data a))))
+    (or (and (pair? d) (plist-get d 'list-view)) '())))
+
+(define (list-view--step! delta)
+  (let* ((buf (current-buffer))
+         (rows (list-view--here))
+         (cur-line (car (buffer-line-at-point buf))))
+    (if (null? rows)
+        (if (> delta 0) (next-line!) (previous-line!))
+        (let* ((n (length rows))
+               (i (let loop ((rs rows) (k 0))
+                    (cond ((null? rs) 0)
+                          ((= (car (car rs)) cur-line) k)
+                          (else (loop (cdr rs) (+ k 1))))))
+               (target (max 0 (min (- n 1) (+ i delta))))
+               (line (car (nth target rows))))
+          (buffer-goto-line! buf line)
+          (when (and (boundp 'anchor-sync!) (minor-mode-on? buf "anchor-mode"))
+            (anchor-sync! buf))))))
+
+(define (list-view--open!)
+  (let* ((buf (current-buffer))
+         (rows (list-view--here))
+         (cur-line (car (buffer-line-at-point buf)))
+         (hit (find (lambda (r) (= (car r) cur-line)) rows))
+         (click (and hit (cadr hit))))
+    (if (string? click)
+        (or (run-hook-with-args-until-success 'block-click buf click)
+            (and (command-fn click) (begin (run-command click) #t)))
+        (message "Nothing to open on this row"))))
+
+(domain! 'ui)
+(effects! '(write))
+(define-keymap! "list-view-map")
+(define-command "list-view-next" "Move to the next row of the ui/list-view at point" (lambda () (list-view--step! 1)))
+(define-command "list-view-prev" "Move to the previous row of the ui/list-view at point" (lambda () (list-view--step! -1)))
+(define-command "list-view-open" "Open or activate the row at point in the ui/list-view" (lambda () (list-view--open!)))
+(for-each (lambda (p) (define-key "list-view-map" (car p) (cadr p)))
+  '(("<down>" "list-view-next") ("C-n" "list-view-next") ("n" "list-view-next")
+    ("<up>" "list-view-prev") ("C-p" "list-view-prev") ("p" "list-view-prev")
+    ("RET" "list-view-open")))
 
 (define-style! 'list-view "
 .c-list-view { display: flex; flex-direction: column; }
 .c-list-view > .lg-row { padding: 3px 7px; cursor: pointer; }
+.c-list-view > .lg-row.selected { background: var(--hl-line-bg); }
 .c-list-view > .lg-row > .lg-cell { white-space: pre; }
+.c-list-view > .c-list-view-head { cursor: default; border-bottom: 1px solid var(--border-bg); font-weight: 600; }
 ")
 
 (define (list-nest-prefix buf row)
@@ -3264,12 +3380,20 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
           (let ((blocks (list-keys-bar-blocks buf)))
             (unless (equal? blocks (buffer-local-value 'footer-line-blocks buf))
               (buffer-set-local! buf 'footer-line-blocks blocks)))
-          ;; and the head's blocks ride the window's header line: its tabs
-          (desktop-skip! buf 'header-line-blocks)
-          (let ((blocks (let ((f (list-opt buf 'head-blocks))) (and f (f buf)))))
-            (unless (equal? blocks (buffer-local-value 'header-line-blocks buf))
-              (buffer-set-local! buf 'header-line-blocks blocks)
-              (dashboard--sync! buf)))))
+          ;; and the head's tabs or blocks ride the window's header line
+          (let ((ht (list-opt buf 'header-tabs)))
+            (if ht
+                (let ((spec (ht buf)))
+                  (cond ((not spec) (header-tabs! buf '()))
+                        ((and (pair? spec) (or (null? (car spec)) (and (pair? (car spec)) (pair? (car (car spec))))))
+                         (apply header-tabs! buf spec))
+                        (else (header-tabs! buf spec))))
+                (begin
+                  (desktop-skip! buf 'header-line-blocks)
+                  (let ((blocks (let ((f (list-opt buf 'head-blocks))) (and f (f buf)))))
+                    (unless (equal? blocks (buffer-local-value 'header-line-blocks buf))
+                      (buffer-set-local! buf 'header-line-blocks blocks)
+                      (dashboard--sync! buf))))))))
       (let ((i (and selected-key (list-index-of buf rows selected-key)))
             (last (- (list-shown-count buf) 1)))
         ;; Restore the buffer's point without moving every window that
@@ -3386,12 +3510,12 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
     ;; the keys are the mode's map, under list-mode-map (define-list-mode!);
     ;; a layout profile's own flags are buffer state and bind here
     (list-install-mark-keys! buf)
-    ;; a table moves the same way in every list: the line-motion keys
-    ;; REMAP, so the arrows and C-n/C-p walk the rows and stop at the ends
-    (when (list-table? buf)
-      (local-remap*! buf "next-line" "list-next")
-      (local-remap*! buf "previous-line" "list-prev")
-      (local-remap*! buf "scroll-up-command" "list-page-down"))
+    ;; every list moves the same way: arrows, C-n/C-p, n/p and PgDn walk rows
+    (unless (buffer-local-value 'arrow-keys buf)
+      (buffer-set-local! buf 'arrow-keys #t))
+    (local-remap*! buf "next-line" "list-next")
+    (local-remap*! buf "previous-line" "list-prev")
+    (local-remap*! buf "scroll-up-command" "list-page-down")
     (for-each (lambda (r) (local-remap*! buf (car r) (car (cdr r))))
               (or (plist-get opts 'remap) '()))
     (buffer-set-read-only! buf #t)
@@ -3555,18 +3679,18 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
             ((and (sep? (car es)) (or (null? (cdr es)) (sep? (cadr es)))) (loop (cdr es) out))
             (else (loop (cdr es) (cons (car es) out)))))))
 
-(define (list-tab-blocks buf)
+(define (list-tab-rows buf)
   (let ((rows (let ((sep-fn (list-opt buf 'separator?)) (all (or (buffer-local-value 'list-tab-source buf) '())))
                 (if sep-fn (filter (lambda (e) (not (sep-fn buf e))) all) all)))
         (here (car (list-tab-current buf))))
-    (list (component 'ui/tabs
-            (list 'class "list-tabs"
-                  'tabs (map (lambda (tab)
-                               (list (string-append "list-tab:" (car tab))
-                                     (string-append (car tab) " "
-                                                    (number->string (length (filter (lambda (e) ((cadr tab) buf e)) rows))))
-                                     (equal? (car tab) here)))
-                             (list-tabs-of buf)))))))
+    (map (lambda (tab)
+           (list (string-append "list-tab:" (car tab))
+                 (string-append (car tab) " "
+                                (number->string (length (filter (lambda (e) ((cadr tab) buf e)) rows))))
+                 (equal? (car tab) here)))
+         (list-tabs-of buf))))
+
+
 
 (define (list-tab-go! buf label)
   (list-tab-set! buf label)
@@ -3612,16 +3736,18 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
   (if (not (pair? (plist-get opts 'tabs)))
       opts
       (let* ((rows (plist-get opts 'rows))
-             (head (plist-get opts 'head-blocks))
+             (existing-keys (or (plist-get opts 'keys) '()))
              (opts (plist-put opts 'rows
                      (lambda (buf)
                        (let ((all (rows buf)))
                          (buffer-set-local! buf 'list-tab-source all)
                          all))))
-             (opts (plist-put opts 'head-blocks
-                     (lambda (buf) (append (list-tab-blocks buf) (or (and head (head buf)) '()))))))
-        (plist-put opts 'keys (append '(("<right>" "list-tab-next") ("<left>" "list-tab-prev"))
-                                      (or (plist-get opts 'keys) '()))))))
+             (opts (plist-put opts 'header-tabs
+                     (lambda (buf)
+                       (list (list-tab-rows buf) "list-tab-next" "list-tab-prev" 'class "list-tabs"))))
+             (extra (filter (lambda (p) (not (assoc (car p) existing-keys)))
+                            '(("<right>" "list-tab-next") ("<left>" "list-tab-prev")))))
+        (plist-put opts 'keys (append extra existing-keys)))))
 
 (define (define-list-mode! name opts)
   (set! opts (list-mode-with-tabs opts))

@@ -18,24 +18,22 @@
 (effects! '(pure))
 
 (defcomponent 'wizard/steps
-  "The wizard steps as a row of tabs; the current step is marked. A tab's click is wizard:step: and the step's id, which shows that step and commits nothing."
+  "The wizard steps as a ui/tabs row; the current step is marked. A tab's click is wizard:step: and the step's id."
   '((steps list required) (current string required))
   '(steps (("model" "Choose a model") ("learn" "Start learning")) current "model")
   (lambda (p)
-    (let ((current (component--get p 'current "")))
-      (list 'tag "div" 'class "wizard-steps"
-            'children
-            (let loop ((steps (component--get p 'steps '())) (n 1) (out '()))
-              (if (null? steps)
-                  (reverse out)
-                  (let* ((id (car (car steps)))
-                         (here? (equal? id current)))
-                    (loop (cdr steps) (+ n 1)
-                          (cons (list 'tag "div"
-                                      'class (string-append "wizard-step" (if here? " wizard-step-current" ""))
-                                      'click (string-append "wizard:step:" id)
-                                      'segs (list (list "wizard-step-label" (cadr (car steps)))))
-                                out)))))))))
+    (let* ((current (component--get p 'current ""))
+           (tabs (map (lambda (s)
+                        (list (string-append "wizard:step:" (car s))
+                              (cadr s)
+                              (equal? (car s) current)))
+                      (component--get p 'steps '()))))
+      (component 'ui/tabs
+        (list 'class "wizard-steps"
+              'leader "SPC"
+              'prev "setup-wizard-tab-prev"
+              'next "setup-wizard-tab-next"
+              'tabs tabs)))))
 
 (defcomponent 'wizard/choice
   "One row of a wizard table: a title, one line of detail, a status badge and the action buttons, with a status line under them that wraps. Rows in a wizard-grid line up as columns."
@@ -449,13 +447,10 @@
   (let ((step (setup-wizard-step buf)))
     (list (list 'tag "div" 'class "wizard"
                 'children
-                (append
-                  (list (component 'wizard/steps
-                          (list 'steps *setup-wizard-steps* 'current step)))
-                  (cond ((equal? step "browser") (setup-wizard--browser-blocks))
-                        ((equal? step "decide") (setup-wizard--decide-blocks buf))
-                        ((equal? step "search") (setup-wizard--search-blocks))
-                        (else (setup-wizard--model-blocks))))))))
+                (cond ((equal? step "browser") (setup-wizard--browser-blocks))
+                      ((equal? step "decide") (setup-wizard--decide-blocks buf))
+                      ((equal? step "search") (setup-wizard--search-blocks))
+                      (else (setup-wizard--model-blocks)))))))
 
 (define (setup-wizard--put node key val)
   ;; NODE with KEY set to VAL
@@ -537,7 +532,18 @@
              blk))
          marked)))
 
+(define (setup-wizard--header-tabs buf)
+  (let ((step (setup-wizard-step buf)))
+    (map (lambda (s)
+           (list (string-append "wizard:step:" (car s))
+                 (cadr s)
+                 (equal? (car s) step)))
+         *setup-wizard-steps*)))
+
 (define (setup-wizard-redraw! buf)
+  (header-tabs! buf (setup-wizard--header-tabs buf)
+                "setup-wizard-tab-next" "setup-wizard-tab-prev"
+                'class "wizard-header-tabs")
   (desktop-skip! buf 'render-blocks)
   (buffer-set-local! buf 'render-mode "blocks")
   (buffer-set-local! buf 'render-blocks (setup-wizard--with-cursor buf (setup-wizard-blocks buf))))

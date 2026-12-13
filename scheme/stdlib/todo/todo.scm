@@ -2458,6 +2458,7 @@
                      (stop (todo--badge-tabs
                              (component 'ui/tabs
                                (list 'class "todo-tabs todo-child-tabs"
+                                     'arrows #t
                                      'tabs (map (lambda (v)
                                                   (list (string-append "todo-child-view-" (car v))
                                                         (string-append (car v) " " (number->string (count (cadr v))))
@@ -3421,20 +3422,23 @@ task that matches, and every ancestor of one so it keeps its place, as
           (set! *todo-tab-counts* (list key counts))
           counts))))
 
-(define (todo--tab-blocks buf)
+(define (todo--tab-rows buf)
   (let* ((all (todo--all))
          (counts (todo--tab-counts buf all))
          (view (todo--view buf)))
-    (list (component 'ui/tabs
-            (list 'class "todo-tabs"
-                  'tabs (let loop ((vs *todo-views*) (cs counts) (out '()))
-                          (if (null? vs)
-                              (reverse out)
-                              (loop (cdr vs) (cdr cs)
-                                    (cons (list (string-append "todo-tab-" (car (car vs)))
-                                                (string-append (car (car vs)) " " (number->string (car cs)))
-                                                (equal? (car (car vs)) view))
-                                          out)))))))))
+    (let loop ((vs *todo-views*) (cs counts) (out '()))
+      (if (null? vs)
+          (reverse out)
+          (loop (cdr vs) (cdr cs)
+                (cons (list (string-append "todo-tab-" (car (car vs)))
+                            (string-append (car (car vs)) " " (number->string (car cs)))
+                            (equal? (car (car vs)) view))
+                      out))))))
+
+(define (todo--header-tabs buf)
+  (list (todo--tab-rows buf) "todo-next-view" "todo-prev-view" 'class "todo-tabs"))
+
+
 
 ;; a click on a sub-task row of a task page visits it, as RET does
 ;; a click on a state tab over the sub-tasks shows that state
@@ -3646,7 +3650,7 @@ task that matches, and every ancestor of one so it keeps its place, as
     'special #f
     ;; moving changes nothing beside the list; RET (todo-show) opens the
     ;; row's page, and chat-follow-modes brings its chat
-    'head-blocks todo--tab-blocks
+    'header-tabs todo--header-tabs
     'title (lambda (buf) (string-append "Todos   " (todo--view buf) " · by " (todo--sort-by buf)))
     'title-spans (lambda (buf)
                    (let ((rest (string-append (todo--view buf) " · by " (todo--sort-by buf))))
@@ -3679,9 +3683,7 @@ task that matches, and every ancestor of one so it keeps its place, as
               '(("←→" "status") ("RET" "open") ("a" "actions") ("TAB" "fold") ("t" "accept") ("s" "start") ("i" "inbox") ("d" "done") ("x" "cancel") ("W" "wait")
                 ("M-o" "agent") ("c" "capture") ("+" "sub-task") ("/" "search") ("f" "filter") ("<" "group") (">" "sort") ("g" "refresh") ("w" "watch") ("q" "quit")))
     'noun "task"
-    ;; the stacked layout has no columns until it draws, so the table's own
-    ;; arrow remap misses it at open; the mode states it
-    'remap '(("next-line" "list-next") ("previous-line" "list-prev"))
+    ;; u/d remapping comes from define-list-mode!
     'keys '(("RET" "todo-show")
             ("TAB" "list-toggle-children")
             ("S-TAB" "list-toggle-all-children")

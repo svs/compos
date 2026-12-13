@@ -748,15 +748,7 @@
           ((member kind '(failed parked)) "ev-fail")
           (else "ev-obs"))))
 
-(define demo-row-widths '(7 6 7 22 9))
 
-;; the cells as segments: padded to the columns, the first three dim
-(define (demo-row-segs cells class)
-  (let loop ((cs cells) (ws demo-row-widths) (i 0) (out '()))
-    (cond ((null? cs) (reverse out))
-          ((null? ws) (loop (cdr cs) ws (+ i 1) (cons (list class (car cs)) out)))
-          (else (loop (cdr cs) (cdr ws) (+ i 1)
-                      (cons (list (if (< i 3) "c-dim" class) (demo-pad (car cs) (car ws))) out))))))
 
 (define (demo-panel-block head)
   (list 'tag "div" 'class "events-demo-panel" 'lines (list 1 (max 1 (- head 1)))
@@ -771,18 +763,27 @@
 (define (events-demo--blocks buf)
   (let* ((head (list-header-lines buf))
          (rows (workflow--first-n (list-entries buf) (list-shown-count buf))))
-    (append
-     (list (demo-panel-block head)
-           (component 'ui/row (list 'segs (demo-row-segs '("seq" "age" "trace" "topic" "kind" "what") "c-dim")
-                                    'class "events-demo-row events-demo-head" 'lines (list head head))))
-     (let loop ((es rows) (i 0) (out '()))
-       (if (null? es) (reverse out)
-           (loop (cdr es) (+ i 1)
-                 (cons (component 'ui/row
-                         (list 'segs (let ((c (demo-snap-cells (car es)))) (demo-row-segs (car c) (cadr c)))
-                               'class "events-demo-row"
-                               'lines (list (+ head 1 i) (+ head 1 i)) 'mark "current"))
-                       out)))))))
+    (list
+      (demo-panel-block head)
+      (component 'ui/table
+        (list 'class "events-demo-table"
+              'columns '(("seq") ("age") ("trace") ("topic") ("kind") ("what"))
+              'rows (let loop ((es rows) (i 0) (out '()))
+                      (if (null? es)
+                          (reverse out)
+                          (let* ((c (demo-snap-cells (car es)))
+                                 (cells (car c))
+                                 (cls (cadr c))
+                                 (styled (let cloop ((xs cells) (j 0) (acc '()))
+                                           (if (null? xs) (reverse acc)
+                                               (cloop (cdr xs) (+ j 1)
+                                                      (cons (list (car xs) (if (< j 3) "c-dim" cls)) acc))))))
+                            (loop (cdr es) (+ i 1)
+                                  (cons (list 'cells styled
+                                              'class "events-demo-row"
+                                              'lines (list (+ head 1 i) (+ head 1 i))
+                                              'mark "current")
+                                        out))))))))))
 
 (effects! '(write))
 

@@ -3,6 +3,8 @@
 ;;; A minibuffer prompt's candidates become a list buffer with the same
 ;;; verbs, so a selection outlives the prompt. Loaded from init.scm.
 
+(require 'tabulated-list)
+
 (domain! 'files)
 (effects! '(read))
 
@@ -30,51 +32,36 @@
   (set! *collect-cancel* #f)
   (set! *collect-complete* #f))
 
-(define (collect-fill! prompt cands)
-  (let ((buf *collect-buffer*))
-    (buffer-delete-range! buf 0 (buffer-size buf))
-    (buffer-append! buf
-      (string-append ";; " (string-trim prompt) " "
-                     (number->string (length cands))
-                     " candidates · n/p previews · RET accepts · q quits\n"))
-    (buffer-set-local! buf 'collect-labels (map car cands))
-    (for-each
-      (lambda (c)
-        (buffer-append! buf
-          (string-append (car c)
-                         (if (equal? (cadr c) "") "" (string-append "  " (cadr c)))
-                         "\n")))
-      cands)))
+(define (collect-has-detail? buf)
+  (and (find (lambda (c) (and (pair? (cdr c)) (not (equal? (cadr c) ""))))
+             (or (buffer-local-value 'collect-cands buf) '()))
+       #t))
 
 ;; the list opens in another window: the window the prompt ran in must keep
 ;; showing what the preview acts on, and the list's window names it as owner
 (define (collect-open! prompt cands)
-  (let ((prompt-window (active-window)))
-    (buffer-create *collect-buffer*)
-    (collect-fill! prompt cands)
-    (let ((showing (window-showing *collect-buffer*)))
+  (let ((prompt-window (active-window))
+        (buf *collect-buffer*))
+    (buffer-create buf)
+    (buffer-set-local! buf 'collect-prompt (string-trim prompt))
+    (buffer-set-local! buf 'collect-cands cands)
+    (buffer-set-local! buf 'collect-labels (map car cands))
+    (buffer-set-local! buf 'list-entries '())
+    (let ((showing (window-showing buf)))
       (if showing
           (select-window! showing)
           (begin (split-window! 'v 0.6) (other-window!))))
     (set-window-owner! (active-window) prompt-window))
   (switch-to-buffer! *collect-buffer*)
   (set-mode! "collect-mode")
-  (goto-char! 0)
-  (next-line!)
-  (beginning-of-line!)
+  (list-goto-first-entry *collect-buffer*)
   (collect-preview!))
 
-;; the label on the current line — the header is line 0, entries follow
+;; the label on the current row
 (define (collect-current)
-  (if (not (buffer-exists? *collect-buffer*))
-      #f
-      (collect-label-at)))
-
-(define (collect-label-at)
-  (let* ((labels (or (buffer-local-value 'collect-labels *collect-buffer*) '()))
-         (before (substring-bytes (buffer-text *collect-buffer*) 0 (point)))
-         (ln (- (length (string-split before "\n")) 2)))
-    (if (and (>= ln 0) (< ln (length labels))) (list-ref labels ln) #f)))
+  (and (buffer-exists? *collect-buffer*)
+       (let ((row (list-current *collect-buffer*)))
+         (and (pair? row) (car row)))))
 
 ;; the preview goes where the prompt's preview went: the window the prompt
 ;; ran in, the list window's owner. If that window is gone, any other
@@ -84,8 +71,8 @@
   (let ((me (active-window)))
     (or (window-owner me) (other-window-id me))))
 
-(define (collect-preview!)
-  (let ((label (collect-current)) (w (collect-target-window)))
+(define (collect-preview-label! label)
+  (let ((w (collect-target-window)))
     (when (and *collect-select* label)
       (if w
           (let ((back (active-window)))
@@ -93,6 +80,9 @@
             (*collect-select* label)
             (select-window! back))
           (message "No other window to preview in")))))
+
+(define (collect-preview!)
+  (collect-preview-label! (collect-current)))
 
 ;; path prompts resolve a label through their completion fn — that is how
 ;; find-file turns "editor.scm" back into a full path (see mb_confirm_value)
@@ -108,14 +98,11 @@
       (begin (delete-window!) (buffer-kill! *collect-buffer*))))
 
 (define-command "collect-next" "Move down; the preview follows"
-  (lambda () (next-line!) (beginning-of-line!) (collect-preview!))
+  (lambda () (run-command "list-next"))
   'modes '(collect-mode))
 
 (define-command "collect-prev" "Move up; the preview follows"
-  (lambda ()
-    (previous-line!) (beginning-of-line!)
-    (unless (collect-current) (next-line!) (beginning-of-line!))
-    (collect-preview!))
+  (lambda () (run-command "list-prev"))
   'modes '(collect-mode))
 
 (define-command "collect-accept" "Accept the candidate on this line"
@@ -168,21 +155,27 @@
                   (collect-open! (cadr (assoc 'prompt d)) cands)))))))
   'modes '(minibuffer-mode))
 
-(define-mode "collect-mode"
-  (lambda ()
-    (let ((buf (current-buffer)))
-      (buffer-set-local! buf 'mode-name "collect-mode")
-      ;; line movement REMAPS, so arrows, C-n/C-p and any user binding of
-      ;; next-line all move-and-preview identically
-      (local-remap! "next-line" "collect-next")
-      (local-remap! "previous-line" "collect-prev")
-      (buffer-set-read-only! buf #t))))
-
-(mode-keys! "collect-mode"
-  '(("n" "collect-next") ("p" "collect-prev") ("RET" "collect-accept") ("q" "collect-quit")))
-
-(mode-doc! "collect-mode"
-  "The prompt's candidates, as a buffer you can move around in. Moving previews the candidate in the other window. `RET` confirms it in the prompt you came from.")
+(define-list-mode! "collect-mode"
+  (list
+    'doc "The prompt's candidates, as a list buffer you can move around in and filter. Moving previews the candidate in the other window. `RET` confirms it in the prompt you came from."
+    'buffer *collect-buffer*
+    'rows (lambda (buf) (or (buffer-local-value 'collect-cands buf) '()))
+    'key (lambda (buf c) (car c))
+    'columns (lambda (buf)
+               (if (collect-has-detail? buf)
+                   (list (list "CANDIDATE" #f) (list "DETAIL" #f))
+                   (list (list "CANDIDATE" #f))))
+    'cells (lambda (buf c)
+             (if (collect-has-detail? buf)
+                 (list (car c) (if (pair? (cdr c)) (cadr c) ""))
+                 (list (car c))))
+    'title (lambda (buf) (or (buffer-local-value 'collect-prompt buf) "Collect"))
+    'no-marks #t
+    'local-filter #t
+    'immediate #t
+    'preview (lambda (buf c) (when (pair? c) (collect-preview-label! (car c))))
+    'footer (lambda (buf) '(("↑↓" "preview") ("RET" "accept") ("/" "filter") ("q" "quit")))
+    'keys '(("RET" "collect-accept") ("q" "collect-quit"))))
 
 ;; Emacs' C-x C-q. The way out of a read-only buffer, and the reason a mode
 ;; may open files read-only without trapping the reader.

@@ -350,8 +350,7 @@
   (list (list "preview-tab-raw" "raw" (not on))
         (list "preview-tab-preview" "preview" on)))
 
-(define (preview-tab-blocks on)
-  (list (component 'ui/tabs (list 'class "preview-tabs" 'tabs (preview-tab-row on)))))
+
 
 (define (preview-tabs-sync! buf on)
   (when (buffer-derived-mode? buf "morg-mode")

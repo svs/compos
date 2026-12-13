@@ -182,7 +182,8 @@ defmodule Compos.GitDiffTest do
     # schedule, so find it by class, never by position
     head = Enum.find(shown, &(is_binary(&1.class) and &1.class =~ "diff-head"))
     assert head.text =~ ~r/^Head:/
-    tabs = Enum.find(shown, &(is_binary(&1.class) and &1.class =~ "diff-tabs"))
+    head_tabs = pl(Buffer.get_local(buf, "header-line-blocks") || [])
+    tabs = Enum.find(head_tabs, &(is_binary(&1.class) and &1.class =~ "diff-tabs"))
     assert tabs
     first_section = Enum.find(shown, &(&1.class == "c-section diff-section"))
     assert first_section.text =~ "Unstaged changes"
@@ -555,9 +556,11 @@ defmodule Compos.GitDiffTest do
            end)
     head = Enum.find(shown, &(is_binary(&1.class) and &1.class =~ "diff-head"))
     assert head.text =~ ~r/^Head:/
-    tabs = Enum.find(shown, &(is_binary(&1.class) and &1.class =~ "diff-tabs"))
+    head_tabs = pl(Buffer.get_local(buf, "header-line-blocks") || [])
+    tabs = Enum.find(head_tabs, &(is_binary(&1.class) and &1.class =~ "diff-tabs"))
     assert tabs.class =~ "diff-tabs"
-    assert Enum.map(tabs.children, & &1.click) == ["diff-tab-changes", "diff-tab-history"]
+    tab_clicks = tabs.children |> Enum.filter(&(&1.tag == "c-tab")) |> Enum.map(& &1.click)
+    assert tab_clicks == ["diff-tab-changes", "diff-tab-history"]
 
     press("2")
     assert Buffer.get_local(buf, "diff-tab") == "history"

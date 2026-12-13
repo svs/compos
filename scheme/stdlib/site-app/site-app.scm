@@ -236,13 +236,15 @@
     (append
       (if own (own buf) '())
       ;; the sections ride the window's header line; the status rows stay here
-      (map (lambda (bar) (component 'ui/tabs (list 'class (cadr bar) 'tabs (caddr bar))))
+      (map (lambda (bar) (component 'ui/tabs (list 'class (cadr bar) 'prev "site-app-filter-prev" 'next "site-app-filter-next" 'tabs (caddr bar))))
            (cdr (site-app-index-bars buf))))))
 
-(define (site-app-list-head-blocks buf)
-  ;; the sections bar, in the window's header line as the todos keep their views
+(define (site-app-list-header-tabs buf)
+  ;; the sections bar, in the window's header line via header-tabs!
   (let ((bar (car (site-app-index-bars buf))))
-    (list (component 'ui/tabs (list 'class (cadr bar) 'tabs (caddr bar))))))
+    (list (caddr bar) "site-app-section-next" "site-app-section-prev" 'class (cadr bar))))
+
+
 
 (define (site-app-stars text &optional confirmed?)
   ;; a rating in any shape the sheets give it, "4", "3.5", "★★★" or "★★★✓",
@@ -969,46 +971,17 @@
 ;; The page's tabs ride the window's header line, as perf's do, not the
 ;; page's body: the current one marked, each name with its letter marked,
 ;; and SPC and that letter take it. The digits (6-0) stay the tab bars'.
-(define (site-app-detail-tab-keys tabs)
-  ;; each tab's letter, its first word's initial where it is free
-  (site-app-tab-letters (map (lambda (t) (site-app-capitalize (plist-get t 'label))) tabs)))
-
 (define (site-app-detail-header-sync! buf)
   (let* ((tabs (if (site-app-get buf 'data) (site-app-detail-tabs buf) '()))
          (active (site-app-detail-active buf))
-         (keys (site-app-detail-tab-keys tabs))
-         (rows (map (lambda (t k)
+         (rows (map (lambda (t)
                       (list (string-append site-app-tab-click (plist-get t 'id))
                             (site-app-capitalize (plist-get t 'label))
-                            (equal? (plist-get t 'id) active)
-                            k))
-                    tabs keys))
-         (labels (map (lambda (t k) (list (string-append "SPC " k) (site-app-capitalize (plist-get t 'label)))) tabs keys)))
-    (unless (equal? labels (buffer-local-value 'which-key-labels buf))
-      (buffer-set-local! buf 'which-key-labels labels))
+                            (equal? (plist-get t 'id) active)))
+                    tabs)))
     (header-tabs! buf rows
                   "site-app-detail-tab-next" "site-app-detail-tab-prev"
-                  'class "sa-detail-tabs" 'leader "SPC")))
-
-(define-command "site-app-detail-tab-key" "Show the tab of this page whose letter follows SPC"
-  (lambda ()
-    (let* ((buf (current-buffer))
-           (keys (last-keys))
-           (k (if (string? keys) (car (reverse (string-split keys " "))) (and (pair? keys) (car (reverse keys)))))
-           (tabs (site-app-detail-tabs buf))
-           (hit (let loop ((ts tabs) (ks (site-app-detail-tab-keys tabs)))
-                  (cond ((null? ts) #f)
-                        ((equal? (car ks) k) (car ts))
-                        (else (loop (cdr ts) (cdr ks)))))))
-      (if hit
-          (site-app-detail-select! buf (plist-get hit 'id))
-          (message (string-append "No tab on SPC " (or k "?")))))))
-
-;; SPC leads the page's tabs: a keymap of its own, so SPC is a prefix
-;; wherever point is and which-key names the tab each letter takes
-(define-keymap! "site-app-detail-leader-map")
-(for-each (lambda (c) (define-key "site-app-detail-leader-map" c "site-app-detail-tab-key"))
-  (map (lambda (i) (substring "abcdefghijklmnopqrstuvwxyz0123456789" i (+ i 1))) (iota 36)))
+                  'class "sa-detail-tabs")))
 
 (define (site-app-detail-bars buf)
   ;; the page's tab bars: its own tabs, then the stages of the tab it shows
@@ -1505,7 +1478,7 @@
                                                    (number->string i))
                                              (each (cdr ss) (+ i 1))))))
                           (n (b 'line (string-join (map (lambda (t) (string-append (nth 3 t) " " (cadr t))) keyed) "   ") #f))
-                          (tabs (component 'ui/tabs (list 'tabs keyed)))
+                          (tabs (component 'ui/tabs (list 'prev "site-app-detail-stage-prev" 'next "site-app-detail-stage-next" 'tabs keyed)))
                           (head (and (equal? prev 'heading) (pair? acc) (car acc)))
                           (name (or (and head (plist-get head 'anchor-name)) "Stages"))
                           (first (if head (car (plist-get head 'lines)) n))
@@ -2673,9 +2646,8 @@
         (list "o" "site-app-detail-open")
         (list "q" "quit-window")))
 
-;; 1-5 take the list's tabs, 6-0 the page's, / any of them by name
-;; SPC and a tab's marked letter take it (b brief, h history, a assessment)
-(bind-prefix! (mode-keymap "site-app-detail-mode") "SPC" "site-app-detail-leader-map")
+;; 1-5 take the list's tabs, 6-0 the page's, / any of them by name;
+;; header-tabs! wires SPC <letter> and ←/→ on the page's header tab bar
 
 (tab-bars-declare! "site-app-detail-mode" site-app-detail-bars)
 
@@ -2790,7 +2762,7 @@
         ;; by name, so a reload of site-app reaches the modes already made
         'anchor (lambda (b row) (site-app-row-anchor b row))
         'composml-head site-app-composml-head
-        'head-blocks (lambda (b) (site-app-list-head-blocks b))
+        'header-tabs (lambda (b) (site-app-list-header-tabs b))
         'preview site-app-show-detail!
         'debounce #t
         'footer (lambda (b) (append (map (lambda (k) (list (car k) (caddr k))) list-keys) (list (list "←→" "sections") (list "1–5" "sections") (list "6–0" "page tabs") (list "/" "any tab") (list "[ ] M-←→" "status") (list "M-↑↓" "page parts")

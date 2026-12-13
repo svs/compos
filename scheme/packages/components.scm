@@ -49,10 +49,24 @@
               (string-append qualified " requires prop "
                              (symbol->string (component--schema-name (car missing))))))))
 
+(define (component--tag-name qualified)
+  (let* ((ns (component--namespace qualified))
+         (short (component--short qualified))
+         (raw (if (equal? ns "ui")
+                  (string-append "c-" short)
+                  (string-append ns "-" short))))
+    (string-downcase (string-replace raw "_" "-"))))
+
+(define (component--generic-tag? tag)
+  (or (not (string? tag))
+      (and (member tag '("div" "span" "c-group" "c-text")) #t)))
+
 (define (defcomponent name doc props example fn)
   (let* ((qualified (component--qualified name))
          (short (component--short qualified))
          (ns (component--namespace qualified)))
+    (when (boundp 'define-element!)
+      (define-element! (component--tag-name qualified)))
     (set! *components*
       (cons (list qualified props example fn)
             (alist-delete *components* qualified)))
@@ -82,14 +96,20 @@
               (component--imenu-named (component--named (component--anchored ((nth 3 e) props) props) name) (car e) props)
               valid)))))
 
-;; the page source names what drew it: the root block carries component="ui/card"
+;; the page source names what drew it: every component gets its semantic
+;; custom element tag (e.g. <c-card>, <spotify-track>) and component="ns/name"
 (define (component--named block name)
   (if (not (and (pair? block) (plist-get block 'tag)))
       block
-      (plist-put block 'attrs
-                 (cons (list "component" (catalog--string name))
-                       (filter (lambda (a) (not (equal? (car a) "component")))
-                               (or (plist-get block 'attrs) '()))))))
+      (let* ((qualified (component--qualified name))
+             (tag (plist-get block 'tag))
+             (named (if (component--generic-tag? tag)
+                        (plist-put block 'tag (component--tag-name qualified))
+                        block)))
+        (plist-put named 'attrs
+                   (cons (list "component" qualified)
+                         (filter (lambda (a) (not (equal? (car a) "component")))
+                                 (or (plist-get named 'attrs) '())))))))
 
 ;; Any component can be a stop of anchor-mode: ANCHOR-NAME names it,
 ;; ANCHOR-KEYMAP is the keymap in force while point is inside it, and
@@ -250,6 +270,85 @@
                       (string-append " (" (number->string (component--get p 'count 0)) ")")
                       "")))))
 
+(define (list-item--initials s)
+  (let* ((words (filter (lambda (w) (> (string-length w) 0))
+                        (string-split (string-trim (or s "")) " ")))
+         (first-ch (lambda (w) (string-upcase (substring w 0 1)))))
+    (cond ((null? words) "?")
+          ((null? (cdr words)) (first-ch (car words)))
+          (else (string-append (first-ch (car words)) (first-ch (car (reverse words))))))))
+
+(defcomponent 'ui/list-item
+  "A rich list row: optional unread dot, round AVATAR photo (or square ICON or monogram LETTER — #t derives initials from TITLE), TITLE, optional BADGE in TONE, SUBTITLE, TAGS, and right-aligned META. Works inside define-list-mode! ('item) and ui/list-view."
+  '((title string required) (subtitle string optional) (avatar string optional)
+    (icon string optional) (letter any optional) (badge string optional)
+    (tone string optional) (meta string optional) (tags list optional)
+    (unread? boolean optional) (class string optional) (click any optional)
+    (lines list optional) (anchor-name string optional))
+  '(title "Priya Sharma" subtitle "Staff Engineer · Applied 2d ago" letter #t badge "interview" tone "info" meta "2m" tags ("Remote" "Go") unread? #t)
+  (lambda (p)
+    (let* ((title (component--get p 'title ""))
+           (sub (component--get p 'subtitle #f))
+           (avatar (component--get p 'avatar #f))
+           (icon (component--get p 'icon #f))
+           (letter (component--get p 'letter #f))
+           (badge (component--get p 'badge #f))
+           (tone (component--get p 'tone ""))
+           (meta (component--get p 'meta #f))
+           (tags (component--get p 'tags '()))
+           (unread? (component--get p 'unread? #f))
+           (cls (component--get p 'class ""))
+           (media
+             (cond ((and (string? avatar) (not (equal? avatar "")))
+                    (list (list 'tag "img" 'class "c-item-avatar"
+                                'attrs (list (list "src" avatar) (list "alt" "") (list "referrerpolicy" "no-referrer")))))
+                   ((and (string? icon) (not (equal? icon "")))
+                    (list (list 'tag "img" 'class "c-item-icon"
+                                'attrs (list (list "src" icon) (list "alt" "") (list "referrerpolicy" "no-referrer")))))
+                   ((eq? letter #t)
+                    (list (list 'tag "span" 'class (if (equal? tone "") "c-item-letter" (string-append "c-item-letter " tone))
+                                'text (list-item--initials title))))
+                   ((and (string? letter) (not (equal? letter "")))
+                    (list (list 'tag "span" 'class (if (equal? tone "") "c-item-letter" (string-append "c-item-letter " tone))
+                                'text letter)))
+                   (else '())))
+           (top-line
+             (list 'tag "div" 'class "c-item-top"
+                   'children
+                   (append
+                     (list (list 'tag "span" 'class "c-item-title" 'text title))
+                     (if (and (string? badge) (not (equal? badge "")))
+                         (list (component 'ui/badge (list 'text badge 'class (if (equal? tone "") "c-item-badge" (string-append "c-item-badge " tone)))))
+                         '()))))
+           (sub-parts
+             (append
+               (if (and (string? sub) (not (equal? sub "")))
+                   (list (list 'tag "span" 'class "c-item-sub" 'text sub))
+                   '())
+               (map (lambda (t) (list 'tag "span" 'class "c-item-tag" 'text t))
+                    (if (list? tags) tags '()))))
+           (body
+             (list 'tag "div" 'class "c-item-body"
+                   'children
+                   (if (pair? sub-parts)
+                       (list top-line (list 'tag "div" 'class "c-item-bottom" 'children sub-parts))
+                       (list top-line)))))
+      (append
+        (list 'tag "div"
+              'class (string-append "c-list-item" (if unread? " c-item-unread" "")
+                                    (if (equal? cls "") "" (string-append " " cls)))
+              'children
+              (append
+                (if unread? (list (list 'tag "span" 'class "c-item-dot" 'text "")) '())
+                media
+                (list body)
+                (if (and (string? meta) (not (equal? meta "")))
+                    (list (list 'tag "span" 'class "c-item-meta" 'text meta))
+                    '())))
+        (if (component--has? p 'click) (list 'click (component--get p 'click)) '())
+        (if (component--has? p 'lines) (list 'lines (component--get p 'lines)) '())
+        (if (component--has? p 'anchor-name) (list 'anchor-name (component--get p 'anchor-name)) '())))))
+
 (defcomponent 'ui/row
   "A selectable list row made from text or styled segments."
   '((tag string optional) (text string optional) (segs list optional) (click any optional)
@@ -297,34 +396,77 @@
           (else (list (list "c-tab-key" key "c-action-key")
                       (list "c-tab-label c-action-label" (string-append " " name)))))))
 
+(define (tabs-assign-keys tabs)
+  ;; Every tab is (CLICK LABEL [CURRENT? [KEY]]). Keep explicit keys and assign
+  ;; a free lowercase letter (word initial, then any letter, then 1-9) to the
+  ;; rest; q stays free.
+  (let* ((explicit (filter string? (map (lambda (t) (and (> (length t) 3) (nth 3 t))) tabs)))
+         (letters-of (lambda (s)
+                       (filter (lambda (c) (and (string<=? "a" c) (string<=? c "z")))
+                               (map (lambda (i) (substring s i (+ i 1))) (iota (string-length s)))))))
+    (let loop ((ts tabs) (taken (cons "q" explicit)) (out '()))
+      (if (null? ts)
+          (reverse out)
+          (let* ((t (car ts))
+                 (id (car t))
+                 (label (cadr t))
+                 (cur? (and (> (length t) 2) (nth 2 t)))
+                 (given (and (> (length t) 3) (nth 3 t))))
+            (if (string? given)
+                (loop (cdr ts) taken (cons (list id label cur? given) out))
+                (let* ((down (string-downcase (or label "")))
+                       (initials (apply append
+                                   (map (lambda (w) (let ((ls (letters-of w))) (if (pair? ls) (list (car ls)) '())))
+                                        (string-split down " "))))
+                       (choices (append initials (letters-of down) '("1" "2" "3" "4" "5" "6" "7" "8" "9")))
+                       (pick (find (lambda (c) (not (member c taken))) choices)))
+                  (loop (cdr ts)
+                        (if pick (cons pick taken) taken)
+                        (cons (if pick (list id label cur? pick) (list id label cur?)) out)))))))))
+(public! 'tabs-assign-keys
+  "(tabs-assign-keys TABS) — assign a unique lowercase key to every tab in TABS ((CLICK LABEL [CURRENT? [KEY]]) ...) that does not already specify one.")
+
 (defcomponent 'ui/tabs
-  "One row of choices over the same view, with the current one marked. A tab is (CLICK LABEL [CURRENT? [KEY]]). As a part of the page the row brings its own keys: a tab's KEY takes it, and the arrows step. For a window header tab bar, call header-tabs!. With LEADER (\"SPC\"), the row starts with that key once, the names draw in lowercase and each KEY is the letter marked inside its name: LEADER KEY takes the tab. Every prompt with tabs draws its row so."
-  '((tabs list required) (class string optional) (leader string optional))
+  "One row of choices over the same view, with the current one marked. A tab is (CLICK LABEL [CURRENT? [KEY]]). As a part of the page the row brings its own keys: a tab's KEY takes it, and the arrows step. For a window header tab bar, call header-tabs!. With LEADER (\"SPC\"), the row starts with that key once, the names draw in lowercase and each KEY is the letter marked inside its name: LEADER KEY takes the tab. PREV and NEXT add clickable left/right step arrows when more than one tab is shown."
+  '((tabs list required) (class string optional) (leader string optional) (prev string optional) (next string optional) (arrows boolean optional))
   '(tabs (("history" "history" #t "1") ("job" "job" #f "2")))
   (lambda (p)
-    (let ((leader (component--get p 'leader #f))
-          (tabs (component--get p 'tabs '())))
+    (let* ((leader (component--get p 'leader #f))
+           (raw-tabs (component--get p 'tabs '()))
+           (tabs (if (string? leader) (tabs-assign-keys raw-tabs) raw-tabs))
+           (arrows (component--get p 'arrows #f))
+           (prev (or (component--get p 'prev #f) (and arrows "tabs-prev")))
+           (next (or (component--get p 'next #f) (and arrows "tabs-next")))
+           (multi? (> (length tabs) 1)))
     (list 'tag "c-tabs"
           'class (string-append "c-tabs " (if leader "c-tabs-led " "") (component--get p 'class ""))
           'children
           (append
+           (if (and multi? (string? prev))
+               (list (list 'tag "c-action-key" 'class "c-tabs-arrow" 'text "←" 'click prev
+                           'attrs '(("title" "previous tab"))))
+               '())
            (if (and leader (find (lambda (t) (and (> (length t) 3) (nth 3 t))) tabs))
                (list (list 'tag "c-action-key" 'class "c-tabs-leader" 'text leader))
                '())
-          (map (lambda (tab)
-                 (let ((id (car tab))
-                       (label (cadr tab))
-                       (current? (and (> (length tab) 2) (nth 2 tab)))
-                       (key (and (> (length tab) 3) (nth 3 tab))))
-                   (list 'tag "c-tab"
-                         'class (if current? "c-tab c-tab-on" "c-tab")
-                         'click id
-                         'attrs (list (list "current" (if current? "true" "false")))
-                         'segs (if leader
-                                   (tabs--led-segs label key)
-                                   (append (if key (list (list "c-tab-key c-action-key" (key-symbols key))) '())
-                                           (list (list "c-tab-label c-action-label" label)))))))
-               tabs))
+           (map (lambda (tab)
+                  (let ((id (car tab))
+                        (label (cadr tab))
+                        (current? (and (> (length tab) 2) (nth 2 tab)))
+                        (key (and (> (length tab) 3) (nth 3 tab))))
+                    (list 'tag "c-tab"
+                          'class (if current? "c-tab c-tab-on" "c-tab")
+                          'click id
+                          'attrs (list (list "current" (if current? "true" "false")))
+                          'segs (if leader
+                                    (tabs--led-segs label key)
+                                    (append (if key (list (list "c-tab-key c-action-key" (key-symbols key))) '())
+                                            (list (list "c-tab-label c-action-label" label)))))))
+                tabs)
+           (if (and multi? (string? next))
+               (list (list 'tag "c-action-key" 'class "c-tabs-arrow" 'text "→" 'click next
+                           'attrs '(("title" "next tab"))))
+               '()))
           ;; in force once the row, or a part that holds it, is named
           'anchor-keymap "tabs-map"
           'anchor-data (list 'tabs tabs)))))
@@ -394,6 +536,12 @@
         (tabs--step-list! ts d)
         (message "No header tabs here"))))
 
+(define (header-tabs--opt opts key default)
+  (let loop ((xs opts))
+    (cond ((or (null? xs) (null? (cdr xs))) default)
+          ((equal? (car xs) key) (cadr xs))
+          (else (loop (cddr xs))))))
+
 (define (header-tabs--parse args)
   (let* ((has-cmds? (and (pair? args) (or (string? (car args)) (not (car args)))
                          (pair? (cdr args)) (or (string? (cadr args)) (not (cadr args)))))
@@ -406,33 +554,106 @@
                        "header-tabs-next"))
          (prev-cmd (or (and has-cmds? (cadr args))
                        (plist-get opts 'prev)
-                       "header-tabs-prev")))
-    (list next-cmd prev-cmd (plist-get opts 'class) (plist-get opts 'leader))))
+                       "header-tabs-prev"))
+         (leader (header-tabs--opt opts 'leader "SPC"))
+         (arrows (header-tabs--opt opts 'arrows #t)))
+    (list next-cmd prev-cmd (plist-get opts 'class) leader arrows)))
 
-;; Put a ui/tabs row in BUF's window header line and wire left/right arrows.
-;; Performs all four steps every tabbed page needs: desktop-skip + header-line-blocks,
-;; dashboard--sync! on change, arrow-keys on, and anchor-right/anchor-left remaps
-;; plus local arrow bindings when the mode does not already bind them.
+(define (header-tabs--leader-allowed? buf leader)
+  (and (string? leader)
+       (not (editing-state? buf))
+       ;; keep a mode's direct non-prefix binding on LEADER (e.g. dired's SPC mark)
+       (let* ((pmap (buffer-local-map buf))
+              (bound (and pmap (keymap-lookup pmap leader))))
+         (not (string? bound)))))
+
+(define (header-tabs--apply-leader-keys! buf)
+  (let* ((state (buffer-local-value 'header-tabs-leader-state buf))
+         (leader (and (pair? state) (car state)))
+         (tabs (if (pair? state) (cadr state) '()))
+         (want (if (and (pair? tabs) (header-tabs--leader-allowed? buf leader))
+                   (map (lambda (t) (string-append leader " " (nth 3 t)))
+                        (filter (lambda (t) (and (> (length t) 3) (string? (nth 3 t)))) tabs))
+                   '()))
+         (have (or (buffer-local-value 'header-tabs-leader-keys buf) '())))
+    (unless (equal? want have)
+      (for-each (lambda (seq)
+                  (unless (member seq want)
+                    (when (equal? (assoc seq (keymap-bindings buf)) (list seq "header-tabs-key"))
+                      (local-unset-key* buf seq))))
+                have)
+      (for-each (lambda (seq)
+                  (unless (member seq have)
+                    (local-set-key* buf seq "header-tabs-key")))
+                want)
+      (buffer-set-local! buf 'header-tabs-leader-keys want))))
+
+(define (header-tabs--sync-which-key! buf leader tabs)
+  (let* ((want (if (and (string? leader) (pair? tabs))
+                   (map (lambda (t) (list (string-append leader " " (nth 3 t)) (cadr t)))
+                        (filter (lambda (t) (and (> (length t) 3) (string? (nth 3 t)))) tabs))
+                   '()))
+         (old-keys (or (buffer-local-value 'header-tabs-wk-keys buf) '()))
+         (want-keys (map car want))
+         (cur (or (buffer-local-value 'which-key-labels buf) '()))
+         (kept (filter (lambda (p) (and (not (member (car p) old-keys))
+                                        (not (member (car p) want-keys))))
+                       cur))
+         (next (append want kept)))
+    (unless (equal? next cur)
+      (buffer-set-local! buf 'which-key-labels next))
+    (unless (equal? want-keys old-keys)
+      (buffer-set-local! buf 'header-tabs-wk-keys want-keys))))
+
+(define (header-tabs--take-key! key)
+  (let* ((buf (current-buffer))
+         (ts (header-tabs--of buf))
+         (hit (find (lambda (t) (and (> (length t) 3) (equal? (nth 3 t) key))) ts)))
+    (if hit
+        (tabs--take! hit)
+        (message (string-append "No header tab on " (or key "?"))))))
+
+(define (header-tabs--editing-state-changed buf)
+  (when (and (string? buf) (buffer-exists? buf)
+             (pair? (buffer-local-value 'header-tabs-leader-state buf)))
+    (header-tabs--apply-leader-keys! buf)))
+
+(add-hook! 'editing-state-hook 'header-tabs--editing-state-changed)
+
+;; Put a ui/tabs row in BUF's window header line and wire left/right arrows
+;; plus the SPC leader key. Performs every step a tabbed page needs:
+;; desktop-skip + header-line-blocks, dashboard--sync! on change, arrow-keys on,
+;; anchor-right/anchor-left remaps, local <right>/<left> and SPC <key> bindings,
+;; and which-key labels.
 (define (header-tabs! buf tabs &rest args)
   (when (and (string? buf) (buffer-exists? buf))
     (let* ((parsed (header-tabs--parse args))
            (next-cmd (car parsed))
            (prev-cmd (cadr parsed))
            (cls (caddr parsed))
-           (leader (cadddr parsed))
-           (blocks (if (pair? tabs)
+           (leader (list-ref parsed 3))
+           (arrows (list-ref parsed 4))
+           (keyed (if (and (pair? tabs) (string? leader))
+                      (tabs-assign-keys tabs)
+                      tabs))
+           (blocks (if (pair? keyed)
                        (list (component 'ui/tabs
                                (append (if cls (list 'class cls) '())
                                        (if leader (list 'leader leader) '())
-                                       (list 'tabs tabs))))
+                                       (if arrows (list 'prev prev-cmd 'next next-cmd) '())
+                                       (list 'tabs keyed))))
                        '())))
       (desktop-skip! buf 'header-line-blocks)
       (desktop-skip! buf 'header-tabs-cmds)
+      (desktop-skip! buf 'header-tabs-leader-state)
+      (desktop-skip! buf 'header-tabs-leader-keys)
+      (desktop-skip! buf 'header-tabs-wk-keys)
       (unless (equal? blocks (or (buffer-local-value 'header-line-blocks buf) '()))
         (buffer-set-local! buf 'header-line-blocks blocks)
         (when (boundp 'dashboard--sync!) (dashboard--sync! buf)))
-      (if (pair? tabs)
-          (let ((cmds (list next-cmd prev-cmd)))
+      (if (pair? keyed)
+          (let ((cmds (list next-cmd prev-cmd))
+                (lstate (list leader keyed)))
             (unless (buffer-local-value 'arrow-keys buf)
               (buffer-set-local! buf 'arrow-keys #t))
             (local-remap*! buf "anchor-right" next-cmd)
@@ -442,7 +663,11 @@
             (unless (equal? (keymap-lookup buf "<left>") prev-cmd)
               (local-set-key* buf "<left>" prev-cmd))
             (unless (equal? (buffer-local-value 'header-tabs-cmds buf) cmds)
-              (buffer-set-local! buf 'header-tabs-cmds cmds)))
+              (buffer-set-local! buf 'header-tabs-cmds cmds))
+            (unless (equal? (buffer-local-value 'header-tabs-leader-state buf) lstate)
+              (buffer-set-local! buf 'header-tabs-leader-state lstate))
+            (header-tabs--apply-leader-keys! buf)
+            (header-tabs--sync-which-key! buf leader keyed))
           (let ((prev (buffer-local-value 'header-tabs-cmds buf)))
             (when (pair? prev)
               (local-remap*! buf "anchor-right" #f)
@@ -451,15 +676,23 @@
                 (local-unset-key* buf "<right>"))
               (when (equal? (assoc "<left>" (keymap-bindings buf)) (list "<left>" (cadr prev)))
                 (local-unset-key* buf "<left>"))
-              (buffer-set-local! buf 'header-tabs-cmds #f))))
+              (buffer-set-local! buf 'header-tabs-cmds #f))
+            (when (buffer-local-value 'header-tabs-leader-state buf)
+              (buffer-set-local! buf 'header-tabs-leader-state #f))
+            (header-tabs--apply-leader-keys! buf)
+            (header-tabs--sync-which-key! buf #f '())))
       blocks)))
 
 (domain! 'ui)
 (effects! '(write))
 (public! 'header-tabs!
-  "(header-tabs! BUF TABS [NEXT-CMD PREV-CMD] [OPTS...]) — show TABS as a ui/tabs row in BUF's window header line, sync the header, enable arrow-keys, and wire <right>/<left> and anchor-right/anchor-left to NEXT-CMD/PREV-CMD (default header-tabs-next/header-tabs-prev). OPTS accepts 'class and 'leader; '() clears the header tabs.")
+  "(header-tabs! BUF TABS [NEXT-CMD PREV-CMD] [OPTS...]) — show TABS as a ui/tabs row in BUF's window header line with clickable ←/→ arrows, sync the header, enable arrow-keys, wire <right>/<left> and anchor-right/anchor-left to NEXT-CMD/PREV-CMD (default header-tabs-next/header-tabs-prev), auto-assign SPC leader keys, bind SPC <key> to header-tabs-key, and publish which-key labels. OPTS accepts 'class, 'leader (default \"SPC\", #f to omit), and 'arrows (default #t); '() clears the header tabs.")
 (define-command "header-tabs-next" "Take the next tab of this buffer's header tab bar" (lambda () (header-tabs--step! 1)))
 (define-command "header-tabs-prev" "Take the previous tab of this buffer's header tab bar" (lambda () (header-tabs--step! -1)))
+(define-command "header-tabs-key" "Take the header tab matching the pressed leader key"
+  (lambda ()
+    (let ((ks (last-keys)))
+      (header-tabs--take-key! (and (pair? ks) (car (reverse ks)))))))
 
 (define-keymap! "tabs-map")
 (define-command "tabs-next" "Take the next tab of the row at point" (lambda () (tabs--step! 1)))
@@ -491,20 +724,20 @@
             ;; a face of its own: drawn as parts, since a seg is text and a logo is not
             (list 'children
                   (append
-                    (list (list 'tag "span" 'class "c-caret" 'text caret))
+                    (list (list 'tag "c-caret" 'class "c-caret" 'text caret))
                     (cond ((component--has? p 'icon)
                            (list (list 'tag "img" 'class "c-fold-icon"
                                        'attrs (list (list "src" (component--get p 'icon)) (list "alt" "")
                                                     (list "referrerpolicy" "no-referrer")))))
                           ((component--has? p 'letter)
-                           (list (list 'tag "span" 'class "c-fold-letter" 'text (component--get p 'letter))))
+                           (list (list 'tag "c-fold-letter" 'class "c-fold-letter" 'text (component--get p 'letter))))
                           (else '()))
-                    (list (list 'tag "span" 'class "c-fold-title" 'text (component--get p 'title "")))
+                    (list (list 'tag "c-fold-title" 'class "c-fold-title" 'text (component--get p 'title "")))
                     (if (component--has? p 'badge)
-                        (list (list 'tag "span" 'class (string-append "c-badge c-fold-grade " (component--get p 'badge-class ""))
+                        (list (list 'tag "c-badge" 'class (string-append "c-badge c-fold-grade " (component--get p 'badge-class ""))
                                     'text (component--get p 'badge)))
                         '())
-                    (map (lambda (t) (list 'tag "span" 'class "c-fold-tag" 'text t))
+                    (map (lambda (t) (list 'tag "c-tag" 'class "c-fold-tag" 'text t))
                          (component--get p 'tags '()))))
             (list 'segs (append
                           (list (list "c-caret" caret)
@@ -566,28 +799,44 @@
 ;;; --- living gallery ----------------------------------------------------------
 
 (defcomponent 'ui/table
-  "A small table: column titles over rows of cells. A column is (TITLE) or (TITLE right); a cell is text, or (TEXT CLASS) to colour it."
-  '((columns list required) (rows list required) (class string optional))
+  "A table: column titles over rows of cells. A column is (TITLE) or (TITLE right); a cell is text, (TEXT CLASS), or a block plist. A row is a list of cells or a plist ('cells ... ['class ...] ['click ...] ['lines ...] ['mark ...]). EMPTY shows a ui/empty row when ROWS is empty."
+  '((columns list required) (rows list required) (class string optional) (empty string optional))
   '(columns (("workflow") ("runs" right) ("state")) rows (("triage" "12" ("ok" "good")) ("todos" "9" ("failing" "bad"))))
   (lambda (p)
     (let* ((cols (component--get p 'columns '()))
+           (rows (component--get p 'rows '()))
+           (empty (component--get p 'empty #f))
            (align (lambda (col) (if (member 'right col) " c-num" "")))
            (cell (lambda (col c)
-                   (let ((text (if (pair? c) (car c) c))
-                         (class (if (and (pair? c) (pair? (cdr c))) (string-append " " (cadr c)) "")))
-                     (list 'tag "c-td" 'class (string-append "c-td" (align col) class) 'text (or text ""))))))
+                   (if (and (pair? c) (eq? (car c) 'tag))
+                       (list 'tag "c-td" 'class (string-append "c-td" (align col)) 'children (list c))
+                       (let ((text (if (pair? c) (car c) c))
+                             (class (if (and (pair? c) (pair? (cdr c))) (string-append " " (cadr c)) "")))
+                         (list 'tag "c-td" 'class (string-append "c-td" (align col) class) 'text (or text ""))))))
+           (head (list 'tag "c-tr" 'class "c-tr c-thead"
+                       'children (map (lambda (col) (list 'tag "c-th" 'class (string-append "c-th" (align col))
+                                                          'text (car col)))
+                                      cols)))
+           (body (if (and (null? rows) (string? empty))
+                     (list (component 'ui/empty (list 'text empty)))
+                     (map (lambda (row)
+                            (let* ((plist? (and (pair? row) (symbol? (car row))))
+                                   (cells (if plist? (or (plist-get row 'cells) '()) row))
+                                   (rcls (if plist? (plist-get row 'class) #f))
+                                   (click (if plist? (plist-get row 'click) #f))
+                                   (lines (if plist? (plist-get row 'lines) #f))
+                                   (mark (if plist? (plist-get row 'mark) #f)))
+                              (append
+                                (list 'tag "c-tr" 'class (if rcls (string-append "c-tr " rcls) "c-tr")
+                                      'children (let loop ((cs cols) (xs cells) (out '()))
+                                                  (if (or (null? cs) (null? xs)) (reverse out)
+                                                      (loop (cdr cs) (cdr xs) (cons (cell (car cs) (car xs)) out)))))
+                                (if click (list 'click click) '())
+                                (if lines (list 'lines lines) '())
+                                (if mark (list 'mark mark) '()))))
+                          rows))))
       (list 'tag "c-table" 'class (string-append "c-table " (component--get p 'class ""))
-            'children
-            (cons (list 'tag "c-tr" 'class "c-tr c-thead"
-                        'children (map (lambda (col) (list 'tag "c-th" 'class (string-append "c-th" (align col))
-                                                           'text (car col)))
-                                       cols))
-                  (map (lambda (row)
-                         (list 'tag "c-tr" 'class "c-tr"
-                               'children (let loop ((cs cols) (xs row) (out '()))
-                                           (if (or (null? cs) (null? xs)) (reverse out)
-                                               (loop (cdr cs) (cdr xs) (cons (cell (car cs) (car xs)) out))))))
-                       (component--get p 'rows '())))))))
+            'children (cons head body)))))
 
 (defcomponent 'ui/stat
   "One number with its label and a line under it. CLASS good, warn or bad colours the number."
@@ -620,15 +869,14 @@
            (grids (if all (component--get p 'grids '()) '()))
            (main (component--get p 'main '()))
            (view (component--get p 'view '()))
-           (keys (lambda (ks) (component 'ui/keymap (list 'keys ks 'tag "div" 'class "keys-main"))))
+           (keys (lambda (ks) (component 'ui/keymap (list 'keys ks 'tag "c-key-hints" 'class "keys-main"))))
            (word (cond (all "fewer") (expanded "all") (else "more")))
-           ;; a div: a span block draws no click
-           (more (list 'tag "div" 'class "keys-more"
+           (more (list 'tag "c-keys-more" 'class "keys-more"
                        'click "list-keys-toggle"
                        'attrs (list (list "title" (cond (all "fewer keys") (expanded "every key") (else "more keys"))))
                        'segs (list (list "c-keymap-key c-action-key" "?" "c-action-key")
                                    (list "keys-more-word" word))))
-           (line (lambda (cls kids) (list 'tag "div" 'class cls 'children kids)))
+           (line (lambda (cls kids) (list 'tag "c-keys-line" 'class cls 'children kids)))
            (grid (lambda (g)
                    (list 'tag "c-keys" 'class "c-keys"
                          'children
@@ -703,8 +951,8 @@
 (defcomponent 'ui/page
   "A page of reading: its blocks in a padded column of comfortable width."
   '((body blocks optional))
-  '(body ((tag "c-group" class "c-prose" text "A paragraph.")))
-  (lambda (p) (list 'tag "c-group" 'class "c-page" 'children (component--get p 'body '()))))
+  '(body ((tag "c-prose" class "c-prose" text "A paragraph.")))
+  (lambda (p) (list 'tag "c-page" 'class "c-page" 'children (component--get p 'body '()))))
 
 (defcomponent 'ui/title
   "A page title in large serif type, with an optional status badge beside it. LEVEL 2 is a smaller one."
@@ -713,9 +961,9 @@
   '(text "Backend Engineer at Thine" badge "new" tone "info")
   (lambda (p)
     (append
-      (list 'tag "c-group"
+      (list 'tag "c-title"
             'class (string-append "c-title c-title-" (number->string (component--get p 'level 1)))
-            'children (append (list (append (list 'tag "c-text" 'class "c-title-text") (component--content p)))
+            'children (append (list (append (list 'tag "c-headline" 'class "c-title-text") (component--content p)))
                               (if (component--has? p 'badge)
                                   (list (component 'ui/badge (list 'text (component--get p 'badge)
                                                                    'class (component--get p 'tone ""))))
@@ -739,10 +987,10 @@
                                                                 (component--get p 'after '())))
                                               (if (component--has? p 'click) (list 'click (component--get p 'click)) '()))))
            (below (if (null? (component--get p 'below '())) '() (list (component 'ui/meta (list 'segs (component--get p 'below))))))
-           (lines (list 'tag "div" 'class "c-person-lines" 'children (append top (list name) below))))
+           (lines (list 'tag "c-person-lines" 'class "c-person-lines" 'children (append top (list name) below))))
       (if (equal? src "")
-          lines
-          (list 'tag "div" 'class "c-person-head"
+          (list 'tag "c-person-head" 'class "c-person-head" 'children (list lines))
+          (list 'tag "c-person-head" 'class "c-person-head"
                 'children (list (list 'tag "img" 'class "c-person-avatar"
                                       'attrs (list (list "src" src) (list "alt" "") (list "referrerpolicy" "no-referrer")))
                                 lines))))))
@@ -751,29 +999,29 @@
   "A quiet line of facts under a title: dim, small, its items apart by dots."
   '((segs list required))
   '(segs (("" "applied") ("c-sep" " · ") ("c-warn" "potential") ("c-sep" " · ") ("" "2 days ago")))
-  (lambda (p) (list 'tag "c-group" 'class "c-meta" 'segs (component--get p 'segs))))
+  (lambda (p) (list 'tag "c-meta" 'class "c-meta" 'segs (component--get p 'segs))))
 
 (defcomponent 'ui/prose
   "A paragraph of reading text."
   '((text string optional) (segs list optional) (click any optional))
   '(segs (("c-strong" "Verdict ") ("" "clears the bar.")))
-  (lambda (p) (append (list 'tag "c-group" 'class "c-prose") (component--content p) (component--click p))))
+  (lambda (p) (append (list 'tag "c-prose" 'class "c-prose") (component--content p) (component--click p))))
 
 (defcomponent 'ui/bullet
   "One bulleted line of reading text; the bullet hangs, the text wraps under itself."
   '((text string optional) (segs list optional) (click any optional))
   '(text "No Kubernetes evidence on the CV")
-  (lambda (p) (append (list 'tag "c-group" 'class "c-bullet") (component--content p) (component--click p))))
+  (lambda (p) (append (list 'tag "c-bullet" 'class "c-bullet") (component--content p) (component--click p))))
 
 (defcomponent 'ui/callout
   "A box set apart from the page, with a small label: TONE note for an aside, paper for a letter."
   '((label string optional) (tone string optional) (body blocks optional) (tag string optional))
-  '(label "Internal note" tone "note" body ((tag "c-group" class "c-prose" text "Not sent.")))
+  '(label "Internal note" tone "note" body ((tag "c-prose" class "c-prose" text "Not sent.")))
   (lambda (p)
-    (list 'tag (component--get p 'tag "c-group")
+    (list 'tag (component--get p 'tag "c-callout")
           'class (string-append "c-callout c-callout-" (component--get p 'tone "note"))
           'children (append (if (component--has? p 'label)
-                                (list (list 'tag "c-group" 'class "c-callout-label" 'text (component--get p 'label)))
+                                (list (list 'tag "c-label" 'class "c-callout-label" 'text (component--get p 'label)))
                                 '())
                             (component--get p 'body '())))))
 
@@ -781,7 +1029,7 @@
   "Quoted text that keeps its own line breaks."
   '((text string required))
   '(text "first line\nsecond line")
-  (lambda (p) (list 'tag "c-group" 'class "c-quote" 'text (component--get p 'text))))
+  (lambda (p) (list 'tag "c-quote" 'class "c-quote" 'text (component--get p 'text))))
 
 (defcomponent 'ui/audio
   "A sound file to play: its title over a player. PATH is the file on disk."
@@ -789,11 +1037,11 @@
   '(path "/tmp/take.wav" title "Take 2" sub "48 kHz · EQ")
   (lambda (p)
     (let ((path (component--get p 'path)))
-      (list 'tag "c-group" 'class "c-audio"
+      (list 'tag "c-audio" 'class "c-audio"
             'children (append
-                        (list (list 'tag "c-group" 'class "c-prose" 'text (component--get p 'title (file-name-nondirectory path))))
+                        (list (list 'tag "c-prose" 'class "c-prose" 'text (component--get p 'title (file-name-nondirectory path))))
                         (if (component--has? p 'sub)
-                            (list (list 'tag "c-group" 'class "c-meta" 'segs (list (list "" (component--get p 'sub)))))
+                            (list (list 'tag "c-meta" 'class "c-meta" 'segs (list (list "" (component--get p 'sub)))))
                             '())
                         (list (list 'tag "audio" 'class "c-audio-player" 'file path
                                     'attrs (list (list "controls" "") (list "preload" "metadata")))))))))
@@ -816,14 +1064,14 @@
                         (list (list "autoplay" "") (list "loop" "") (list "muted" ""))
                         '())
                     (list (list "playsinline" "") (list "preload" "metadata")))))
-      (list 'tag "c-group" 'class "c-video"
+      (list 'tag "c-video" 'class "c-video"
             'children (append
-                        (list (list 'tag "c-group" 'class "c-video-head"
+                        (list (list 'tag "c-header" 'class "c-video-head"
                                     'children (append
-                                                (list (list 'tag "c-text" 'class "c-video-title"
+                                                (list (list 'tag "c-headline" 'class "c-video-title"
                                                             'text (component--get p 'title (file-name-nondirectory path))))
                                                 (if (component--has? p 'sub)
-                                                    (list (list 'tag "c-text" 'class "c-video-sub"
+                                                    (list (list 'tag "c-hint" 'class "c-video-sub"
                                                                 'text (component--get p 'sub)))
                                                     '()))))
                         (list (list 'tag "video" 'class "c-video-player" 'file path 'attrs attrs)))))))
@@ -833,7 +1081,7 @@
   '((items list required))
   '(items ("backend" "fullstack" "startup"))
   (lambda (p)
-    (list 'tag "c-group" 'class "c-chips"
+    (list 'tag "c-chips" 'class "c-chips"
           'children (map (lambda (t) (component 'ui/badge (list 'text t))) (component--get p 'items)))))
 
 (defcomponent 'ui/chart
@@ -874,6 +1122,9 @@
                                            (if (equal? title "") "" (string-append " · " title))))))))
 
 ;; the ones whose props are plain data, so a chat reply may draw them
+(when (boundp 'define-element!)
+  (for-each (lambda (e) (define-element! (component--tag-name (car e)))) *components*))
+
 (for-each component-chat! '(ui/badge ui/kv ui/table ui/stat ui/stats ui/quote ui/audio ui/video ui/chips))
 (component-chat! 'ui/chart)
 
@@ -950,6 +1201,28 @@
 .c-fold-tag { font-size: .8em; line-height: 1.5; color: var(--default-fg); background: var(--default-bg); border: 1px solid var(--border-bg); padding: 0 6px; }
 .c-caret, .c-dim, .c-kv-key { color: var(--dim-fg); }
 .c-row { padding: 4px 10px; font-family: var(--font-mono); }
+.c-list-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; font-family: var(--font-sans); font-size: calc(var(--list-size, 13px) * var(--text-scale-factor, 1)); cursor: pointer; min-width: 0; }
+.c-list-item.selected { background: var(--hl-line-bg); }
+.c-item-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--accent-fg); }
+.c-item-avatar { width: 32px; height: 32px; border-radius: 50%; flex: none; object-fit: cover; background: var(--hl-line-bg); }
+.c-item-icon { width: 28px; height: 28px; border-radius: 6px; flex: none; object-fit: contain; background: var(--hl-line-bg); }
+.c-item-letter { width: 32px; height: 32px; border-radius: 50%; flex: none; display: inline-grid; place-items: center; font-size: 12px; font-weight: 600; letter-spacing: .02em; background: color-mix(in srgb, var(--accent-fg) 18%, var(--hl-line-bg)); color: var(--accent-fg); }
+.c-item-letter.good { background: color-mix(in srgb, var(--ok-fg, #2e8b57) 18%, var(--hl-line-bg)); color: var(--ok-fg, #2e8b57); }
+.c-item-letter.warn { background: color-mix(in srgb, var(--warn-fg, #b8860b) 18%, var(--hl-line-bg)); color: var(--warn-fg, #b8860b); }
+.c-item-letter.bad { background: color-mix(in srgb, var(--alert-fg, #d13b32) 18%, var(--hl-line-bg)); color: var(--alert-fg, #d13b32); }
+.c-item-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.c-item-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.c-item-title { font-weight: 500; color: var(--fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c-item-unread .c-item-title { font-weight: 700; }
+.c-item-badge { flex: none; border-radius: 999px; font-size: .75em; padding: 1px 7px; }
+.c-item-badge.good { color: var(--ok-fg, #2e8b57); }
+.c-item-badge.warn { color: var(--warn-fg, #b8860b); }
+.c-item-badge.bad { color: var(--alert-fg, #d13b32); }
+.c-item-badge.info { color: var(--accent-fg); }
+.c-item-bottom { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.c-item-sub { font-size: .88em; color: var(--dim-fg); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.c-item-tag { flex: none; font-size: .74em; color: var(--dim-fg); background: var(--hl-line-bg); padding: 0 5px; border-radius: 3px; }
+.c-item-meta { flex: none; margin-left: auto; font-family: var(--font-mono); font-size: .8em; color: var(--dim-fg); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .c-row.current { background: var(--hl-line-bg); }
 .c-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 0 12px; }
 .c-tabs { display: flex; flex-wrap: nowrap; gap: 2px; padding: 6px 0 0; margin: 0 0 10px; border-bottom: 1px solid var(--border-bg); overflow-x: auto; scrollbar-width: none; }
@@ -965,6 +1238,8 @@
 .c-tabs-led { align-items: center; }
 .c-tabs-led .c-tab { gap: 0; }
 .c-tabs-led .c-tabs-leader { margin-right: 4px; }
+.c-tabs-arrow { padding: 3px 5px; cursor: pointer; align-self: center; color: var(--dim-fg); user-select: none; }
+.c-tabs-arrow:hover { color: var(--fg); background: var(--hl-line-bg); }
 .c-tab-pick { color: var(--fg); outline: 1px solid var(--accent-fg); outline-offset: -1px; }
 .c-action { display: inline-flex; gap: 6px; align-items: center; padding: 4px 8px; border: 1px solid var(--border-bg); border-radius: 0; cursor: pointer; font-family: var(--font-mono); font-size: .85em; }
 .c-action:hover { background: var(--hl-line-bg); border-color: var(--dim-fg); }
@@ -977,6 +1252,7 @@
 .c-group { display: block; margin: 0 0 10px; }
 c-header.c-group { padding: 10px 14px; }
 .c-table { display: table; width: 100%; border-collapse: collapse; font-family: var(--font-mono); font-size: .85em; }
+.c-table > .c-empty { display: table-caption; caption-side: bottom; }
 .c-tr { display: table-row; }
 .c-th, .c-td { display: table-cell; padding: 3px 10px; white-space: nowrap; border-bottom: 1px solid var(--border-bg); }
 .c-th { color: var(--dim-fg); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; font-size: .77em; }

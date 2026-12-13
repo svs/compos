@@ -596,21 +596,22 @@
 ;; the tabs as ui/tabs in the window's header line, between the two
 ;; arrow keys that step them; a click on a tab or an arrow is the same
 ;; move as the key
-(define (ibuffer-tab-arrow key cmd title)
-  (list 'tag "c-action-key" 'class "ibuffer-tab-key" 'text key 'click cmd
-        'attrs (list (list "title" title))))
-
-(define (ibuffer-tab-blocks buf)
+(define (ibuffer-tab-rows buf)
   (let ((tab (ibuffer-tab buf)))
-    (and tab
-         (list (ibuffer-tab-arrow "←" "ibuffer-tab-prev" "previous tab")
-               (component 'ui/tabs
-                 (list 'class "ibuffer-tabs"
-                       'tabs (map (lambda (t)
-                                    (list (string-append "ibuffer-tab-" (symbol->string (car t)))
-                                          (cadr t) (equal? (car t) tab)))
-                                  *ibuffer-tabs*)))
-               (ibuffer-tab-arrow "→" "ibuffer-tab-next" "next tab")))))
+    (if tab
+        (map (lambda (t)
+               (list (string-append "ibuffer-tab-" (symbol->string (car t)))
+                     (cadr t) (equal? (car t) tab)))
+             *ibuffer-tabs*)
+        '())))
+
+(define (ibuffer-header-tabs buf)
+  (let ((rows (ibuffer-tab-rows buf)))
+    (if (pair? rows)
+        (list rows "ibuffer-tab-next" "ibuffer-tab-prev" 'class "ibuffer-tabs")
+        '())))
+
+
 
 (add-hook! (list 'block-click 'ibuffer-tabs)
   (lambda (buf id)
@@ -2932,7 +2933,7 @@
                               (begin (buffer-kill! b) #t)))))
     'noun "buffer"
     'preview (lambda (buf b) (ibuffer-preview! buf b))
-    'head-blocks (lambda (buf) (ibuffer-tab-blocks buf))
+    'header-tabs (lambda (buf) (ibuffer-header-tabs buf))
     'filter (lambda (buf e f) (ibuffer-filter-row? buf e f))
     'keys '(("M-<down>" "ibuffer-next-group") ("M-<up>" "ibuffer-previous-group")
             ("<right>" "ibuffer-tab-next") ("<left>" "ibuffer-tab-prev")
@@ -2949,9 +2950,7 @@
             ("k" "ibuffer-kill")
             ("TAB" "ibuffer-toggle-filter-group") ("S-TAB" "ibuffer-toggle-all-filter-groups")
             ("G" "group-add") ("g" "ibuffer-refresh")
-            ("q" "ibuffer-quit"))
-    ;; line movement steps over the headings and previews the row
-    'remap '(("next-line" "list-next") ("previous-line" "list-prev"))))
+            ("q" "ibuffer-quit"))))
 
 (define (ibuffer-plist-put plist key value)
   (let loop ((ps plist) (out '()) (found #f))

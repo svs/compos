@@ -636,6 +636,19 @@
   (lambda () (list-move-section! (panes-board-buffer) -1))
   'modes '(panes-list-mode))
 
+(define (panes-board--header-tabs buf)
+  (let ((v (panes-board-view buf)))
+    (list (list (list "panes-board-view:all" "All" (equal? v 'all) "a")
+                (list "panes-board-view:group" "Group" (equal? v 'group) "g"))
+          "panes-board-view-next" "panes-board-view-next"
+          'class "panes-board-tabs")))
+
+(add-hook! (list 'block-click 'panes-board-tabs)
+  (lambda (buf id)
+    (cond ((equal? id "panes-board-view:all") (panes-board--set-view! buf 'all) #t)
+          ((equal? id "panes-board-view:group") (panes-board--set-view! buf 'group) #t)
+          (else #f))))
+
 (define-command "panes-board-view-next" "Switch between the views: All, Group"
   (lambda () (let ((buf (panes-board-buffer)))
                (panes-board--set-view! buf (if (equal? (panes-board-view buf) 'all) 'group 'all))))
@@ -649,6 +662,7 @@
            "`+` zooms one level towards the row: a pane, then a window; on a buffer row it zooms to its window. `-` zooms back out. "
            "`<left>`/`<right>` switch the view. `TAB` folds a row, `S-TAB` every window. `RET` goes there, `m` moves a window to a pane or a buffer to a window, `k` closes a window or takes a buffer out of one, `K` kills a buffer, `c` gives every mode one window, `a` adds an empty pane, `{`/`}` resize a pane, `=` equalizes.")
     'buffer *panes-board-buffer*
+    'header-tabs panes-board--header-tabs
     'rows panes-board-ids
     'section? (lambda (buf id) (equal? (panes-board-kind id) "g"))
     'layouts (list (list 'name 'wide 'min-cols 70

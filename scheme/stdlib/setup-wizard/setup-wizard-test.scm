@@ -14,7 +14,7 @@
     (let ((text (t--wiz-text
                   (component 'wizard/steps
                     '(steps (("a" "One") ("b" "Two") ("c" "Three")) current "b")))))
-      (check-contains! text "wizard-step-current" "a step is current")
+      (check-contains! text "c-tab-on" "a step is current")
       (check-contains! text "wizard:step:b" "the second step is a click")
       (check-contains! text "wizard:step:a" "the first step is a click")
       (check-contains! text "wizard:step:c" "and so is the third"))))

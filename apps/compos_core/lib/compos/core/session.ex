@@ -63,6 +63,7 @@ defmodule Compos.Core.Session do
     Compos.Core.DB.Prims,
     Compos.Core.Endpoint.Prims,
     Compos.Core.WebServer.Prims,
+    Compos.Core.SmtpServer.Prims,
     Compos.Core.Conn.Prims,
     Compos.Core.LLMSession.Prims,
     Compos.Core.Rex.Prims
@@ -2348,6 +2349,7 @@ defmodule Compos.Core.Session do
     |> Map.merge(Compos.Core.DB.Prims.entries())
     |> Map.merge(Compos.Core.Endpoint.Prims.entries())
     |> Map.merge(Compos.Core.WebServer.Prims.entries())
+    |> Map.merge(Compos.Core.SmtpServer.Prims.entries())
     |> Map.merge(Compos.Core.Conn.Prims.entries())
     |> Map.merge(Compos.Core.LLMSession.Prims.entries())
     |> Map.merge(Compos.Core.Rex.Prims.entries())

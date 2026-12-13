@@ -43,6 +43,9 @@ defmodule Compos.Core.MixProject do
       # Agents create short-lived inbound HTTP servers. Bandit owns the
       # socket and HTTP byte parsing; Scheme owns every request handler.
       {:bandit, "~> 1.5"},
+      # Built-in SMTP servers and client delivery. gen_smtp owns the
+      # RFC 5321 wire protocol; Scheme owns addresses, storage, and routing.
+      {:gen_smtp, "~> 1.2"},
       # fsevents/inotify: how a diff buffer learns that an agent wrote to disk
       {:file_system, "~> 1.0"},
       {:exqlite, "~> 0.27"},

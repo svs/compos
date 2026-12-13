@@ -8,11 +8,20 @@ defmodule Compos.Ui.ComposML do
   """
   @behaviour Phoenix.LiveView.TagEngine
 
-  @elements ~w(frame windows split window buffer line modeline headerline
-    buffer-name mode position headline statusbar status progress tabs tab field
-    label metric key-hints minibuffer completions completion which-key transcript
-    message user agent toolcall info summary permission plan tool-call arguments result eval activity prompt input cursor toolbar echo
-    action action-key value group text row card preview empty properties list item message-body question answers hint header)
+  @elements ~w(frame windows split pane split-handle window buffer buffer-scroll line linenum line-content
+    modeline headerline footerline framebar workspace-bar dashboard terminal window-flash
+    buffer-name mode position headline heading statusbar status progress tabs tab field
+    label metric key-hints minibuffer modal minibuffer-head minibuffer-body minibuffer-input
+    minibuffer-rail minibuffer-preview minibuffer-sep completions completion completion-popup completion-doc
+    which-key which-key-title which-key-groups which-key-grid which-key-item transient transient-rail
+    menubar menu menu-backdrop menu-branch menu-sep notices notice notice-controls notice-actions
+    keycast keycast-entry transcript message user agent toolcall info summary permission plan
+    tool-call arguments result eval activity prompt input cursor toolbar echo
+    action action-key value group text row card preview empty properties list item
+    message-body question answers hint header
+    table tr th td stat stats keys-bar keys keys-head binding keys-more keys-line
+    page title person-head person-lines meta prose bullet callout quote audio video chips
+    tag caret badge fold-title fold-letter grid-row grid-cell)
 
   @mail_elements ~w(mailboxes mailbox mailbox-name unread-count message-count
     mail-query mail-threads mail-thread mail-subject mail-date mail-participants
@@ -26,7 +35,7 @@ defmodule Compos.Ui.ComposML do
     application-applied application-meta application-link application-actions
     application-event assessment letter)
 
-  def domain_elements, do: @mail_elements ++ @recruiting_elements ++ ~w(morg-agenda agenda-day agenda-entry directory file filename size modified permissions vcs-status icon size-bar buffers buffer buffer-list buffer-entry chat-list chat-entry buffer-name buffer-mode buffer-size buffer-state buffer-icon buffer-group buffer-activity chat-name chat-state chat-tokens chat-model symbol-list symbol-entry symbol-name symbol-kind symbol-location agenda-title agenda-time agenda-deadline agenda-scheduled agenda-task-state agenda-tags agenda-source)
+  def domain_elements, do: @mail_elements ++ @recruiting_elements ++ ~w(morg-agenda agenda-day agenda-entry directory file filename size modified permissions vcs-status icon size-bar buffers buffer buffer-list buffer-entry chat-list chat-entry buffer-name buffer-mode buffer-size buffer-state buffer-icon buffer-group buffer-activity chat-name chat-state chat-tokens chat-model symbol-list symbol-entry symbol-name symbol-kind symbol-location agenda-title agenda-time agenda-deadline agenda-scheduled agenda-task-state agenda-tags agenda-source rex)
 
   def elements, do: Enum.map(@elements, &("c-" <> &1))
 
@@ -52,7 +61,7 @@ defmodule Compos.Ui.ComposML do
   end
 
   def classify_type(tag) when tag in ["div", "span"],
-    do: {:error, "use a semantic ComposML element (or c-group/c-text) instead of <#{tag}>"}
+    do: {:error, "use a semantic ComposML element instead of <#{tag}>"}
 
   def classify_type(tag), do: Phoenix.LiveView.HTMLEngine.classify_type(tag)
 

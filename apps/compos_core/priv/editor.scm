@@ -8581,6 +8581,7 @@
                 ((write execute) with-call-gate)
                 ((write execute) release-install-binary!)
                 ((write external) web-server-start! web-server-stop!)
+                ((write external) smtp-server-start! smtp-server-stop! smtp-send-raw!)
                 ((write external execute) endpoint-ask endpoint-send! endpoint-start! endpoint-stop!))))
   (for-each (lambda (pair)
               (editor--public-primitives! (cdr pair))

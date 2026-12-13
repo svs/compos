@@ -1,7 +1,9 @@
 defmodule Compos.Ui.ComposMLTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case
+  import Phoenix.ConnTest
   import Phoenix.LiveViewTest
   alias Compos.Ui.Representation
+  @endpoint Compos.Ui.Endpoint
 
   defmodule View do
     use Phoenix.Component
@@ -125,6 +127,62 @@ defmodule Compos.Ui.ComposMLTest do
 
     assert conn.status == 200
     assert conn.resp_body =~ "c-modeline"
+    assert conn.resp_body =~ ":where([component])"
     assert Plug.Conn.get_resp_header(conn, "content-type") |> hd() =~ "text/css"
+  end
+
+  test "named components, chrome widgets, and plain text buffers render semantic DOM" do
+    alias Compos.Core.{Buffer, Editor, Session}
+
+    Editor.minibuffer_close()
+    Editor.set_pending([])
+    {:ok, _} = Session.eval("(test-one-window!)")
+
+    plain = "*composml-plain-#{System.unique_integer([:positive])}*"
+    blocks = "*composml-blocks-#{System.unique_integer([:positive])}*"
+    {:ok, _} = Compos.Core.create_buffer(plain)
+    {:ok, _} = Compos.Core.create_buffer(blocks)
+
+    on_exit(fn ->
+      for b <- [plain, blocks], Buffer.exists?(b), do: Compos.Core.kill_buffer(b)
+    end)
+
+    Buffer.append(plain, "hello world\n", source: :editor)
+    Editor.set_window_buffer(plain)
+    {:ok, view, _html} = Phoenix.LiveViewTest.live(Phoenix.ConnTest.build_conn(), "/")
+
+    assert has_element?(view, "c-framebar.echo-bar")
+    assert has_element?(view, "c-statusbar.echo-area")
+    assert has_element?(view, "c-buffer.buf > c-line > c-linenum")
+    assert has_element?(view, "c-buffer.buf > c-line > c-line-content")
+    refute has_element?(view, "c-buffer.buf > c-group.semantic-record")
+
+    {:ok, _} =
+      Session.eval(~s[
+        (begin
+          (defcomponent 'zz/card-check
+            "Test custom component."
+            '((label string required))
+            '(label "ok")
+            (lambda (p) (list 'tag "div" 'class "zz-check" 'text (component--get p 'label))))
+          (buffer-set-local! "#{blocks}" 'render-mode "blocks")
+          (buffer-set-local! "#{blocks}" 'render-blocks
+            (list (component 'zz/card-check '(label "custom-tag"))
+                  (component 'ui/table '(columns (("col")) rows (("val"))))
+                  (component 'ui/stat '(label "runs" value "42"))
+                  (component 'ui/title '(text "Report"))
+                  (list 'tag "pre" 'class "zz-pre" 'attrs '(("name" "code")) 'text "x"))))
+      ])
+
+    Editor.set_window_buffer(blocks)
+    {:ok, view, _html} = Phoenix.LiveViewTest.live(Phoenix.ConnTest.build_conn(), "/")
+
+    assert has_element?(view, "c-buffer.blocks-view > c-buffer-scroll.blocks-scroll")
+    refute has_element?(view, "c-buffer.blocks-view > c-buffer")
+    assert has_element?(view, ~s(zz-card-check[component="zz/card-check"]), "custom-tag")
+    assert has_element?(view, ~s(c-table[component="ui/table"] c-tr c-td), "val")
+    assert has_element?(view, ~s(c-stat[component="ui/stat"] c-value), "42")
+    assert has_element?(view, ~s(c-title[component="ui/title"] c-headline), "Report")
+    assert has_element?(view, ~s(pre.zz-pre[name="code"]), "x")
   end
 end

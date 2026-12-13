@@ -8,7 +8,7 @@ defmodule Compos.Core.Conn.Prims do
   """
 
   import Compos.Core.Prims
-  alias Compos.Core.{DB, Endpoint, MCP, Roots, WebServer}
+  alias Compos.Core.{DB, Endpoint, MCP, Roots, SmtpServer, WebServer}
 
   # keys that are internal state, not a fact a view shows
   @hidden [:log, :caps]
@@ -50,19 +50,21 @@ defmodule Compos.Core.Conn.Prims do
   defp list("lsp"), do: []
   defp list("endpoint"), do: Endpoint.connections()
   defp list("web-server"), do: WebServer.servers()
+  defp list("smtp-server"), do: SmtpServer.servers()
   defp list("db"), do: DB.connections()
   defp list(kind), do: unknown(kind)
 
   defp detail("mcp", name), do: MCP.detail(name)
   defp detail("endpoint", name), do: Endpoint.detail(name)
   defp detail("web-server", name), do: WebServer.detail(name)
+  defp detail("smtp-server", name), do: SmtpServer.detail(name)
   defp detail("db", name), do: Enum.find(DB.connections(), &(&1.name == name))
 
   defp detail(kind, _), do: unknown(kind)
 
   defp log("mcp", name), do: MCP.log(name)
   defp log("endpoint", name), do: Endpoint.log(name)
-  defp log(kind, _) when kind in ["web-server", "db"], do: []
+  defp log(kind, _) when kind in ["web-server", "smtp-server", "db"], do: []
 
   defp log(kind, _), do: unknown(kind)
 

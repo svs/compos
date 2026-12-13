@@ -2613,7 +2613,7 @@ c-action-key {
   font-family: var(--font-mono); font-size: 12.5px;
   letter-spacing: 0.08em; text-transform: uppercase;
 }
-.wk-group-title c-text {
+.wk-group-title c-metric, .wk-group-title c-text {
   color: var(--dim-fg); font-size: 10.5px; font-weight: 400;
 }
 .wk-grid {

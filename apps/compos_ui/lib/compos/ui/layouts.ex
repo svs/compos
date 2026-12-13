@@ -14,7 +14,7 @@ defmodule Compos.Ui.Layouts do
     <!DOCTYPE html>
     <html lang="en">
       <head>
-        <link rel="stylesheet" href="/composml.css?v=semantic-grid-6" />
+        <link rel="stylesheet" href={"/composml.css?v=" <> @boot_id} />
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
         <meta name="csrf-token" content={Phoenix.Controller.get_csrf_token()} />

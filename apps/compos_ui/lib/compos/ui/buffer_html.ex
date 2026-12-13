@@ -190,7 +190,7 @@ defmodule Compos.Ui.BufferHtml do
     esc_detail = escape_html(to_string(detail || ""))
 
     html =
-      ~s(<div class="ov-external-card"><span class="ov-ext-kind">#{esc_rm}</span><div class="ov-ext-detail">#{esc_detail}</div></div>)
+      ~s(<c-card class="ov-external-card"><c-label class="ov-ext-kind">#{esc_rm}</c-label><c-value class="ov-ext-detail">#{esc_detail}</c-value></c-card>)
 
     {html, false}
   end
@@ -262,7 +262,7 @@ defmodule Compos.Ui.BufferHtml do
         _ -> doc
       end
 
-    ~s(<div class="ov-preview-doc">#{styles}#{body}</div>)
+    ~s(<c-preview class="ov-preview-doc">#{styles}#{body}</c-preview>)
   end
 
   defp scope_preview_style(style_tag) do

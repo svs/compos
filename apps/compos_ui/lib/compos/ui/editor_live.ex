@@ -1496,9 +1496,9 @@ defmodule Compos.Ui.EditorLive do
       data-boot={@boot_id}
       data-instance={@instance_name}
     >
-      <c-group style="display:flex;align-items:center;justify-content:center;height:100vh;opacity:.5;font-family:monospace">
+      <c-status style="display:flex;align-items:center;justify-content:center;height:100vh;opacity:.5;font-family:monospace">
         compos — connecting…
-      </c-group>
+      </c-status>
     </c-frame>
     """
   end
@@ -1520,18 +1520,18 @@ defmodule Compos.Ui.EditorLive do
     >
       <style :if={@state.faces != %{}}><%= Phoenix.HTML.raw(Compos.Ui.FaceCSS.css(@state.faces)) %></style>
     <style :if={@state.styles != %{}}><%= Phoenix.HTML.raw(Enum.join(Map.values(@state.styles), "\n")) %></style>
-      <c-group :if={@state.workspace} class="workspace-bar" role="banner">
-        <c-text class="workspace-bar-kind">WORKTREE</c-text>
+      <c-workspace-bar :if={@state.workspace} class="workspace-bar" role="banner">
+        <c-label class="workspace-bar-kind">WORKTREE</c-label>
         <strong :if={@state.workspace.project && @state.workspace.name}>
           {@state.workspace.project} / {@state.workspace.name}
         </strong>
         <strong :if={!(@state.workspace.project && @state.workspace.name)}>
           {@state.workspace.daemon}
         </strong>
-        <c-text class="workspace-bar-port">PORT {workspace_port(@state.workspace.url)}</c-text>
-        <c-text class="workspace-bar-root">{@state.workspace.root}</c-text>
-        <c-text class="workspace-bar-help">{chrome(@state, "workspace-help", "")}</c-text>
-      </c-group>
+        <c-field name="port" class="workspace-bar-port">PORT {workspace_port(@state.workspace.url)}</c-field>
+        <c-field name="root" class="workspace-bar-root">{@state.workspace.root}</c-field>
+        <c-hint class="workspace-bar-help">{chrome(@state, "workspace-help", "")}</c-hint>
+      </c-workspace-bar>
       <.frame_header_line state={@state} tabs={@tabs} app_menu={assigns[:app_menu]} menu_leading={assigns[:menu_leading] || false} menu_armed={assigns[:menu_armed] || false} menu_titles={assigns[:menu_titles] || []} menu_open={assigns[:menu_open]} />
       <.frame_echo state={@state} />
       <.frame_notices state={@state} />
@@ -1547,73 +1547,73 @@ defmodule Compos.Ui.EditorLive do
       <c-which-key :if={@state.which_key && @state.minibuffer == nil && @state.transient == nil}
         id="which-key" phx-hook="WhichKey" data-pending={Enum.join(@state.pending, " ")}
         class="which-key mb-geom-panel">
-        <c-group class="wk-title">
-          <c-text>
+        <c-which-key-title class="wk-title">
+          <c-label>
             {Enum.join(@state.pending, " ")} —
-            <c-text class="wk-count" data-total={elem(@state.which_key, 0)}>
+            <c-metric class="wk-count" data-total={elem(@state.which_key, 0)}>
               {elem(@state.which_key, 0)} bindings
-            </c-text>
-          </c-text>
-          <c-text class="wk-filter" aria-live="polite">Hold a modifier · / filters commands</c-text>
-        </c-group>
-        <c-group class="wk-groups">
+            </c-metric>
+          </c-label>
+          <c-hint class="wk-filter" aria-live="polite">Hold a modifier · / filters commands</c-hint>
+        </c-which-key-title>
+        <c-which-key-groups class="wk-groups">
           <%= for [label, modifiers, bindings] <- elem(@state.which_key, 1) do %>
             <section class="wk-group" data-modifiers={Enum.join(modifiers, " ")}>
-              <h3 class="wk-group-title">{label}<c-text>{length(bindings)}</c-text></h3>
-              <c-group class="wk-grid">
-                <c-group :for={[key, command] <- bindings} class="wk-item" data-command={String.downcase(command)}>
+              <h3 class="wk-group-title">{label}<c-metric>{length(bindings)}</c-metric></h3>
+              <c-which-key-grid class="wk-grid">
+                <c-which-key-item :for={[key, command] <- bindings} class="wk-item" data-command={String.downcase(command)}>
                   <c-action-key class="wk-key">{key}</c-action-key>
-                  <c-text class="wk-cmd">{command}</c-text>
-                </c-group>
-              </c-group>
+                  <c-label class="wk-cmd">{command}</c-label>
+                </c-which-key-item>
+              </c-which-key-grid>
             </section>
           <% end %>
-          <c-group class="wk-empty" hidden>No matching commands</c-group>
-        </c-group>
+          <c-empty class="wk-empty" hidden>No matching commands</c-empty>
+        </c-which-key-groups>
       </c-which-key>
       <%= if @state.minibuffer do %>
-        <c-group class="mb-modal-layer">
-          <c-group
+        <c-modal class="mb-modal-layer">
+          <c-minibuffer
             class={mb_panel_class(@state.minibuffer)}
             role="dialog"
             aria-modal="true"
             aria-label={String.trim_trailing(@state.minibuffer.prompt, ": ")}
           >
           <%= if mb_geom(@state.minibuffer) == "modal" do %>
-            <c-group id="mb-head" class="mb-head" phx-hook="MbHtml" data-event="mb_tab">
-              <c-text :if={Map.get(@state.minibuffer, :tabs, []) == []} class="mb-head-title">{String.trim_trailing(@state.minibuffer.prompt, ": ")}</c-text>
+            <c-minibuffer-head id="mb-head" class="mb-head" phx-hook="MbHtml" data-event="mb_tab">
+              <c-headline :if={Map.get(@state.minibuffer, :tabs, []) == []} class="mb-head-title">{String.trim_trailing(@state.minibuffer.prompt, ": ")}</c-headline>
               <%= if Map.get(@state.minibuffer, :tabs, []) != [] do %>{Phoenix.HTML.raw(Map.get(@state.minibuffer, :tabs_html) || "")}<% end %>
               <c-text class="mb-head-spacer"></c-text>
-              <c-text class="mb-head-legend">
+              <c-key-hints class="mb-head-legend">
                 <c-text :if={Map.get(@state.minibuffer, :tabs, []) != []} class="transient-legend"><c-action-key class="transient-legend-key">← →</c-action-key> tab</c-text>
                 <c-text :for={row <- palette_legend(@state.minibuffer)} class="transient-legend"><c-action-key class="transient-legend-key">{row.key}</c-action-key> {row.label}</c-text>
-              </c-text>
-            </c-group>
+              </c-key-hints>
+            </c-minibuffer-head>
           <% else %>
-            <c-group id="mb-label-row" class="mb-label-row" phx-hook="MbHtml" data-event="mb_tab">
+            <c-minibuffer-head id="mb-label-row" class="mb-label-row" phx-hook="MbHtml" data-event="mb_tab">
               <%= case {Map.get(@state.minibuffer, :tabs, []), Map.get(@state.minibuffer, :legend, [])} do %>
                 <% {[_ | _], _} -> %>
                   {Phoenix.HTML.raw(Map.get(@state.minibuffer, :tabs_html) || "")}
-                  <c-text class="mb-tabs-hint"><c-action-key class="transient-legend-key">← →</c-action-key> tab</c-text>
+                  <c-key-hints class="mb-tabs-hint"><c-action-key class="transient-legend-key">← →</c-action-key> tab</c-key-hints>
                 <% {_, [_ | _] = legend} -> %>
                   <c-text :for={row <- legend} class="transient-legend"><c-action-key class="transient-legend-key">{row.key}</c-action-key> {row.label}</c-text>
                 <% _ -> %>
                   {label_row(@state.minibuffer)}
               <% end %>
-            </c-group>
+            </c-minibuffer-head>
           <% end %>
-          <c-group
+          <c-preview
             :if={Map.get(@state.minibuffer, :html)}
             id="mb-html"
             class="mb-html"
             phx-hook="MbHtml"
             data-selected={mb_selected_label(@state.minibuffer)}
-          >{Phoenix.HTML.raw(@state.minibuffer.html)}</c-group>
-          <c-group class={"mb-body #{if mb_rail_focused?(@state.minibuffer), do: "rail-focus"}"}>
+          >{Phoenix.HTML.raw(@state.minibuffer.html)}</c-preview>
+          <c-minibuffer-body class={"mb-body #{if mb_rail_focused?(@state.minibuffer), do: "rail-focus"}"}>
             <.dynamic_tag tag_name={if Enum.any?(@state.minibuffer.candidates, &(Map.get(&1, :kind) == "symbol")), do: "symbol-list", else: "c-completions"} aria-label={@state.minibuffer.prompt} id="mb-cands" class="mb-cands" phx-hook="SelectionScroll" style={"--mb-label-w: #{@state.minibuffer.label_width}ch"}>
               <%= for c <- @state.minibuffer.candidates do %>
                 <%= if Map.get(c, :kind) == "separator" do %>
-                  <c-group class="mb-sep"><c-text class="mb-sep-label">{c.label}</c-text></c-group>
+                  <c-minibuffer-sep class="mb-sep"><c-label class="mb-sep-label">{c.label}</c-label></c-minibuffer-sep>
                 <% else %>
                   <.dynamic_tag tag_name={if Map.get(c, :kind) == "symbol", do: "symbol-entry", else: "c-completion"}
                     {[{"selected", to_string(c.selected)}]} class={"mb-cand #{if c.selected, do: "selected"}"}
@@ -1621,30 +1621,30 @@ defmodule Compos.Ui.EditorLive do
                     {if Map.get(c, :kind) == "symbol", do: symbol_attrs(c), else: []}>
                     <%= if Map.get(c, :kind) == "symbol" do %>
                       <symbol-name class={"mb-label #{candidate_face_class(c)}"}>{c.label}</symbol-name>
-                      <c-text class="mb-hint"><symbol-kind>{symbol_fact(c, "kind")}</symbol-kind> · <symbol-location source={symbol_fact(c, "source")} line={symbol_fact(c, "line")}>L{symbol_fact(c, "line")}</symbol-location><%= if symbol_fact(c, "doc") != "" do %> — {symbol_fact(c, "doc")}<% end %></c-text>
+                      <c-hint class="mb-hint"><symbol-kind>{symbol_fact(c, "kind")}</symbol-kind> · <symbol-location source={symbol_fact(c, "source")} line={symbol_fact(c, "line")}>L{symbol_fact(c, "line")}</symbol-location><%= if symbol_fact(c, "doc") != "" do %> — {symbol_fact(c, "doc")}<% end %></c-hint>
                     <% else %>
-                      <c-text class={"mb-label #{candidate_face_class(c)}"}>{c.label}</c-text>
-                      <c-text class="mb-hint">{c.hint}</c-text>
+                      <c-label class={"mb-label #{candidate_face_class(c)}"}>{c.label}</c-label>
+                      <c-hint class="mb-hint">{c.hint}</c-hint>
                     <% end %>
                   </.dynamic_tag>
                 <% end %>
               <% end %>
             </.dynamic_tag>
-            <c-group
+            <c-minibuffer-rail
               :if={mb_geom(@state.minibuffer) == "modal" && mb_rail(@state.minibuffer)}
               id="mb-rail"
               class={"mb-preview mb-rail #{if mb_rail_focused?(@state.minibuffer), do: "focused"}"}
               phx-hook="SelectionScroll"
             >
               <%= with rail <- mb_rail(@state.minibuffer) do %>
-                <c-group class="mb-preview-title">{Map.get(rail, :title) || "buffers"}</c-group>
-                <c-group :for={row <- rail.rows} class={"mb-rail-row #{if row.selected, do: "selected"}"}>
-                  <c-text class="mb-rail-name">{row.label}</c-text>
-                  <c-text class="mb-rail-hint">{row.hint}</c-text>
-                </c-group>
+                <c-headline class="mb-preview-title">{Map.get(rail, :title) || "buffers"}</c-headline>
+                <c-item :for={row <- rail.rows} class={"mb-rail-row #{if row.selected, do: "selected"}"}>
+                  <c-label class="mb-rail-name">{row.label}</c-label>
+                  <c-hint class="mb-rail-hint">{row.hint}</c-hint>
+                </c-item>
               <% end %>
-            </c-group>
-            <c-group
+            </c-minibuffer-rail>
+            <c-minibuffer-preview
               :if={
                 mb_geom(@state.minibuffer) == "modal" && !mb_rail(@state.minibuffer) &&
                   mb_preview(@state.minibuffer)
@@ -1652,73 +1652,73 @@ defmodule Compos.Ui.EditorLive do
               class="mb-preview"
             >
               <%= with p <- mb_preview(@state.minibuffer) do %>
-                <c-group class="mb-preview-title">{p.title}</c-group>
-                <c-group :for={{k, v} <- p.facts} class="mb-preview-fact">
-                  <c-text class="mb-preview-k">{k}</c-text>
-                  <c-text class="mb-preview-v">{v}</c-text>
-                </c-group>
-                <c-group :if={p.note != ""} class="mb-preview-note">{p.note}</c-group>
+                <c-headline class="mb-preview-title">{p.title}</c-headline>
+                <c-field :for={{k, v} <- p.facts} class="mb-preview-fact">
+                  <c-label class="mb-preview-k">{k}</c-label>
+                  <c-value class="mb-preview-v">{v}</c-value>
+                </c-field>
+                <c-hint :if={p.note != ""} class="mb-preview-note">{p.note}</c-hint>
               <% end %>
-            </c-group>
-          </c-group>
-          <c-group class={"mb-input-row #{if Map.get(@state.minibuffer, :prompt_sel), do: "selected"}"}>
-            <c-text class="prompt">{@state.minibuffer.prompt}</c-text>
-            <c-text class="mb-input"><%= with {pre, cur, post} <- mb_split(@state.minibuffer) do %>{pre}<c-cursor class="cursor">{cur}</c-cursor>{post}<% end %></c-text>
+            </c-minibuffer-preview>
+          </c-minibuffer-body>
+          <c-minibuffer-input class={"mb-input-row #{if Map.get(@state.minibuffer, :prompt_sel), do: "selected"}"}>
+            <c-prompt class="prompt">{@state.minibuffer.prompt}</c-prompt>
+            <c-input class="mb-input"><%= with {pre, cur, post} <- mb_split(@state.minibuffer) do %>{pre}<c-cursor class="cursor">{cur}</c-cursor>{post}<% end %></c-input>
             <c-text class="mb-spacer"></c-text>
-            <c-text :if={frame_file_path(@state)} class="ml-frame-path" title={frame_file_path(@state)}>{frame_file_path(@state)}</c-text>
-            <c-text class="mb-count">{count_text(@state.minibuffer)}</c-text>
-          </c-group>
-        </c-group>
-      </c-group>
+            <c-field :if={frame_file_path(@state)} name="path" class="ml-frame-path" title={frame_file_path(@state)}>{frame_file_path(@state)}</c-field>
+            <c-metric class="mb-count">{count_text(@state.minibuffer)}</c-metric>
+          </c-minibuffer-input>
+        </c-minibuffer>
+      </c-modal>
       <% else %>
         <%= if @state.transient && @state.transient[:groups] do %>
-          <c-minibuffer class={"mb-panel palette mb-geom-modal transient-panel #{if @state.transient[:detail], do: "with-rail"} #{if @state.transient[:layout] not in [nil, ""], do: "transient-layout-#{@state.transient.layout}"}"}>
-            <c-group class="transient-head">
-              <c-text class="transient-title">{@state.transient.title}</c-text>
-              <c-text :if={@state.transient[:subtitle] not in [nil, ""]} class="transient-subtitle">{@state.transient.subtitle}</c-text>
+          <c-transient class={"mb-panel palette mb-geom-modal transient-panel #{if @state.transient[:detail], do: "with-rail"} #{if @state.transient[:layout] not in [nil, ""], do: "transient-layout-#{@state.transient.layout}"}"}>
+            <c-header class="transient-head">
+              <c-headline class="transient-title">{@state.transient.title}</c-headline>
+              <c-hint :if={@state.transient[:subtitle] not in [nil, ""]} class="transient-subtitle">{@state.transient.subtitle}</c-hint>
               <c-text class="transient-head-spacer"></c-text>
-              <c-text :if={@state.transient[:chips] not in [nil, []]} class="transient-chips">
-                <c-text :for={chip <- @state.transient.chips} class={"transient-chip #{if chip.active, do: "active"}"}>{chip.label}</c-text>
-              </c-text>
-              <c-text :if={@state.transient[:context] not in [nil, ""]} class="transient-context">{@state.transient.context}</c-text>
-            </c-group>
-            <c-group class="transient-body">
-              <c-group id="transient-groups" class="transient-groups" phx-hook="SelectionScroll">
+              <c-chips :if={@state.transient[:chips] not in [nil, []]} class="transient-chips">
+                <c-badge :for={chip <- @state.transient.chips} class={"transient-chip #{if chip.active, do: "active"}"}>{chip.label}</c-badge>
+              </c-chips>
+              <c-hint :if={@state.transient[:context] not in [nil, ""]} class="transient-context">{@state.transient.context}</c-hint>
+            </c-header>
+            <c-minibuffer-body class="transient-body">
+              <c-list id="transient-groups" class="transient-groups" phx-hook="SelectionScroll">
                 <c-group :for={column <- transient_columns(@state.transient)} class="transient-column">
                   <section :for={group <- Enum.filter(@state.transient.groups, &(&1.title in column))} class="transient-group">
-                    <c-group class="transient-group-title">{group.title}</c-group>
+                    <c-headline class="transient-group-title">{group.title}</c-headline>
                     <.dynamic_tag
                       :for={item <- group.items}
-                      tag_name={if "action-button" in String.split(item.behavior), do: "button", else: "c-group"}
+                      tag_name={if "action-button" in String.split(item.behavior), do: "button", else: "c-item"}
                       phx-click="transient_pick"
                       phx-value-i={item[:index]}
                       class={"transient-item #{if item.selected, do: "selected"} #{item.behavior}"}
                     >
                       <c-action-key class="transient-key">{item.key}</c-action-key>
-                      <c-text class="transient-description">{item.description}</c-text>
-                      <c-text :if={item.value != ""} class="transient-value">{item.value}</c-text>
+                      <c-label class="transient-description">{item.description}</c-label>
+                      <c-value :if={item.value != ""} class="transient-value">{item.value}</c-value>
                     </.dynamic_tag>
                   </section>
                 </c-group>
-              </c-group>
+              </c-list>
               <aside :if={@state.transient[:detail]} class="transient-rail">
-                <c-group class="transient-rail-title">{@state.transient.detail.title}</c-group>
-                <c-group :for={row <- @state.transient.detail.rows} class={"transient-rail-row #{row.tone}"}>
-                  <c-text class="transient-rail-k">{row.k}</c-text>
-                  <c-text class="transient-rail-v">{row.v}</c-text>
-                </c-group>
-                <c-group :if={@state.transient.detail.note != ""} class="transient-rail-note">{@state.transient.detail.note}</c-group>
+                <c-headline class="transient-rail-title">{@state.transient.detail.title}</c-headline>
+                <c-field :for={row <- @state.transient.detail.rows} class={"transient-rail-row #{row.tone}"}>
+                  <c-label class="transient-rail-k">{row.k}</c-label>
+                  <c-value class="transient-rail-v">{row.v}</c-value>
+                </c-field>
+                <c-hint :if={@state.transient.detail.note != ""} class="transient-rail-note">{@state.transient.detail.note}</c-hint>
               </aside>
-            </c-group>
-            <c-group class="transient-help">
+            </c-minibuffer-body>
+            <c-key-hints class="transient-help">
               <c-text
                 :for={row <- @state.transient[:legend] || []}
                 class="transient-legend"
                 phx-click={if transient_legend_key(row.key), do: "key"}
                 phx-value-k={transient_legend_key(row.key)}
               ><c-action-key class="transient-legend-key">{row.key}</c-action-key> {row.label}</c-text>
-            </c-group>
-          </c-minibuffer>
+            </c-key-hints>
+          </c-transient>
         <% else %>
         <% end %>
       <% end %>
@@ -1734,7 +1734,7 @@ defmodule Compos.Ui.EditorLive do
   # key hints live in the echo area, so a message never moves a tab.
   defp frame_header_line(assigns) do
     ~M"""
-    <c-statusbar class="echo-bar">
+    <c-framebar class="echo-bar">
       <c-action
         class={"ml-wordmark #{if assigns[:app_menu] && !assigns[:menu_open], do: "open"}"}
         title="compos menu"
@@ -1756,7 +1756,7 @@ defmodule Compos.Ui.EditorLive do
         phx-value-id="groups"
       >{(Enum.find(@tabs.tabs, & &1.current) || %{label: ""}).label}<svg class="ml-wordmark-caret" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg></c-action>
       <c-text class="ml-divider"></c-text>
-      <c-group :if={@menu_titles != []} class={"ml-menubar #{if @menu_armed, do: "armed"} #{if @menu_leading, do: "leading"}"} role="menubar">
+      <c-menubar :if={@menu_titles != []} class={"ml-menubar #{if @menu_armed, do: "armed"} #{if @menu_leading, do: "leading"}"} role="menubar">
         <c-action-key class="ml-menu-leader" title="SPC and a highlighted letter open that menu">SPC</c-action-key>
         <c-action
           :for={{id, label, key} <- @menu_titles}
@@ -1767,7 +1767,7 @@ defmodule Compos.Ui.EditorLive do
           phx-click="menu_bar_open"
           phx-value-id={id}
         ><%= case menu_title_split(label, key) do %><% {k, rest} -> %><c-action-key class="ml-menu-key">{k}</c-action-key>{rest}<% nil -> %><c-action-key :if={key != ""} class="ml-menu-key ml-menu-key-apart">{key}</c-action-key>{String.downcase(label)}<% end %></c-action>
-      </c-group>
+      </c-menubar>
       <%!-- the groups as tabs show only while a walk steps through them --%>
       <c-tabs :if={@tabs.tabs != [] and chrome(@state, "tabs-walk", "") != ""} class="ml-tabs" data-walk={chrome(@state, "tabs-walk", "") != ""}>
         <c-tab
@@ -1790,8 +1790,8 @@ defmodule Compos.Ui.EditorLive do
         class={"ml-bell #{if chrome(@state, "notifications-unread", "") != "", do: "ml-bell-unread"}"}
         title="notifications (M-x notifications)"
         phx-click="notifications_bell"
-      ><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v3L2 11.5v.5h12v-.5L12.5 9V6A4.5 4.5 0 0 0 8 1.5zM6.5 13a1.5 1.5 0 0 0 3 0z" fill="currentColor"/></svg><c-text :if={chrome(@state, "notifications-unread", "") != ""} class="ml-bell-count">{chrome(@state, "notifications-unread", "")}</c-text></c-action>
-    </c-statusbar>
+      ><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 1.5a4.5 4.5 0 0 0-4.5 4.5v3L2 11.5v.5h12v-.5L12.5 9V6A4.5 4.5 0 0 0 8 1.5zM6.5 13a1.5 1.5 0 0 0 3 0z" fill="currentColor"/></svg><c-metric :if={chrome(@state, "notifications-unread", "") != ""} class="ml-bell-count">{chrome(@state, "notifications-unread", "")}</c-metric></c-action>
+    </c-framebar>
     """
   end
 
@@ -1802,7 +1802,7 @@ defmodule Compos.Ui.EditorLive do
 
   defp frame_app_menu(assigns) do
     ~M"""
-    <c-group class="app-menu-backdrop" phx-click="app_menu_close"></c-group>
+    <c-menu-backdrop class="app-menu-backdrop" phx-click="app_menu_close"></c-menu-backdrop>
     <nav id="compos-app-menu" class="app-menu" role="menu" aria-label="compos menu" phx-hook="AppMenu">
       <.app_menu_list items={@menu} />
     </nav>
@@ -1814,21 +1814,21 @@ defmodule Compos.Ui.EditorLive do
     <%= for entry <- @items do %>
       <%= case entry do %>
         <% %{kind: :sep} -> %>
-          <c-group class="app-menu-sep" role="separator"></c-group>
+          <c-menu-sep class="app-menu-sep" role="separator"></c-menu-sep>
         <% %{kind: :note, label: label} -> %>
-          <c-text class="app-menu-note">{label}</c-text>
+          <c-hint class="app-menu-note">{label}</c-hint>
         <% %{kind: :submenu, id: id, label: label, hint: hint, children: children} -> %>
-          <c-group class="app-menu-branch" data-menu-id={id}>
+          <c-menu-branch class="app-menu-branch" data-menu-id={id}>
             <button type="button" class="app-menu-parent" role="menuitem" aria-haspopup="menu">
               <c-text class="app-menu-check" aria-hidden="true"></c-text>
-              <c-text class="app-menu-label">{label}</c-text>
-              <c-text :if={hint != ""} class="app-menu-hint">{hint}</c-text>
+              <c-label class="app-menu-label">{label}</c-label>
+              <c-hint :if={hint != ""} class="app-menu-hint">{hint}</c-hint>
               <svg class="app-menu-arrow" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M3.5 2L6.5 5L3.5 8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg>
             </button>
-            <c-group class="app-submenu" role="menu" aria-label={label}>
+            <c-menu class="app-submenu" role="menu" aria-label={label}>
               <.app_menu_list items={children} />
-            </c-group>
-          </c-group>
+            </c-menu>
+          </c-menu-branch>
         <% %{kind: :item, id: id, label: label, key: key, checked: checked, hint: hint} -> %>
           <button
             type="button"
@@ -1840,8 +1840,8 @@ defmodule Compos.Ui.EditorLive do
             <c-text class="app-menu-check" aria-hidden="true">
               <svg :if={checked} viewBox="0 0 10 10" width="10" height="10"><path d="M1.8 5.2L4.1 7.5L8.2 2.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" /></svg>
             </c-text>
-            <c-text class="app-menu-label">{label}</c-text>
-            <c-text :if={hint != ""} class="app-menu-hint">{hint}</c-text>
+            <c-label class="app-menu-label">{label}</c-label>
+            <c-hint :if={hint != ""} class="app-menu-hint">{hint}</c-hint>
             <c-action-key :if={key != ""} class="app-menu-key">{key}</c-action-key>
           </button>
       <% end %>
@@ -1874,28 +1874,28 @@ defmodule Compos.Ui.EditorLive do
     <%!-- Always drawn, empty when no notice shows: a box that comes and
          goes before the windows makes the patch move them, and a moved
          window loses every scroll in it. --%>
-    <c-group id="notices" class="notices" role="status" aria-live="polite"
+    <c-notices id="notices" class="notices" role="status" aria-live="polite"
       style={if notices(@state) == [], do: "display: none"}>
-      <c-group :for={{seq, source, title, body} <- notices(@state)} id={"notice-" <> seq}
+      <c-notice :for={{seq, source, title, body} <- notices(@state)} id={"notice-" <> seq}
         class={if notice_folded?(@state, seq), do: "notice folded", else: "notice"}
         phx-click={if notice_folded?(@state, seq), do: "notice_act", else: "notice_click"} phx-value-seq={seq} phx-value-n="fold">
-        <c-text class="notice-source">{source}</c-text>
-        <c-group class="notice-controls">
+        <c-label class="notice-source">{source}</c-label>
+        <c-notice-controls class="notice-controls">
           <button type="button" class="notice-control notice-fold" phx-click="notice_act" phx-value-seq={seq} phx-value-n="fold"
             title={if notice_folded?(@state, seq), do: "Unfold", else: "Fold to one line"}
             aria-label={if notice_folded?(@state, seq), do: "Unfold", else: "Fold to one line"}
             aria-expanded={to_string(not notice_folded?(@state, seq))}>{if notice_folded?(@state, seq), do: "+", else: "−"}</button>
           <button type="button" class="notice-control notice-hide" phx-click="notice_act" phx-value-seq={seq} phx-value-n="hide"
             title="Hide; the bell keeps it" aria-label="Hide; the bell keeps it">×</button>
-        </c-group>
-        <c-text class="notice-title">{title}</c-text>
-        <c-text :if={body != ""} class="notice-body">{body}</c-text>
-        <c-group :if={notice_actions(@state, seq) != []} class="notice-actions">
+        </c-notice-controls>
+        <c-headline class="notice-title">{title}</c-headline>
+        <c-message-body :if={body != ""} class="notice-body">{body}</c-message-body>
+        <c-notice-actions :if={notice_actions(@state, seq) != []} class="notice-actions">
           <button :for={{label, n} <- Enum.with_index(notice_actions(@state, seq))} type="button" class="notice-action"
             phx-click="notice_act" phx-value-seq={seq} phx-value-n={n}>{label}</button>
-        </c-group>
-      </c-group>
-    </c-group>
+        </c-notice-actions>
+      </c-notice>
+    </c-notices>
     """
   end
 
@@ -1922,16 +1922,16 @@ defmodule Compos.Ui.EditorLive do
   defp frame_keycast(assigns) do
     ~M"""
     <%!-- Always drawn, hidden when empty, for the reason the notices are. --%>
-    <c-group id="keycast" class="keycast" aria-hidden="true"
+    <c-keycast id="keycast" class="keycast" aria-hidden="true"
       style={if chrome(@state, "show-keys") == [] and !keycast_pending(@state), do: "display: none"}>
-      <c-group :for={[keys, count] <- chrome(@state, "show-keys")} class="keycast-entry">
+      <c-keycast-entry :for={[keys, count] <- chrome(@state, "show-keys")} class="keycast-entry">
         <c-action-key class="keycast-keys">{keys}</c-action-key>
-        <c-text :if={count != ""} class="keycast-count">{count}</c-text>
-      </c-group>
-      <c-group :if={keycast_pending(@state)} class="keycast-entry keycast-pending">
+        <c-metric :if={count != ""} class="keycast-count">{count}</c-metric>
+      </c-keycast-entry>
+      <c-keycast-entry :if={keycast_pending(@state)} class="keycast-entry keycast-pending">
         <c-action-key class="keycast-keys">{keycast_pending(@state)}</c-action-key>
-      </c-group>
-    </c-group>
+      </c-keycast-entry>
+    </c-keycast>
     """
   end
 
@@ -2453,13 +2453,13 @@ defmodule Compos.Ui.EditorLive do
 
     ~M"""
     <c-split class={"split #{@node.dir}"}>
-      <c-group class="split-child" style={"flex: #{@ratio} 1 0%"}>
+      <c-pane class="split-child" style={"flex: #{@ratio} 1 0%"}>
         <.tree node={@first} active={@active} completion={@completion} />
-      </c-group>
-      <c-group class="split-child" style={"flex: #{1.0 - @ratio} 1 0%"}>
-        <c-group :if={@can_resize} class="split-handle" data-split-handle="h" aria-hidden="true"></c-group>
+      </c-pane>
+      <c-pane class="split-child" style={"flex: #{1.0 - @ratio} 1 0%"}>
+        <c-split-handle :if={@can_resize} class="split-handle" data-split-handle="h" aria-hidden="true"></c-split-handle>
         <.tree node={@second} active={@active} completion={@completion} />
-      </c-group>
+      </c-pane>
     </c-split>
     """
   end
@@ -2521,14 +2521,14 @@ defmodule Compos.Ui.EditorLive do
       data-editing={to_string(Map.get(@node, :editing, false))}
       data-arrow-keys={to_string(Map.get(@node, :arrow_keys, false))}
     >
-      <c-group :if={Map.get(@node, :flash)} id={"window-flash-#{@node.id}-#{@node.flash.nonce}"}
+      <c-window-flash :if={Map.get(@node, :flash)} id={"window-flash-#{@node.id}-#{@node.flash.nonce}"}
         class="window-flash" aria-hidden="true">
-        <c-group class="window-flash-card">
-          <c-text class="window-flash-title">{@node.flash.title}</c-text>
-          <c-text :if={@node.flash.summary != ""} class="window-flash-summary">{@node.flash.summary}</c-text>
-          <c-text class={"window-flash-state #{@node.flash.state |> String.split(" ") |> hd()}"}>{String.replace(@node.flash.state, "-", " ")}</c-text>
-        </c-group>
-      </c-group>
+        <c-card class="window-flash-card">
+          <c-headline class="window-flash-title">{@node.flash.title}</c-headline>
+          <c-hint :if={@node.flash.summary != ""} class="window-flash-summary">{@node.flash.summary}</c-hint>
+          <c-status class={"window-flash-state #{@node.flash.state |> String.split(" ") |> hd()}"}>{String.replace(@node.flash.state, "-", " ")}</c-status>
+        </c-card>
+      </c-window-flash>
       <%!-- Dismissal is one key and it costs no row. The q rides the top
              right corner of the window, on the empty end of whatever headline
              the buffer draws for itself. Nobody needs the word Back. --%>
@@ -2536,7 +2536,7 @@ defmodule Compos.Ui.EditorLive do
         phx-value-win={@node.id} phx-value-cmd="dismiss-buffer"
         aria-label="Dismiss child or go back (q)"><kbd>q</kbd></button>
       <c-headerline :if={@node.header_line} class="buffer-header">{@node.header_line}</c-headerline>
-      <c-group :if={@node.dash || @node.dashboard_line_blocks} class="dash-top">
+      <c-dashboard :if={@node.dash || @node.dashboard_line_blocks} class="dash-top">
         <%!-- The window's header line: identity. Scheme builds every block
                (dashboard-line-blocks): the group pin, the title, the open
                change, the cua/focus tag and the one switcher. data-pin marks
@@ -2553,27 +2553,27 @@ defmodule Compos.Ui.EditorLive do
         >
           <.blk :for={b <- @node.dashboard_line_blocks || []} b={block_view(b)} line={-1} win={@node.id} />
         </c-headerline>
-        <c-group :if={@node.dash} class="dash-live">
-          <c-text>L{@line}:C{@col}</c-text>
-          <c-text>point {@node.point}</c-text>
-          <c-text>{ml_bytes(Map.get(@node, :size) || @node.text)}</c-text>
-          <c-text>{pct(@node)}</c-text>
-          <c-text :if={@node.modified} class="dash-live-mod">modified</c-text>
-        </c-group>
+        <c-toolbar :if={@node.dash} class="dash-live">
+          <c-position>L{@line}:C{@col}</c-position>
+          <c-metric>point {@node.point}</c-metric>
+          <c-metric>{ml_bytes(Map.get(@node, :size) || @node.text)}</c-metric>
+          <c-metric>{pct(@node)}</c-metric>
+          <c-status :if={@node.modified} class="dash-live-mod">modified</c-status>
+        </c-toolbar>
         <%!-- The modes card is the dashboard's own, built in Scheme beside
                the group, tools and llm cards. A second one drawn here said
                the same thing twice. --%>
         <%= case @node.dash do %>
           <% [head | cards] -> %>
             <.blk b={block_view(head)} line={0} win={@node.id} />
-            <c-group class="dash-grid">
+            <c-list class="dash-grid">
               <.blk :for={b <- Enum.map(cards, &block_view/1)} b={b} line={0} win={@node.id} />
-            </c-group>
+            </c-list>
           <% _ -> %>
         <% end %>
-      </c-group>
+      </c-dashboard>
       <%= if @node.render_mode == "terminal" do %>
-        <c-group
+        <c-terminal
           class="terminal-view"
           id={"terminal-#{@node.id}-#{@node.buffer}"}
           phx-hook="Terminal"
@@ -2581,7 +2581,7 @@ defmodule Compos.Ui.EditorLive do
           data-buffer={@node.buffer}
           data-win={@node.id}
           data-scroll={scroll_request(@node)}
-        ></c-group>
+        ></c-terminal>
       <% else %>
       <%= if @node.render_mode == "blocks" and Map.has_key?(@node, :blk) do %>
         <%!-- a c-buffer root is a static tag: a dynamic tag re-sends its
@@ -2688,6 +2688,7 @@ defmodule Compos.Ui.EditorLive do
             class={"line line-content semantic-direct #{ln.row} #{if ln.current, do: "hl-line"} #{if ln.selected, do: "selected-line"}"}
             data-s={ln.start} data-line={ln.num} {[{"selected", to_string(ln.current)}]}><.semantic_line id_prefix={"sg-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} direct={true} /></.dynamic_tag>
         <% else %>
+        <%= if group.grouped do %>
         <.dynamic_tag tag_name={group.tag} class="semantic-record" style="display: contents" {group.attrs}>
         <c-line
           :for={ln <- group.lines}
@@ -2695,27 +2696,55 @@ defmodule Compos.Ui.EditorLive do
           class={"line #{ln.row} #{if ln.current, do: "hl-line"} #{if ln.selected, do: "selected-line"}"}
           data-s={ln.start}
         >
-          <c-text class="linenum" contenteditable="false">{ln.num}</c-text>
-          <c-text class="line-content"><.semantic_line id_prefix={"sg-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} /><br
+          <c-linenum class="linenum" contenteditable="false">{ln.num}</c-linenum>
+          <c-line-content class="line-content"><.semantic_line id_prefix={"sg-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} /><br
               :if={ln.segs == []}
               class="empty-row"
-            /><%= if @active? && @completion && ln.at_point do %><c-text
+            /><%= if @active? && @completion && ln.at_point do %><c-completion-popup
               class="cap-pop"
               contenteditable="false"
               style={"left: #{pop_col(@node.text, ln.start, @completion.start)}ch"}
-            ><c-text class="cap-title">completion-at-point · {@completion.total}</c-text><c-text
+            ><c-headline class="cap-title">completion-at-point · {@completion.total}</c-headline><c-completion
               :for={c <- @completion.candidates}
               class={"cap-row #{if c.selected, do: "selected"}"}
-            ><c-text class="cap-label">{c.label}</c-text><c-text class="cap-kind">{c.hint}</c-text></c-text><c-text
+            ><c-label class="cap-label">{c.label}</c-label><c-hint class="cap-kind">{c.hint}</c-hint></c-completion><c-completion-doc
               :for={c <- @completion.candidates}
               :if={c.selected}
               class="cap-doc"
               popover="manual"
               role="note"
               aria-label="Completion documentation"
-            ><c-text class="cap-doc-name">{c.label}</c-text><c-text class="cap-doc-body">{completion_doc(c)}</c-text></c-text></c-text><% end %></c-text>
+            ><c-headline class="cap-doc-name">{c.label}</c-headline><c-message-body class="cap-doc-body">{completion_doc(c)}</c-message-body></c-completion-doc></c-completion-popup><% end %></c-line-content>
         </c-line>
         </.dynamic_tag>
+        <% else %>
+        <c-line
+          :for={ln <- group.lines}
+          id={"ln-#{@node.id}-#{ln.num}"}
+          class={"line #{ln.row} #{if ln.current, do: "hl-line"} #{if ln.selected, do: "selected-line"}"}
+          data-s={ln.start}
+        >
+          <c-linenum class="linenum" contenteditable="false">{ln.num}</c-linenum>
+          <c-line-content class="line-content"><.semantic_line id_prefix={"sg-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} /><br
+              :if={ln.segs == []}
+              class="empty-row"
+            /><%= if @active? && @completion && ln.at_point do %><c-completion-popup
+              class="cap-pop"
+              contenteditable="false"
+              style={"left: #{pop_col(@node.text, ln.start, @completion.start)}ch"}
+            ><c-headline class="cap-title">completion-at-point · {@completion.total}</c-headline><c-completion
+              :for={c <- @completion.candidates}
+              class={"cap-row #{if c.selected, do: "selected"}"}
+            ><c-label class="cap-label">{c.label}</c-label><c-hint class="cap-kind">{c.hint}</c-hint></c-completion><c-completion-doc
+              :for={c <- @completion.candidates}
+              :if={c.selected}
+              class="cap-doc"
+              popover="manual"
+              role="note"
+              aria-label="Completion documentation"
+            ><c-headline class="cap-doc-name">{c.label}</c-headline><c-message-body class="cap-doc-body">{completion_doc(c)}</c-message-body></c-completion-doc></c-completion-popup><% end %></c-line-content>
+        </c-line>
+        <% end %>
         <% end %>
         <% end %>
       </.dynamic_tag>
@@ -2725,22 +2754,23 @@ defmodule Compos.Ui.EditorLive do
       <% end %>
       <% end %>
       <% end %>
-      <c-group :if={@node.footer_line || Map.get(@node, :footer_line_blocks)} class="buffer-footer">
+      <c-footerline :if={@node.footer_line || Map.get(@node, :footer_line_blocks)} class="buffer-footer">
         <.blk :for={b <- Map.get(@node, :footer_line_blocks) || []} b={block_view(b)} line={-1} win={@node.id} />
         {@node.footer_line}
-      </c-group>
+      </c-footerline>
       <%!-- The mode line is Scheme's mode-line-format (appearance.scm): a list
              of constructs in order. The view draws each construct and fills
              the %-constructs only it can know: %I the size, %l the line,
              %c the column, %p the scroll position. --%>
       <c-modeline class="modeline"><%= for {name, args} <- ml_format(@node) do %><%= case name do %>
-        <% "dot" -> %><c-text
+        <% "dot" -> %><c-action
           class={"ml-dot #{if @node.modified, do: "modified"}"}
+          role="button"
           title={@node.buffer}
           phx-click="ui_cmd"
           phx-value-win={@node.id}
           phx-value-cmd="modeline-expand"
-        ></c-text>
+        ></c-action>
         <% "project" -> %><c-field name="project" :if={@node.modeline_project && @node.modeline_project != ""} class="ml-project">{@node.modeline_project}</c-field>
         <% "selected" -> %><c-status state="selected" :if={@node.selected} class="ml-mode ml-selected">{ml_arg(args)}</c-status>
         <% "preview" -> %><c-mode :if={@node.render_mode in ["html", "markdown"]} class="ml-mode">{ml_arg(args)}</c-mode>
@@ -2751,9 +2781,9 @@ defmodule Compos.Ui.EditorLive do
           phx-value-win={@node.id}
           phx-value-buf={@node.buffer}
         >{@node.modeline_info}</c-field>
-        <% "facts" -> %><c-group :if={@facts != []} class="ml-facts">
+        <% "facts" -> %><c-properties :if={@facts != []} class="ml-facts">
           <c-field :for={{k, v, tone, rank} <- @facts} name={k} class="ml-fact" tone={tone} rank={rank}><c-label class="ml-fact-k">{k}</c-label><c-value class={"ml-fact-v #{tone}"}>{v}</c-value></c-field>
-        </c-group>
+        </c-properties>
         <% "spacer" -> %><c-text class="mb-spacer"></c-text>
         <% "text" -> %><c-text class={Enum.at(args, 0)}>{ml_fill(Enum.at(args, 1), @node)}</c-text>
         <% "position" -> %><c-position class="ml-pos" line={@line} column={@col}><%= for {cls, txt} <- ml_position(args, @node) do %><%= if cls == "" do %>{txt}<% else %><c-text class={cls}>{txt}</c-text><% end %><% end %></c-position>
@@ -2922,13 +2952,13 @@ defmodule Compos.Ui.EditorLive do
   # block alone, and every other block's assigns are unchanged.
   defp blocks_body(assigns) do
     ~M"""
-    <c-buffer class="blocks-scroll"><.blk
+    <c-buffer-scroll class="blocks-scroll"><.blk
         :for={{b, input?} <- Enum.zip(@node.blk, @node.blk_inputs)}
         b={b}
         line={@node.blk_line}
         win={@node.id}
         ctx={if input?, do: blk_ctx(@node, @active?, @completion), else: blk_ctx(@node, false, nil) |> Map.delete(:input)}
-      /></c-buffer>
+      /></c-buffer-scroll>
     """
   end
 
@@ -2958,23 +2988,23 @@ defmodule Compos.Ui.EditorLive do
   # completion card opens upward, because the input sits at the foot.
   defp blk_node(%{b: %{input: true}} = assigns) do
     ~M"""
-    <c-input class={@b.class}><%= if @ctx[:input] do %>{@ctx.input.pre}<c-cursor
+    <c-input class={@b.class} {@b.attrs}><%= if @ctx[:input] do %>{@ctx.input.pre}<c-cursor
         :if={@ctx.input.cur != "" && Map.get(@ctx, :cursor, true)}
         class="cursor"
-      >{@ctx.input.cur}</c-cursor>{@ctx.input.post}<% end %></c-input><%= if @ctx[:completion] do %><c-text
+      >{@ctx.input.cur}</c-cursor>{@ctx.input.post}<% end %></c-input><%= if @ctx[:completion] do %><c-completion-popup
       class="cap-pop cap-pop-up"
       contenteditable="false"
-    ><c-text class="cap-title">completion-at-point · {@ctx.completion.total}</c-text><c-text
+    ><c-headline class="cap-title">completion-at-point · {@ctx.completion.total}</c-headline><c-completion
       :for={c <- @ctx.completion.candidates}
       class={"cap-row #{if c.selected, do: "selected"}"}
-    ><c-text class="cap-label">{c.label}</c-text><c-text class="cap-kind">{c.hint}</c-text></c-text><c-text
+    ><c-label class="cap-label">{c.label}</c-label><c-hint class="cap-kind">{c.hint}</c-hint></c-completion><c-completion-doc
       :for={c <- @ctx.completion.candidates}
       :if={c.selected}
       class="cap-doc"
       popover="manual"
       role="note"
       aria-label="Completion documentation"
-    ><c-text class="cap-doc-name">{c.label}</c-text><c-text class="cap-doc-body">{completion_doc(c)}</c-text></c-text></c-text><% end %><c-key-hints
+    ><c-headline class="cap-doc-name">{c.label}</c-headline><c-message-body class="cap-doc-body">{completion_doc(c)}</c-message-body></c-completion-doc></c-completion-popup><% end %><c-key-hints
       :if={@b.hint && (@ctx[:input] == nil or (@ctx.input.pre == "" and @ctx.input.post == ""))}
       class="input-hint"
     >{@b.hint}</c-key-hints>
@@ -3028,11 +3058,11 @@ defmodule Compos.Ui.EditorLive do
   # inside the range — and, when it also has an anchor, a data-current
   # attribute the scroll hook follows.
   defp blk_node(%{b: %{tag: "pre"}} = assigns) do
-    ~M|<pre class={blk_class(@b, @line)}>{@b.text}</pre>|
+    ~M|<pre class={blk_class(@b, @line)} {@b.attrs}>{@b.text}</pre>|
   end
 
   defp blk_node(%{b: %{tag: "span"}} = assigns) do
-    ~M|<c-text class={blk_class(@b, @line)}><.dynamic_tag :for={{c, t, tag} <- @b.semantic_segs} tag_name={tag} class={c} {[{"face", block_faces(c)}]}>{t}</.dynamic_tag><%= if @b.text do %>{@b.text}<% end %></c-text>|
+    ~M|<c-text class={blk_class(@b, @line)} phx-click={@b.click && "block_click"} phx-value-win={@b.click && @win} phx-value-id={@b.click} {@b.attrs}><.dynamic_tag :for={{c, t, tag} <- @b.semantic_segs} tag_name={tag} class={c} {[{"face", block_faces(c)}]}>{t}</.dynamic_tag><%= if @b.text do %>{@b.text}<% end %></c-text>|
   end
 
   defp blk_node(%{b: %{tag: "div"}} = assigns) do
@@ -3198,15 +3228,15 @@ defmodule Compos.Ui.EditorLive do
     {tagged, _} = Enum.map_reduce(lines, records, fn line, remaining ->
       remaining = Enum.drop_while(remaining, fn {_, stop, _} -> stop <= line.start end)
       block = case remaining do
-        [{start, _, block} | _] when start <= line.start -> Map.put(block, :record_start, start)
-        _ -> %{tag: "c-group", attrs: [], fields: [], direct: false}
+        [{start, _, block} | _] when start <= line.start -> Map.merge(block, %{record_start: start, grouped: true})
+        _ -> %{tag: "c-group", attrs: [], fields: [], direct: false, grouped: false}
       end
       {{block, line}, remaining}
     end)
     tagged
-    |> Enum.chunk_by(fn {block, _} -> {block.tag, block.attrs, Map.get(block, :record_start)} end)
+    |> Enum.chunk_by(fn {block, _} -> {block.grouped, block.tag, block.attrs, Map.get(block, :record_start)} end)
     |> Enum.map(fn [{block, _} | _] = chunk ->
-      %{tag: block.tag, attrs: block.attrs, fields: block.fields, direct: block.direct, lines: Enum.map(chunk, &elem(&1, 1))}
+      %{tag: block.tag, attrs: block.attrs, fields: block.fields, direct: block.direct, grouped: block.grouped, lines: Enum.map(chunk, &elem(&1, 1))}
     end)
   end
 
@@ -3937,27 +3967,27 @@ defmodule Compos.Ui.EditorLive do
     ~M"""
     <c-headerline :if={@node.header_line} class="buffer-header">{@node.header_line}</c-headerline>
     <c-buffer :if={@node.blk_root.tag == "c-buffer"} class={"blocks-view #{@node.blk_root.class}"} style={@node.style} {@node.blk_root.attrs}>
-      <c-buffer class="blocks-scroll"><.blk
+      <c-buffer-scroll class="blocks-scroll"><.blk
           :for={{b, input?} <- Enum.zip(@node.blk, @node.blk_inputs)}
           b={b}
           line={@node.blk_line}
           win={@node.id}
           ctx={static_blk_ctx(@node, input?)}
-        /></c-buffer>
+        /></c-buffer-scroll>
     </c-buffer>
     <.dynamic_tag :if={@node.blk_root.tag != "c-buffer"} tag_name={@node.blk_root.tag} class={"blocks-view #{@node.blk_root.class}"} style={@node.style} {@node.blk_root.attrs}>
-      <c-buffer class="blocks-scroll"><.blk
+      <c-buffer-scroll class="blocks-scroll"><.blk
           :for={{b, input?} <- Enum.zip(@node.blk, @node.blk_inputs)}
           b={b}
           line={@node.blk_line}
           win={@node.id}
           ctx={static_blk_ctx(@node, input?)}
-        /></c-buffer>
+        /></c-buffer-scroll>
     </.dynamic_tag>
-    <c-group :if={@node.footer_line || Map.get(@node, :footer_line_blocks)} class="buffer-footer">
+    <c-footerline :if={@node.footer_line || Map.get(@node, :footer_line_blocks)} class="buffer-footer">
       <.blk :for={b <- Map.get(@node, :footer_line_blocks) || []} b={block_view(b)} line={-1} win={@node.id} ctx={%{live: false}} />
       {@node.footer_line}
-    </c-group>
+    </c-footerline>
     """
   end
 
@@ -3978,23 +4008,34 @@ defmodule Compos.Ui.EditorLive do
           class={"line line-content semantic-direct #{ln.row} #{if ln.current, do: "hl-line"} #{if ln.selected, do: "selected-line"}"}
           data-s={ln.start} data-line={ln.num} {[{"selected", to_string(ln.current)}]}><.semantic_line id_prefix={"ov-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} direct={true} /></.dynamic_tag>
       <% else %>
+      <%= if group.grouped do %>
       <.dynamic_tag tag_name={group.tag} class="semantic-record" style="display: contents" {group.attrs}>
       <c-line
         :for={ln <- group.lines}
         class={"line #{ln.row} #{if ln.current, do: "hl-line"} #{if ln.selected, do: "selected-line"}"}
         data-s={ln.start}
       >
-        <c-text class="linenum">{ln.num}</c-text>
-        <c-text class="line-content"><.semantic_line id_prefix={"ov-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} /><br :if={ln.segs == []} class="empty-row" /></c-text>
+        <c-linenum class="linenum">{ln.num}</c-linenum>
+        <c-line-content class="line-content"><.semantic_line id_prefix={"ov-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} /><br :if={ln.segs == []} class="empty-row" /></c-line-content>
       </c-line>
       </.dynamic_tag>
+      <% else %>
+      <c-line
+        :for={ln <- group.lines}
+        class={"line #{ln.row} #{if ln.current, do: "hl-line"} #{if ln.selected, do: "selected-line"}"}
+        data-s={ln.start}
+      >
+        <c-linenum class="linenum">{ln.num}</c-linenum>
+        <c-line-content class="line-content"><.semantic_line id_prefix={"ov-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} /><br :if={ln.segs == []} class="empty-row" /></c-line-content>
+      </c-line>
+      <% end %>
       <% end %>
       <% end %>
     </.dynamic_tag>
-    <c-group :if={@node.footer_line || Map.get(@node, :footer_line_blocks)} class="buffer-footer">
+    <c-footerline :if={@node.footer_line || Map.get(@node, :footer_line_blocks)} class="buffer-footer">
       <.blk :for={b <- Map.get(@node, :footer_line_blocks) || []} b={block_view(b)} line={-1} win={@node.id} ctx={%{live: false}} />
       {@node.footer_line}
-    </c-group>
+    </c-footerline>
     """
   end
 

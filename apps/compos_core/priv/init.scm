@@ -85,6 +85,8 @@
 ;; the event log: agents publish their status on it, so it follows the
 ;; chats table, whose status hook feeds it
 (require 'events)
+;; built-in SMTP server, local mail store, and outbound retry queue
+(require 'smtp)
 ;; jobs on a clock; the workflow "cron" runs them, so it follows workflows
 (require 'cron)
 (require 'events-demo)

@@ -35,7 +35,8 @@
 
 (defcustom 'sidebar-side "left"
   "The edge of the frame the sidebar stands on: \"left\" or \"right\"."
-  'group 'windows 'type 'string)
+  'group 'windows 'type 'string
+  'set (lambda (_) (when (boundp 'sidebar--sync-side!) (sidebar--sync-side!))))
 
 (defcustom 'sidebar-width 0.2
   "The share of the frame's width the sidebar takes, from 0.1 to 0.5."
@@ -91,11 +92,15 @@
     ((and (boundp '*group-look-group*) *group-look-group*)
      (let ((e (assoc *group-look-group* (or (frame-local 'sidebars) '()))))
        (and e (caddr e) (string? (cadr e)) (sidebar-buffer? (cadr e))
-            (list (window-id-new!) (cadr e)))))
+            (begin
+              (sidebar--class! (cadr e) #t)
+              (list (window-id-new!) (cadr e))))))
     ((and (boundp '*group-look-active*) *group-look-active*) #f)
     (else
       (let ((w (sidebar-window)))
-        (cond ((and w (sidebar-buffer? (window-buffer w))) w)
+        (cond ((and w (sidebar-buffer? (window-buffer w)))
+               (sidebar--class! (window-buffer w) #t)
+               w)
               (w
                (sidebar--keys! (window-buffer w) #f)
                (set-frame-local! 'sidebar-window #f)
@@ -163,8 +168,65 @@
 (register-minor-mode! "sidebar-window-mode" (lambda (buf) #t) (lambda (buf) #t))
 (minor-mode-keys! "sidebar-window-mode" '(("{" "sidebar-narrower") ("}" "sidebar-wider")))
 
+(define (sidebar--side-class)
+  (if (equal? sidebar-side "right") "sidebar-right" "sidebar-left"))
+
+(define (sidebar--strip-classes raw)
+  (if (string? raw)
+      (filter (lambda (c)
+                (and (not (equal? c ""))
+                     (not (equal? c "sidebar"))
+                     (not (equal? c "sidebar-left"))
+                     (not (equal? c "sidebar-right"))))
+              (string-split raw " "))
+      '()))
+
+;; Stamp or remove the sidebar window classes while preserving other classes.
+(define (sidebar--class! buf on?)
+  (when (and (string? buf) (buffer-known? buf))
+    (let* ((raw (buffer-local-value 'window-class buf))
+           (rest (sidebar--strip-classes raw))
+           (next (if on? (append rest (list "sidebar" (sidebar--side-class))) rest))
+           (want (if (null? next) #f (string-join next " "))))
+      (unless (equal? raw want)
+        (buffer-set-local! buf 'window-class want)))))
+
+;; Sync the sidebar class on every frame that holds a live sidebar window.
+(define (sidebar--sync-windows!)
+  (when (and (boundp 'frame-list) (boundp 'window-list))
+    (let ((run-all
+            (lambda ()
+              (let ((cur-frame (selected-frame)))
+                (for-each
+                  (lambda (f)
+                    (let ((sw (if (equal? f cur-frame)
+                                  (frame-local 'sidebar-window)
+                                  (and (boundp 'frame-local-in) (frame-local-in f 'sidebar-window)))))
+                      (when sw
+                        (let ((run (lambda ()
+                                     (when (window-exists? sw)
+                                       (sidebar--class! (window-buffer sw) #t)))))
+                          (if (equal? f cur-frame)
+                              (run)
+                              (unwind-protect
+                                (lambda () (select-frame! f) (run))
+                                (lambda () (when (member cur-frame (frame-list))
+                                             (select-frame! cur-frame)))))))))
+                  (frame-list))))))
+      (if (and (boundp 'buffer-context?) (buffer-context?) (boundp 'with-frame-windows))
+          (with-frame-windows run-all)
+          (run-all)))))
+
+(define (sidebar--sync-side!)
+  (sidebar--sync-windows!)
+  (let ((redraw (lambda () (when (sidebar-window) (sidebar--redraw!)))))
+    (if (and (boundp 'buffer-context?) (buffer-context?) (boundp 'with-frame-windows))
+        (with-frame-windows redraw)
+        (redraw))))
+
 (define (sidebar--keys! buf on?)
   (when (and (string? buf) (buffer-known? buf))
+    (sidebar--class! buf on?)
     (if (and on? (buffer-read-only? buf))
         (enable-minor-mode! buf "sidebar-window-mode")
         (when (minor-mode-on? buf "sidebar-window-mode")
@@ -233,7 +295,8 @@
             (stale (frame-local 'sidebar-window))
             (unpaned (sidebar--unpane! buf))
             (created #f))
-        (when w (sidebar--keys! (window-buffer w) #f))
+        (when (and w (not (equal? (window-buffer w) buf)))
+          (sidebar--keys! (window-buffer w) #f))
         (sidebar--keys! buf #t)
         ;; another group's sidebar the draw did not take away goes first
         (when (and (not w) stale (assoc stale (window-list)) (pair? (cdr (window-list))))
@@ -496,6 +559,235 @@
 
 (for-each (lambda (c) (catalog-meta! 'command c 'domain 'windows 'effects '(write display)))
           '("sidebar-toggle" "sidebar-select" "sidebar-toggle-type" "sidebar-wider" "sidebar-narrower" "sidebar-next-buffer" "sidebar-previous-buffer"))
+
+;;; --- visual style --------------------------------------------------------------
+;;; The sidebar sits recessed behind the workspace plane on its frame edge.
+;;; A continuous top-to-bottom cast shadow falls across its inner seam from the
+;;; elevated workspace, its header and footer integrate into the recessed rail,
+;;; and its width remains unconstrained.
+
+(define (sidebar--dark?)
+  (and (boundp 'theme-dark?) (theme-dark?)))
+
+(define (sidebar--css)
+  (let* ((dark? (sidebar--dark?))
+         (shadow-edge (if dark? "rgba(0, 0, 0, 0.78)" "rgba(0, 0, 0, 0.22)"))
+         (shadow-near (if dark? "rgba(0, 0, 0, 0.62)" "rgba(0, 0, 0, 0.16)"))
+         (shadow-far (if dark? "rgba(0, 0, 0, 0.38)" "rgba(0, 0, 0, 0.09)"))
+         (shadow-top (if dark? "rgba(0, 0, 0, 0.44)" "rgba(0, 0, 0, 0.12)"))
+         (bevel-hi (if dark? "rgba(255, 255, 255, 0.07)" "rgba(255, 255, 255, 0.72)"))
+         (bevel-lo (if dark? "rgba(0, 0, 0, 0.48)" "rgba(0, 0, 0, 0.12)"))
+         (row-bg (if dark?
+                     "color-mix(in srgb, var(--hl-line-bg) 82%, rgba(255, 255, 255, 0.06))"
+                     "color-mix(in srgb, var(--window-bg) 86%, var(--hl-line-bg))"))
+         (row-active-bg (if dark?
+                            "color-mix(in srgb, var(--hl-line-bg) 88%, var(--accent-fg) 12%)"
+                            "color-mix(in srgb, var(--window-bg) 90%, var(--accent-fg) 10%)"))
+         (row-hover-bg (if dark? "rgba(255, 255, 255, 0.035)" "rgba(0, 0, 0, 0.035)"))
+         (row-shadow (if dark?
+                         "inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.42)"
+                         "inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 3px rgba(0, 0, 0, 0.10)"))
+         (row-active-shadow (if dark?
+                                "inset 2px 0 0 var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 2px 6px rgba(0, 0, 0, 0.48)"
+                                "inset 2px 0 0 var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.90), 0 2px 5px rgba(0, 0, 0, 0.12)")))
+    (string-append
+      ":root {\n"
+      "  --sidebar-ground: var(--sidebar-bg, oklch(from var(--paper-bg) calc(max(0.04, l - 0.048)) c h));\n"
+      "  --sidebar-ground-outer: var(--sidebar-bg, oklch(from var(--paper-bg) calc(max(0.05, l - 0.030)) c h));\n"
+      "  --sidebar-ground-inner: oklch(from var(--sidebar-ground) calc(max(0.02, l - 0.026)) c h);\n"
+      "  --sidebar-edge: color-mix(in srgb, var(--border-bg) 85%, var(--default-fg) 15%);\n"
+      "  --sidebar-shadow-edge: " shadow-edge ";\n"
+      "  --sidebar-shadow-near: " shadow-near ";\n"
+      "  --sidebar-shadow-far: " shadow-far ";\n"
+      "  --sidebar-shadow-top: " shadow-top ";\n"
+      "  --sidebar-bevel-hi: " bevel-hi ";\n"
+      "  --sidebar-bevel-lo: " bevel-lo ";\n"
+      "  --sidebar-row-bg: " row-bg ";\n"
+      "  --sidebar-row-active-bg: " row-active-bg ";\n"
+      "  --sidebar-row-hover-bg: " row-hover-bg ";\n"
+      "  --sidebar-row-shadow: " row-shadow ";\n"
+      "  --sidebar-row-active-shadow: " row-active-shadow ";\n"
+      "}\n"
+      "/* Dock flush to the frame edges in gap themes and add a catchlight on the workspace seam. */\n"
+      ".split.h > .split-child:has(> c-window.window.sidebar-left) {\n"
+      "  margin: calc(-1 * var(--chrome-gap, 0px)) 0 calc(-1 * var(--chrome-gap, 0px)) calc(-1 * var(--chrome-gap, 0px));\n"
+      "}\n"
+      ".split.h > .split-child:has(> c-window.window.sidebar-right) {\n"
+      "  margin: calc(-1 * var(--chrome-gap, 0px)) calc(-1 * var(--chrome-gap, 0px)) calc(-1 * var(--chrome-gap, 0px)) 0;\n"
+      "}\n"
+      ".split.h > .split-child:has(> c-window.window.sidebar-left) + .split-child {\n"
+      "  border-left: 1px solid var(--sidebar-bevel-hi);\n"
+      "}\n"
+      ".split.h > .split-child:has(+ .split-child > c-window.window.sidebar-right) {\n"
+      "  border-right: 1px solid var(--sidebar-bevel-hi);\n"
+      "}\n"
+      ".split.h > .split-child:has(> c-window.window.sidebar-right) {\n"
+      "  border-left-width: 0;\n"
+      "}\n"
+      "/* Recessed rail surface with directional ambient falloff into the workspace shadow. */\n"
+      "c-window.window.sidebar,\n"
+      "c-window.window.sidebar.inactive,\n"
+      "c-window.window.sidebar.active,\n"
+      "c-window.window.sidebar.active:has(> .dash-top .dash-state-focus),\n"
+      "c-window.window.sidebar.active:has(> .dash-top .dash-state-editing) {\n"
+      "  --surface-pane: var(--sidebar-ground);\n"
+      "  --surface-chrome: transparent;\n"
+      "  --surface-sunken: var(--sidebar-ground-inner);\n"
+      "  --surface-select: var(--sidebar-row-bg);\n"
+      "  --edge: var(--sidebar-edge);\n"
+      "  --edge-soft: var(--sidebar-bevel-lo);\n"
+      "  border: 0;\n"
+      "  border-radius: 0;\n"
+      "  box-shadow: none;\n"
+      "  outline: 0;\n"
+      "  background: var(--sidebar-ground);\n"
+      "}\n"
+      "c-window.window.sidebar.sidebar-left,\n"
+      "c-window.window.sidebar.sidebar-left.inactive,\n"
+      "c-window.window.sidebar.sidebar-left.active,\n"
+      "c-window.window.sidebar.sidebar-left.active:has(> .dash-top .dash-state-focus),\n"
+      "c-window.window.sidebar.sidebar-left.active:has(> .dash-top .dash-state-editing) {\n"
+      "  background: linear-gradient(to right, var(--sidebar-ground-outer) 0%, var(--sidebar-ground) 72%, var(--sidebar-ground-inner) 100%);\n"
+      "  border-right: 1px solid var(--sidebar-edge);\n"
+      "}\n"
+      "c-window.window.sidebar.sidebar-right,\n"
+      "c-window.window.sidebar.sidebar-right.inactive,\n"
+      "c-window.window.sidebar.sidebar-right.active,\n"
+      "c-window.window.sidebar.sidebar-right.active:has(> .dash-top .dash-state-focus),\n"
+      "c-window.window.sidebar.sidebar-right.active:has(> .dash-top .dash-state-editing) {\n"
+      "  background: linear-gradient(to left, var(--sidebar-ground-outer) 0%, var(--sidebar-ground) 72%, var(--sidebar-ground-inner) 100%);\n"
+      "  border-left: 1px solid var(--sidebar-edge);\n"
+      "}\n"
+      "c-window.window.sidebar.inactive {\n"
+      "  --text-strong: var(--body-fg);\n"
+      "  --text-body: var(--body-fg);\n"
+      "  --text-soft: var(--modeline-fg);\n"
+      "  --text-faint: var(--dim-fg);\n"
+      "  --accent: var(--accent-fg);\n"
+      "  --ok: var(--ok-fg);\n"
+      "  --warn: var(--warn-fg);\n"
+      "}\n"
+      "/* Continuous 3D overhang cast shadow overlay across header, rows, and footer. */\n"
+      "c-window.window.sidebar.sidebar-left:not(.workspace-pending)::before,\n"
+      "c-window.window.sidebar.sidebar-right:not(.workspace-pending)::before {\n"
+      "  content: \"\";\n"
+      "  position: absolute;\n"
+      "  inset: 0;\n"
+      "  pointer-events: none;\n"
+      "  z-index: var(--z-window-chip, 4);\n"
+      "}\n"
+      "c-window.window.sidebar.sidebar-left:not(.workspace-pending)::before {\n"
+      "  box-shadow: inset -1px 0 0 var(--sidebar-shadow-edge), inset -8px 0 14px -6px var(--sidebar-shadow-near), inset -28px 0 32px -20px var(--sidebar-shadow-far), inset 0 8px 12px -8px var(--sidebar-shadow-top), inset 1px 0 0 var(--sidebar-bevel-hi);\n"
+      "}\n"
+      "c-window.window.sidebar.sidebar-right:not(.workspace-pending)::before {\n"
+      "  box-shadow: inset 1px 0 0 var(--sidebar-shadow-edge), inset 8px 0 14px -6px var(--sidebar-shadow-near), inset 28px 0 32px -20px var(--sidebar-shadow-far), inset 0 8px 12px -8px var(--sidebar-shadow-top), inset -1px 0 0 var(--sidebar-bevel-hi);\n"
+      "}\n"
+      "c-window.window.sidebar.sidebar-left.active:not(.workspace-pending)::before {\n"
+      "  box-shadow: inset -1px 0 0 var(--sidebar-shadow-edge), inset -6px 0 10px -6px var(--sidebar-shadow-near), inset -20px 0 24px -18px var(--sidebar-shadow-far), inset 0 6px 10px -8px var(--sidebar-shadow-top), inset 2px 0 0 var(--accent);\n"
+      "}\n"
+      "c-window.window.sidebar.sidebar-right.active:not(.workspace-pending)::before {\n"
+      "  box-shadow: inset 1px 0 0 var(--sidebar-shadow-edge), inset 6px 0 10px -6px var(--sidebar-shadow-near), inset 20px 0 24px -18px var(--sidebar-shadow-far), inset 0 6px 10px -8px var(--sidebar-shadow-top), inset -2px 0 0 var(--accent);\n"
+      "}\n"
+      "/* Integrated chromeless rail header with etched 3D groove. */\n"
+      "c-window.window.sidebar .dash-top,\n"
+      "c-window.window.sidebar.active .dash-top {\n"
+      "  background: transparent;\n"
+      "  border-bottom: 0;\n"
+      "}\n"
+      "c-window.window.sidebar c-headerline.dash-persistent,\n"
+      "c-window.window.sidebar.inactive c-headerline.dash-persistent,\n"
+      "c-window.window.sidebar.active c-headerline.dash-persistent {\n"
+      "  background: transparent;\n"
+      "  color: var(--text-soft);\n"
+      "  padding: 6px 12px;\n"
+      "  border-top: 1px solid transparent;\n"
+      "  border-bottom: 1px solid var(--sidebar-bevel-lo);\n"
+      "  box-shadow: 0 1px 0 var(--sidebar-bevel-hi);\n"
+      "  --dash-ink: var(--text-soft);\n"
+      "}\n"
+      "c-window.window.sidebar.active c-headerline.dash-persistent {\n"
+      "  background: color-mix(in srgb, var(--accent) 8%, transparent);\n"
+      "  color: var(--text-strong);\n"
+      "  border-top: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);\n"
+      "  --dash-ink: var(--text-strong);\n"
+      "}\n"
+      "c-window.window.sidebar c-headerline.dash-persistent .dseg-chat-title .dseg-v,\n"
+      "c-window.window.sidebar c-headerline.dash-persistent .dseg-chat-title.dseg-title-mono .dseg-v {\n"
+      "  font-family: var(--font-mono);\n"
+      "  font-size: calc(11px * var(--text-scale-factor, 1));\n"
+      "  font-weight: 600;\n"
+      "  letter-spacing: 0.08em;\n"
+      "  text-transform: uppercase;\n"
+      "  color: var(--text-soft);\n"
+      "}\n"
+      "c-window.window.sidebar.active c-headerline.dash-persistent .dseg-chat-title .dseg-v,\n"
+      "c-window.window.sidebar.active c-headerline.dash-persistent .dseg-chat-title.dseg-title-mono .dseg-v {\n"
+      "  color: var(--text-strong);\n"
+      "}\n"
+      "c-window.window.sidebar c-headerline.semantic-list-header,\n"
+      "c-window.window.sidebar.active c-headerline.semantic-list-header,\n"
+      "c-window.window.sidebar c-headerline.buffer-header,\n"
+      "c-window.window.sidebar.active c-headerline.buffer-header {\n"
+      "  background: transparent;\n"
+      "  color: var(--text-faint);\n"
+      "  border-bottom: 1px solid var(--sidebar-bevel-lo);\n"
+      "  box-shadow: 0 1px 0 var(--sidebar-bevel-hi);\n"
+      "  padding: 4px 12px;\n"
+      "  font-size: var(--fs-label);\n"
+      "}\n"
+      "/* Recessed keys bar and quiet footer strip so workspace modelines stop at the seam. */\n"
+      "c-window.window.sidebar .buffer-footer {\n"
+      "  background: transparent;\n"
+      "  border-top: 1px solid var(--sidebar-bevel-lo);\n"
+      "  box-shadow: inset 0 1px 0 var(--sidebar-bevel-hi);\n"
+      "  color: var(--text-faint);\n"
+      "  font-size: var(--fs-label);\n"
+      "}\n"
+      "c-window.window.sidebar c-modeline.modeline,\n"
+      "c-window.window.sidebar.inactive c-modeline.modeline,\n"
+      "c-window.window.sidebar.active c-modeline.modeline {\n"
+      "  background: transparent;\n"
+      "  color: var(--text-faint);\n"
+      "  border-top: 1px solid var(--sidebar-bevel-lo);\n"
+      "  border-bottom: 0;\n"
+      "  box-shadow: inset 0 1px 0 var(--sidebar-bevel-hi);\n"
+      "  padding: 2px 12px;\n"
+      "  font-size: var(--fs-micro);\n"
+      "  opacity: 0.85;\n"
+      "}\n"
+      "c-window.window.sidebar.active c-modeline.modeline {\n"
+      "  color: var(--text-soft);\n"
+      "  opacity: 1;\n"
+      "}\n"
+      "c-window.window.sidebar c-modeline.modeline .ml-pos {\n"
+      "  display: none;\n"
+      "}\n"
+      "/* Tactile lifted selection plate inside the recessed sidebar well. */\n"
+      "c-window.window.sidebar .semantic-item.selected,\n"
+      "c-window.window.sidebar .lg-row.selected,\n"
+      "c-window.window.sidebar .line.hl-line {\n"
+      "  background: var(--sidebar-row-bg);\n"
+      "  box-shadow: var(--sidebar-row-shadow);\n"
+      "  position: relative;\n"
+      "}\n"
+      "c-window.window.sidebar.active .semantic-item.selected,\n"
+      "c-window.window.sidebar.active .lg-row.selected,\n"
+      "c-window.window.sidebar.active .line.hl-line {\n"
+      "  background: var(--sidebar-row-active-bg);\n"
+      "  box-shadow: var(--sidebar-row-active-shadow);\n"
+      "}\n"
+      "c-window.window.sidebar .semantic-item:hover:not(.selected),\n"
+      "c-window.window.sidebar .lg-row:hover:not(.selected) {\n"
+      "  background: var(--sidebar-row-hover-bg);\n"
+      "}\n")))
+
+(define (sidebar--publish-style!)
+  (when (boundp 'define-style!)
+    (define-style! 'sidebar (sidebar--css))))
+
+(add-hook! 'theme-change-hook 'sidebar--publish-style!)
+(sidebar--publish-style!)
+(sidebar--sync-windows!)
 
 (public! 'sidebar-buffer?
   "(sidebar-buffer? NAME) — #t when NAME shows in the sidebar: its own status, else sidebar-buffers")

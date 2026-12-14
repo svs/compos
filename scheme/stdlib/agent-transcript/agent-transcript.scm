@@ -32,12 +32,29 @@
   (or (and (member slug (agent-list))
            (let ((b (plist-get (agent-info slug) 'buffer)))
              (and b (buffer-exists? b) b)))
-      (let loop ((bs (buffer-list)))
-        (cond ((null? bs) (agent-buffer slug))
-              ((equal? (buffer-local-value 'agent-slug (car bs)) slug) (car bs))
-              ;; an agent in a terminal: the terminal stands where its chat would
-              ((equal? (buffer-local-value 'herdr-agent-slug (car bs)) slug) (car bs))
-              (else (loop (cdr bs)))))))
+      (if (job-local 'list-draw)
+          ;; a list draw asks for every row: scan the buffers once per draw
+          (let ((hit (assoc slug (agent-buf--scan-index))))
+            (if hit (cdr hit) (agent-buffer slug)))
+          (let loop ((bs (buffer-list)))
+            (cond ((null? bs) (agent-buffer slug))
+                  ((equal? (buffer-local-value 'agent-slug (car bs)) slug) (car bs))
+                  ;; an agent in a terminal: the terminal stands where its chat would
+                  ((equal? (buffer-local-value 'herdr-agent-slug (car bs)) slug) (car bs))
+                  (else (loop (cdr bs))))))))
+
+(define (agent-buf--scan-index)
+  ;; (SLUG . BUF) for every buffer that carries an agent slug, first match
+  ;; first as the plain scan finds it; kept for the current job only
+  (or (job-local 'agent-buf-index)
+      (let ((ix (fold (lambda (acc b)
+                        (let* ((s1 (buffer-local-value 'agent-slug b))
+                               (s2 (buffer-local-value 'herdr-agent-slug b))
+                               (acc (if (and s1 (not (assoc s1 acc))) (cons (cons s1 b) acc) acc)))
+                          (if (and s2 (not (assoc s2 acc))) (cons (cons s2 b) acc) acc)))
+                      '() (buffer-list))))
+        (job-local-set! 'agent-buf-index (if (null? ix) '((none . #f)) ix))
+        ix)))
 
 (define (agent-slug-of buf) (buffer-local-value 'agent-slug buf))
 

@@ -1278,11 +1278,20 @@
         '()
         (car (mode-list--scan (chat-list-bufs) chat-list--read-text q '())))))
 
+(define (chats-live-note--count members)
+  (length (filter (lambda (b)
+                    (and (buffer-known? b)
+                         (eq? (plist-get (chat-state b) 'state) 'working)))
+                  (filter string? members))))
+
 (define (chats-live-note members)
-  (let ((live (length (filter (lambda (b)
-                                (and (buffer-known? b)
-                                     (eq? (plist-get (chat-state b) 'state) 'working)))
-                              (filter string? members)))))
+  ;; one list draw asks this note from the heading, its columns, its cells
+  ;; and its overlays: count once per draw, not once per caller
+  (let* ((memo (and (job-local 'list-draw) (or (job-local 'chats-live-note) '())))
+         (hit (and memo (assoc members memo)))
+         (live (if hit (cdr hit) (chats-live-note--count members))))
+    (when (and memo (not hit))
+      (job-local-set! 'chats-live-note (cons (cons members live) memo)))
     (if (> live 0) (string-append (number->string live) " live") "")))
 
 (mode-icon! "chat-list-mode" "")

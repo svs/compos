@@ -604,6 +604,12 @@ defmodule Compos.Core.SchemeAPI do
           [] -> Enum.map(SysMon.ets(), &Tuple.to_list/1)
           [limit] -> Enum.map(SysMon.ets(trunc(limit)), &Tuple.to_list/1)
         end,
+      {"vm-ets-binaries",
+       "(vm-ets-binaries [LIMIT]) — the off-heap binaries each ETS table points at, which vm-ets does not count: a list of (NAME ROWS BINARIES BYTES), largest first. Walks every row: a diagnostic."} =>
+        fn
+          [] -> Enum.map(SysMon.ets_binaries(), &Tuple.to_list/1)
+          [limit] -> Enum.map(SysMon.ets_binaries(trunc(limit)), &Tuple.to_list/1)
+        end,
       {"vm-allocators",
        "(vm-allocators) — BEAM alloc_util carrier usage and fragmentation, plus persistent_term and mseg cached segments, as a plist."} =>
         fn [] -> SysMon.allocators() end,

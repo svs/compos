@@ -208,6 +208,34 @@ defmodule Compos.Core.SysMon do
   end
 
   @doc """
+  The refc binaries each ETS table points at, which `:ets.info(_, :memory)`
+  does not count: {NAME, ROWS, BINARIES, BYTES}, largest first. BYTES is the
+  size of each off-heap binary's whole buffer, so binaries that share one
+  buffer count it more than once. Walks every row: a diagnostic.
+  """
+  def ets_binaries(limit \\ 15) do
+    :ets.all()
+    |> Enum.flat_map(fn table ->
+      try do
+        {n, bytes} = :ets.foldl(fn row, acc -> bin_walk(row, acc) end, {0, 0}, table)
+        [{inspect(:ets.info(table, :name)), :ets.info(table, :size), n, bytes}]
+      rescue
+        _ -> []
+      end
+    end)
+    |> Enum.sort_by(fn {_, _, _, b} -> -b end)
+    |> Enum.take(limit)
+  end
+
+  defp bin_walk(b, {n, s}) when is_binary(b) and byte_size(b) > 64,
+    do: {n + 1, s + :binary.referenced_byte_size(b)}
+
+  defp bin_walk(t, acc) when is_tuple(t), do: bin_walk(Tuple.to_list(t), acc)
+  defp bin_walk([h | t], acc), do: bin_walk(t, bin_walk(h, acc))
+  defp bin_walk(m, acc) when is_map(m), do: bin_walk(Map.to_list(m), acc)
+  defp bin_walk(_, acc), do: acc
+
+  @doc """
   What the Scheme environment table holds, for a leak hunt: its frames, its
   bindings, the bindings of the global frame, and the binding names that
   hold the most memory summed over every frame that binds them, as

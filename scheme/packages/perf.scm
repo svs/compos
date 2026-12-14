@@ -1041,13 +1041,15 @@
   "(vm-allocators) — BEAM alloc_util carrier usage and fragmentation, plus persistent_term and mseg cached segments, as a plist")
 (public! 'vm-memory-breakdown
   "(vm-memory-breakdown [LIMIT]) — top persistent_term entries, process-referenced refc binaries, and loaded BEAM modules by prefix")
+(public! 'vm-ets-binaries
+  "(vm-ets-binaries [LIMIT]) — the off-heap binaries each ETS table points at, which vm-ets does not count: (NAME ROWS BINARIES BYTES), largest first; walks every row")
 (public! 'vm-scheme-env
   "(vm-scheme-env [LIMIT]) — what the Scheme environment table holds: (FRAMES VARS GLOBAL-VARS ROWS); ROWS are the binding names that hold the most memory over every frame, as (NAME COUNT GLOBAL-COUNT BYTES). Copies every row: a diagnostic, not a sampler")
 (public! 'perf-refresh!
   "(perf-refresh! BUF) — sample the VM and redraw the monitor in BUF")
 (for-each
   (lambda (name) (catalog-meta! 'function name 'domain 'diagnostics 'effects '(read)))
-  '("vm-sample" "vm-processes" "vm-process-info" "vm-process-state" "vm-roots" "vm-ets" "vm-allocators" "vm-memory-breakdown" "vm-scheme-env" "perf-refresh!"))
+  '("vm-sample" "vm-processes" "vm-process-info" "vm-process-state" "vm-roots" "vm-ets" "vm-allocators" "vm-memory-breakdown" "vm-ets-binaries" "vm-scheme-env" "perf-refresh!"))
 
 (effects! '(destroy))
 (public! 'vm-process-kill!

@@ -251,6 +251,81 @@ defmodule Compos.MCPTest do
 
       assert {:ok, "stateful:true:world"} = MCP.call("elicit2", "ask_stateful", %{"v" => "world"})
     end
+
+    test "stdio -32022 drops 2026-07-28 elicitation _meta, retries once, and remembers" do
+      connect!("reject-meta", ["--reject-2026-meta"])
+
+      assert {:ok, "echo:first"} = MCP.call("reject-meta", "echo", %{"v" => "first"})
+      assert {:ok, "echo:second"} = MCP.call("reject-meta", "echo", %{"v" => "second"})
+
+      out_calls =
+        MCP.log("reject-meta")
+        |> Enum.filter(&(&1.dir == :out and &1.text =~ "\"tools/call\""))
+
+      assert length(out_calls) == 3
+      assert Enum.at(out_calls, 0).text =~ "2026-07-28"
+      refute Enum.at(out_calls, 1).text =~ "_meta"
+      refute Enum.at(out_calls, 2).text =~ "_meta"
+    end
+
+    test "stdio non-meta JSON-RPC error does not retry or drop elicitation _meta" do
+      connect!("normal-err")
+
+      assert {:error, "Missing required field"} =
+               MCP.call("normal-err", "echo", %{"v" => "x", "fail" => "invalid_params"})
+
+      assert {:ok, "echo:after"} = MCP.call("normal-err", "echo", %{"v" => "after"})
+
+      out_calls =
+        MCP.log("normal-err")
+        |> Enum.filter(&(&1.dir == :out and &1.text =~ "\"tools/call\""))
+
+      assert length(out_calls) == 2
+      assert Enum.all?(out_calls, &(&1.text =~ "2026-07-28"))
+    end
+
+    test "persistent -32022 retries only once and returns the error" do
+      connect!("always-32022", ["--always-reject-32022"])
+
+      assert {:error, "Unsupported protocol version"} =
+               MCP.call("always-32022", "echo", %{"v" => "loop"})
+
+      out_calls =
+        MCP.log("always-32022")
+        |> Enum.filter(&(&1.dir == :out and &1.text =~ "\"tools/call\""))
+
+      assert length(out_calls) == 2
+      assert Enum.at(out_calls, 0).text =~ "2026-07-28"
+      refute Enum.at(out_calls, 1).text =~ "_meta"
+    end
+
+    test "meta_rejection_error?/1 matches protocol and _meta rejections without false positives" do
+      alias Compos.Core.MCP.Conn
+
+      assert Conn.meta_rejection_error?(%{
+               "code" => -32022,
+               "message" => "Unsupported protocol version",
+               "data" => %{"supported" => [], "requested" => "2026-07-28"}
+             })
+
+      assert Conn.meta_rejection_error?(%{"code" => -32022, "message" => "bad version"})
+      assert Conn.meta_rejection_error?(%{"code" => -32602, "message" => "Unsupported protocol version"})
+
+      assert Conn.meta_rejection_error?(%{
+               "code" => -32000,
+               "message" => "bad request",
+               "data" => %{"key" => "io.modelcontextprotocol/protocolVersion"}
+             })
+
+      assert Conn.meta_rejection_error?(%{
+               "code" => -32602,
+               "message" => "invalid protocolVersion 2026-07-28"
+             })
+
+      refute Conn.meta_rejection_error?(%{"code" => -32602, "message" => "Missing required field"})
+      refute Conn.meta_rejection_error?(%{"code" => -32602, "message" => "no records for 2026-07-28"})
+      refute Conn.meta_rejection_error?(%{"code" => -32021, "message" => "elicitation not supported"})
+    end
   end
 
   describe "scheme policy (packages/mcp.scm)" do

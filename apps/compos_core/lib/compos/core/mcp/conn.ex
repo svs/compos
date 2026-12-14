@@ -82,7 +82,7 @@ defmodule Compos.Core.MCP.Conn do
       prompts: [],
       log: [],
       last_slug: nil,
-      # cleared when a server refuses the 2026-07-28 _meta (HTTP 400)
+      # cleared when a server refuses the 2026-07-28 _meta (HTTP 400 or JSON-RPC error)
       elicitation_meta: true
     }
 
@@ -142,15 +142,20 @@ defmodule Compos.Core.MCP.Conn do
   def handle_call(:log, _from, state), do: {:reply, Conn.entries(state), state}
 
   def handle_call({:call_tool, tool, args, extra_params, slug}, from, state) do
-    base = %{"name" => tool, "arguments" => args}
+    extra = extra_params || %{}
+    params_without_meta = Map.merge(%{"name" => tool, "arguments" => args}, extra)
+    attach_meta? = Map.get(state, :elicitation_meta, true) and not Map.has_key?(extra, "_meta")
 
-    base =
-      if state.elicitation_meta, do: Map.put(base, "_meta", elicitation_meta()), else: base
-
-    params = Map.merge(base, extra_params || %{})
+    {params, tag} =
+      if attach_meta? do
+        {Map.put(params_without_meta, "_meta", elicitation_meta()),
+         {:reply, from, {:retry_without_meta, params_without_meta}}}
+      else
+        {params_without_meta, {:reply, from}}
+      end
 
     state = if slug, do: %{state | last_slug: slug}, else: state
-    {:noreply, send_req(state, "tools/call", params, {:reply, from})}
+    {:noreply, send_req(state, "tools/call", params, tag)}
   end
 
   # --- wire in (stdio) ------------------------------------------------------
@@ -165,8 +170,12 @@ defmodule Compos.Core.MCP.Conn do
   def handle_info({port, {:exit_status, code}}, %{transport: {:stdio, port}} = state) do
     Session.message("mcp: #{state.name} exited (#{code})")
 
-    for {_, {:reply, from}} <- state.pending,
-        do: GenServer.reply(from, {:error, "mcp server exited"})
+    for {_, tag} <- state.pending do
+      case reply_from(tag) do
+        {:ok, from} -> GenServer.reply(from, {:error, "mcp server exited"})
+        :error -> :ok
+      end
+    end
 
     :persistent_term.erase({:compos_mcp, state.name})
     state = log(state, :note, "process exited (#{code})")
@@ -180,19 +189,27 @@ defmodule Compos.Core.MCP.Conn do
         state = store_session(state, session_id)
         {:noreply, handle_message(msg, state)}
 
+      {:ok, msg, session_id, :retried} ->
+        state =
+          state
+          |> store_session(session_id)
+          |> strip_pending_retry(id)
+
+        {:noreply, handle_message(msg, state)}
+
       {:error, reason} ->
         {tag, pending} = Map.pop(state.pending, id)
         state = %{state | pending: pending}
 
-        case tag do
-          {:reply, from} ->
+        case reply_from(tag) do
+          {:ok, from} ->
             GenServer.reply(from, {:error, reason})
             {:noreply, state}
 
-          nil ->
+          :error when tag == nil ->
             {:noreply, state}
 
-          _internal ->
+          :error ->
             {:noreply, fail_boot(state, reason)}
         end
     end
@@ -203,7 +220,7 @@ defmodule Compos.Core.MCP.Conn do
   end
 
   def handle_info(:drop_elicitation_meta, state),
-    do: {:noreply, %{state | elicitation_meta: false}}
+    do: {:noreply, Map.put(state, :elicitation_meta, false)}
 
   def handle_info(:stop_conn, state), do: {:stop, :normal, state}
   def handle_info({:EXIT, _, _}, state), do: {:noreply, state}
@@ -255,17 +272,11 @@ defmodule Compos.Core.MCP.Conn do
       {nil, _} ->
         state
 
-      {{:reply, from}, %{"result" => %{"resultType" => "input_required"} = result}} ->
-        GenServer.reply(from, {:input_required, result})
-        state
+      {{:reply, from}, msg} ->
+        dispatch_tool_reply(from, nil, msg, state)
 
-      {{:reply, from}, %{"result" => result}} ->
-        GenServer.reply(from, result_text(result))
-        state
-
-      {{:reply, from}, %{"error" => err}} ->
-        GenServer.reply(from, {:error, err["message"] || Jason.encode!(err)})
-        state
+      {{:reply, from, retry}, msg} ->
+        dispatch_tool_reply(from, retry, msg, state)
 
       # only the handshake is fatal: a server that declines to list its
       # resources still serves tools perfectly well
@@ -319,6 +330,70 @@ defmodule Compos.Core.MCP.Conn do
   end
 
   defp dispatch(_msg, state), do: state
+
+  defp dispatch_tool_reply(from, {:retry_without_meta, retry_params}, %{"error" => err}, state) do
+    if meta_rejection_error?(err) do
+      state
+      |> Map.put(:elicitation_meta, false)
+      |> log(:note, "server rejected elicitation _meta; retrying without it")
+      |> send_req("tools/call", retry_params, {:reply, from})
+    else
+      GenServer.reply(from, {:error, err["message"] || Jason.encode!(err)})
+      state
+    end
+  end
+
+  defp dispatch_tool_reply(
+         from,
+         _retry,
+         %{"result" => %{"resultType" => "input_required"} = result},
+         state
+       ) do
+    GenServer.reply(from, {:input_required, result})
+    state
+  end
+
+  defp dispatch_tool_reply(from, _retry, %{"result" => result}, state) do
+    GenServer.reply(from, result_text(result))
+    state
+  end
+
+  defp dispatch_tool_reply(from, _retry, %{"error" => err}, state) do
+    GenServer.reply(from, {:error, err["message"] || Jason.encode!(err)})
+    state
+  end
+
+  defp dispatch_tool_reply(from, _retry, msg, state) do
+    GenServer.reply(from, {:error, "unexpected mcp response: #{Jason.encode!(msg)}"})
+    state
+  end
+
+  @doc false
+  def meta_rejection_error?(%{"code" => -32022}), do: true
+
+  def meta_rejection_error?(err) when is_map(err) do
+    msg = err["message"]
+    data = err["data"]
+
+    data_text =
+      cond do
+        is_binary(data) -> data
+        data == nil -> ""
+        true -> Jason.encode!(data)
+      end
+
+    text =
+      [msg, data_text]
+      |> Enum.filter(&is_binary/1)
+      |> Enum.join(" ")
+      |> String.downcase()
+
+    String.contains?(text, "unsupported protocol version") or
+      String.contains?(text, "io.modelcontextprotocol/") or
+      (String.contains?(text, "protocol") and String.contains?(text, "2026-07-28"))
+  end
+
+  def meta_rejection_error?(_), do: false
 
   # the optional halves of the protocol, asked for only where advertised
   defp discover(state) do
@@ -377,14 +452,14 @@ defmodule Compos.Core.MCP.Conn do
 
       # a server older than 2026-07-28 may refuse the elicitation _meta with a
       # 400: send the call again without it, and stop sending it to that server
-      reply =
+      {reply, retried?} =
         case {first, msg} do
           {{:ok, %{status: 400}}, %{"params" => %{"_meta" => _} = params}} ->
             send(me, :drop_elicitation_meta)
-            post.(%{msg | "params" => Map.delete(params, "_meta")})
+            {post.(%{msg | "params" => Map.delete(params, "_meta")}), true}
 
           _ ->
-            first
+            {first, false}
         end
 
       case reply do
@@ -393,8 +468,16 @@ defmodule Compos.Core.MCP.Conn do
 
           if id do
             case decode_http_body(body, id) do
-              nil -> send(me, {:http_response, id, {:error, "empty mcp response"}})
-              decoded -> send(me, {:http_response, id, {:ok, decoded, sid}})
+              nil ->
+                send(me, {:http_response, id, {:error, "empty mcp response"}})
+
+              decoded ->
+                ok =
+                  if retried?,
+                    do: {:ok, decoded, sid, :retried},
+                    else: {:ok, decoded, sid}
+
+                send(me, {:http_response, id, ok})
             end
           end
 
@@ -443,6 +526,17 @@ defmodule Compos.Core.MCP.Conn do
   def decode_http_body(_, _), do: nil
 
   # --- misc -----------------------------------------------------------------
+
+  defp reply_from({:reply, from}), do: {:ok, from}
+  defp reply_from({:reply, from, _retry}), do: {:ok, from}
+  defp reply_from(_), do: :error
+
+  defp strip_pending_retry(state, id) do
+    case Map.get(state.pending, id) do
+      {:reply, from, _retry} -> %{state | pending: Map.put(state.pending, id, {:reply, from})}
+      _ -> state
+    end
+  end
 
   defp store_session(%{transport: {:http, url, headers, nil}} = state, sid) when is_binary(sid),
     do: %{state | transport: {:http, url, headers, sid}}

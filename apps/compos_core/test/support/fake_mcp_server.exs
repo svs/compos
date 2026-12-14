@@ -158,9 +158,41 @@ defmodule FakeMCP do
         end
 
       %{"method" => "tools/call", "id" => id, "params" => params} ->
-        if is_integer(params["arguments"]["wait"]), do: Process.sleep(params["arguments"]["wait"])
-        v = params["arguments"]["v"] || ""
-        reply(id, %{content: [%{type: "text", text: "echo:" <> v}]})
+        cond do
+          "--always-reject-32022" in System.argv() ->
+            send_msg(%{
+              jsonrpc: "2.0",
+              id: id,
+              error: %{
+                code: -32022,
+                message: "Unsupported protocol version",
+                data: %{supported: [], requested: "2026-07-28"}
+              }
+            })
+
+          "--reject-2026-meta" in System.argv() and is_map(params["_meta"]) ->
+            send_msg(%{
+              jsonrpc: "2.0",
+              id: id,
+              error: %{
+                code: -32022,
+                message: "Unsupported protocol version",
+                data: %{supported: [], requested: "2026-07-28"}
+              }
+            })
+
+          params["arguments"]["fail"] == "invalid_params" ->
+            send_msg(%{
+              jsonrpc: "2.0",
+              id: id,
+              error: %{code: -32602, message: "Missing required field"}
+            })
+
+          true ->
+            if is_integer(params["arguments"]["wait"]), do: Process.sleep(params["arguments"]["wait"])
+            v = params["arguments"]["v"] || ""
+            reply(id, %{content: [%{type: "text", text: "echo:" <> v}]})
+        end
 
       %{"method" => _, "id" => id} ->
         send_msg(%{jsonrpc: "2.0", id: id, error: %{code: -32601, message: "method not found"}})

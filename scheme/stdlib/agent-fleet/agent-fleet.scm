@@ -1344,12 +1344,14 @@
 (define (chat-has-turns? b)
   ;; a dormant or restarted chat may not hold chat-wire-turns in memory,
   ;; yet its summary, goal verdict or saved log size proves it ran turns
-  (or (pair? (buffer-local-value 'chat-wire-turns b))
-      (symbol? (buffer-local-value 'chat-goal-status b))
+  ;; cheap proofs first: chat-wire-turns is the whole turn list, and
+  ;; reading it copies it, which made every chat-list row cost ~2 ms
+  (or (symbol? (buffer-local-value 'chat-goal-status b))
       (let ((s (buffer-local-value 'chat-summary b)))
         (and (string? s) (not (equal? s ""))))
       (let ((sz (ibuffer-row-local b 'chat-log-size)))
-        (and (number? sz) (> sz 0)))))
+        (and (number? sz) (> sz 0)))
+      (pair? (buffer-local-value 'chat-wire-turns b))))
 
 (define (chat-state b)
   (if (not (and (string? b) (buffer-known? b) (or (not (string-prefix? "/" b)) (buffer-local-value 'chat-id b))))

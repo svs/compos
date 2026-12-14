@@ -316,6 +316,25 @@ defmodule Compos.Scheme.Env do
   defp callable?({:interposed, _, _}), do: true
   defp callable?(_), do: false
 
+  # A string sliced out of a larger one (a JSON field, a split line, a
+  # substring) is a sub-binary that keeps the whole parent alive. Stored in
+  # the shared table it pinned whole MCP replies and files: on vidura 233k
+  # such slices held ~1 GB. Copy a slice that is much smaller than what it
+  # keeps alive; small binaries are copied by ETS anyway.
+  @doc false
+  def detach(b) when is_binary(b) do
+    size = byte_size(b)
+
+    if size >= 64 and :binary.referenced_byte_size(b) > 2 * size + 64,
+      do: :binary.copy(b),
+      else: b
+  end
+
+  def detach([h | t]), do: [detach(h) | detach(t)]
+  def detach(t) when is_tuple(t) and tuple_size(t) > 0, do: t |> Tuple.to_list() |> detach() |> List.to_tuple()
+  def detach(m) when is_map(m) and not is_struct(m, MapSet), do: :maps.map(fn _k, v -> detach(v) end, m)
+  def detach(other), do: other
+
   defp put_binding(%__MODULE__{tid: tid, local: local} = store, ref, name, val) do
     check_fixed(fn -> root?(store, ref) end, name, val)
 
@@ -328,7 +347,7 @@ defmodule Compos.Scheme.Env do
         # Publish captured frames before the value becomes visible.
         store = promote(store, [val])
         shared_parent(tid, ref)
-        :ets.insert(tid, {{:var, ref, name}, val})
+        :ets.insert(tid, {{:var, ref, name}, detach(val)})
         note_write(tid)
         cache_put(ref, name, val)
         store
@@ -406,7 +425,7 @@ defmodule Compos.Scheme.Env do
   def flush(%__MODULE__{tid: tid, local: local} = store) do
     rows =
       Enum.flat_map(local, fn {ref, {vars, parent}} ->
-        [{{:frame, ref}, parent} | Enum.map(vars, fn {name, val} -> {{:var, ref, name}, val} end)]
+        [{{:frame, ref}, parent} | Enum.map(vars, fn {name, val} -> {{:var, ref, name}, detach(val)} end)]
       end)
 
     if rows != [], do: :ets.insert(tid, rows)
@@ -435,7 +454,7 @@ defmodule Compos.Scheme.Env do
       rows =
         Enum.flat_map(local, fn {ref, {vars, parent}} ->
           if MapSet.member?(seen, ref) do
-            [{{:frame, ref}, parent} | Enum.map(vars, fn {n, v} -> {{:var, ref, n}, v} end)]
+            [{{:frame, ref}, parent} | Enum.map(vars, fn {n, v} -> {{:var, ref, n}, detach(v)} end)]
           else
             []
           end
@@ -468,7 +487,7 @@ defmodule Compos.Scheme.Env do
       Enum.flat_map(seen, fn ref ->
         case local do
           %{^ref => {vars, parent}} ->
-            [{{:frame, ref}, parent} | Enum.map(vars, fn {n, v} -> {{:var, ref, n}, v} end)]
+            [{{:frame, ref}, parent} | Enum.map(vars, fn {n, v} -> {{:var, ref, n}, detach(v)} end)]
 
           _ ->
             []

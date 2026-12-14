@@ -1565,6 +1565,7 @@ body.unfocused .window.active .cursor {
    selection ground. */
 .ml-menubar { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .ml-menu-title {
+  display: inline-flex; align-items: center;
   padding: 0 .6em; white-space: nowrap; cursor: default;
   font-weight: 500; letter-spacing: .01em;
   color: var(--text-body); border-radius: var(--r-none);
@@ -1730,7 +1731,7 @@ nav.app-menu, nav.app-menu .app-submenu { font-size: var(--fs-meta); line-height
   font-weight: 600; line-height: 1;
 }
 .ml-divider {
-  display: block; flex: 0 0 auto;
+  display: block; flex: 0 0 auto; align-self: center;
   width: var(--hair); height: 13px; background: var(--edge);
 }
 /* a fact is a label and a value, never one string: the label stays

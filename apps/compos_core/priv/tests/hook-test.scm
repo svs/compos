@@ -117,6 +117,31 @@
     (check-equal! *hook-test-log* '(closure) "the closure ran, the unbound name did not raise")
     (hook-test-clear! 'hook-test-hook)))
 
+(define (hook-test-closure v) (lambda () (hook-test-log! v)))
+(define (hook-test-reload! thunk)
+  (let ((was *reloading?*))
+    (reload-begin!)
+    (thunk)
+    (set! *reloading?* was)))
+
+(deftest 'a-reload-replaces-its-closure-instead-of-stacking-it
+  "the same lambda added by two loads runs once; two added by one load both run"
+  (lambda ()
+    (hook-test-clear! 'hook-test-hook)
+    (hook-test-reload! (lambda () (add-hook! 'hook-test-hook (hook-test-closure 'a))))
+    (hook-test-reload! (lambda () (add-hook! 'hook-test-hook (hook-test-closure 'a))))
+    (hook-test-reset!)
+    (run-hooks 'hook-test-hook)
+    (check-equal! *hook-test-log* '(a) "the second load replaced the first copy")
+    (hook-test-clear! 'hook-test-hook)
+    (hook-test-reload! (lambda ()
+                         (add-hook! 'hook-test-hook (hook-test-closure 'a))
+                         (add-hook! 'hook-test-hook (hook-test-closure 'b))))
+    (hook-test-reset!)
+    (run-hooks 'hook-test-hook)
+    (check-equal! (length *hook-test-log*) 2 "both closures of one load stay")
+    (hook-test-clear! 'hook-test-hook)))
+
 (deftest 'the-editor-seams-are-named-hooks
   "the buffer seams and fs-change run through add-hook! now"
   (lambda ()

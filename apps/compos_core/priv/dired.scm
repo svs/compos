@@ -663,28 +663,28 @@
     (dired-rescan! buf)
     (list-refresh! buf)))
 
-(add-hook! 'fs-change-hook
-  (lambda (root)
-    (for-each
-      (lambda (buf)
-        (when (and (dired-buffer? buf)
-                   (equal? (dired-dir buf) root)
-                   (buffer-local-value 'dired-watch-armed buf))
-          (if (window-showing buf)
-              (begin
-                (buffer-set-local! buf 'dired-stale #f)
-                (dired-refresh-buffer! buf))
-              (buffer-set-local! buf 'dired-stale #t))))
-      (filter buffer-exists? (buffer-find '(modes ("Dired")))))))
+(define (dired--on-fs-change! root)
+  (for-each
+    (lambda (buf)
+      (when (and (dired-buffer? buf)
+                 (equal? (dired-dir buf) root)
+                 (buffer-local-value 'dired-watch-armed buf))
+        (if (window-showing buf)
+            (begin
+              (buffer-set-local! buf 'dired-stale #f)
+              (dired-refresh-buffer! buf))
+            (buffer-set-local! buf 'dired-stale #t))))
+    (filter buffer-exists? (buffer-find '(modes ("Dired"))))))
+(add-hook! 'fs-change-hook 'dired--on-fs-change!)
 
-(add-hook! 'buffer-shown-hook
-  (lambda (buf)
-    (when (dired-buffer? buf)
-      (dired-skip-derived! buf)
-      (dired-arm-watch! buf)
-      (when (buffer-local-value 'dired-stale buf)
-        (buffer-set-local! buf 'dired-stale #f)
-        (dired-refresh-buffer! buf)))))
+(define (dired--on-buffer-shown! buf)
+  (when (dired-buffer? buf)
+    (dired-skip-derived! buf)
+    (dired-arm-watch! buf)
+    (when (buffer-local-value 'dired-stale buf)
+      (buffer-set-local! buf 'dired-stale #f)
+      (dired-refresh-buffer! buf))))
+(add-hook! 'buffer-shown-hook 'dired--on-buffer-shown!)
 
 ;; A Dired buffer takes the directory path as its buffer name. A file path
 ;; therefore takes the file's own buffer name, and the file can never open

@@ -1967,21 +1967,21 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; INHERITED: nobody asked for it, and a board or a listing sheds it
 ;; before it covers the group's pane. A membership a package asks for is
 ;; not inherited, and every explicit path below clears the mark.
-(add-hook! 'buffer-created-hook
-  (lambda (buf)
-    ;; A new buffer lands where the work that opened it lives: the group
-    ;; of the buffer shown in the window that ran the command, and the
-    ;; frame's group only when that buffer has none. An agent's chat is a
-    ;; current buffer like any other, so a file it opens joins the chat's
-    ;; group.
-    (let ((group (group-spawn-target buf)))
-      (when (and group (group-work-buffer? buf))
-        (buffer-add-group! buf group)))
-    ;; A buffer an agent makes is the agent's work, in a group or not. It
-    ;; stays out of the user's walk and fill until something shows it.
-    (when (and (group-work-buffer? buf)
-               (agent-edit-author? (current-edit-author)))
-      (buffer-context-only! buf))))
+(define (groups--on-buffer-created! buf)
+  ;; A new buffer lands where the work that opened it lives: the group
+  ;; of the buffer shown in the window that ran the command, and the
+  ;; frame's group only when that buffer has none. An agent's chat is a
+  ;; current buffer like any other, so a file it opens joins the chat's
+  ;; group.
+  (let ((group (group-spawn-target buf)))
+    (when (and group (group-work-buffer? buf))
+      (buffer-add-group! buf group)))
+  ;; A buffer an agent makes is the agent's work, in a group or not. It
+  ;; stays out of the user's walk and fill until something shows it.
+  (when (and (group-work-buffer? buf)
+             (agent-edit-author? (current-edit-author)))
+    (buffer-context-only! buf)))
+(add-hook! 'buffer-created-hook 'groups--on-buffer-created!)
 
 ;; a layout snapshot is only true when the group is on screen: saving
 ;; a scratch detour AS the group's arrangement would overwrite the

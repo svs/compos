@@ -1351,13 +1351,30 @@
 
 (hook--carry-keyed!)
 
+;; A reload runs (add-hook! 'h (lambda ...)) again and makes a new closure,
+;; which member cannot tell from the old one: every reload stacked one more
+;; copy. During a reload, a closure takes the place of the one an earlier
+;; load left with the same source. Closures added within this reload all
+;; stay, so a loop that adds several with different values keeps them.
+(define *hook-reload-fresh* '())
+(define (hook--reload-replace fns fn)
+  (if (and (boundp '*reloading?*) *reloading?* (procedure? fn))
+      (let ((src (function-source fn)))
+        (set! *hook-reload-fresh* (cons fn *hook-reload-fresh*))
+        (filter (lambda (f)
+                  (or (not (procedure? f))
+                      (memq f *hook-reload-fresh*)
+                      (not (equal? (function-source f) src))))
+                fns))
+      fns))
 (define (add-hook! hook fn &optional at-end local)
   (cond ((pair? hook)
          (registry-register! (list 'hook (car hook)) (cadr hook) fn))
         (local
          (let ((buf (current-buffer)))
            (hook--set-local! buf hook (hook--add (hook--local buf hook) fn at-end))))
-        (else (hook--set-global! hook (hook--add (hook--global hook) fn at-end))))
+        (else (hook--set-global! hook
+                (hook--add (hook--reload-replace (hook--global hook) fn) fn at-end))))
   fn)
 
 ;; a keyed hook needs no FN: the key names what goes
@@ -1885,6 +1902,7 @@
 (define (reload-begin!)
   (set! *reloading?* #t)
   (set! *reload-touched* '())
+  (set! *hook-reload-fresh* '())
   #t)
 
 (define (reload-finish!)

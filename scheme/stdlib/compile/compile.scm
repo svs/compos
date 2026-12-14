@@ -152,10 +152,10 @@
 
 ;; a process ended: a compilation buffer whose process still runs heard
 ;; the end of the run before it, so it waits for its own
-(add-hook! 'process-exit-hook
-  (lambda (buf status)
-    (when (and (compile--local buf 'compile-command) (not (process-running? buf)))
-      (compile--finished! buf status))))
+(define (compile--on-process-exit! buf status)
+  (when (and (compile--local buf 'compile-command) (not (process-running? buf)))
+    (compile--finished! buf status)))
+(add-hook! 'process-exit-hook 'compile--on-process-exit!)
 
 (effects! '(write display))
 

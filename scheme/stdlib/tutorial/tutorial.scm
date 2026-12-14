@@ -1485,8 +1485,8 @@ c-text.f-key, code.key { display: inline-block; text-indent: 0; font-family: var
           (set! *tutorial-help* (or said "The setup chat gave no answer. Type M-x llm-connectors to test the models and choose another."))
           (tutorial--draw-detail!))))))
 
-(add-hook! 'tutorial-trouble-hook
-  (lambda (slug why) (tutorial--setup-help! slug (string-append "This step failed: " why))))
+(define (tutorial--on-trouble! slug why) (tutorial--setup-help! slug (string-append "This step failed: " why)))
+(add-hook! 'tutorial-trouble-hook 'tutorial--on-trouble!)
 
 (define (tutorial-ask-help!)
   "Ask the setup chat about the step on the slide."

@@ -1362,18 +1362,18 @@
 ;; the session for seconds at a time. A hidden buffer marks itself
 ;; stale; showing it again, the next fs change while visible, or `g`
 ;; catches it up.
-(add-hook! 'fs-change-hook
-  (lambda (root)
-    (for-each
-      (lambda (b)
-        (when (and (equal? (buffer-local-value 'diff-root b) root)
-                   (buffer-local-value 'diff-watch b))
-          (if (window-showing b)
-              (begin
-                (buffer-clear-dirty! b 'diff)
-                (diff-refresh b))
-              (buffer-mark-dirty! b 'diff))))
-      (filter buffer-exists? (buffer-find '(modes ("diff-mode" "diff-show")))))))
+(define (diff--on-fs-change! root)
+  (for-each
+    (lambda (b)
+      (when (and (equal? (buffer-local-value 'diff-root b) root)
+                 (buffer-local-value 'diff-watch b))
+        (if (window-showing b)
+            (begin
+              (buffer-clear-dirty! b 'diff)
+              (diff-refresh b))
+            (buffer-mark-dirty! b 'diff))))
+    (filter buffer-exists? (buffer-find '(modes ("diff-mode" "diff-show"))))))
+(add-hook! 'fs-change-hook 'diff--on-fs-change!)
 
 ;;; --- the plain view -----------------------------------------------------------
 

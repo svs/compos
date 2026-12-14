@@ -428,10 +428,10 @@ with or without --max-columns in project-ripgrep-args." 'group 'project)
 ;; A non-file buffer inherits its creator's default-directory before this seam,
 ;; so chats, shells, and scratch buffers also run their project's config. File
 ;; buffers wait for find-file-hook above, where their mode is already installed.
-(add-hook! 'buffer-created-hook
-  (lambda (buf)
-    (when (not (buffer-path buf))
-      (project-configure-buffer! buf))))
+(define (project--on-buffer-created! buf)
+  (when (not (buffer-path buf))
+    (project-configure-buffer! buf)))
+(add-hook! 'buffer-created-hook 'project--on-buffer-created!)
 
 ;; Waking or restoring a buffer is another open boundary: it may have slept
 ;; while compos.scm changed, and it missed every creation and visit hook.

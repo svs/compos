@@ -1945,7 +1945,7 @@
                              (buffer-set-local! target 'chat-goal-why (or (cadr status) ""))
                              (unless (buffer-local-value 'chat-turn-active target)
                                (chat-log-save! target))
-                             (run-hook-with-args 'chat-status-hook target (car status) (or (cadr status) ""))))))))
+                             (chat-status-hook-run! target (car status) (or (cadr status) ""))))))))
                   (lambda (err)
                     (let ((target (resolve)))
                       (when target (chat-summary--failed! target err)))))
@@ -2099,7 +2099,17 @@
   (unless (buffer-local-value 'chat-turn-active buf)
     (chat-log-save! buf))
   (when status
-    (run-hook-with-args 'chat-status-hook buf status (or why ""))))
+    (chat-status-hook-run! buf status (or why ""))))
+
+(define (chat-status-hook-run! buf status why)
+  "(chat-status-hook-run! BUF STATUS WHY) -- run chat-status-hook for BUF on its own lane, never the UI's"
+  ;; the handlers (goal notify, todo log, questions, packages) took ~1.2 s a
+  ;; turn on the UI lane on vidura, and keys waited behind every turn end;
+  ;; one serial lane keeps their order
+  (run-on-lane! 'chat-status
+    (lambda ()
+      (when (buffer-known? buf)
+        (run-hook-with-args 'chat-status-hook buf status why)))))
 
 ;; The bar shows the latest line. The log shows every line, the chat's
 ;; summaries and the repo's open changes in one order of time.

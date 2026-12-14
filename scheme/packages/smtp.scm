@@ -268,7 +268,7 @@
         (let* ((files (directory-files dir))
                (emls (filter (lambda (f) (string-suffix? ".eml" f)) files))
                (ids (map (lambda (f) (substring f 0 (- (string-length f) 4))) emls)))
-          (reverse (sort ids string<?))))))
+          (reverse (sort ids))))))
 
 (define (smtp-store-read id &optional box)
   "(smtp-store-read ID [BOX]) — read and parse stored message ID, or #f when missing."
@@ -343,10 +343,11 @@
     (else #f)))
 
 (define (smtp--run-handlers to-list msg)
-  (let ((seen '()))
+  (let ((seen '())
+        (receipt #f))
     (let loop ((rest to-list))
       (if (null? rest)
-          #f
+          receipt
           (let* ((local (smtp-address-local (car rest)))
                  (entry (or (assoc local *smtp-handlers*)
                             (assoc "*" *smtp-handlers*))))
@@ -355,9 +356,12 @@
                 (begin
                   (set! seen (cons (car entry) seen))
                   (let ((res ((cdr entry) msg)))
-                    (if (smtp--reject-response? res)
-                        res
-                        (loop (cdr rest)))))))))))
+                    (cond
+                      ((smtp--reject-response? res) res)
+                      ((and (list? res) (not (null? res)) (eq? (car res) 'ok))
+                       (set! receipt res)
+                       (loop (cdr rest)))
+                      (else (loop (cdr rest))))))))))))
 
 (define (smtp--receive raw-msg)
   (let ((peer (plist-get raw-msg 'peer)))
@@ -389,20 +393,21 @@
                                 'in-reply-to (plist-get parsed 'in-reply-to)
                                 'body (plist-get parsed 'body))))
             (write-file! file raw)
-            (when (boundp 'event-publish!)
-              (event-publish! "smtp:received" 'received summary)
-              (for-each
-                (lambda (addr)
-                  (let ((local (smtp-address-local addr)))
-                    (unless (string=? local "")
-                      (event-publish! (string-append "smtp:" local) 'received summary))))
-                env-to))
-            (let ((rejected (smtp--run-handlers env-to msg)))
-              (if rejected
+            (let ((res (smtp--run-handlers env-to msg)))
+              (if (smtp--reject-response? res)
                   (begin
                     (when (file-exists? file) (delete-file! file))
-                    rejected)
-                  (list 'ok id)))))))))
+                    res)
+                  (begin
+                    (when (boundp 'event-publish!)
+                      (event-publish! "smtp:received" 'received summary)
+                      (for-each
+                        (lambda (addr)
+                          (let ((local (smtp-address-local addr)))
+                            (unless (string=? local "")
+                              (event-publish! (string-append "smtp:" local) 'received summary))))
+                        env-to))
+                    (or res (list 'ok id))))))))))
 
 (define (smtp-start! &optional opts)
   "(smtp-start! [OPTS]) — start the built-in SMTP server; answers its status plist."

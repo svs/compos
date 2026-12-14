@@ -815,7 +815,7 @@ defmodule Compos.Core.SysMon do
     pt_rows =
       :persistent_term.get()
       |> Enum.map(fn {k, v} ->
-        bytes = :erts_debug.size(v) * word
+        bytes = :erts_debug.flat_size(v) * word
         {inspect(k, limit: 8, printable_limit: 80), bytes}
       end)
       |> Enum.sort_by(fn {_, b} -> -b end)

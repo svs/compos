@@ -9,7 +9,7 @@ defmodule Compos.Core.SmtpServer do
 
   use GenServer, restart: :temporary
 
-  alias Compos.Core.{Lane, Roots, Session}
+  alias Compos.Core.{Roots, Session}
 
   @registry Compos.Core.SmtpServerRegistry
   @supervisor Compos.Core.SmtpServerSupervisor
@@ -97,6 +97,9 @@ defmodule Compos.Core.SmtpServer do
     def handle_RSET(state), do: state
 
     @impl true
+    def handle_STARTTLS(state), do: state
+
+    @impl true
     def handle_VRFY(_address, state), do: {:error, "252 VRFY disabled", state}
 
     @impl true
@@ -123,7 +126,7 @@ defmodule Compos.Core.SmtpServer do
         {:error, "smtp server already exists: #{name}"}
 
       true ->
-        lane = Lane.current() || {:smtp_server, name}
+        lane = {:smtp_server, name}
 
         child = %{
           id: {__MODULE__, name},
@@ -152,6 +155,7 @@ defmodule Compos.Core.SmtpServer do
         pid -> DynamicSupervisor.terminate_child(@supervisor, pid)
       end
 
+    stop_ranch({__MODULE__, name})
     Roots.drop({:smtp_server_handler, name})
     result
   end
@@ -229,6 +233,7 @@ defmodule Compos.Core.SmtpServer do
 
   @impl true
   def init({name, spec, handler, lane}) do
+    Process.flag(:trap_exit, true)
     with {:ok, ip, host, family} <- bind_address(Map.get(spec, "host", "127.0.0.1")),
          {:ok, port} <- port(Map.get(spec, "port", 0)),
          {:ok, max_body} <- max_body(Map.get(spec, "max-body", @default_max_body)),
@@ -277,14 +282,17 @@ defmodule Compos.Core.SmtpServer do
 
   @impl true
   def terminate(_reason, state) do
+    stop_ranch(state.ranch_ref)
+    Roots.drop({:smtp_server_handler, state.name})
+    :ok
+  end
+
+  defp stop_ranch(ref) do
     try do
-      :gen_smtp_server.stop(state.ranch_ref)
+      :gen_smtp_server.stop(ref)
     catch
       _, _ -> :ok
     end
-
-    Roots.drop({:smtp_server_handler, state.name})
-    :ok
   end
 
   defp smtp_response(true), do: {:ok, "ok"}

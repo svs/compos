@@ -194,7 +194,10 @@ defmodule Compos.Core.SchemeTask do
 
     Roots.hold(state.root, result)
     Process.send_after(self(), :retire, @retire_after)
-    {:noreply, %{state | closure: nil, args: nil, interp: nil, result: result}}
+    # The task waits up to @retire_after for an await. Hibernate: the run's
+    # garbage, and the refc binaries it still points at, go now rather than
+    # when the process retires; an idle task never collects otherwise.
+    {:noreply, %{state | closure: nil, args: nil, interp: nil, result: result}, :hibernate}
   end
 
   @impl true

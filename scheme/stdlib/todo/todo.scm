@@ -495,7 +495,15 @@
 
 (define (todo-stamp)
   "(todo-stamp) — a value that changes when the text of a todo file does; keep an index until it moves"
-  (map (lambda (f) (list f (content-hash (todo--text f)))) (todo--files)))
+  ;; a list draw asks once per index per row group: hash the files once per draw
+  ;; keyed by the draw itself, so a later draw in the same job hashes again
+  (let* ((draw (job-local 'list-draw))
+         (memo (job-local 'todo-stamp)))
+    (if (and draw (pair? memo) (eq? (car memo) draw))
+        (cdr memo)
+        (let ((s (map (lambda (f) (list f (content-hash (todo--text f)))) (todo--files))))
+          (when draw (job-local-set! 'todo-stamp (cons draw s)))
+          s))))
 
 ;;; --- render ------------------------------------------------------------------
 

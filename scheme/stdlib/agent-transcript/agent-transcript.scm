@@ -46,15 +46,17 @@
 (define (agent-buf--scan-index)
   ;; (SLUG . BUF) for every buffer that carries an agent slug, first match
   ;; first as the plain scan finds it; kept for the current job only
-  (or (job-local 'agent-buf-index)
+  (let ((old (job-local 'agent-buf-index)) (draw (job-local 'list-draw)))
+   (if (and (pair? old) (eq? (car old) draw))
+      (cdr old)
       (let ((ix (fold (lambda (acc b)
                         (let* ((s1 (buffer-local-value 'agent-slug b))
                                (s2 (buffer-local-value 'herdr-agent-slug b))
                                (acc (if (and s1 (not (assoc s1 acc))) (cons (cons s1 b) acc) acc)))
                           (if (and s2 (not (assoc s2 acc))) (cons (cons s2 b) acc) acc)))
                       '() (buffer-list))))
-        (job-local-set! 'agent-buf-index (if (null? ix) '((none . #f)) ix))
-        ix)))
+        (job-local-set! 'agent-buf-index (cons draw ix))
+        ix))))
 
 (define (agent-slug-of buf) (buffer-local-value 'agent-slug buf))
 

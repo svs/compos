@@ -584,6 +584,27 @@
       (check-false! (buffer-in-group? t--sw-second moved) "remove changes the scratch buffer"))
     (t--sw-done!)))
 
+(deftest 'a-vanished-member-does-not-stop-the-scratch
+  "a member the group still lists but that is gone (a chat renamed to its title) is skipped"
+  (lambda ()
+    (t--sw-setup!)
+    (let* ((id (group-record-create! "zzsw-vanished-member"))
+           (scratch "*scratch:zzsw-vanished-member*")
+           (real group-buffers))
+      (buffer-add-group! t--sw-first id)
+      (set! group-buffers
+        (lambda (g &optional all)
+          (cons "*zzsw-renamed-away*" (real g all))))
+      (unwind-protect
+        (lambda ()
+          (check-equal! (scratch-ensure! t--sw-first) scratch
+                        "the scratch is still made")
+          (check-equal! (buffer-local-value 'scratch-buffer t--sw-first) scratch
+                        "the live member still points to it"))
+        (lambda () (set! group-buffers real)))
+      (when (buffer-known? scratch) (buffer-kill! scratch)))
+    (t--sw-done!)))
+
 (deftest 'buffer-family-ignores-a-missing-companion
   "a stale companion name does not block the live owner"
   (lambda ()

@@ -64,13 +64,19 @@
   (buffer-set-local! scratch 'scratch-buffer scratch)
   ;; The group owns one scratch. Work buffers point to it for layouts and
   ;; mode refreshes. Chats reach it through their group, not a private link.
+  ;; A member can vanish under this loop: a new chat is renamed to its title
+  ;; while the group still lists the old name. Skip it, so one renamed chat
+  ;; cannot crash whoever is attaching the scratch (a todo, a webhook).
   (for-each
     (lambda (member)
-      (cond ((chat-buffer? member)
-             (when (equal? (buffer-local-value 'scratch-buffer member) scratch)
-               (buffer-set-local! member 'scratch-buffer #f)))
-            ((not (equal? member scratch))
-             (buffer-set-local! member 'scratch-buffer scratch))))
+      (when (buffer-exists? member)
+        (ignore-errors
+          (lambda ()
+            (cond ((chat-buffer? member)
+                   (when (equal? (buffer-local-value 'scratch-buffer member) scratch)
+                     (buffer-set-local! member 'scratch-buffer #f)))
+                  ((not (equal? member scratch))
+                   (buffer-set-local! member 'scratch-buffer scratch)))))))
     (group-buffers group))
   scratch)
 

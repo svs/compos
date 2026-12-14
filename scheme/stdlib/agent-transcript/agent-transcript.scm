@@ -1394,23 +1394,30 @@
 
 ;; rebuild newest-first VIEWS from BUF's single 'render-blocks copy using SKIPPED
 ;; so *chat-view-memo* holds no second copy of every rendered block tree
+(define (chat-view--summary-node? v)
+  (and (pair? v) (equal? (plist-get v 'tag) "c-summary")))
+
 (define (chat-view--restore-views buf old-raw skipped old-sig)
-  (let* ((old-nav (nth 5 old-sig))
-         (old-per (or (nth 6 old-sig) 0))
-         (tree (and (not old-nav) (<= old-per 0) (buffer-local-value 'render-blocks buf)))
-         (children (and (pair? tree) (plist-get (car tree) 'children))))
-    (and (list? children)
-         (list? skipped)
-         (or (null? skipped) (integer? (car skipped)))
-         (= (+ (length children) (length skipped)) (length old-raw))
-         (let loop ((i 0) (n (length old-raw)) (cs (reverse children)) (sk skipped) (acc '()))
-           (cond
-             ((>= i n) (reverse acc))
-             ((and (pair? sk) (= (car sk) i))
-              (loop (+ i 1) n cs (cdr sk) (cons #f acc)))
-             ((pair? cs)
-              (loop (+ i 1) n (cdr cs) sk (cons (car cs) acc)))
-             (else #f))))))
+  (and (pair? old-sig)
+       (symbol? (car old-sig))
+       (let* ((old-nav (plist-get old-sig 'nav))
+              (old-per (or (plist-get old-sig 'window-bytes) 0))
+              (tree (and (not old-nav) (integer? old-per) (<= old-per 0)
+                         (buffer-local-value 'render-blocks buf)))
+              (children (and (pair? tree) (plist-get (car tree) 'children))))
+         (and (list? children)
+              (list? skipped)
+              (or (null? skipped) (integer? (car skipped)))
+              (= (+ (length children) (length skipped)) (length old-raw))
+              (let loop ((i 0) (n (length old-raw)) (cs (reverse children)) (sk skipped) (acc '()))
+                (cond
+                  ((>= i n) (reverse acc))
+                  ((and (pair? sk) (= (car sk) i))
+                   (loop (+ i 1) n cs (cdr sk) (cons #f acc)))
+                  ((pair? cs)
+                   (loop (+ i 1) n (cdr cs) sk
+                         (cons (chat-view--strip-status-card (car cs)) acc)))
+                  (else #f)))))))
 
 (define (chat-view--views buf raw open m)
   (let* ((old-raw (and m (nth 0 m)))
@@ -1504,8 +1511,25 @@
                      '())
                  (list (chat-view--text "c-hint" "ag-question-hint" hint)))))))))
 
-(define (chat-view--summary-node? v)
-  (and (pair? v) (equal? (plist-get v 'tag) "c-summary")))
+(define (chat-view--status-card-node? v)
+  (and (pair? v)
+       (equal? (plist-get v 'tag) "c-question")
+       (let ((attrs (plist-get v 'attrs)))
+         (and (list? attrs)
+              (equal? (assoc "kind" attrs) '("kind" "status"))))))
+
+(define (chat-view--strip-status-card node)
+  (if (not (chat-view--summary-node? node))
+      node
+      (let ((kids (plist-get node 'children)))
+        (if (and (list? kids) (find chat-view--status-card-node? kids))
+            (let ((clean (filter (lambda (c) (not (chat-view--status-card-node? c))) kids)))
+              (let loop ((xs node) (acc '()))
+                (cond ((null? xs) (reverse acc))
+                      ((and (eq? (car xs) 'children) (pair? (cdr xs)))
+                       (append (reverse acc) (list 'children clean) (cddr xs)))
+                      (else (loop (cdr xs) (cons (car xs) acc))))))
+            node))))
 
 (define (chat-view--with-child node child)
   (let loop ((xs node) (acc '()))
@@ -1516,13 +1540,14 @@
 
 (define (chat-view--attach-last-status children card)
   "attach CARD to the last c-summary block in oldest-first CHILDREN; answers (CHILDREN ATTACHED?)"
-  (if (not card)
-      (list children #f)
-      (let loop ((rs (reverse children)) (acc '()) (done? #f))
-        (cond ((null? rs) (list acc done?))
-              ((and (not done?) (chat-view--summary-node? (car rs)))
-               (loop (cdr rs) (cons (chat-view--with-child (car rs) card) acc) #t))
-              (else (loop (cdr rs) (cons (car rs) acc) done?))))))
+  (let loop ((rs (reverse children)) (acc '()) (done? #f))
+    (cond ((null? rs) (list acc done?))
+          ((chat-view--summary-node? (car rs))
+           (let ((clean (chat-view--strip-status-card (car rs))))
+             (if (and card (not done?))
+                 (loop (cdr rs) (cons (chat-view--with-child clean card) acc) #t)
+                 (loop (cdr rs) (cons clean acc) done?))))
+          (else (loop (cdr rs) (cons (car rs) acc) done?)))))
 
 (define (chat-view--waits-card buf)
   "() or the status card for chat BUF when no summary block in the transcript carries it"
@@ -1646,14 +1671,18 @@ open, one button per option and Other…; answered, the answer under it"
            (verbosity (or (buffer-local-value 'agent-verbosity buf) "info"))
            (queued (or (buffer-local-value 'chat-queued buf) '()))
            (activity (chat-activity-live buf))
-           (sig (list verbosity queued activity
-                      (buffer-local-value 'chat-pending-images buf)
-                      (buffer-local-value 'chat-view-reveal buf)
-                      (buffer-local-value 'chat-view-nav buf)
-                      (and (buffer-local-value 'chat-turn-active buf) #t)
-                      (buffer-local-value 'chat-goal-status buf)
-                      (buffer-local-value 'chat-goal-why buf)
-                      chat-view-window-bytes))
+           (sig (list 'verbosity verbosity
+                      'queued queued
+                      'activity activity
+                      'pending (buffer-local-value 'chat-pending-images buf)
+                      'reveal (buffer-local-value 'chat-view-reveal buf)
+                      'nav (buffer-local-value 'chat-view-nav buf)
+                      'turn-active (and (buffer-local-value 'chat-turn-active buf) #t)
+                      'goal-status (buffer-local-value 'chat-goal-status buf)
+                      'goal-why (buffer-local-value 'chat-goal-why buf)
+                      'observing (and (boundp 'chat-observing) (chat-observing buf))
+                      'has-questions (pair? (or (buffer-local-value 'chat-questions buf) '()))
+                      'window-bytes chat-view-window-bytes))
            (m (chat-view--memo buf)))
       (unless (and m (equal? (nth 0 m) raw)
                    (equal? (nth 1 m) open)

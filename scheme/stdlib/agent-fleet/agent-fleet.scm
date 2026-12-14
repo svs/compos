@@ -519,11 +519,16 @@
 ;; A title renames a chat, and a list holds its rows by name: a redraw keeps
 ;; the old name and the state it had, so a chat that ended its turn still
 ;; says "streaming". A rename reads the chats again.
-(add-hook! 'buffer-renamed-hook
-  (lambda (old new)
-    (when (chat-buffer? new)
-      (for-each (lambda (b) (when (buffer-known? b) (list-refresh! b)))
-                (mode-list-views "chat-mode")))))
+(define (agent-fleet--chat-renamed! old new)
+  ;; a rename lands on the UI lane: refresh only the shown chat lists,
+  ;; coalesced, never every list buffer at once
+  (when (chat-buffer? new)
+    (for-each (lambda (b)
+                (when (buffer-known? b)
+                  (buffer-request-refresh! b 'chat-renamed
+                    (lambda () (list-refresh! b)))))
+              (mode-list-views "chat-mode"))))
+(add-hook! 'buffer-renamed-hook 'agent-fleet--chat-renamed!)
 
 (define *chats-needs-last* '())         ; (KEY . SECTION) as last drawn
 

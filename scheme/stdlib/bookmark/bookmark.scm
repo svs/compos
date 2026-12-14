@@ -170,20 +170,20 @@
 ;; by its name alone, so a rename orphans it and the jump reports a
 ;; missing location. Move the pointer with the buffer. This never loads
 ;; the store: a rename before the first read has nothing to fix.
-(add-hook! 'buffer-renamed-hook
-  (lambda (old new)
-    (when (pair? *bookmarks*)
-      (let ((hits (filter (lambda (record)
-                            (equal? (bookmark--get record 'buffer #f) old))
-                          *bookmarks*)))
-        (when (pair? hits)
-          (set! *bookmarks*
-            (map (lambda (record)
-                   (if (equal? (bookmark--get record 'buffer #f) old)
-                       (bookmark--put record 'buffer new)
-                       record))
-                 *bookmarks*))
-          (bookmark--changed!))))))
+(define (bookmark--buffer-renamed! old new)
+  (when (pair? *bookmarks*)
+    (let ((hits (filter (lambda (record)
+                          (equal? (bookmark--get record 'buffer #f) old))
+                        *bookmarks*)))
+      (when (pair? hits)
+        (set! *bookmarks*
+          (map (lambda (record)
+                 (if (equal? (bookmark--get record 'buffer #f) old)
+                     (bookmark--put record 'buffer new)
+                     record))
+               *bookmarks*))
+        (bookmark--changed!)))))
+(add-hook! 'buffer-renamed-hook 'bookmark--buffer-renamed!)
 
 (domain! 'navigation)
 (effects! '(read))

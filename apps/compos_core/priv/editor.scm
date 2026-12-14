@@ -2976,17 +2976,17 @@
 (define-keymap! "global")
 
 ;; a renamed buffer keeps its own map and its facts under the new name
-(add-hook! 'buffer-renamed-hook
-  (lambda (old new)
-    (let ((e (keymap--entry old)))
-      (when e
-        (keymap--changed!)
-        (set! *keymaps* (alist-delete *keymaps* (keymap--key old)))
-        (keymap--put! new (car e) (cadr e))))
-    (let ((f (alist-get *buffer-key-facts* old)))
-      (when f
-        (set! *buffer-key-facts*
-          (alist-put (alist-delete *buffer-key-facts* old) new f))))))
+(define (keymap--buffer-renamed! old new)
+  (let ((e (keymap--entry old)))
+    (when e
+      (keymap--changed!)
+      (set! *keymaps* (alist-delete *keymaps* (keymap--key old)))
+      (keymap--put! new (car e) (cadr e))))
+  (let ((f (alist-get *buffer-key-facts* old)))
+    (when f
+      (set! *buffer-key-facts*
+        (alist-put (alist-delete *buffer-key-facts* old) new f)))))
+(add-hook! 'buffer-renamed-hook 'keymap--buffer-renamed!)
 
 ;; a killed buffer leaves no map and no facts behind; every minibuffer
 ;; shares one key, so a minibuffer kill keeps that map
@@ -3278,11 +3278,11 @@
             (window-list-all)))
 (add-hook! 'window-configuration-change-hook 'runtime--repair-shown!)
 
-(add-hook! 'buffer-renamed-hook
-  (lambda (old new)
-    (when (member old *runtime-restored*)
-      (set! *runtime-restored*
-        (cons new (filter (lambda (b) (not (equal? b old))) *runtime-restored*))))))
+(define (runtime-restored--buffer-renamed! old new)
+  (when (member old *runtime-restored*)
+    (set! *runtime-restored*
+      (cons new (filter (lambda (b) (not (equal? b old))) *runtime-restored*)))))
+(add-hook! 'buffer-renamed-hook 'runtime-restored--buffer-renamed!)
 
 (define (set-mode! name)
   (let* ((buf (current-buffer))

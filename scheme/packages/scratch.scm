@@ -261,24 +261,24 @@
 ;; A renamed group scratch keeps its role. Move each work-buffer pointer and
 ;; return pointer so `C-c s` keeps toggling. The same applies to the way back
 ;; out of a project scratch.
-(add-hook! 'buffer-renamed-hook
-  (lambda (old new)
-    (for-each
-      (lambda (b)
-        (when (equal? (buffer-local-value 'scratch-buffer b) old)
-          (buffer-set-local! b 'scratch-buffer new))
-        (when (equal? (buffer-local-value 'scratch-from b) old)
-          (buffer-set-local! b 'scratch-from new)))
-      (buffer-list))
-    (buffer-set-local! new 'scratch-buffer
-      (if (equal? (buffer-local-value 'scratch-buffer new) old)
-          new
-          (buffer-local-value 'scratch-buffer new)))
-    (for-each
-      (lambda (b)
-        (when (equal? (buffer-local-value 'project-scratch-from b) old)
-          (buffer-set-local! b 'project-scratch-from new)))
-      (buffer-list))))
+(define (scratch--buffer-renamed! old new)
+  (for-each
+    (lambda (b)
+      (when (equal? (buffer-local-value 'scratch-buffer b) old)
+        (buffer-set-local! b 'scratch-buffer new))
+      (when (equal? (buffer-local-value 'scratch-from b) old)
+        (buffer-set-local! b 'scratch-from new)))
+    (buffer-list))
+  (buffer-set-local! new 'scratch-buffer
+    (if (equal? (buffer-local-value 'scratch-buffer new) old)
+        new
+        (buffer-local-value 'scratch-buffer new)))
+  (for-each
+    (lambda (b)
+      (when (equal? (buffer-local-value 'project-scratch-from b) old)
+        (buffer-set-local! b 'project-scratch-from new)))
+    (buffer-list)))
+(add-hook! 'buffer-renamed-hook 'scratch--buffer-renamed!)
 
 ;; Desktop restore and hot reload can expose the old one-hop owner relation.
 ;; The scratch role already names the group, so migrate without renaming or

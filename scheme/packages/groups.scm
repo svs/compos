@@ -4448,16 +4448,16 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; group keeps a label for a buffer nobody can find and the chat beside it
 ;; still reads as the old work. The chat then re-derives, which renames it
 ;; too, which the window records follow in turn (window.scm).
-(add-hook! 'buffer-renamed-hook
-  (lambda (old new)
-    (unless (chat-buffer? new)
-      (for-each
-        (lambda (record)
-          (when (and (equal? (group-record-name record) old)
-                     (not (group-record-by-name new)))
-            (group-record-update! (group-record-id record) 'name new)
-            (group-chat-rederive! (group-record-id record))))
-        *group-records*))))
+(define (groups--buffer-renamed! old new)
+  (unless (chat-buffer? new)
+    (for-each
+      (lambda (record)
+        (when (and (equal? (group-record-name record) old)
+                   (not (group-record-by-name new)))
+          (group-record-update! (group-record-id record) 'name new)
+          (group-chat-rederive! (group-record-id record))))
+      *group-records*)))
+(add-hook! 'buffer-renamed-hook 'groups--buffer-renamed!)
 
 ;; Every chat the old namer titled, back to the name of its group. A chat
 ;; with no memory of a derived name predates the rule, and group-chat

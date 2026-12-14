@@ -247,15 +247,15 @@
 
 ;; the change rule behind M-o's response ranges is registered under the name
 ;; the buffer had. A renamed chat needs the rule again, under the new one.
-(add-hook! 'buffer-renamed-hook
-  (lambda (old new)
-    (when (assoc old *llm-mode-hooks*)
-      (llm-mode--remove-hook! old)
-      (when (minor-mode-on? new "llm-mode")
-        (llm-mode--ensure-hook! new)
-        ;; Session callbacks close over the buffer name. Reattach them under
-        ;; the new name while preserving the native Codex thread itself.
-        (llm-mode-reset-runtime! new #t)))))
+(define (llm-mode--buffer-renamed! old new)
+  (when (assoc old *llm-mode-hooks*)
+    (llm-mode--remove-hook! old)
+    (when (minor-mode-on? new "llm-mode")
+      (llm-mode--ensure-hook! new)
+      ;; Session callbacks close over the buffer name. Reattach them under
+      ;; the new name while preserving the native Codex thread itself.
+      (llm-mode-reset-runtime! new #t))))
+(add-hook! 'buffer-renamed-hook 'llm-mode--buffer-renamed!)
 
 (register-minor-mode! "llm-mode" llm-mode--apply! llm-mode--teardown!)
 ;; C-g and ESC cancel the inline reply while it streams; else the plain quit

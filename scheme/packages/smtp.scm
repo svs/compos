@@ -465,33 +465,39 @@
     (debounce! 'smtp-retry-queue (* 1000 smtp-retry-seconds)
                (lambda (_) (smtp-flush-queue!)) #f)))
 
+(define (smtp--record-delivery id from to-list spec raw queue-on-fail? res)
+  (if (and (pair? res) (eq? (car res) 'ok) (pair? (cdr res)))
+      (let ((receipt (cadr res))
+            (sent-file (string-append (smtp-store-path "sent") "/" id ".eml")))
+        (smtp--ensure-store!)
+        (write-file! sent-file raw)
+        (when (boundp 'event-publish!)
+          (event-publish! "smtp:sent" 'sent
+                          (list 'id id 'from from 'to to-list 'receipt receipt)))
+        (list 'ok id receipt))
+      (let* ((raw-reason (if (and (pair? res) (pair? (cdr res)))
+                             (cadr res)
+                             res))
+             (reason (if (string? raw-reason) raw-reason (format "~a" raw-reason))))
+        (cond
+          ((or (not queue-on-fail?) (smtp--permanent-error? reason))
+           (smtp--ensure-store!)
+           (write-file! (string-append (smtp-store-path "failed") "/" id ".eml") raw)
+           (when (boundp 'event-publish!)
+             (event-publish! "smtp:failed" 'failed
+                             (list 'id id 'from from 'to to-list 'error reason)))
+           (list 'error reason))
+          (else
+           (smtp--queue-save! id from to-list spec raw 1 reason)
+           (smtp--schedule-retry!)
+           (when (boundp 'event-publish!)
+             (event-publish! "smtp:queued" 'queued
+                             (list 'id id 'from from 'to to-list 'error reason)))
+           (list 'queued id reason))))))
+
 (define (smtp--deliver-now id from to-list spec raw queue-on-fail?)
-  (let ((res (smtp-send-raw! spec from to-list raw)))
-    (if (and (list? res) (eq? (car res) 'ok))
-        (let ((receipt (cadr res))
-              (sent-file (string-append (smtp-store-path "sent") "/" id ".eml")))
-          (smtp--ensure-store!)
-          (write-file! sent-file raw)
-          (when (boundp 'event-publish!)
-            (event-publish! "smtp:sent" 'sent
-                            (list 'id id 'from from 'to to-list 'receipt receipt)))
-          (list 'ok id receipt))
-        (let ((reason (if (and (list? res) (not (null? (cdr res)))) (cadr res) "send failed")))
-          (cond
-            ((or (not queue-on-fail?) (smtp--permanent-error? reason))
-             (smtp--ensure-store!)
-             (write-file! (string-append (smtp-store-path "failed") "/" id ".eml") raw)
-             (when (boundp 'event-publish!)
-               (event-publish! "smtp:failed" 'failed
-                               (list 'id id 'from from 'to to-list 'error reason)))
-             (list 'error reason))
-            (else
-             (smtp--queue-save! id from to-list spec raw 1 reason)
-             (smtp--schedule-retry!)
-             (when (boundp 'event-publish!)
-               (event-publish! "smtp:queued" 'queued
-                               (list 'id id 'from from 'to to-list 'error reason)))
-             (list 'queued id reason)))))))
+  (smtp--record-delivery id from to-list spec raw queue-on-fail?
+                         (smtp-send-raw! spec from to-list raw)))
 
 (define (smtp-send! headers body &optional opts k)
   "(smtp-send! HEADERS BODY [OPTS K]) — send an RFC 5322 email via SMTP; queues on transient failure. Runs in a task unless OPTS has 'sync #t; K gets (ok ID RECEIPT), (queued ID REASON), or (error REASON)."
@@ -525,34 +531,9 @@
               (begin
                 (task-run!
                   (lambda () (smtp-send-raw! spec from all-rcpts raw))
-                  (lambda (res)
-                    (let ((outcome
-                            (if (and (list? res) (eq? (car res) 'ok))
-                                (let ((receipt (cadr res)))
-                                  (smtp--ensure-store!)
-                                  (write-file! (string-append (smtp-store-path "sent") "/" id ".eml") raw)
-                                  (when (boundp 'event-publish!)
-                                    (event-publish! "smtp:sent" 'sent
-                                                    (list 'id id 'from from 'to all-rcpts 'receipt receipt)))
-                                  (list 'ok id receipt))
-                                (let ((reason (if (and (list? res) (not (null? (cdr res))))
-                                                  (cadr res)
-                                                  (format "~a" res))))
-                                  (if (or (not queue?) (smtp--permanent-error? reason))
-                                      (begin
-                                        (smtp--ensure-store!)
-                                        (write-file! (string-append (smtp-store-path "failed") "/" id ".eml") raw)
-                                        (when (boundp 'event-publish!)
-                                          (event-publish! "smtp:failed" 'failed
-                                                          (list 'id id 'from from 'to all-rcpts 'error reason)))
-                                        (list 'error reason))
-                                      (begin
-                                        (smtp--queue-save! id from all-rcpts spec raw 1 reason)
-                                        (smtp--schedule-retry!)
-                                        (when (boundp 'event-publish!)
-                                          (event-publish! "smtp:queued" 'queued
-                                                          (list 'id id 'from from 'to all-rcpts 'error reason)))
-                                        (list 'queued id reason)))))))
+                  (lambda (ok? res)
+                    (let* ((raw-res (if ok? res (list 'error res)))
+                           (outcome (smtp--record-delivery id from all-rcpts spec raw queue? raw-res)))
                       (when k (k outcome)))))
                 id))))))
 
@@ -623,10 +604,13 @@
               (task-run!
                 (lambda ()
                   (map (lambda (id) (cons id (smtp--flush-one! id))) ids))
-                (lambda (results)
+                (lambda (ok? results)
                   (when (not (null? (smtp-store-list "queue")))
                     (smtp--schedule-retry!))
-                  (when k (k results))))
+                  (when k
+                    (k (if ok?
+                           results
+                           (list 'error (if (string? results) results (format "~a" results))))))))
               ids)))))
 
 ;;; --- commands --------------------------------------------------------------

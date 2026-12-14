@@ -173,3 +173,133 @@
             (set! smtp-peers old-peers)
             (set! smtp-retry-seconds old-retry)
             (shell-command->string (string-append "rm -rf " (sh-quote tmp)) (default-directory))))))))
+
+(deftest 'smtp-async-send-delivers-stores-and-calls-k
+  "async smtp-send! handles task-run!'s (ok? value) callback, writes sent/, publishes smtp:sent, and calls k"
+  (lambda ()
+    (when (boundp 'smtp-server-start!)
+      (let* ((tmp (string-append "/tmp/compos-smtp-async-send-" (number->string (current-time))))
+             (old-store smtp-store-dir)
+             (old-peers smtp-peers)
+             (old-handlers *smtp-handlers*)
+             (got #f))
+        (unwind-protect
+          (lambda ()
+            (set! smtp-store-dir tmp)
+            (set! smtp-peers '("127.0.0.1" "::1"))
+            (smtp-handle! "bugs" (lambda (msg) (list 'ok "t-bug-async")))
+            (let* ((detail (smtp-start! '(host "127.0.0.1" port 0 domain "ludwig.local")))
+                   (port (plist-get detail 'port))
+                   ;; Spawn from a task so task-run!'s callback lands on :ui while wait-until polls this lane
+                   (starter (task-spawn
+                              (lambda ()
+                                (smtp-send!
+                                  (list 'from "vidura@vidura.local"
+                                        'to "bugs@ludwig.local"
+                                        'subject "Async send test")
+                                  "Async delivery body."
+                                  (list 'relay "127.0.0.1" 'port port 'tls "never" 'auth "never")
+                                  (lambda (outcome) (set! got outcome))))))
+                   (id (task-await starter)))
+              (task-cancel! starter)
+              (check-true! (string? id) "async smtp-send! returns message id")
+              (check-true! (wait-until (lambda () got) 5000 10) "async callback k ran")
+              (check-equal! (car got) 'ok "async send succeeded")
+              (check-equal! (cadr got) id "callback id matches returned id")
+              (check-true! (string-contains? (caddr got) "t-bug-async") "handler receipt propagated")
+              (check-equal! (length (smtp-store-list "sent")) 1 "message written to sent/")
+              (let ((evts (event-log-newest "smtp:sent" 10)))
+                (check-true! (any (lambda (e) (equal? (plist-get (plist-get e 'data) 'id) id)) evts)
+                             "smtp:sent event published"))))
+          (lambda ()
+            (smtp-stop!)
+            (set! smtp-store-dir old-store)
+            (set! smtp-peers old-peers)
+            (set! *smtp-handlers* old-handlers)
+            (shell-command->string (string-append "rm -rf " (sh-quote tmp)) (default-directory))))))))
+
+(deftest 'smtp-async-queue-and-flush
+  "async smtp-send! queues on offline peer and async smtp-flush-queue! delivers and calls k"
+  (lambda ()
+    (when (boundp 'smtp-server-start!)
+      (let* ((tmp (string-append "/tmp/compos-smtp-async-queue-" (number->string (current-time))))
+             (old-store smtp-store-dir)
+             (old-peers smtp-peers)
+             (old-retry smtp-retry-seconds)
+             (send-got #f)
+             (flush-got #f))
+        (unwind-protect
+          (lambda ()
+            (set! smtp-store-dir tmp)
+            (set! smtp-peers '("127.0.0.1" "::1"))
+            (set! smtp-retry-seconds 0)
+            (let* ((probe (smtp-start! '(host "127.0.0.1" port 0 domain "ludwig.local")))
+                   (port (plist-get probe 'port)))
+              (smtp-stop!)
+              (let* ((t1 (task-spawn
+                           (lambda ()
+                             (smtp-send!
+                               (list 'from "vidura@vidura.local"
+                                     'to "bugs@ludwig.local"
+                                     'subject "Async queued bug")
+                               "Peer offline."
+                               (list 'relay "127.0.0.1" 'port port 'tls "never" 'auth "never")
+                               (lambda (outcome) (set! send-got outcome))))))
+                     (id (task-await t1)))
+                (task-cancel! t1)
+                (check-true! (wait-until (lambda () send-got) 5000 10) "async queue callback ran")
+                (check-equal! (car send-got) 'queued "offline async send queued")
+                (check-equal! (length (smtp-store-list "queue")) 1 "one message in queue/")
+                (smtp-start! (list 'host "127.0.0.1" 'port port 'domain "ludwig.local"))
+                (let* ((t2 (task-spawn
+                             (lambda ()
+                               (smtp-flush-queue! '() (lambda (results) (set! flush-got results))))))
+                       (queued-ids (task-await t2)))
+                  (task-cancel! t2)
+                  (check-equal! queued-ids (list id) "async flush returns queued ids")
+                  (check-true! (wait-until (lambda () flush-got) 5000 10) "async flush callback ran")
+                  (check-equal! (cdar flush-got) 'sent "async flush delivered queued mail")
+                  (check-equal! (length (smtp-store-list "queue")) 0 "queue empty after async flush")
+                  (check-equal! (length (smtp-store-list "sent")) 1 "moved to sent/")
+                  (check-equal! (length (smtp-store-list "new")) 1 "received by peer")))))
+          (lambda ()
+            (smtp-stop!)
+            (set! smtp-store-dir old-store)
+            (set! smtp-peers old-peers)
+            (set! smtp-retry-seconds old-retry)
+            (shell-command->string (string-append "rm -rf " (sh-quote tmp)) (default-directory))))))))
+
+(deftest 'smtp-async-send-handles-task-error
+  "async smtp-send! records failure and calls k when the send task raises an error"
+  (lambda ()
+    (when (boundp 'smtp-server-start!)
+      (let* ((tmp (string-append "/tmp/compos-smtp-async-err-" (number->string (current-time))))
+             (old-store smtp-store-dir)
+             (old-raw smtp-send-raw!)
+             (got #f))
+        (unwind-protect
+          (lambda ()
+            (set! smtp-store-dir tmp)
+            (set! smtp-send-raw! (lambda (&rest _) (error "simulated task crash")))
+            (let* ((t (task-spawn
+                        (lambda ()
+                          (smtp-send!
+                            (list 'from "vidura@vidura.local"
+                                  'to "bugs@ludwig.local"
+                                  'subject "Task crash test")
+                            "Boom."
+                            (list 'relay "127.0.0.1" 'port 2525 'tls "never" 'auth "never" 'queue #f)
+                            (lambda (outcome) (set! got outcome))))))
+                   (id (task-await t)))
+              (task-cancel! t)
+              (check-true! (wait-until (lambda () got) 5000 10) "error callback k ran")
+              (check-equal! (car got) 'error "task error reported as (error REASON)")
+              (check-true! (string-contains? (cadr got) "simulated task crash") "error reason preserved")
+              (check-equal! (length (smtp-store-list "failed")) 1 "message written to failed/")
+              (let ((evts (event-log-newest "smtp:failed" 10)))
+                (check-true! (any (lambda (e) (equal? (plist-get (plist-get e 'data) 'id) id)) evts)
+                             "smtp:failed event published"))))
+          (lambda ()
+            (set! smtp-send-raw! old-raw)
+            (set! smtp-store-dir old-store)
+            (shell-command->string (string-append "rm -rf " (sh-quote tmp)) (default-directory))))))))

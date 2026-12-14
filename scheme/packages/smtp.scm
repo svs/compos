@@ -240,8 +240,11 @@
 (define (smtp--permanent-error? reason)
   (let ((s (or reason "")))
     (or (string-contains? s "permanent_failure")
-        (string-contains? s " 5")
-        (string-prefix? "5" s))))
+        (string-contains? s "550 ")
+        (string-contains? s "551 ")
+        (string-contains? s "552 ")
+        (string-contains? s "553 ")
+        (string-contains? s "554 "))))
 
 (define (smtp--reply-subject subj)
   (let ((s (string-trim (or subj ""))))
@@ -265,9 +268,12 @@
   (let ((dir (smtp-store-path (or box "new"))))
     (if (not (file-exists? dir))
         '()
-        (let* ((files (directory-files dir))
-               (emls (filter (lambda (f) (string-suffix? ".eml" f)) files))
-               (ids (map (lambda (f) (substring f 0 (- (string-length f) 4))) emls)))
+        (let* ((paths (file-glob (string-append dir "/*.eml")))
+               (prefix-len (+ (string-length dir) 1))
+               (ids (map (lambda (p)
+                           (let ((base (substring p prefix-len (string-length p))))
+                             (substring base 0 (- (string-length base) 4))))
+                         paths)))
           (reverse (sort ids))))))
 
 (define (smtp-store-read id &optional box)
@@ -355,7 +361,7 @@
                 (loop (cdr rest))
                 (begin
                   (set! seen (cons (car entry) seen))
-                  (let ((res ((cdr entry) msg)))
+                  (let ((res ((cadr entry) msg)))
                     (cond
                       ((smtp--reject-response? res) res)
                       ((and (list? res) (not (null? res)) (eq? (car res) 'ok))
@@ -510,7 +516,7 @@
                                  ((member (car rest) '(sync queue)) (loop (cddr rest) acc))
                                  (else (loop (cddr rest) (append acc (list (car rest) (cadr rest)))))))))
                (spec (smtp-route-for (car all-rcpts) route-opts))
-               (queue? (not (eq? (and opts (plist-get opts 'queue)) #f)))
+               (queue? (not (and opts (member 'queue opts) (eq? (plist-get opts 'queue) #f))))
                (sync? (eq? (and opts (plist-get opts 'sync)) #t)))
           (if sync?
               (let ((res (smtp--deliver-now id from all-rcpts spec raw queue?)))

@@ -69,7 +69,7 @@
           (lambda ()
             (set! smtp-store-dir tmp)
             (set! smtp-peers '("127.0.0.1" "::1"))
-            (smtp-handle! "bugs" (lambda (msg) (set! received msg) #t))
+            (smtp-handle! "bugs" (lambda (msg) (set! received msg) (list 'ok "t-bug-99")))
             (let* ((detail (smtp-start! '(host "127.0.0.1" port 0 domain "ludwig.local")))
                    (port (plist-get detail 'port))
                    (res (smtp-send!
@@ -79,6 +79,12 @@
                           "Observed on vidura release 0.9.36."
                           (list 'relay "127.0.0.1" 'port port 'tls "never" 'auth "never" 'sync #t))))
               (check-equal! (car res) 'ok "send succeeded")
+              (check-true! (string-contains? (caddr res) "t-bug-99") "handler receipt propagated")
+              (let ((evts (event-log-newest "smtp:*" 10)))
+                (check-true! (any (lambda (e) (equal? (plist-get e 'topic) "smtp:received")) evts)
+                             "smtp:received event published")
+                (check-true! (any (lambda (e) (equal? (plist-get e 'topic) "smtp:bugs")) evts)
+                             "smtp:bugs event published"))
               (check-true! (and received #t) "handler received the message")
               (check-equal! (plist-get received 'subject) "Sidebar flickers on resize" "subject")
               (check-equal! (length (smtp-store-list "new")) 1 "stored in new/")

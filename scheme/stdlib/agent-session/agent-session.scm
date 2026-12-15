@@ -620,7 +620,7 @@
 (define-command "agent-send" "Send the input to the agent, reviving it if dead"
   (lambda ()
     (let* ((buf (current-buffer))
-           (chat? (equal? (buffer-local-value 'mode-name buf) "chat-mode"))
+           (chat? (chat-buffer? buf))
            ;; the input as RET read it: the clear deletes these bytes, so a
            ;; turn-end that renders before the clear cannot shift the cut
            (raw (chat-input-text buf))
@@ -760,7 +760,7 @@
 
 ;; the chats already open never ran the hook
 (for-each (lambda (b)
-            (when (equal? (buffer-local-value 'mode-name b) "chat-mode")
+            (when (chat-buffer? b)
               (with-current-buffer b chat-scheme--mode-hook!)))
           (buffer-list))
 
@@ -2224,10 +2224,12 @@ An agent that calls it becomes the chat's parent: the chat's answers wake it."
       ;; a spawn is quiet: the child gets its mode on its own buffer, and no
       ;; window, point or focus of the spawner's moves. Interactive callers
       ;; display it themselves.
-      (with-current-buffer buf
-        (lambda ()
-          (set-mode! "chat-mode")
-          (end-of-buffer!)))
+      (let ((want-mode (let ((m (plist-get opts 'mode)))
+                         (if (and (string? m) (derived-mode? m "chat-mode")) m "chat-mode"))))
+        (with-current-buffer buf
+          (lambda ()
+            (set-mode! want-mode)
+            (end-of-buffer!))))
       ;; a chat born with its title keeps it: the titler and chat-title
       ;; leave a chat with inhibit-retitle alone
       (when title

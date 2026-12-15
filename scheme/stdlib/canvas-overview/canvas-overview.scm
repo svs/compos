@@ -113,7 +113,7 @@
              (short-mode (canvas-overview--short-mode mode))
              (mod (and (ignore-errors (lambda () (buffer-modified? buf))) #t))
              (bytes (or (ignore-errors (lambda () (buffer-size buf))) 0))
-             (is-chat (equal? mode "chat-mode")))
+             (is-chat (derived-mode? mode "chat-mode")))
         (if is-chat
             (let* ((txt (canvas-overview--chat-text buf))
                    (pt (or (ignore-errors (lambda () (with-current-buffer buf (lambda () (line-number-at-pos (or pos (buffer-point buf))))))) 1))

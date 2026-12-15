@@ -27,7 +27,7 @@
 
 (define (window-flash-card buf)
   "(TITLE SUMMARY STATE) a window flashes for the chat BUF, or #f for any other buffer."
-  (and (equal? (buffer-local-value 'mode-name buf) "chat-mode")
+  (and (chat-buffer? buf)
        (let ((s (buffer-local-value 'chat-summary buf)))
          (list (or (chat-title-of buf) buf)
                (if (string? s) s "")

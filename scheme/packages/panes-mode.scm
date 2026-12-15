@@ -190,7 +190,8 @@
    it, so a .chat file opens in the chat window, not a new fundamental one."
   (and (string? b) (buffer-known? b)
        (or (buffer-local-value 'detail-family b)
-           (buffer-local-value 'mode-name b)
+           (let ((m (buffer-local-value 'mode-name b)))
+             (if (and (string? m) (derived-mode? m "chat-mode")) "chat-mode" m))
            (let ((path (buffer-file-name b)))
              (and (string? path)
                   ;; a sleeping file buffer has no process to ask: its name

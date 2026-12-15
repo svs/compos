@@ -1058,8 +1058,8 @@
              (work (display--work-windows)))
          (define (fits? w)
            (and (not (equal? w except))
-                (or (equal? (window-preferred-mode w) mode)
-                    (equal? (window-mode w) mode))))
+                (or (derived-mode? (window-preferred-mode w) mode)
+                    (derived-mode? (window-mode w) mode))))
          (if (and (member me work) (fits? me))
              me
              (let loop ((ws work))

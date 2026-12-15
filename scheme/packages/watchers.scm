@@ -126,7 +126,7 @@
       (let* ((chats (if (member (watchers--grouping buf) '("chat" "group"))
                         (filter (lambda (p) p)
                                 (map (lambda (r) (and (cadr r) (buffer-exists? (car r)) (list (cadr r) (car r))))
-                                     (cadr (buffer-rows '(modes ("chat-mode") hidden #t context-only #t fields (chat-id))))))
+                                     (cadr (buffer-rows (list 'modes (mode-family "chat-mode") 'hidden #t 'context-only #t 'fields '(chat-id))))))
                         '()))
              (tagged (map (lambda (r) (cons (watchers--section-of buf r chats) r)) rows))
              (seen (fold (lambda (acc p) (if (member (car p) acc) acc (cons (car p) acc))) '() tagged))

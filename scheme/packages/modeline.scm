@@ -941,7 +941,7 @@
   (and (< width narrow-cols)
        (let loop ((names (append (or (buffer-local-value 'minor-modes buf) '())
                                  (let ((m (buffer-local-value 'mode-name buf)))
-                                   (if m (list m) '())))))
+                                   (if m (mode-ancestors m) '())))))
          (if (null? names)
              #f
              (let ((keep (mode-headline (car names))))
@@ -1502,7 +1502,7 @@
           (else (loop (cdr xs) (cons (car xs) seen) (cons (car xs) out))))))
 
 (define (chat-buffer? b)
-  (equal? (buffer-local-value 'mode-name b) "chat-mode"))
+  (and (string? b) (buffer-derived-mode? b "chat-mode")))
 
 ;;; --- the public API of this file ----------------------------------------------
 ;;; The catalog scope of each entry is the one it had in editor.scm.
@@ -1529,7 +1529,7 @@
 (catalog-meta! 'function "name-text" 'domain 'interaction 'effects '(pure))
 (catalog-meta! 'function "name-icon!" 'domain 'interaction 'effects '(write))
 (catalog-meta! 'function "buffer-name-segments" 'domain 'interaction 'effects '(read))
-(public! 'chat-buffer? "(chat-buffer? BUF) — #t when BUF is in chat-mode")
+(public! 'chat-buffer? "(chat-buffer? BUF) -- #t when BUF is in chat-mode or a mode derived from it")
 (catalog-meta! 'function "chat-buffer?" 'domain 'chat 'effects '(read))
 
 (domain! 'unknown)

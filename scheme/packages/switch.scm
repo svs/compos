@@ -1189,7 +1189,7 @@ the next row down. STEP is kept for the callers."
          (here (or (window-buffer home) (current-buffer)))
          (group (or (buffer-group here) (frame-local 'current-group)))
          (rows (filter (lambda (r) (and (ibuffer-workspace-path? (cadr r))
-                                        (or (not chats?) (equal? (nth 3 r) "chat-mode"))))
+                                        (or (not chats?) (derived-mode? (nth 3 r) "chat-mode"))))
                        (switch-prompt-rows here (active-window))))
          (names (map car rows))
          ;; Emacs names the buffer an empty RET takes: the window's history

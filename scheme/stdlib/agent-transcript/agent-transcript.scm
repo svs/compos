@@ -1175,8 +1175,8 @@
           ((and (= (length forms) 1) (or (null? (car forms)) (pair? (car forms)))) (car forms))
           (else forms))))
 
-(define (chat-component--problems name props)
-  (cond ((not (component-chat? name))
+(define (chat-component--problems name props &optional buf)
+  (cond ((not (component-chat? name buf))
          (list (string-append name " is not a chat component; (chat-components) lists them")))
         ((equal? props 'unreadable) (list "the props do not read as Scheme data"))
         (else (component-check name props))))
@@ -1200,10 +1200,10 @@
                                               (if first "M-RET" (nth 2 (car as))))
                                         out))))))))))
 
-(define (chat-component--view part)
+(define (chat-component--view part &optional buf)
   (let* ((at (nth 1 part)) (name (nth 3 part)) (body (nth 4 part))
          (props (chat-component--props body))
-         (problems (chat-component--problems name props))
+         (problems (chat-component--problems name props buf))
          (drawn (and (null? problems) (ignore-errors (lambda () (component name props))))))
     (if (and (pair? drawn) (not (equal? (car drawn) 'error)))
         (list 'tag "c-group" 'class "ag-component"
@@ -1240,7 +1240,7 @@
                                 (list 'tag "c-group" 'class "ag-component"
                                       'attrs '(("kind" "diagram"))
                                       'children (list (mermaid-node (nth 4 p)))))
-                               (else (chat-component--view p))))
+                               (else (chat-component--view p buf))))
                            parts))))))
 
 ;; the component fences of one transcript block, oldest first
@@ -1300,7 +1300,7 @@
                      (map (lambda (b)
                             (apply append
                                    (map (lambda (p)
-                                          (let ((ps (chat-component--problems (nth 3 p) (chat-component--props (nth 4 p)))))
+                                          (let ((ps (chat-component--problems (nth 3 p) (chat-component--props (nth 4 p)) buf)))
                                             (if (null? ps) '() (list (list (nth 1 p) (string-join ps "; "))))))
                                         (chat-component--in-block buf b))))
                           reply)))
@@ -2089,7 +2089,7 @@ open, one button per option and Other…; answered, the answer under it"
   (let* ((name (nth 3 part))
          (props (chat-component--props (nth 4 part)))
          (a (find (lambda (a) (equal? (car a) action)) (component-actions name))))
-    (cond ((pair? (chat-component--problems name props))
+    (cond ((pair? (chat-component--problems name props buf))
            (message (string-append name " did not draw, so its actions are off")))
           ((not a) (message (string-append name " has no action " (value->string action))))
           ((chat-component--asks? (nth 3 a))

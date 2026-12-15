@@ -2557,6 +2557,30 @@ c-action-key {
   border: none; border-top: 2px solid var(--accent-fg);
   border-radius: 0; box-shadow: none;
 }
+/* A buffer-specific freeform prompt anchored inside its invoking window,
+   sitting right above the modeline. It takes rows only from that window
+   and leaves every other pane untouched. */
+.mb-panel.mb-geom-window {
+  flex: 0 0 auto;
+  width: 100%; max-width: none; max-height: 45%;
+  border: none; border-top: 2px solid var(--accent-fg);
+  border-radius: 0; box-shadow: none;
+}
+.mb-panel.mb-geom-window .mb-label-row {
+  padding: 6px 14px 5px;
+}
+.mb-panel.mb-geom-window .mb-input-row {
+  padding: 7px 14px 8px;
+  align-items: flex-start;
+}
+.mb-panel.mb-geom-window .mb-input {
+  flex: 1 1 auto; min-width: 0;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.mb-panel.mb-geom-window .mb-spacer { display: none; }
+.mb-panel.mb-geom-window .mb-count {
+  flex: 0 0 auto; margin-left: 10px; white-space: nowrap;
+}
 /* The popup takes the minibuffer's rows without the minibuffer's
    cost: it covers the windows instead of taking their space, so
    opening and closing the prompt reflows nothing. The layer keeps

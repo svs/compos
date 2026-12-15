@@ -3154,7 +3154,7 @@
            (map (lambda (r)
              (let* ((name (car r)) (path (nth 1 r)) (mode (or (nth 4 r) ""))
                     (title (nth 5 r)) (summary (nth 6 r))
-                    (chat? (equal? mode "chat-mode"))
+                    (chat? (derived-mode? mode "chat-mode"))
                     (label (if (and chat? (string-prefix? "*" name))
                                (cond ((and (string? title) (not (equal? title ""))) title)
                                      ((string? summary) summary)

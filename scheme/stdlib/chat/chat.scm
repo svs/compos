@@ -1230,7 +1230,7 @@
                         (string-append base "-" (number->string n)))))
             (if (or (file-exists? (string-append (chat-log-dir-for buf) "/" id ".chat"))
                     (find (lambda (b) (equal? (buffer-local-value 'chat-log-id b) id))
-        (buffer-find '(modes ("chat-mode") awake #t))))
+        (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t))))
                 (loop (+ n 1))
                 (begin (buffer-set-local! buf 'chat-log-id id) id)))))))
 

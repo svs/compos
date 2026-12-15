@@ -301,7 +301,7 @@
     (buffer-set-local! buf 'style (face-remap--css (buffer-local-value 'face-remap buf))))
   (text-scale-sync! buf)
   ;; Heal old desktops which had applied writing presentation to a chat.
-  (when (equal? (buffer-local-value 'mode-name buf) "chat-mode")
+  (when (chat-buffer? buf)
     (buffer-set-local! buf 'render-mode (saved 'render-mode)))
   (buffer-set-local! buf 'modeline-info #f))
 
@@ -311,7 +311,7 @@
 ;; changed comes back, and the stale entry leaves 'minor-modes.
 (define-workspace-mode! "writing-mode"
   'saved 'writing-saved
-  'accepts? (lambda (buf) (not (equal? (buffer-local-value 'mode-name buf) "chat-mode")))
+  'accepts? (lambda (buf) (not (chat-buffer? buf)))
   'locals '(line-numbers window-class)
   'modes '("visual-line-mode")
   'remember (list 'face-remap
@@ -343,7 +343,7 @@
          (scratch (scratch-ensure! buf))
          (chat (group-chat group)))
     (buffer-set-local! buf 'writing-chat-buffer chat)
-    (unless (equal? (buffer-local-value 'mode-name chat) "chat-mode")
+    (unless (chat-buffer? chat)
       (with-current-buffer chat (lambda () (set-mode! "chat-mode"))))
     (writing--configure-scratch! buf scratch)))
 
@@ -363,7 +363,7 @@
   (lambda ()
     ;; When invoked from the companion chat, return to its group's document.
     (let* ((here (current-buffer))
-           (chat? (equal? (buffer-local-value 'mode-name here) "chat-mode"))
+           (chat? (chat-buffer? here))
            (g (buffer-local-value 'group here))
            (docs (if (and g chat?) (group-docs g) '()))
            ;; A chat is never the writing document. When the group has no
@@ -381,7 +381,7 @@
 
 (define-command "writing-mode" "Toggle writing mode in the current buffer"
   (lambda ()
-    (if (equal? (buffer-local-value 'mode-name (current-buffer)) "chat-mode")
+    (if (chat-buffer? (current-buffer))
         (message "writing-mode does not apply to a chat buffer")
         (if (toggle-minor-mode! "writing-mode")
             (message "Writing mode enabled")

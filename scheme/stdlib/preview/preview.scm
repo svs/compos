@@ -318,7 +318,7 @@
 (define-command "preview-mode" "Toggle rendered preview of the current buffer"
   (lambda ()
     (let ((buf (current-buffer)))
-      (if (equal? (buffer-local-value 'mode-name buf) "chat-mode")
+      (if (chat-buffer? buf)
           ;; A chat's rendered view is the rich transcript. Its own command
           ;; owns that view and its durable state.
           (run-command "chat-toggle-view")

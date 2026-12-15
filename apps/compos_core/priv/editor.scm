@@ -673,7 +673,7 @@
 
 (define (chat-list &optional spec)
   ;; every chat SPEC selects, awake and asleep; 'chat-ids finds chats by id
-  (buffer-find (append (or spec '()) (list 'modes '("chat-mode")))))
+  (buffer-find (append (or spec '()) (list 'modes (mode-family "chat-mode")))))
 
 (define (cache-declare! buf fetch render ttl)
   (desktop-skip! buf 'cache-spec)
@@ -3184,8 +3184,10 @@
 (define (mode-icon! name icon) (mode-put! name 'icon icon))
 
 (define (mode-icon name)
-  (let ((i (mode-get name 'icon)))
-    (if i i *default-mode-icon*)))
+  (let loop ((ms (if (string? name) (mode-ancestors name) '())))
+    (cond ((null? ms) *default-mode-icon*)
+          ((mode-own-icon (car ms)))
+          (else (loop (cdr ms))))))
 
 ;; The icon MODE registered for itself, or #f. A mode that never registered
 ;; one answers #f rather than the generic default, and a mode that registered
@@ -6092,7 +6094,7 @@
                  (or project "")
                  (or workspace "")
                  (cond ((string? path) path)
-                       ((and (equal? mode "chat-mode") (string? gid) (string? note)) note)
+                       ((and (derived-mode? mode "chat-mode") (string? gid) (string? note)) note)
                        (else ""))))
          r))
 

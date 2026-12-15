@@ -226,7 +226,7 @@
                              (llm-config--same? cur (llm-config--fill old cur))))
                   (llm-bundle-apply! b new)
                   (set! moved (+ moved 1))))
-              (buffer-find '(modes ("chat-mode") awake #t))))))
+              (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t))))))
       follow)
     (set-frame-local! 'llm-config-follow '())
     moved))

@@ -555,7 +555,7 @@
   (let ((n (find buffer-exists? (buffer-children buf 'inline))))
     (or n
         (find (lambda (c) (equal? (buffer-relation c 'companion) buf))
-              (buffer-find '(modes ("chat-mode") awake #t))))))
+              (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t))))))
 
 ;;; A chat kept for a thing. KEY names the thing: a page's chat-key, a task
 ;;; id. The group's chats/companions.scm maps KEY to the chat's .chat file,
@@ -576,7 +576,7 @@
 
 (define (chat-for--live path)
   (find (lambda (b) (equal? (chat-for--path b) path))
-        (buffer-find '(modes ("chat-mode") awake #t))))
+        (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t))))
 
 (define (chat-for-key chat &optional group)
   (let* ((g (or group (buffer-group chat))) (path (and g (chat-for--path chat))))
@@ -596,7 +596,7 @@
     ;; the chat KEY had before is no longer its chat
     (for-each (lambda (b) (when (and (equal? (buffer-local-value 'chat-for-key b) key) (not (equal? b chat)))
                             (buffer-set-local! b 'chat-for-key #f)))
-              (buffer-find '(modes ("chat-mode") awake #t)))
+              (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t)))
     (buffer-set-local! chat 'chat-for-key key)
     chat))
 
@@ -630,7 +630,7 @@
              (slug (and header (plist-get header 'slug)))
              (live (and (string? slug)
                         (find (lambda (b) (equal? (buffer-local-value 'agent-slug b) slug))
-                              (buffer-find '(modes ("chat-mode") awake #t)))))
+                              (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t)))))
              ;; a chat written before headers has none, and is still the chat;
              ;; read without showing it, so M-o puts it in the chat window as a chat
              (c (or live (and (file-exists? path) (visit-quietly path g)))))
@@ -645,7 +645,7 @@
                (buffer-promote!
                  (or (chat-for--live path)
                      (find (lambda (b) (equal? (buffer-local-value 'chat-for-key b) key))
-                           (buffer-find '(modes ("chat-mode") awake #t)))
+                           (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t)))
                      c)))))))
 
 (define (chat-for key &optional group)
@@ -730,8 +730,11 @@
                    (not (equal? (agent-status slug) 'dead)))
         (chat-attach-agent! name connector model opts)))
     ;; a quiet chat like any spawn: its mode on its own buffer, no window moves
-    (unless (equal? (buffer-local-value 'mode-name name) "chat-mode")
-      (with-current-buffer name (lambda () (set-mode! "chat-mode"))))
+    (let ((want (chat-mode-for-source buf))
+          (cur (buffer-local-value 'mode-name name)))
+      (when (or (not (chat-buffer? name))
+                (and (equal? cur "chat-mode") (not (equal? want "chat-mode"))))
+        (with-current-buffer name (lambda () (set-mode! want)))))
     (chat-take-modes! name buf)
     ;; the document's hidden chat: the chat renders into it, and it finds
     ;; the chat as its inline child
@@ -772,6 +775,7 @@
 (effects! '(write))
 
 (define (mode-chat-setup! mode proc) (mode-put! mode 'chat-setup proc))
+(define (mode-chat-mode! mode chat-mode) (mode-put! mode 'chat-mode chat-mode))
 
 ;; the source's modes, the root parent first, then its minor modes
 (define (chat-source-modes src)
@@ -781,6 +785,16 @@
         (append acc (or (buffer-local-value 'minor-modes src) '())))))
 (effects! '(read))
 (public! 'chat-source-modes "(chat-source-modes SRC) — SRC's major mode and its parents, the root first, then its minor modes")
+
+(define (chat-mode-for-source src)
+  (let loop ((ms (reverse (chat-source-modes src))))
+    (if (null? ms)
+        "chat-mode"
+        (let ((cm (mode-get (car ms) 'chat-mode)))
+          (if (and (string? cm) (derived-mode? cm "chat-mode"))
+              cm
+              (loop (cdr ms)))))))
+(public! 'chat-mode-for-source "(chat-mode-for-source SRC) -- the derived chat mode SRC's modes declare, else chat-mode")
 (effects! '(write))
 
 (define (chat-source-prompt src)
@@ -1038,6 +1052,8 @@ the chat."
   "(llm-reply-format! MODE PROC) — in a buffer of MODE, a finished C-RET reply is written as (PROC TEXT)")
 (public! 'mode-chat-setup!
   "(mode-chat-setup! MODE PROC) — PROC (CHAT SOURCE) sets up a chat made for a buffer in MODE")
+(public! 'mode-chat-mode!
+  "(mode-chat-mode! MODE CHAT-MODE) -- declare CHAT-MODE (derived from chat-mode) for new companion chats of buffers in MODE")
 (public! 'chat-take-modes!
   "(chat-take-modes! CHAT SOURCE) — CHAT knows SOURCE and takes its modes' chat parts; answers those modes")
 (effects! '(read))
@@ -1891,6 +1907,10 @@ the chat."
       (if (string? sl) (string-append " slug " (value->string sl)) ""))
     (let ((p (buffer-relation buf 'companion)))
       (if (string? p) (string-append " companion-of " (value->string p)) ""))
+    (let ((m (buffer-local-value 'mode-name buf)))
+      (if (and (string? m) (not (equal? m "chat-mode")) (derived-mode? m "chat-mode"))
+          (string-append " mode " (value->string m))
+          ""))
     " permission-mode "
     (symbol->string (if (boundp (quote chat-permission-mode))
                         (chat-permission-mode buf)
@@ -2064,6 +2084,14 @@ the chat."
                (not (chat-stateless? buf))))
         ;; the rewrite is presentation, not an edit the user made
         (buffer-mark-saved! buf))
+      (let ((m (plist-get header 'mode)))
+        (when m
+          (let ((ms (chat-header-string m)))
+            (when (and (string? ms)
+                       (not (equal? ms (buffer-local-value 'mode-name buf)))
+                       (mode-get ms 'kind)
+                       (derived-mode? ms "chat-mode"))
+              (with-current-buffer buf (lambda () (set-mode! ms)))))))
       buf)))
 
 ;;; --- what a chat is made of -----------------------------------------------------
@@ -2246,6 +2274,7 @@ the chat."
       (if (not (or (chat-buffer? buf) (buffer-local-value 'agent-saved-mark buf)))
           (message "not a chat buffer")
           (let ((g (buffer-group buf))
+                (orig-mode (buffer-local-value 'mode-name buf))
                 (titled? (string? (buffer-local-value 'chat-title buf))))
             ;; FIRST: resolve anything the runtime is waiting on. A pending
             ;; permission answered after its blocks are gone is the
@@ -2273,8 +2302,11 @@ the chat."
                              (begin (buffer-set-local! fresh 'chat-title fresh) fresh)
                              buf))))
               (group-chat-init! buf (or g buf))
-              (with-current-buffer buf
-                (lambda () (set-mode! "chat-mode") (end-of-buffer!)))
+              (let ((target-mode (if (and (string? orig-mode) (derived-mode? orig-mode "chat-mode"))
+                                     orig-mode
+                                     "chat-mode")))
+                (with-current-buffer buf
+                  (lambda () (set-mode! target-mode) (end-of-buffer!))))
               (message "Chat reset"))))))
   'modes '(chat-mode))
 
@@ -2644,7 +2676,7 @@ the chat."
   ;; read from the session, as llm-config-combination does for the rest: a
   ;; plain buffer in a group shows its chat's model, not a codex fallback
   (let* ((buf (llm-config-session buf))
-         (chat? (equal? (buffer-local-value 'mode-name buf) "chat-mode")))
+         (chat? (chat-buffer? buf)))
     (list
       'connector
       (or (buffer-local-value (if chat? 'agent-connector 'llm-connector) buf)
@@ -2717,7 +2749,7 @@ the chat."
   ;; the model belongs to the same session the presets and stance do: from a
   ;; plain buffer in a group, that is the group's chat, not the buffer itself
   (let ((buf (llm-config-session buf)))
-    (if (equal? (buffer-local-value 'mode-name buf) "chat-mode")
+    (if (chat-buffer? buf)
         (chat-llm-apply! buf connector model effort)
         (begin
           (let ((same-connector

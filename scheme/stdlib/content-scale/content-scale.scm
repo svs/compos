@@ -61,7 +61,10 @@
           (else (loop (mode-parent m) (cons m seen))))))
 
 (define (content-scale--spec-for mode)
-  (or (content-scale--own-spec mode)
+  (or (let loop ((ms (if (string? mode) (mode-ancestors mode) '())))
+        (cond ((null? ms) #f)
+              ((content-scale--own-spec (car ms)))
+              (else (loop (cdr ms)))))
       (let ((d (assoc "*" *content-scale-specs*))) (if d (cadr d) '()))))
 
 (define (content-scale-levels buf)

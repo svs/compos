@@ -32,10 +32,14 @@
 (define *chat-surface-kinds* (if (boundp '*chat-surface-kinds*) *chat-surface-kinds* '()))
 
 (define (chat-surface-spec buf)
-  "the spec of BUF's chat: its own, else the one its mode registered as its kind"
+  "the spec of BUF's chat: its own, else the one its mode or an ancestor mode registered as its kind"
   (or (buffer-local-value 'chat-surface buf)
-      (let ((k (assoc (buffer-local-value 'mode-name buf) *chat-surface-kinds*)))
-        (and k (cdr k)))))
+      (let ((mode (buffer-local-value 'mode-name buf)))
+        (let loop ((ms (if (string? mode) (mode-ancestors mode) '())))
+          (if (null? ms)
+              #f
+              (let ((k (assoc (car ms) *chat-surface-kinds*)))
+                (if k (cdr k) (loop (cdr ms)))))))))
 
 (define (chat-surface-handler buf key)
   (let ((s (chat-surface-spec buf)))

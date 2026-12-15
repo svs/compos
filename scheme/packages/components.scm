@@ -182,21 +182,48 @@
 ;; are the actions the component declares, never a command the reply names.
 (define *chat-components* (if (boundp '*chat-components*) *chat-components* '()))
 
-(define (component-chat! name)
+(define (component-chat! name &optional mode)
   (let* ((e (component-entry name))
          (bad (and e (filter (lambda (r) (member (component--schema-type r) '(blocks any))) (nth 1 e)))))
     (cond ((not e) (error (string-append "component-chat!: no component named " (catalog--string name))))
           ((pair? bad) (error (string-append "component-chat!: " (car e) " takes "
                                              (symbol->string (car (car bad))) ", which is not data")))
+          ((string? mode)
+           (let ((cur (or (mode-get mode 'chat-components) '())))
+             (unless (member (car e) cur)
+               (mode-put! mode 'chat-components (append cur (list (car e))))))
+           (car e))
           (else (unless (member (car e) *chat-components*)
                   (set! *chat-components* (append *chat-components* (list (car e)))))
                 (car e)))))
 
-(define (component-chat? name)
-  (and (member (component--qualified name) *chat-components*) #t))
+(define (mode-chat-components! mode names)
+  (for-each (lambda (n) (component-chat! n mode)) names)
+  (or (mode-get mode 'chat-components) '()))
 
-(define (chat-components)
-  (map (lambda (q) (list q (catalog--get (catalog-entry 'component q) 'doc))) *chat-components*))
+(define (chat-components--mode target)
+  (let ((t (or target (current-buffer))))
+    (cond ((not (string? t)) #f)
+          ((buffer-known? t) (buffer-local-value 'mode-name t))
+          ((mode-get t 'kind) t)
+          (else #f))))
+
+(define (chat-components--allowed &optional target)
+  (let* ((mode (chat-components--mode target))
+         (chain (if (string? mode) (reverse (mode-ancestors mode)) '())))
+    (let loop ((ms chain) (acc *chat-components*))
+      (if (null? ms)
+          acc
+          (let ((extra (or (mode-get (car ms) 'chat-components) '())))
+            (loop (cdr ms)
+                  (append acc (filter (lambda (q) (not (member q acc))) extra))))))))
+
+(define (component-chat? name &optional target)
+  (and (member (component--qualified name) (chat-components--allowed target)) #t))
+
+(define (chat-components &optional target)
+  (map (lambda (q) (list q (catalog--get (catalog-entry 'component q) 'doc)))
+       (chat-components--allowed target)))
 
 ;; An action is (NAME LABEL KEY EFFECTS FN); FN gets the props. The first
 ;; is the default. Effects past read, display and external ask first.
@@ -1334,11 +1361,12 @@ c-header.c-group { padding: 10px 14px; }
 (effects! '(read))
 (public! 'describe-component "(describe-component NAME) — a component's props, example and owner, or #f")
 (public! 'component-check "(component-check NAME PROPS) — what is wrong with PROPS for NAME, as sentences; () when they fit")
-(public! 'component-chat? "(component-chat? NAME) — #t when a chat reply may draw NAME")
-(public! 'chat-components "(chat-components) — the components a chat reply may draw, as (NAME DOC)")
+(public! 'component-chat? "(component-chat? NAME [BUF-OR-MODE]) -- #t when a chat reply in BUF-OR-MODE (default current buffer) may draw NAME")
+(public! 'chat-components "(chat-components [BUF-OR-MODE]) -- the components a chat reply in BUF-OR-MODE (default current buffer) may draw, as (NAME DOC)")
 (public! 'component-actions "(component-actions NAME) — NAME's actions as (NAME LABEL KEY EFFECTS FN), the default first")
 (effects! '(write))
-(public! 'component-chat! "(component-chat! NAME) — let a chat reply draw NAME; its props must all be data")
+(public! 'component-chat! "(component-chat! NAME [MODE]) -- let a chat reply draw NAME globally, or only in MODE and modes derived from it; its props must all be data")
+(public! 'mode-chat-components! "(mode-chat-components! MODE NAMES) -- register NAMES as chat components for MODE and modes derived from it")
 (public! 'component-actions! "(component-actions! NAME ACTIONS) — declare NAME's actions, each (NAME LABEL KEY EFFECTS FN), the default first")
 (public! 'component-imenu! "(component-imenu! NAME FN) — NAME's imenu entry: FN takes the props and gives the entry's title, or #f for none")
 (effects! '(read))

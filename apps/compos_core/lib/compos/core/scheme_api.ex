@@ -3568,6 +3568,8 @@ defmodule Compos.Core.SchemeAPI do
   defp mb_view_field("completion-style", v), do: {:completion_style, Compos.Core.Candidates.style(v)}
   defp mb_view_field("preselect", v), do: {:preselect, if(Opts.plain(v) == "prompt", do: :prompt, else: :first)}
   defp mb_view_field("style", v), do: {:style, v}
+  defp mb_view_field("anchor", v) when is_integer(v), do: {:anchor, v}
+  defp mb_view_field("anchor", _), do: {:anchor, nil}
   defp mb_view_field("note", v), do: {:note, v}
   defp mb_view_field("legend", v), do: {:legend, v}
   defp mb_view_field("html", v), do: {:html, v}

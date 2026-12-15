@@ -207,3 +207,36 @@
           (check-equal! (buffer-text buf) "" "nothing typed into the buffer underneath")
           (when (minibuffer-active?) (minibuffer-cancel!))))
       (buffer-kill! buf))))
+
+(deftest 'freeform-prompt-anchors-to-the-active-window
+  "read-string anchors to the active window by default; candidates and explicit #f stay on the frame"
+  (lambda ()
+    (cr-test-reset!)
+    (let ((win (active-window)))
+      (read-string "Note: " cr-test-k)
+      (check-equal! (plist-get (minibuffer-state) 'anchor) win "read-string anchors to the active window")
+      (check-equal! (minibuffer-shape) "window" "its shape is window")
+      (run-command "minibuffer-cycle-shape")
+      (check-equal! (minibuffer-shape) "minibuffer" "cycle moves to frame minibuffer")
+      (run-command "minibuffer-cycle-shape")
+      (check-equal! (minibuffer-shape) "panel" "cycle moves to panel")
+      (run-command "minibuffer-cycle-shape")
+      (check-equal! (minibuffer-shape) "modal" "cycle moves to modal")
+      (run-command "minibuffer-cycle-shape")
+      (check-equal! (minibuffer-shape) "window" "cycle returns to window")
+      (minibuffer-anchor! #f)
+      (check-false! (plist-get (minibuffer-state) 'anchor) "minibuffer-anchor! #f detaches from window")
+      (check-equal! (minibuffer-shape) "minibuffer" "detached shape is minibuffer")
+      (minibuffer-cancel!)
+
+      (read-string "Frame: " cr-test-k 'anchor #f)
+      (check-false! (plist-get (minibuffer-state) 'anchor) "explicit 'anchor #f stays on the frame")
+      (minibuffer-cancel!)
+
+      (completing-read "Pick: " '("alpha" "beta") cr-test-k)
+      (check-false! (plist-get (minibuffer-state) 'anchor) "prompts with candidates stay on the frame")
+      (minibuffer-cancel!)
+
+      (completing-read "Dynamic: " (lambda (_q) '()) cr-test-k)
+      (check-false! (plist-get (minibuffer-state) 'anchor) "dynamic completion prompts stay on the frame")
+      (minibuffer-cancel!))))

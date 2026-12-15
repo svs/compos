@@ -30,7 +30,8 @@
 
 (define (llm-rewrite--prose? buf)
   (let ((mode (buffer-local-value 'mode-name buf)))
-    (or (not mode) (member mode *llm-rewrite-prose-modes*))))
+    (or (not mode)
+        (and (find (lambda (m) (derived-mode? mode m)) *llm-rewrite-prose-modes*) #t))))
 
 (define (llm-rewrite-directives buf)
   (if (llm-rewrite--prose? buf)

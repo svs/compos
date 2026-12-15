@@ -170,7 +170,7 @@
   (filter (lambda (b) (and (eq? (buffer-local-value 'chat-goal-status b) 'needs-you)
                            (not (buffer-local-value 'chat-turn-active b))
                            (string? (buffer-local-value 'chat-id b))))
-          (buffer-find '(modes ("chat-mode") awake #t))))
+          (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t))))
 
 (define *questions-permission* "permission:")
 
@@ -200,7 +200,7 @@
 (define (questions--permission-chats)
   "the chats whose agent waits on a permission request"
   (filter (lambda (b) (and (string? (buffer-local-value 'chat-id b)) (questions--pending-permission b)))
-          (buffer-find '(modes ("chat-mode") awake #t))))
+          (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t))))
 
 (define (questions--todo-questions)
   (let* ((ts (todo-list))

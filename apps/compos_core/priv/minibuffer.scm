@@ -266,6 +266,7 @@
 ;;; wears for as long as it is open.
 
 (define minibuffer-default-shape "minibuffer")
+(defvar 'minibuffer-window-anchor #t)
 
 ;;; --- the dock ------------------------------------------------------------
 ;;; A dock is a pane of the FRAME. split-root! splits the whole tree, so
@@ -327,14 +328,19 @@
 
 (define (minibuffer-shape)
   (let* ((st (minibuffer-state))
-         (style (and st (plist-get st 'style))))
+         (style (and st (plist-get st 'style)))
+         (anchor (and st (plist-get st 'anchor))))
     (cond ((member style '("modal" "palette")) "modal")
           ((member style '("panel" "popup")) "panel")
+          ((equal? style "minibuffer") "minibuffer")
+          (anchor "window")
           (else "minibuffer"))))
 
-(define (minibuffer-shape-after here)
-  (cond ((equal? here "minibuffer") "panel")
+(define (minibuffer-shape-after here &optional anchored?)
+  (cond ((equal? here "window") "minibuffer")
+        ((equal? here "minibuffer") "panel")
         ((equal? here "panel") "modal")
+        (anchored? "window")
         (else "minibuffer")))
 
 ;; The shape of a prompt with a list behind it is the shape of the list:
@@ -363,8 +369,10 @@
                 (message next)))
             ((equal? style "filter") (message "This prompt keeps its shape"))
             (else
-              (let ((next (minibuffer-shape-after (minibuffer-shape))))
-                (minibuffer-style! next)
+              (let* ((st (minibuffer-state))
+                     (anchor (and st (plist-get st 'anchor)))
+                     (next (minibuffer-shape-after (minibuffer-shape) anchor)))
+                (minibuffer-style! (if (equal? next "window") #f next))
                 (message next)))))))
   'modes '(minibuffer-mode))
 (define-command "minibuffer-next-candidate" "Select the next minibuffer candidate"
@@ -546,6 +554,27 @@
         (when (buffer-exists? buf) (buffer-set-local! buf 'minibuffer-prompt #f))))
     (and facts (cons rec facts))))
 
+(define (minibuffer--plist-has? pl key)
+  (let loop ((p pl))
+    (cond ((or (null? p) (null? (cdr p))) #f)
+          ((equal? (car p) key) #t)
+          (else (loop (cdr (cdr p)))))))
+
+(define (minibuffer--resolve-anchor v)
+  (cond ((integer? v) v)
+        ((eq? v #t) (active-window))
+        (else #f)))
+
+(define (minibuffer--default-anchor cands handlers rec)
+  (let ((style (minibuffer--opt-value handlers "style"))
+        (html  (minibuffer--opt-value handlers "html")))
+    (and minibuffer-window-anchor
+         (null? cands)
+         (not (plist-get rec 'complete))
+         (not html)
+         (not (member style '("modal" "palette" "panel" "popup" "minibuffer")))
+         (active-window))))
+
 (define (minibuffer-read* prompt cands handlers)
   (when (minibuffer-active?)
     (minibuffer-cancel!)
@@ -555,8 +584,15 @@
   ;; a rail and a tab row belong to one prompt: the next one starts without
   (set! *mb-tab-rows* '())
   (mb-rail-reset!)
-  (let ((split (minibuffer--split handlers)))
-    (minibuffer--show! prompt cands (car split))
+  (let* ((split (minibuffer--split handlers))
+         (anchor-opt (minibuffer--opt handlers "anchor"))
+         (anchor (if anchor-opt
+                     (minibuffer--resolve-anchor (cadr anchor-opt))
+                     (minibuffer--default-anchor cands handlers (cdr split))))
+         (view (if anchor
+                   (append (car split) (list (list 'anchor anchor)))
+                   (car split))))
+    (minibuffer--show! prompt cands view)
     ;; the frame's prompt buffer exists once a prompt has opened in it
     (let ((buf (minibuffer-mode-ensure!)))
       (buffer-set-local! buf 'minibuffer-prompt (cdr split))
@@ -815,6 +851,11 @@
         (if (plist-get opts 'initial) (list (list 'initial (plist-get opts 'initial))) '())
         (if (plist-get opts 'style) (list (list 'completion-style (plist-get opts 'style))) '())
         (if (plist-get opts 'preselect) (list (list 'preselect (plist-get opts 'preselect))) '())
+        (cond ((minibuffer--plist-has? opts 'anchor)
+               (list (list 'anchor (plist-get opts 'anchor))))
+              ((procedure? collection)
+               (list (list 'anchor #f)))
+              (else '()))
         (list (list 'style #f))))))
 
 ;; the Emacs readers, each a completing-read of one kind
@@ -1144,7 +1185,7 @@
 (public! 'y-or-n? "(y-or-n? PROMPT K) — one key; K gets #t for y, #f for n or C-g")
 (public! 'yes-or-no? "(yes-or-no? PROMPT K) — the word yes or no; K gets #t or #f")
 (public! 'minibuffer-active? "(minibuffer-active?) — #t while a prompt is up")
-(public! 'minibuffer-read* "(minibuffer-read* PROMPT CANDIDATES HANDLERS) — activate the minibuffer with a handler alist: confirm, cancel, complete, change, collect, initial, filter, match-hint, completion-style, preselect, selected (the label of the row it opens on), style (\"palette\" floats), note (the palette rail's footer line), legend (((KEY LABEL) ...) for the palette head), html (markup drawn over the rows, as it is; an element with data-pick=LABEL picks that row on a click and wears .selected while the highlight is on it). A candidate is LABEL, (LABEL HINT), (LABEL HINT KIND), (LABEL HINT KIND CHIPS [FACE]), or (LABEL HINT KIND CHIPS FACE FACTS) where FACTS is ((KEY VALUE) ...) for the palette rail.")
+(public! 'minibuffer-read* "(minibuffer-read* PROMPT CANDIDATES HANDLERS) — activate the minibuffer with a handler alist: confirm, cancel, complete, change, collect, initial, filter, match-hint, completion-style, preselect, selected (the label of the row it opens on), style (\"palette\" floats), anchor (window id, #t for active-window, or #f for frame-level), note (the palette rail's footer line), legend (((KEY LABEL) ...) for the palette head), html (markup drawn over the rows, as it is; an element with data-pick=LABEL picks that row on a click and wears .selected while the highlight is on it). A candidate is LABEL, (LABEL HINT), (LABEL HINT KIND), (LABEL HINT KIND CHIPS [FACE]), or (LABEL HINT KIND CHIPS FACE FACTS) where FACTS is ((KEY VALUE) ...) for the palette rail.")
 (public! 'minibuffer-input "(minibuffer-input) — what the open prompt holds, \"\" without one")
 (public! 'minibuffer-confirm! "(minibuffer-confirm!) — close the prompt; run its confirm handler with the value.")
 ;; a click on a row, or on the prompt's own HTML: move the highlight to the

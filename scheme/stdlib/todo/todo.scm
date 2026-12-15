@@ -1827,7 +1827,7 @@
                    (let ((slug (buffer-local-value 'agent-slug b)))
                      (or (< (- (current-time) at) 30)
                          (and slug (memq (agent-status slug) '(running starting))))))))
-          (buffer-find '(modes ("chat-mode") awake #t))))
+          (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t))))
 
 (define (todo-agents-full?)
   (and (integer? todo-agent-max) (> todo-agent-max 0)
@@ -1965,7 +1965,7 @@
                                          (cons (list id b) acc)
                                          acc)))
                                  '()
-                                 (cadr (buffer-rows '(modes ("chat-mode") hidden #t context-only #t fields (chat-id agent))))))))
+                                 (cadr (buffer-rows (list 'modes (mode-family "chat-mode") 'hidden #t 'context-only #t 'fields '(chat-id agent))))))))
           (set! *todo-chat-index* (cons now ix))
           (set! *todo-chat-misses* '())
           ix))))

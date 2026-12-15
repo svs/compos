@@ -71,6 +71,10 @@
   'group 'windows 'type 'boolean
   'set (lambda (_) (window-chrome-publish!)))
 
+(defcustom 'minibuffer-window-anchor #t
+  "Anchor freeform minibuffer prompts (no candidates) to the active window instead of the bottom of the frame."
+  'group 'windows 'type 'boolean)
+
 (window-chrome-publish!)
 
 (domain! 'unknown)

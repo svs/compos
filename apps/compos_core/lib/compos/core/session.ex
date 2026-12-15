@@ -2185,6 +2185,9 @@ defmodule Compos.Core.Session do
                 # whether it was asked for the bar, the popup or the modal.
                 {:sym, "style"},
                 Map.get(mb, :style) || false,
+                # optional window id the prompt anchors inside, or #f
+                {:sym, "anchor"},
+                Map.get(mb, :anchor) || false,
                 # the prompt's own key legend, as Scheme wrote it
                 {:sym, "legend"},
                 Map.get(mb, :legend) || [],
@@ -2202,6 +2205,18 @@ defmodule Compos.Core.Session do
        "(minibuffer-style! STYLE) — change the open prompt's style, and so its shape, without closing it: \"modal\", \"panel\", \"minibuffer\", or #f."} =>
         fn [style] ->
           Editor.prompt_op(:set, [:style, if(style in [false, nil], do: nil, else: s(style))])
+          :void
+        end,
+      {"minibuffer-anchor!",
+       "(minibuffer-anchor! WIN) — anchor the open prompt to window id WIN (#t for active-window), or #f for the frame."} =>
+        fn [win] ->
+          target =
+            cond do
+              is_integer(win) -> win
+              win == true -> Editor.active_window()
+              true -> nil
+            end
+          Editor.prompt_op(:set, [:anchor, target])
           :void
         end,
       {"minibuffer-tabs!",

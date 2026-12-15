@@ -236,7 +236,7 @@ is forgotten and that group falls back to creation order in the switcher."
 (define (last-chats)
   (if (<= last-chats-limit 0)
       '()
-      (map car (cadr (buffer-rows (list 'modes '("chat-mode")
+      (map car (cadr (buffer-rows (list 'modes (mode-family "chat-mode")
                                         'context-only #t
                                         'limit last-chats-limit
                                         'fields '()))))))
@@ -2220,7 +2220,7 @@ is forgotten and that group falls back to creation order in the switcher."
                             out
                             (cons id out))))
                     '()
-                    (cadr (buffer-rows '(exclude-modes ("chat-mode") hidden #t context-only #t fields (group)))))))
+                    (cadr (buffer-rows (list 'exclude-modes (mode-family "chat-mode") 'hidden #t 'context-only #t 'fields '(group)))))))
     (filter (lambda (id) (member id open)) (group-ids-mru))))
 
 (public! 'active-groups
@@ -2499,7 +2499,7 @@ is forgotten and that group falls back to creation order in the switcher."
                    (legacy (or (list-ref row 4) (list-ref row 5))))
                ;; every buffer's one group is 'group-id; a chat without one
                ;; and the older fields take the slow read, which migrates them
-               (cond ((or held (equal? mode "chat-mode"))
+               (cond ((or held (derived-mode? mode "chat-mode"))
                       (let ((valid (and held (resolve held))))
                         (cond ((and valid (equal? valid held)) valid)
                               ;; a deleted group: no member, and nothing to write
@@ -2775,13 +2775,13 @@ is forgotten and that group falls back to creation order in the switcher."
          (members
            (cond (mode
                   ;; Filter context-only rows in one ETS query instead of per buffer.
-                  (map car (cadr (buffer-rows (list 'modes (list mode))))))
+                  (map car (cadr (buffer-rows (list 'modes (mode-family mode))))))
                  (cell (cdr cell))
                  ((pseudo-group-id? g) (pseudo-group-buffers g))
                  (else (group-user-buffers-mru g))))
          ;; Mode chat groups hold only chats: pick the newest chat directly.
          (docs
-           (if (equal? mode "chat-mode")
+           (if (derived-mode? mode "chat-mode")
                '()
                (let loop ((bs members) (acc '()) (n 0))
                  (cond ((or (>= n capacity) (null? bs)) (reverse acc))
@@ -2794,7 +2794,7 @@ is forgotten and that group falls back to creation order in the switcher."
          (chat (if (pair? docs)
                    (group-primary-chat g)
                    (or (group-primary-chat g)
-                       (if (equal? mode "chat-mode")
+                       (if (derived-mode? mode "chat-mode")
                            (and (pair? members) (car members))
                            (find chat-buffer? members)))))
          (loud (and chat (pair? docs) (equal? (group-noise g) "loud")))
@@ -4070,7 +4070,7 @@ is forgotten and that group falls back to creation order in the switcher."
 (define (group-kill-last-chat group name)
   (let ((id (group-resolve-id group)))
     (and id
-         (let ((hits (buffer-find (list 'modes '("chat-mode")
+         (let ((hits (buffer-find (list 'modes (mode-family "chat-mode")
                                         'groups (group--aliases id)
                                         'exclude-names (list name)
                                         'awake #t))))
@@ -4359,7 +4359,7 @@ is forgotten and that group falls back to creation order in the switcher."
       (buffer-set-local! buf 'agent-marker-bytes 0))
     (when setup?
       (with-current-buffer buf
-        (lambda () (set-mode! "chat-mode"))))
+        (lambda () (set-mode! (if (chat-buffer? buf) (buffer-local-value 'mode-name buf) "chat-mode")))))
     buf))
 
 ;; A chat is named for its group, and a group founded on a file buffer is
@@ -4632,7 +4632,8 @@ is forgotten and that group falls back to creation order in the switcher."
               (car (fold (lambda (best r) (if (> (seen r) (seen best)) r best))
                          (car others) (cdr others)))))
           (switch-to-buffer-here! buf)))))
-  (set-mode! "chat-mode")
+  (unless (chat-buffer? buf)
+    (set-mode! "chat-mode"))
   (end-of-buffer!)
   buf)
 

@@ -59,7 +59,7 @@
 ;; writes the file format over the transcript. Any buffer whose save is a
 ;; transform must opt out the same way, with 'auto-revert-exempt.
 (define (auto-revert-serialized? buf)
-  (or (equal? (buffer-local buf 'mode-name) "chat-mode")
+  (or (chat-buffer? buf)
       (buffer-local buf 'auto-revert-exempt)))
 
 (define (auto-revert-follows? buf)

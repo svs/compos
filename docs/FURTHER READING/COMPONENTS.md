@@ -115,7 +115,7 @@ A prop is `(name type required-or-optional [DOC])`. The optional fourth element 
 
 ### Allowing a component in chat
 
-The package that owns a component opts it in with `(component-chat! 'NAME)`. Only components whose props are plain data qualify; one that takes `blocks` or `any` is refused. `(chat-components)` lists the allowed ones as `(NAME DOC)`, and `(component-chat? 'NAME)` asks about one.
+The package that owns a component opts it in with `(component-chat! 'NAME)` for all chats, or `(component-chat! 'NAME "my-chat-mode")` (or `(mode-chat-components! "my-chat-mode" '(NAME ...))`) for one chat mode and modes derived from it. Only components whose props are plain data qualify; one that takes `blocks` or `any` is refused. `(chat-components [BUF-OR-MODE])` lists the allowed components for the current buffer (or BUF-OR-MODE) as `(NAME DOC)`, and `(component-chat? 'NAME [BUF-OR-MODE])` asks about one.
 
 A component lives in the package that owns its mode: `calendar/event` in `calendar.scm`, `ats/candidate` in `ats.scm`. The generic `ui/*` ones (stat, stats, table, kv, chips, badge, quote, chart) stay in `components.scm`. A component exists only while its package is loaded.
 

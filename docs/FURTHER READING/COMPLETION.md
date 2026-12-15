@@ -34,8 +34,11 @@ the input, `'default` answers an empty input and leads the list,
 `'history` names the ring to read and to push on, `'category` picks the
 marginalia annotator, `'style` picks the match style.
 
-`read-string` is completing-read with no candidates. `y-or-n?` takes one key, `yes-or-no?` takes the word,
-`read-char-choice` takes one key from a list.
+`read-string` is completing-read with no candidates. `y-or-n?` takes one key, `yes-or-no?` takes the word, `read-char-choice` takes one key from a list.
+
+## Window-anchored prompts
+
+When `minibuffer-window-anchor` is `#t` (default), a freeform prompt with no candidates and no completion handler anchors inside the active window, directly above its modeline. Completion prompts stay at the frame level. Pass `'anchor #f` to keep a freeform prompt on the frame, or `'anchor #t` (or a window id) to anchor any prompt to a window. `(minibuffer-anchor! WIN)` moves an open prompt to window `WIN` (or `#f` for the frame), and `minibuffer-cycle-shape` cycles an anchored prompt across `window`, `minibuffer`, `panel`, and `modal`.
 
 ## History
 

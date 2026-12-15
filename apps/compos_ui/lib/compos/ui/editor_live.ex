@@ -1504,6 +1504,8 @@ defmodule Compos.Ui.EditorLive do
   end
 
   def composml(assigns) do
+    assigns = assign(assigns, :anchored_win, mb_anchor_window(assigns.state))
+
     ~M"""
     <c-frame
       id="editor"
@@ -1542,7 +1544,7 @@ defmodule Compos.Ui.EditorLive do
            its top. --%>
       <c-windows id="windows" class="windows" role="main" data-slide={assigns[:slide]}
         data-panes={motion_panes(@state)} data-pending={Enum.join(@state.pending, " ")}>
-        <.tree node={@state.tree} active={@state.active} completion={@state.completion} />
+        <.tree node={@state.tree} active={@state.active} completion={@state.completion} window_mb={@anchored_win && {@anchored_win, @state.minibuffer}} />
       </c-windows>
       <c-which-key :if={@state.which_key && @state.minibuffer == nil && @state.transient == nil}
         id="which-key" phx-hook="WhichKey" data-pending={Enum.join(@state.pending, " ")}
@@ -1572,104 +1574,9 @@ defmodule Compos.Ui.EditorLive do
         </c-which-key-groups>
       </c-which-key>
       <%= if @state.minibuffer do %>
-        <c-modal class="mb-modal-layer">
-          <c-minibuffer
-            class={mb_panel_class(@state.minibuffer)}
-            role="dialog"
-            aria-modal="true"
-            aria-label={String.trim_trailing(@state.minibuffer.prompt, ": ")}
-          >
-          <%= if mb_geom(@state.minibuffer) == "modal" do %>
-            <c-minibuffer-head id="mb-head" class="mb-head" phx-hook="MbHtml" data-event="mb_tab">
-              <c-headline :if={Map.get(@state.minibuffer, :tabs, []) == []} class="mb-head-title">{String.trim_trailing(@state.minibuffer.prompt, ": ")}</c-headline>
-              <%= if Map.get(@state.minibuffer, :tabs, []) != [] do %>{Phoenix.HTML.raw(Map.get(@state.minibuffer, :tabs_html) || "")}<% end %>
-              <c-text class="mb-head-spacer"></c-text>
-              <c-key-hints class="mb-head-legend">
-                <c-text :if={Map.get(@state.minibuffer, :tabs, []) != []} class="transient-legend"><c-action-key class="transient-legend-key">← →</c-action-key> tab</c-text>
-                <c-text :for={row <- palette_legend(@state.minibuffer)} class="transient-legend"><c-action-key class="transient-legend-key">{row.key}</c-action-key> {row.label}</c-text>
-              </c-key-hints>
-            </c-minibuffer-head>
-          <% else %>
-            <c-minibuffer-head id="mb-label-row" class="mb-label-row" phx-hook="MbHtml" data-event="mb_tab">
-              <%= case {Map.get(@state.minibuffer, :tabs, []), Map.get(@state.minibuffer, :legend, [])} do %>
-                <% {[_ | _], _} -> %>
-                  {Phoenix.HTML.raw(Map.get(@state.minibuffer, :tabs_html) || "")}
-                  <c-key-hints class="mb-tabs-hint"><c-action-key class="transient-legend-key">← →</c-action-key> tab</c-key-hints>
-                <% {_, [_ | _] = legend} -> %>
-                  <c-text :for={row <- legend} class="transient-legend"><c-action-key class="transient-legend-key">{row.key}</c-action-key> {row.label}</c-text>
-                <% _ -> %>
-                  {label_row(@state.minibuffer)}
-              <% end %>
-            </c-minibuffer-head>
-          <% end %>
-          <c-preview
-            :if={Map.get(@state.minibuffer, :html)}
-            id="mb-html"
-            class="mb-html"
-            phx-hook="MbHtml"
-            data-selected={mb_selected_label(@state.minibuffer)}
-          >{Phoenix.HTML.raw(@state.minibuffer.html)}</c-preview>
-          <c-minibuffer-body class={"mb-body #{if mb_rail_focused?(@state.minibuffer), do: "rail-focus"}"}>
-            <.dynamic_tag tag_name={if Enum.any?(@state.minibuffer.candidates, &(Map.get(&1, :kind) == "symbol")), do: "symbol-list", else: "c-completions"} aria-label={@state.minibuffer.prompt} id="mb-cands" class="mb-cands" phx-hook="SelectionScroll" style={"--mb-label-w: #{@state.minibuffer.label_width}ch"}>
-              <%= for c <- @state.minibuffer.candidates do %>
-                <%= if Map.get(c, :kind) == "separator" do %>
-                  <c-minibuffer-sep class="mb-sep"><c-label class="mb-sep-label">{c.label}</c-label></c-minibuffer-sep>
-                <% else %>
-                  <.dynamic_tag tag_name={if Map.get(c, :kind) == "symbol", do: "symbol-entry", else: "c-completion"}
-                    {[{"selected", to_string(c.selected)}]} class={"mb-cand #{if c.selected, do: "selected"}"}
-                    phx-click="mb_pick" phx-value-label={c.label}
-                    {if Map.get(c, :kind) == "symbol", do: symbol_attrs(c), else: []}>
-                    <%= if Map.get(c, :kind) == "symbol" do %>
-                      <symbol-name class={"mb-label #{candidate_face_class(c)}"}>{c.label}</symbol-name>
-                      <c-hint class="mb-hint"><symbol-kind>{symbol_fact(c, "kind")}</symbol-kind> · <symbol-location source={symbol_fact(c, "source")} line={symbol_fact(c, "line")}>L{symbol_fact(c, "line")}</symbol-location><%= if symbol_fact(c, "doc") != "" do %> — {symbol_fact(c, "doc")}<% end %></c-hint>
-                    <% else %>
-                      <c-label class={"mb-label #{candidate_face_class(c)}"}>{c.label}</c-label>
-                      <c-hint class="mb-hint">{c.hint}</c-hint>
-                    <% end %>
-                  </.dynamic_tag>
-                <% end %>
-              <% end %>
-            </.dynamic_tag>
-            <c-minibuffer-rail
-              :if={mb_geom(@state.minibuffer) == "modal" && mb_rail(@state.minibuffer)}
-              id="mb-rail"
-              class={"mb-preview mb-rail #{if mb_rail_focused?(@state.minibuffer), do: "focused"}"}
-              phx-hook="SelectionScroll"
-            >
-              <%= with rail <- mb_rail(@state.minibuffer) do %>
-                <c-headline class="mb-preview-title">{Map.get(rail, :title) || "buffers"}</c-headline>
-                <c-item :for={row <- rail.rows} class={"mb-rail-row #{if row.selected, do: "selected"}"}>
-                  <c-label class="mb-rail-name">{row.label}</c-label>
-                  <c-hint class="mb-rail-hint">{row.hint}</c-hint>
-                </c-item>
-              <% end %>
-            </c-minibuffer-rail>
-            <c-minibuffer-preview
-              :if={
-                mb_geom(@state.minibuffer) == "modal" && !mb_rail(@state.minibuffer) &&
-                  mb_preview(@state.minibuffer)
-              }
-              class="mb-preview"
-            >
-              <%= with p <- mb_preview(@state.minibuffer) do %>
-                <c-headline class="mb-preview-title">{p.title}</c-headline>
-                <c-field :for={{k, v} <- p.facts} class="mb-preview-fact">
-                  <c-label class="mb-preview-k">{k}</c-label>
-                  <c-value class="mb-preview-v">{v}</c-value>
-                </c-field>
-                <c-hint :if={p.note != ""} class="mb-preview-note">{p.note}</c-hint>
-              <% end %>
-            </c-minibuffer-preview>
-          </c-minibuffer-body>
-          <c-minibuffer-input class={"mb-input-row #{if Map.get(@state.minibuffer, :prompt_sel), do: "selected"}"}>
-            <c-prompt class="prompt">{@state.minibuffer.prompt}</c-prompt>
-            <c-input class="mb-input"><%= with {pre, cur, post} <- mb_split(@state.minibuffer) do %>{pre}<c-cursor class="cursor">{cur}</c-cursor>{post}<% end %></c-input>
-            <c-text class="mb-spacer"></c-text>
-            <c-field :if={frame_file_path(@state)} name="path" class="ml-frame-path" title={frame_file_path(@state)}>{frame_file_path(@state)}</c-field>
-            <c-metric class="mb-count">{count_text(@state.minibuffer)}</c-metric>
-          </c-minibuffer-input>
-        </c-minibuffer>
-      </c-modal>
+        <c-modal :if={is_nil(@anchored_win)} class="mb-modal-layer">
+          <.minibuffer_panel mb={@state.minibuffer} geom={mb_frame_geom(@state.minibuffer)} frame_path={frame_file_path(@state)} />
+        </c-modal>
       <% else %>
         <%= if @state.transient && @state.transient[:groups] do %>
           <c-transient class={"mb-panel palette mb-geom-modal transient-panel #{if @state.transient[:detail], do: "with-rail"} #{if @state.transient[:layout] not in [nil, ""], do: "transient-layout-#{@state.transient.layout}"}"}>
@@ -2248,7 +2155,7 @@ defmodule Compos.Ui.EditorLive do
   # panel used to wear; it is still accepted here so an older daemon and a
   # freshly recompiled UI agree during development. A popup buffer
   # (popper.scm) is an ordinary window and shares no name with it.
-  defp mb_geom(%{geometry: geometry}) when geometry in ["minibuffer", "panel", "modal"],
+  defp mb_geom(%{geometry: geometry}) when geometry in ["minibuffer", "panel", "modal", "window"],
     do: geometry
 
   defp mb_geom(%{geometry: "popup"}), do: "panel"
@@ -2257,18 +2164,162 @@ defmodule Compos.Ui.EditorLive do
     case Map.get(mb, :style) do
       style when style in ["palette", "modal"] -> "modal"
       style when style in ["panel", "popup"] -> "panel"
-      _ -> "minibuffer"
+      "minibuffer" -> "minibuffer"
+      _ -> if is_integer(Map.get(mb, :anchor)), do: "window", else: "minibuffer"
     end
   end
 
-  defp mb_panel_class(mb) do
+  defp mb_frame_geom(mb) do
     case mb_geom(mb) do
-      # `palette` remains the visual vocabulary for the existing large
-      # completion panel; `mb-geom-modal` names its layout role.
-      "modal" -> "mb-panel palette mb-geom-modal"
-      "panel" -> "mb-panel mb-geom-panel"
-      "minibuffer" -> "mb-panel mb-geom-minibuffer"
+      "window" -> "minibuffer"
+      other -> other
     end
+  end
+
+  defp mb_panel_class_for("modal"), do: "mb-panel palette mb-geom-modal"
+  defp mb_panel_class_for("panel"), do: "mb-panel mb-geom-panel"
+  defp mb_panel_class_for("window"), do: "mb-panel mb-geom-window"
+  defp mb_panel_class_for(_), do: "mb-panel mb-geom-minibuffer"
+
+  defp mb_anchor_window(%{minibuffer: %{anchor: win} = mb, tree: tree}) when is_integer(win) do
+    if mb_geom(mb) == "window" and tree_has_window?(tree, win), do: win, else: nil
+  end
+
+  defp mb_anchor_window(_), do: nil
+
+  defp tree_has_window?(%{type: :leaf, id: id}, win), do: id == win
+
+  defp tree_has_window?(%{type: :split, children: [a, b]}, win),
+    do: tree_has_window?(a, win) or tree_has_window?(b, win)
+
+  defp tree_has_window?(_, _), do: false
+
+  defp window_minibuffer({id, mb}, id), do: mb
+  defp window_minibuffer(_, _), do: nil
+
+  defp minibuffer_panel(assigns) do
+    mb = assigns.mb
+    geom = assigns.geom
+    tabs = Map.get(mb, :tabs, [])
+    legend = Map.get(mb, :legend, [])
+    cands = Map.get(mb, :candidates, [])
+    style = Map.get(mb, :style)
+    completing = Map.get(mb, :completing, false)
+
+    show_label_row? =
+      geom != "modal" and
+        (geom != "window" or tabs != [] or legend != [] or cands != [] or completing or
+           style == "question")
+
+    show_body? =
+      cands != [] or (geom == "modal" and (mb_rail(mb) != nil or mb_preview(mb) != nil)) or
+        geom != "window"
+
+    assigns =
+      assign(assigns,
+        tabs: tabs,
+        legend: legend,
+        cands: cands,
+        show_label_row?: show_label_row?,
+        show_body?: show_body?,
+        panel_class: mb_panel_class_for(geom)
+      )
+
+    ~M"""
+    <c-minibuffer
+      class={@panel_class}
+      role="dialog"
+      aria-modal="true"
+      aria-label={String.trim_trailing(@mb.prompt, ": ")}
+    >
+      <%= if @geom == "modal" do %>
+        <c-minibuffer-head id="mb-head" class="mb-head" phx-hook="MbHtml" data-event="mb_tab">
+          <c-headline :if={@tabs == []} class="mb-head-title">{String.trim_trailing(@mb.prompt, ": ")}</c-headline>
+          <%= if @tabs != [] do %>{Phoenix.HTML.raw(Map.get(@mb, :tabs_html) || "")}<% end %>
+          <c-text class="mb-head-spacer"></c-text>
+          <c-key-hints class="mb-head-legend">
+            <c-text :if={@tabs != []} class="transient-legend"><c-action-key class="transient-legend-key">← →</c-action-key> tab</c-text>
+            <c-text :for={row <- palette_legend(@mb)} class="transient-legend"><c-action-key class="transient-legend-key">{row.key}</c-action-key> {row.label}</c-text>
+          </c-key-hints>
+        </c-minibuffer-head>
+      <% else %>
+        <c-minibuffer-head :if={@show_label_row?} id="mb-label-row" class="mb-label-row" phx-hook="MbHtml" data-event="mb_tab">
+          <%= case {@tabs, @legend} do %>
+            <% {[_ | _], _} -> %>
+              {Phoenix.HTML.raw(Map.get(@mb, :tabs_html) || "")}
+              <c-key-hints class="mb-tabs-hint"><c-action-key class="transient-legend-key">← →</c-action-key> tab</c-key-hints>
+            <% {_, [_ | _]} -> %>
+              <c-text :for={row <- @legend} class="transient-legend"><c-action-key class="transient-legend-key">{row.key}</c-action-key> {row.label}</c-text>
+            <% _ -> %>
+              {label_row(@mb)}
+          <% end %>
+        </c-minibuffer-head>
+      <% end %>
+      <c-preview
+        :if={Map.get(@mb, :html)}
+        id="mb-html"
+        class="mb-html"
+        phx-hook="MbHtml"
+        data-selected={mb_selected_label(@mb)}
+      >{Phoenix.HTML.raw(@mb.html)}</c-preview>
+      <c-minibuffer-body :if={@show_body?} class={"mb-body #{if mb_rail_focused?(@mb), do: "rail-focus"}"}>
+        <.dynamic_tag tag_name={if Enum.any?(@cands, &(Map.get(&1, :kind) == "symbol")), do: "symbol-list", else: "c-completions"} aria-label={@mb.prompt} id="mb-cands" class="mb-cands" phx-hook="SelectionScroll" style={"--mb-label-w: #{@mb.label_width}ch"}>
+          <%= for c <- @cands do %>
+            <%= if Map.get(c, :kind) == "separator" do %>
+              <c-minibuffer-sep class="mb-sep"><c-label class="mb-sep-label">{c.label}</c-label></c-minibuffer-sep>
+            <% else %>
+              <.dynamic_tag tag_name={if Map.get(c, :kind) == "symbol", do: "symbol-entry", else: "c-completion"}
+                {[{"selected", to_string(c.selected)}]} class={"mb-cand #{if c.selected, do: "selected"}"}
+                phx-click="mb_pick" phx-value-label={c.label}
+                {if Map.get(c, :kind) == "symbol", do: symbol_attrs(c), else: []}>
+                <%= if Map.get(c, :kind) == "symbol" do %>
+                  <symbol-name class={"mb-label #{candidate_face_class(c)}"}>{c.label}</symbol-name>
+                  <c-hint class="mb-hint"><symbol-kind>{symbol_fact(c, "kind")}</symbol-kind> · <symbol-location source={symbol_fact(c, "source")} line={symbol_fact(c, "line")}>L{symbol_fact(c, "line")}</symbol-location><%= if symbol_fact(c, "doc") != "" do %> — {symbol_fact(c, "doc")}<% end %></c-hint>
+                <% else %>
+                  <c-label class={"mb-label #{candidate_face_class(c)}"}>{c.label}</c-label>
+                  <c-hint class="mb-hint">{c.hint}</c-hint>
+                <% end %>
+              </.dynamic_tag>
+            <% end %>
+          <% end %>
+        </.dynamic_tag>
+        <c-minibuffer-rail
+          :if={@geom == "modal" && mb_rail(@mb)}
+          id="mb-rail"
+          class={"mb-preview mb-rail #{if mb_rail_focused?(@mb), do: "focused"}"}
+          phx-hook="SelectionScroll"
+        >
+          <%= with rail <- mb_rail(@mb) do %>
+            <c-headline class="mb-preview-title">{Map.get(rail, :title) || "buffers"}</c-headline>
+            <c-item :for={row <- rail.rows} class={"mb-rail-row #{if row.selected, do: "selected"}"}>
+              <c-label class="mb-rail-name">{row.label}</c-label>
+              <c-hint class="mb-rail-hint">{row.hint}</c-hint>
+            </c-item>
+          <% end %>
+        </c-minibuffer-rail>
+        <c-minibuffer-preview
+          :if={@geom == "modal" && !mb_rail(@mb) && mb_preview(@mb)}
+          class="mb-preview"
+        >
+          <%= with p <- mb_preview(@mb) do %>
+            <c-headline class="mb-preview-title">{p.title}</c-headline>
+            <c-field :for={{k, v} <- p.facts} class="mb-preview-fact">
+              <c-label class="mb-preview-k">{k}</c-label>
+              <c-value class="mb-preview-v">{v}</c-value>
+            </c-field>
+            <c-hint :if={p.note != ""} class="mb-preview-note">{p.note}</c-hint>
+          <% end %>
+        </c-minibuffer-preview>
+      </c-minibuffer-body>
+      <c-minibuffer-input class={"mb-input-row #{if Map.get(@mb, :prompt_sel), do: "selected"}"}>
+        <c-prompt class="prompt">{@mb.prompt}</c-prompt>
+        <c-input class="mb-input"><%= with {pre, cur, post} <- mb_split(@mb) do %>{pre}<c-cursor class="cursor">{cur}</c-cursor>{post}<% end %></c-input>
+        <c-text class="mb-spacer"></c-text>
+        <c-field :if={@frame_path} name="path" class="ml-frame-path" title={@frame_path}>{@frame_path}</c-field>
+        <c-metric class="mb-count">{count_text(@mb)}</c-metric>
+      </c-minibuffer-input>
+    </c-minibuffer>
+    """
   end
 
   # A question is not a completion prompt. It takes one key, so it says
@@ -2290,6 +2341,7 @@ defmodule Compos.Ui.EditorLive do
         "C-n/C-p selects · C-c C-o collects · C-g quits"
 
   defp count_text(%{style: "question"}), do: ""
+  defp count_text(%{style: "filter", geometry: "window"}), do: "RET · \\ clear · C-g"
   defp count_text(%{style: "filter"}), do: ""
 
   defp count_text(%{total: total, sel: sel, completing: completing} = mb) do
@@ -2298,6 +2350,7 @@ defmodule Compos.Ui.EditorLive do
       total > 0 and Map.get(mb, :prompt_sel) -> "#{total} · RET opens dir"
       total > 0 -> "#{sel + 1}/#{total}"
       completing -> "TAB completes"
+      mb_geom(mb) == "window" -> "RET · C-g"
       true -> "no match"
     end
   end
@@ -2454,11 +2507,11 @@ defmodule Compos.Ui.EditorLive do
     ~M"""
     <c-split class={"split #{@node.dir}"}>
       <c-pane class="split-child" style={"flex: #{@ratio} 1 0%"}>
-        <.tree node={@first} active={@active} completion={@completion} />
+        <.tree node={@first} active={@active} completion={@completion} window_mb={@window_mb} />
       </c-pane>
       <c-pane class="split-child" style={"flex: #{1.0 - @ratio} 1 0%"}>
         <c-split-handle :if={@can_resize} class="split-handle" data-split-handle="h" aria-hidden="true"></c-split-handle>
-        <.tree node={@second} active={@active} completion={@completion} />
+        <.tree node={@second} active={@active} completion={@completion} window_mb={@window_mb} />
       </c-pane>
     </c-split>
     """
@@ -2479,6 +2532,7 @@ defmodule Compos.Ui.EditorLive do
       node={@node}
       active={@active}
       completion={@completion}
+      minibuffer={window_minibuffer(@window_mb, @node.id)}
     />
     """
   end
@@ -2758,6 +2812,7 @@ defmodule Compos.Ui.EditorLive do
         <.blk :for={b <- Map.get(@node, :footer_line_blocks) || []} b={block_view(b)} line={-1} win={@node.id} />
         {@node.footer_line}
       </c-footerline>
+      <.minibuffer_panel :if={assigns[:minibuffer]} mb={@minibuffer} geom="window" frame_path={nil} />
       <%!-- The mode line is Scheme's mode-line-format (appearance.scm): a list
              of constructs in order. The view draws each construct and fills
              the %-constructs only it can know: %I the size, %l the line,

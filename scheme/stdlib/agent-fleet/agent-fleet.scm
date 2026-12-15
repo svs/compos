@@ -107,7 +107,7 @@
                   (if (string? id)
                       ;; group-id names a chat's group; any other buffer
                       ;; answers buffer-group its own way
-                      (let ((dir (if (and (equal? (nth 3 row) "chat-mode") (string? gid) (member gid known))
+                      (let ((dir (if (and (derived-mode? (nth 3 row) "chat-mode") (string? gid) (member gid known))
                                      (let ((hit (assoc gid dirs)))
                                        (if hit
                                            (cadr hit)
@@ -348,6 +348,7 @@
                  (or (chat-subject b) "") " "
                  (chats-model b) " "
                  (chats-row-label b) " "
+                 (or (ibuffer-row-local b 'mode-name) "") " "
                  (or (buffer-local-value 'agent-slug b) "")))
 
 (define (chats-match-text b)
@@ -1667,7 +1668,7 @@
           (let* ((row (car rows)) (id (nth 1 row)) (gid (nth 2 row)))
             (loop (cdr rows)
                   (if (string? id)
-                      (let ((dir (if (and (equal? (nth 3 row) "chat-mode") (string? gid) (member gid known))
+                      (let ((dir (if (and (derived-mode? (nth 3 row) "chat-mode") (string? gid) (member gid known))
                                      (string-append (group-home-dir gid) "/chats")
                                      (chat-log-dir-for (car row)))))
                         (cons (list (string-append dir "/" id ".chat") (car row)) acc))

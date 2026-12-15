@@ -675,8 +675,8 @@
   (or (find (lambda (b) (buffer-local-value 'palette-chat b))
             (let ((gid (group-resolve-id g)))
               (if gid
-                  (buffer-find (list 'modes '("chat-mode") 'groups (list gid) 'awake #t))
-                  (buffer-find '(modes ("chat-mode") ungrouped #t awake #t)))))
+                  (buffer-find (list 'modes (mode-family "chat-mode") 'groups (list gid) 'awake #t))
+                  (buffer-find (list 'modes (mode-family "chat-mode") 'ungrouped #t 'awake #t)))))
       (let ((chat (group-chat-new! g)))
         (when chat
           (buffer-set-local! chat 'palette-chat #t)

@@ -548,7 +548,7 @@
   (and (not (string-prefix? " " buf))
        (not (process-running? buf))
        (or (buffer-path buf) (equal? buf "*scratch*"))
-       (not (member (or (buffer-local-value 'mode-name buf) "") code--reader-modes))))
+       (not (find (lambda (m) (buffer-derived-mode? buf m)) code--reader-modes))))
 
 (define-command "code-browse" "Toggle structural browsing in this buffer"
   (lambda ()

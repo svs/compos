@@ -109,8 +109,7 @@
 ;; Store the whole record in one local so explicit "default" (#f) values remain
 ;; distinguishable from a workspace that has never chosen anything.
 (define (workspace--llm-defaults-from buf)
-  (let ((chat? (or (chat-buffer? buf)
-                   (equal? (buffer-local-value 'mode-name buf) "chat-mode"))))
+  (let ((chat? (chat-buffer? buf)))
     (list
       'connector (or (buffer-local-value (if chat? 'agent-connector 'llm-connector) buf)
                      (if chat? *default-connector* "codex-app-server"))

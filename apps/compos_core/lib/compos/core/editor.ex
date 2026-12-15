@@ -1446,6 +1446,7 @@ defmodule Compos.Core.Editor do
         query: :input,
         match_hint: false,
         style: nil,
+        anchor: nil,
         completion_style: :flex,
         preselect: :first
       }
@@ -2279,7 +2280,7 @@ defmodule Compos.Core.Editor do
 
   # the prompt owns its style (its shape), its rail and its tabs; the same
   # input, rows and selection carry over, and nothing is inferred here
-  defp on_prompt(:set, [key, value], %{minibuffer: %{} = mb} = f) when key in [:style, :rail, :tabs, :tabs_html],
+  defp on_prompt(:set, [key, value], %{minibuffer: %{} = mb} = f) when key in [:style, :anchor, :rail, :tabs, :tabs_html],
     do: {:put, :ok, %{f | minibuffer: Map.put(mb, key, value)}}
 
   defp on_prompt(:start, [], %{completion: %{start: start}}), do: start
@@ -2357,7 +2358,7 @@ defmodule Compos.Core.Editor do
     window =
       case geometry do
         "modal" -> 24
-        "popup" -> 14
+        g when g in ["popup", "panel"] -> 14
         _ -> 8
       end
 
@@ -2382,8 +2383,10 @@ defmodule Compos.Core.Editor do
       # the prompt's own flavour word, which picks the label row: nil,
       # "palette", "modal", "popup", "question", "filter"
       style: Map.get(mb, :style),
-      # the shape it takes on screen, derived from the flavour
+      # the shape it takes on screen, derived from the flavour and anchor
       geometry: geometry,
+      # optional window id the prompt anchors inside, or nil for the frame
+      anchor: Map.get(mb, :anchor),
       # the prompt's own words for the palette: the rail's footer note and
       # the head row's key legend. Scheme writes both; nothing is inferred.
       note: (is_binary(Map.get(mb, :note)) && mb.note) || "",
@@ -2429,8 +2432,10 @@ defmodule Compos.Core.Editor do
     case Map.get(mb, :style) do
       "modal" -> "modal"
       "palette" -> "modal"
+      "panel" -> "panel"
       "popup" -> "popup"
-      _ -> "minibuffer"
+      "minibuffer" -> "minibuffer"
+      _ -> if is_integer(Map.get(mb, :anchor)), do: "window", else: "minibuffer"
     end
   end
 

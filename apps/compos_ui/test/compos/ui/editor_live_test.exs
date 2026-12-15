@@ -513,20 +513,50 @@ defmodule Compos.Ui.EditorLiveTest do
     refute preview_shows?(view, "fresh_row")
   end
 
-  test "a plain input prompt renders as the minibuffer panel", %{conn: conn} do
+  test "a plain freeform prompt anchors inside the active window", %{conn: conn} do
     {:ok, view, _html} = live(conn, "/")
 
     assert {:ok, _} =
              Compos.Core.Session.eval(
-               ~S|(read-string "Reply: " (lambda (value) value))|
+               ~S|(begin (define t--mb-reply #f) (read-string "Reply: " (lambda (value) (set! t--mb-reply value))))|
              )
 
     assert has_element?(
              view,
-             ".mb-modal-layer .mb-panel:not(.palette)[role=dialog][aria-modal=true]"
+             ".window.active .mb-panel.mb-geom-window:not(.palette)[role=dialog][aria-modal=true]"
            )
 
-    assert has_element?(view, ".mb-panel .mb-input-row .prompt", "Reply:")
+    assert has_element?(view, ".window.active .mb-panel.mb-geom-window .mb-input-row .prompt", "Reply:")
+    refute has_element?(view, ".mb-modal-layer .mb-panel")
+    refute has_element?(view, ".window.active .mb-panel.mb-geom-window #mb-label-row")
+
+    type(view, "hello")
+    keys(view, ["RET"])
+    refute has_element?(view, ".mb-panel")
+    assert Compos.Core.Session.eval("t--mb-reply") == {:ok, ~s("hello")}
+  end
+
+  test "a window-anchored prompt renders only in its split window and cycles to the frame", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/")
+    assert {:ok, _} = Compos.Core.Session.eval(~S|(split-window! 'h 0.5)|)
+
+    assert {:ok, _} =
+             Compos.Core.Session.eval(
+               ~S|(read-string "Note: " (lambda (value) value))|
+             )
+
+    assert has_element?(view, ".window.active .mb-panel.mb-geom-window .prompt", "Note:")
+    refute has_element?(view, ".window.inactive .mb-panel")
+    refute has_element?(view, ".mb-modal-layer .mb-panel")
+
+    assert {:ok, _} = Compos.Core.Session.eval(~S|(run-command "minibuffer-cycle-shape")|)
+    assert has_element?(view, ".mb-modal-layer .mb-panel.mb-geom-minibuffer .prompt", "Note:")
+    refute has_element?(view, ".window .mb-panel")
+
+    keys(view, ["C-g"])
+    assert {:ok, _} = Compos.Core.Session.eval(~S|(read-string "Frame: " (lambda (value) value) 'anchor #f)|)
+    assert has_element?(view, ".mb-modal-layer .mb-panel.mb-geom-minibuffer .prompt", "Frame:")
+    refute has_element?(view, ".window .mb-panel")
     keys(view, ["C-g"])
   end
   test "a prompt draws point in the window it came from", %{conn: conn} do

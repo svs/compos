@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "compos",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "compos's keys and commands in every tab, and a wire so the editor can drive any of them.",
   "icons": {
     "16": "icons/compos-16.png",
@@ -18,7 +18,8 @@
     "system.display",
     "sidePanel",
     "identity",
-    "identity.email"
+    "identity.email",
+    "declarativeNetRequestWithHostAccess"
   ],
   "host_permissions": [
     "<all_urls>"

@@ -983,10 +983,14 @@ const editors = new Map();
 // the hosts an editor page can load from: this machine, plus every daemon
 // host in the settings. A match pattern names no port, so one pattern per
 // host covers every daemon there. A bracketed IPv6 host is no match pattern.
-function editorUrlPatterns() {
+function editorHosts() {
   const hosts = new Set(["localhost", "127.0.0.1"]);
   for (const c of conns.values()) if (!c.local && !c.host.startsWith("[")) hosts.add(c.host);
-  return [...hosts].flatMap((h) => [`http://${h}/*`, `https://${h}/*`]);
+  return [...hosts];
+}
+
+function editorUrlPatterns() {
+  return editorHosts().flatMap((h) => [`http://${h}/*`, `https://${h}/*`]);
 }
 
 function anyConn() {
@@ -1310,6 +1314,7 @@ async function sweep() {
     conn.pinned = pinned.has(key);
     conns.set(key, conn);
   }
+  await allowFraming();
 }
 
 // Reloading the extension leaves every open tab running the OLD content
@@ -1364,6 +1369,44 @@ for (const level of ["warn", "error"]) {
 
 self.addEventListener("error", (e) => report("error", [e.message]));
 self.addEventListener("unhandledrejection", (e) => report("error", [String(e.reason)]));
+
+// --- framing ---------------------------------------------------------------
+//
+// Sites that send X-Frame-Options or CSP frame-ancestors refuse to render in
+// a browse window's iframe. Strip those response headers on sub_frame requests
+// initiated by a compos editor host so browse's page view can draw them; every
+// other tab keeps its clickjacking protection. MV3 declarativeNetRequest has no
+// header-value rewrite operation, so we remove content-security-policy as well.
+const FRAME_RULE_ID = 4004;
+
+async function allowFraming() {
+  if (!chrome.declarativeNetRequest?.updateSessionRules) return;
+  const initiatorDomains = editorHosts();
+  try {
+    await chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [FRAME_RULE_ID],
+      addRules: [
+        {
+          id: FRAME_RULE_ID,
+          priority: 1,
+          action: {
+            type: "modifyHeaders",
+            responseHeaders: [
+              { header: "x-frame-options", operation: "remove" },
+              { header: "content-security-policy", operation: "remove" }
+            ]
+          },
+          condition: {
+            resourceTypes: ["sub_frame"],
+            initiatorDomains
+          }
+        }
+      ]
+    });
+  } catch (e) {
+    console.warn("allowFraming:", e.message || e);
+  }
+}
 
 chrome.storage.sync.onChanged.addListener(sweep);
 sweep();

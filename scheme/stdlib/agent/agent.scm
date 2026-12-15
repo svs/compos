@@ -293,7 +293,11 @@
        (message (string-append "agent " slug " asks: " (plist-get e 'question))))
 
       ((equal? type 'question-answer)
-       (agent-block-drop-kind! buf "question"))
+       (let ((qid (plist-get e 'id))
+             (ans (plist-get e 'answer)))
+         (if (or (not (string? ans)) (equal? ans "cancelled"))
+             (agent-block-drop-open-questions! buf)
+             (agent-block-answer-question! buf qid ans))))
 
       ;; the policy decides, not the backend: approvals are invisible
       ;; (the tool just runs), denials and asks are recorded
@@ -442,7 +446,7 @@
        (buffer-set-local! buf 'chat-tool-pending '())
        (buffer-set-local! buf 'agent-orphan-tools '())
        (agent-block-drop-kind! buf "permission")
-       (agent-block-drop-kind! buf "question")
+       (agent-block-drop-open-questions! buf)
        ;; The record used to compact itself here. It does not any more: a
        ;; cached prefix is a tenth the price of a fresh one, so resending
        ;; a long chat is cheap and a compaction is not. The threshold now
@@ -530,7 +534,7 @@
        (buffer-set-local! buf 'chat-turn-active #f)
        (agent-finalize-running-tools! buf "failed")
        (agent-block-drop-kind! buf "permission")
-       (agent-block-drop-kind! buf "question")
+       (agent-block-drop-open-questions! buf)
        (let ((start (agent-render! slug "\n[agent exited]\n" "agent-meta")))
          (agent-block-push! buf start (agent-mark slug) "meta" '()))
        ;; a dead agent never ends its turn: whoever waits on it (a connector
@@ -555,7 +559,7 @@
        ;; answered/cancelled attention requests leave the rich view
        (unless (equal? (plist-get e 'status) 'needs_attention)
          (agent-block-drop-kind! buf "permission")
-         (agent-block-drop-kind! buf "question")))
+         (agent-block-drop-open-questions! buf)))
 
       (else #f))))
 

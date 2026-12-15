@@ -243,6 +243,29 @@
             ((equal? (car (cdr (cdr (car bs)))) kind) (loop (cdr bs) acc))
             (else (loop (cdr bs) (cons (car bs) acc)))))))
 
+(define (agent-block-question-answered? b)
+  (and (equal? (nth 2 b) "question") (> (length b) 7) (string? (nth 7 b))))
+
+(define (agent-block-drop-open-questions! buf)
+  "drop unanswered question blocks from BUF, keeping answered ones in the transcript"
+  (when (buffer-exists? buf)
+    (buffer-set-local! buf 'agent-blocks
+      (filter (lambda (b) (or (not (equal? (nth 2 b) "question"))
+                              (agent-block-question-answered? b)))
+              (agent-blocks buf)))))
+
+(define (agent-block-answer-question! buf qid answer)
+  "record ANSWER on BUF's question block QID so the card stays in the transcript"
+  (when (buffer-exists? buf)
+    (buffer-set-local! buf 'agent-blocks
+      (map (lambda (b)
+             (if (and (equal? (nth 2 b) "question")
+                      (equal? (value->string (nth 3 b)) (value->string qid))
+                      (not (agent-block-question-answered? b)))
+                 (append (take-n b 7) (list answer))
+                 b))
+           (agent-blocks buf)))))
+
 (define (agent-excise-range! buf start end)
   (let ((len (- end start)))
     (when (> len 0)
@@ -1075,19 +1098,12 @@
                                 (chat-view--button "ag-btn session" "chat-cmd:agent-permission-everywhere" "Everywhere")
                                 (chat-view--button "ag-btn deny" "chat-cmd:agent-permission-deny" "Deny")))))))
       ((equal? kind "question")
-       (let ((qid (nth 3 b)) (answers (or (nth 6 b) '())))
-         (list 'tag "c-question" 'class "ag-question"
-               'children
-               (list (chat-view--text "c-headline" "ag-question-title" (nth 5 b))
-                     (list 'tag "c-answers" 'class "ag-question-answers"
-                           'children
-                           (map (lambda (i)
-                                  (chat-view--button "ag-btn answer"
-                                    (string-append "chat-answer:" (value->string qid) ":" (number->string i))
-                                    (nth i answers)))
-                                (iota (length answers))))
-                     (chat-view--text "c-hint" "ag-question-hint"
-                                      "Choose an answer or type another reply below.")))))
+       (let ((qid (value->string (nth 3 b)))
+             (answers (or (nth 6 b) '()))
+             (answer (and (> (length b) 7) (nth 7 b))))
+         (chat-view--question-card "question" (nth 5 b) answers answer
+           (lambda (i) (string-append "chat-answer:" qid ":" (number->string i)))
+           (string-append "chat-answer:other:" qid))))
       ((equal? kind "filed-question") (chat-view--filed-question b))
       ((equal? kind "status")
        (list 'tag "c-summary" 'class "ag-status" 'attrs '(("kind" "status"))
@@ -1469,7 +1485,9 @@
 (define (chat-view--has-open-question? buf)
   (or (pair? (or (buffer-local-value 'chat-questions buf) '()))
       (and (find (lambda (blk)
-                   (or (member (nth 2 blk) '("question" "permission"))
+                   (or (equal? (nth 2 blk) "permission")
+                       (and (equal? (nth 2 blk) "question")
+                            (not (agent-block-question-answered? blk)))
                        (and (equal? (nth 2 blk) "filed-question")
                             (not (string? (nth 6 blk))))))
                  (agent-blocks buf))
@@ -1573,23 +1591,28 @@
   (let ((card (chat-view--status-block buf)))
     (if card (list card) '())))
 
+(define (chat-view--question-card kind title labels answer option-click other-click)
+  "one shared question card for both live ask questions and filed questions"
+  (list 'tag "c-question" 'class "ag-question" 'attrs (list (list "kind" kind))
+        'children
+        (list (chat-view--text "c-headline" "ag-question-title" title)
+              (if (string? answer)
+                  (chat-view--text "c-hint" "ag-question-hint" (string-append "Answered: " answer))
+                  (list 'tag "c-answers" 'class "ag-question-answers"
+                        'children
+                        (append
+                          (map (lambda (i)
+                                 (chat-view--button "ag-btn answer" (option-click i) (nth i labels)))
+                               (iota (length labels)))
+                          (list (chat-view--button "ag-btn answer" other-click "Other…"))))))))
+
 (define (chat-view--filed-question b)
   "a question this chat filed with questions-ask!, B being (S E \"filed-question\" ID QUESTION LABELS ANSWER):
 open, one button per option and Other…; answered, the answer under it"
   (let ((id (nth 3 b)) (labels (or (nth 5 b) '())) (answer (nth 6 b)))
-    (list 'tag "c-question" 'class "ag-question" 'attrs '(("kind" "filed-question"))
-          'children
-          (list (chat-view--text "c-headline" "ag-question-title" (nth 4 b))
-                (if (string? answer)
-                    (chat-view--text "c-hint" "ag-question-hint" (string-append "Answered: " answer))
-                    (list 'tag "c-answers" 'class "ag-question-answers"
-                          'children
-                          (append
-                            (map (lambda (i)
-                                   (chat-view--button "ag-btn answer"
-                                     (string-append "chat-question:" (number->string i) ":" id) (nth i labels)))
-                                 (iota (length labels)))
-                            (list (chat-view--button "ag-btn answer" (string-append "chat-question:answer:" id) "Other…")))))))))
+    (chat-view--question-card "filed-question" (nth 4 b) labels answer
+      (lambda (i) (string-append "chat-question:" (number->string i) ":" id))
+      (string-append "chat-question:answer:" id))))
 
 (define (chat-view-tree buf children verbosity queued activity hidden)
   (let* ((status-card (chat-view--status-block buf))
@@ -1879,17 +1902,32 @@ open, one button per option and Other…; answered, the answer under it"
        (chat-image-drop! buf (string->number (substring-bytes id 16 (string-byte-length id))))
        #t)
       ((string-prefix? "chat-answer:" id)
-       (let* ((parts (string-split (substring-bytes id 12 (string-byte-length id)) ":"))
+       (let* ((rest (substring-bytes id 12 (string-byte-length id)))
+              (other? (string-prefix? "other:" rest))
+              (parts (string-split (if other? (substring-bytes rest 6 (string-byte-length rest)) rest) ":"))
+              (qid (car parts))
               (q (let loop ((bs (agent-blocks buf)))
                    (cond ((null? bs) #f)
                          ((and (equal? (nth 2 (car bs)) "question")
-                               (equal? (value->string (nth 3 (car bs))) (car parts)))
+                               (equal? (value->string (nth 3 (car bs))) qid)
+                               (not (agent-block-question-answered? (car bs))))
                           (car bs))
                          (else (loop (cdr bs)))))))
          (when q
-           (agent-answer-question! (nth 4 q) (nth 3 q)
-                                   (nth (string->number (cadr parts)) (or (nth 6 q) '()))))
-         (chat-view-sync! buf)
+           (if other?
+               (let ((slug (nth 4 q)) (raw-id (nth 3 q)) (prompt (string-append "Answer: " (nth 5 q) " ")))
+                 (read-string prompt
+                   (lambda (text)
+                     (let ((t (string-trim text)))
+                       (if (equal? t "")
+                           (message "Nothing sent")
+                           (begin (agent-answer-question! slug raw-id t)
+                                  (chat-view-sync! buf)))))
+                   'anchor buf))
+               (begin
+                 (agent-answer-question! (nth 4 q) (nth 3 q)
+                                         (nth (string->number (cadr parts)) (or (nth 6 q) '())))
+                 (chat-view-sync! buf))))
          #t))
       ((string-prefix? "chat-comp:" id)
        (let* ((rest (string-split (substring-bytes id 10 (string-byte-length id)) ":"))

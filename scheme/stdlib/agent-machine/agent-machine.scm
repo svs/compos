@@ -404,9 +404,10 @@
 (define (am-running? s) (memq (am-get s 'status) '(running needs_attention)))
 
 (define (am-prompt s text display images)
-  (let ((q (am-get s 'question)) (status (am-get s 'status)))
-    (cond (q (am-reply (am-resolve-question s (car q) (or display text)) 'answered))
-          ;; parked: open a new adapter on the old session; the prompt
+  ;; typing in chat never answers or dismisses an open question box;
+  ;; questions are answered only via their own buttons or Other... prompt
+  (let ((status (am-get s 'status)))
+    (cond ;; parked: open a new adapter on the old session; the prompt
           ;; waits in the queue until it is ready
           ((and (am-get s 'parked) (eq? status 'idle))
            (am-reply (am-push (am-status (am-fx (am-set s 'parked #f) (list 'revive (am-get s 'resume)))

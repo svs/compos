@@ -125,3 +125,29 @@
                 (when (buffer-known? pg) (buffer-kill! pg)))
               (ignore-errors (lambda () (todo-delete! qid)))
               (for-each (lambda (x) (when (buffer-known? x) (buffer-kill! x))) (list a b c)))))))))
+
+(deftest 'questions-prompts-anchor-to-their-window
+  "answering or dropping from a questions buffer anchors the prompt in that window; a corner notice stays on the frame"
+  (lambda ()
+    (t--questions-in-group
+      (lambda (g)
+        (let* ((id (t--questions-ask g))
+               (q (questions-get id))
+               (win (active-window))
+               (buf (window-buffer win)))
+          (unwind-protect
+            (lambda ()
+              (questions--send! q #f #f #t)
+              (check-equal! (plist-get (minibuffer-state) 'anchor) win "questions buffer answer anchors to active window")
+              (check-equal! (minibuffer-shape) "window" "its shape is window")
+              (minibuffer-cancel!)
+
+              (questions--chat-click buf (string-append "chat-question:answer:" id))
+              (check-equal! (plist-get (minibuffer-state) 'anchor) win "chat card Other... anchors to that chat window")
+              (minibuffer-cancel!)
+
+              (questions--send! q #f #t #f)
+              (check-false! (plist-get (minibuffer-state) 'anchor) "corner notice answer stays on the frame")
+              (minibuffer-cancel!))
+            (lambda ()
+              (when (minibuffer-active?) (minibuffer-cancel!)))))))))

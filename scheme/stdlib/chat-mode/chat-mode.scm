@@ -1553,7 +1553,7 @@ the chat."
     (agent-finalize-running-tools! buf "failed"))
   (when (boundp (quote agent-block-drop-kind!))
     (agent-block-drop-kind! buf "permission")
-    (agent-block-drop-kind! buf "question"))
+    (if (boundp 'agent-block-drop-open-questions!) (agent-block-drop-open-questions! buf) (agent-block-drop-kind! buf "question")))
   (when (boundp (quote chat-activity!))
     (chat-activity! buf #f)))
 

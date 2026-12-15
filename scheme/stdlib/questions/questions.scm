@@ -835,15 +835,16 @@
           ((not (plist-get q 'open)) (message "This question is answered"))
           (else (fn q)))))
 
-(define (questions--send! q initial &optional stay)
-  "ask for the answer to Q, INITIAL typed already, and send it; STAY leaves the windows alone"
+(define (questions--send! q initial &optional stay anchor)
+  "ask for the answer to Q, INITIAL typed already, and send it; STAY leaves the windows alone; ANCHOR anchors the prompt inside a window"
   (read-string (string-append "Answer: " (questions--short (plist-get q 'question) 70) " ")
     (lambda (text)
       (if (questions--blank? text) (message "Nothing sent")
           (let ((r (questions-answer! (plist-get q 'id) (string-trim text))))
             (unless stay (questions--after!))
             (message (string-append "Answered: " r)))))
-    'initial (or initial "")))
+    'initial (or initial "")
+    'anchor anchor))
 
 (define (questions--chat-click buf click)
   "a button on a question card in a chat: chat-question:N:ID sends option N, answer: asks for your words, open: shows its page"
@@ -855,7 +856,7 @@
                 (message "That question is closed")
                 (questions-chat-sync! (chat-stable-id! buf)))
                ((equal? n "open") (questions-visit! id))
-               ((equal? n "answer") (questions--send! q #f #t))
+               ((equal? n "answer") (questions--send! q #f #t buf))
                (else
                 (let ((o (plist-get q 'options)) (i (string->number n)))
                   (when (and i (< i (length o)))
@@ -874,7 +875,7 @@
           (if (< n (length opts))
               (let ((pick (car (list-ref opts n))))
                 (message (string-append "Answered " pick ": " (questions-answer! (plist-get q 'id) pick))))
-              (questions--send! q #f #t)))))))
+              (questions--send! q #f #t #f)))))))
 
 (for-each
   (lambda (n)
@@ -883,7 +884,7 @@
         (questions--with
           (lambda (q)
             (if (> n (length (plist-get q 'options))) (message "No such option; a writes your own answer")
-                (questions--send! q (car (list-ref (plist-get q 'options) (- n 1))))))))))
+                (questions--send! q (car (list-ref (plist-get q 'options) (- n 1))) #f #t)))))))
   questions--digits)
 
 (define (questions--show-beside! c page)
@@ -904,7 +905,7 @@
             (when (and here (window-exists? here) (not (equal? (selected-window) here))) (select-window! here)))))))
 
 (define-command "questions-answer" "Write your own answer to this question"
-  (lambda () (questions--with (lambda (q) (questions--send! q #f)))))
+  (lambda () (questions--with (lambda (q) (questions--send! q #f #f #t)))))
 (define-command "questions-open-task" "Open the task this question is about"
   (lambda ()
     (let ((q (questions--at)))
@@ -935,7 +936,8 @@
                    (questions--after!)
                    (let ((page (questions--page (plist-get q 'id))))
                      (when (buffer-known? page) (buffer-kill! page)))
-                   (message "Dropped")))))))))
+                   (message "Dropped"))
+                 #f #t)))))))
 (define-command "questions-toggle-answered" "Show the questions you answered, or the open ones"
   (lambda ()
     (let ((l (questions--listing)))

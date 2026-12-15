@@ -1955,12 +1955,12 @@ the chat."
 ;; read just means "no header".
 (define (chat-parse-header line)
   (and (string-prefix? *chat-file-header* line)
-       (let ((r (eval-string-safe
-                  (string-append "(quote "
-                                 (substring line (string-length *chat-file-header*)
-                                            (string-length line))
-                                 ")"))))
-         (and (equal? (car r) 'ok) (pair? (cadr r)) (cadr r)))))
+       (let ((forms (scheme-read (substring line (string-length *chat-file-header*)
+                                            (string-length line)))))
+         (and (pair? forms) (null? (cdr forms)) (pair? (car forms)) (car forms)))))
+(effects! '(pure))
+(public! 'chat-parse-header "(chat-parse-header LINE) — the plist of a chat file header LINE, or #f; reads the text as data, never runs it")
+(effects! '(unknown))
 
 ;; "### You\nhi\n\n### Assistant\nhello\n" -> (("user" "hi") ("assistant" "hello"))
 (define (chat-parse-transcript text)

@@ -38,7 +38,7 @@ marginalia annotator, `'style` picks the match style.
 
 ## Window-anchored prompts
 
-When `minibuffer-window-anchor` is `#t` (default), a freeform prompt with no candidates and no completion handler anchors inside the active window, directly above its modeline. Completion prompts stay at the frame level. Pass `'anchor #f` to keep a freeform prompt on the frame, or `'anchor #t` (or a window id) to anchor any prompt to a window. `(minibuffer-anchor! WIN)` moves an open prompt to window `WIN` (or `#f` for the frame), and `minibuffer-cycle-shape` cycles an anchored prompt across `window`, `minibuffer`, `panel`, and `modal`.
+Prompts open on the frame by default. To ask inside a buffer's window directly above its modeline, pass `'anchor #t` (the active window), a window id, or a buffer name to `read-string`, `completing-read`, `minibuffer-read*`, `y-or-n?`, or `yes-or-no?`. Set `minibuffer-window-anchor` to `#t` to anchor freeform prompts by default. `(minibuffer-anchor! WIN)` moves an open prompt to window `WIN` (or `#f` for the frame), and `minibuffer-cycle-shape` cycles an anchored prompt across `window`, `minibuffer`, `panel`, and `modal`.
 
 ## History
 

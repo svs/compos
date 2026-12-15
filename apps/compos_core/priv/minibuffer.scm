@@ -266,7 +266,7 @@
 ;;; wears for as long as it is open.
 
 (define minibuffer-default-shape "minibuffer")
-(defvar 'minibuffer-window-anchor #t)
+(defvar 'minibuffer-window-anchor #f)
 
 ;;; --- the dock ------------------------------------------------------------
 ;;; A dock is a pane of the FRAME. split-root! splits the whole tree, so
@@ -562,6 +562,7 @@
 
 (define (minibuffer--resolve-anchor v)
   (cond ((integer? v) v)
+        ((string? v) (let ((w (window-showing v))) (and (integer? w) w)))
         ((eq? v #t) (active-window))
         (else #f)))
 
@@ -920,38 +921,45 @@
             (list 'style "question")))))
 
 ;; the Emacs names: K gets #t or #f
-(define (y-or-n? prompt k)
-  (y-or-n prompt (lambda () (k #t)) (lambda () (k #f))))
+(define (y-or-n? prompt k &rest opts)
+  (let ((anchor (and (minibuffer--plist-has? opts 'anchor) (plist-get opts 'anchor))))
+    (y-or-n prompt (lambda () (k #t)) (lambda () (k #f)) anchor)))
 
 ;; a question that takes the word: "yes" or "no", RET after it
-(define (yes-or-no? prompt k)
+(define (yes-or-no? prompt k &rest opts)
   (minibuffer-read* (string-append prompt " (yes or no) ") '()
-    (list (list 'confirm
-            (lambda (v)
-              (cond ((equal? v "yes") (k #t))
-                    ((equal? v "no") (k #f))
-                    (else (message "Please answer yes or no.")
-                          (yes-or-no? prompt k)))))
-          (list 'cancel (lambda () (k #f)))
-          (list 'style "question"))))
+    (append
+      (list (list 'confirm
+              (lambda (v)
+                (cond ((equal? v "yes") (k #t))
+                      ((equal? v "no") (k #f))
+                      (else (message "Please answer yes or no.")
+                            (apply yes-or-no? (append (list prompt k) opts))))))
+            (list 'cancel (lambda () (k #f)))
+            (list 'style "question"))
+      (if (minibuffer--plist-has? opts 'anchor)
+          (list (list 'anchor (plist-get opts 'anchor)))
+          '()))))
 
-(define (y-or-n prompt yes &optional no)
+(define (y-or-n prompt yes &optional no anchor)
   (let* ((no (if no no (lambda () #f)))
          ;; the prompt closes BEFORE the answer runs: an answer may ask
          ;; the next question, and two prompts cannot share the bar
          (answer (lambda (k) (lambda () (minibuffer-detach!) (k)))))
     (minibuffer-read* (string-append prompt " (y or n) ") '()
-      (list (list 'change
-              (lambda (input)
-                (cond ((string-suffix? "y" input) ((answer yes)))
-                      ((string-suffix? "n" input) ((answer no)))
-                      (else (minibuffer-input! "")))))
-            ;; RET is not an answer: a question takes y or n and nothing
-            ;; else, so RET asks it again. C-g is the way out, and it
-            ;; means no.
-            (list 'confirm (lambda (v) (y-or-n prompt yes no)))
-            (list 'cancel no)
-            (list 'style "question")))))
+      (append
+        (list (list 'change
+                (lambda (input)
+                  (cond ((string-suffix? "y" input) ((answer yes)))
+                        ((string-suffix? "n" input) ((answer no)))
+                        (else (minibuffer-input! "")))))
+              ;; RET is not an answer: a question takes y or n and nothing
+              ;; else, so RET asks it again. C-g is the way out, and it
+              ;; means no.
+              (list 'confirm (lambda (v) (y-or-n prompt yes no anchor)))
+              (list 'cancel no)
+              (list 'style "question"))
+        (if anchor (list (list 'anchor anchor)) '())))))
 
 ;; MATCH-HINT also matches what you type against the marginalia beside
 ;; each candidate: #t means the first field, an integer N the first N.
@@ -1185,7 +1193,7 @@
 (public! 'y-or-n? "(y-or-n? PROMPT K) — one key; K gets #t for y, #f for n or C-g")
 (public! 'yes-or-no? "(yes-or-no? PROMPT K) — the word yes or no; K gets #t or #f")
 (public! 'minibuffer-active? "(minibuffer-active?) — #t while a prompt is up")
-(public! 'minibuffer-read* "(minibuffer-read* PROMPT CANDIDATES HANDLERS) — activate the minibuffer with a handler alist: confirm, cancel, complete, change, collect, initial, filter, match-hint, completion-style, preselect, selected (the label of the row it opens on), style (\"palette\" floats), anchor (window id, #t for active-window, or #f for frame-level), note (the palette rail's footer line), legend (((KEY LABEL) ...) for the palette head), html (markup drawn over the rows, as it is; an element with data-pick=LABEL picks that row on a click and wears .selected while the highlight is on it). A candidate is LABEL, (LABEL HINT), (LABEL HINT KIND), (LABEL HINT KIND CHIPS [FACE]), or (LABEL HINT KIND CHIPS FACE FACTS) where FACTS is ((KEY VALUE) ...) for the palette rail.")
+(public! 'minibuffer-read* "(minibuffer-read* PROMPT CANDIDATES HANDLERS) — activate the minibuffer with a handler alist: confirm, cancel, complete, change, collect, initial, filter, match-hint, completion-style, preselect, selected (the label of the row it opens on), style (\"palette\" floats), anchor (window id, buffer name, #t for active-window, or #f for frame-level), note (the palette rail's footer line), legend (((KEY LABEL) ...) for the palette head), html (markup drawn over the rows, as it is; an element with data-pick=LABEL picks that row on a click and wears .selected while the highlight is on it). A candidate is LABEL, (LABEL HINT), (LABEL HINT KIND), (LABEL HINT KIND CHIPS [FACE]), or (LABEL HINT KIND CHIPS FACE FACTS) where FACTS is ((KEY VALUE) ...) for the palette rail.")
 (public! 'minibuffer-input "(minibuffer-input) — what the open prompt holds, \"\" without one")
 (public! 'minibuffer-confirm! "(minibuffer-confirm!) — close the prompt; run its confirm handler with the value.")
 ;; a click on a row, or on the prompt's own HTML: move the highlight to the

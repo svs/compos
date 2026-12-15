@@ -2311,7 +2311,6 @@
                       (append *ibuffer-prompt-legend*
                         '(("C-c i" "info") ("C-c p" "pretty")))
                       *ibuffer-prompt-legend*))
-            (list 'anchor #f)
             (list 'style "filter")))
     (set! *mb-list-flush* flush)
     (set! *ibuffer-prompt-line-ms* (- (monotonic-ms) t0))))

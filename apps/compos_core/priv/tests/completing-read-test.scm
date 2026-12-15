@@ -208,13 +208,19 @@
           (when (minibuffer-active?) (minibuffer-cancel!))))
       (buffer-kill! buf))))
 
-(deftest 'freeform-prompt-anchors-to-the-active-window
-  "read-string anchors to the active window by default; candidates and explicit #f stay on the frame"
+(deftest 'window-anchored-prompt-is-opt-in
+  "read-string defaults to frame-wide; invokers pass 'anchor #t, a window id, or a buffer name to anchor inside a window"
   (lambda ()
     (cr-test-reset!)
-    (let ((win (active-window)))
-      (read-string "Note: " cr-test-k)
-      (check-equal! (plist-get (minibuffer-state) 'anchor) win "read-string anchors to the active window")
+    (let ((win (active-window))
+          (buf (window-buffer (active-window))))
+      (read-string "Frame: " cr-test-k)
+      (check-false! (plist-get (minibuffer-state) 'anchor) "read-string stays on the frame by default")
+      (check-equal! (minibuffer-shape) "minibuffer" "default shape is minibuffer")
+      (minibuffer-cancel!)
+
+      (read-string "Note: " cr-test-k 'anchor #t)
+      (check-equal! (plist-get (minibuffer-state) 'anchor) win "'anchor #t anchors to the active window")
       (check-equal! (minibuffer-shape) "window" "its shape is window")
       (run-command "minibuffer-cycle-shape")
       (check-equal! (minibuffer-shape) "minibuffer" "cycle moves to frame minibuffer")
@@ -229,14 +235,10 @@
       (check-equal! (minibuffer-shape) "minibuffer" "detached shape is minibuffer")
       (minibuffer-cancel!)
 
-      (read-string "Frame: " cr-test-k 'anchor #f)
-      (check-false! (plist-get (minibuffer-state) 'anchor) "explicit 'anchor #f stays on the frame")
+      (read-string "Buf: " cr-test-k 'anchor buf)
+      (check-equal! (plist-get (minibuffer-state) 'anchor) win "'anchor BUF anchors to the window showing BUF")
       (minibuffer-cancel!)
 
-      (completing-read "Pick: " '("alpha" "beta") cr-test-k)
-      (check-false! (plist-get (minibuffer-state) 'anchor) "prompts with candidates stay on the frame")
-      (minibuffer-cancel!)
-
-      (completing-read "Dynamic: " (lambda (_q) '()) cr-test-k)
-      (check-false! (plist-get (minibuffer-state) 'anchor) "dynamic completion prompts stay on the frame")
+      (y-or-n? "Sure?" cr-test-k 'anchor #t)
+      (check-equal! (plist-get (minibuffer-state) 'anchor) win "y-or-n? also accepts 'anchor #t")
       (minibuffer-cancel!))))

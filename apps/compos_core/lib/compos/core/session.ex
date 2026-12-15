@@ -2208,12 +2208,13 @@ defmodule Compos.Core.Session do
           :void
         end,
       {"minibuffer-anchor!",
-       "(minibuffer-anchor! WIN) — anchor the open prompt to window id WIN (#t for active-window), or #f for the frame."} =>
+       "(minibuffer-anchor! TARGET) — anchor the open prompt to window id, buffer name, #t for active-window, or #f for the frame."} =>
         fn [win] ->
           target =
             cond do
               is_integer(win) -> win
               win == true -> Editor.active_window()
+              is_binary(win) -> Enum.find_value(Editor.list_windows(), fn {id, b} -> if b == win, do: id end)
               true -> nil
             end
           Editor.prompt_op(:set, [:anchor, target])

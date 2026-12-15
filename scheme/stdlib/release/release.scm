@@ -442,19 +442,22 @@
 (define (release--words xs) (string-join (map sh-quote xs) " "))
 
 ;; the host's part, run there over ssh: find the release by its commit,
-;; check its Elixir is the one the host compiles with, compile each app's
-;; changed modules (in dependency order, so a later app sees the new
-;; beams), and copy the priv files in
+;; compile each app's changed modules with the release's own bundled ERTS
+;; and Elixir (in dependency order, so a later app sees the new beams),
+;; and copy the priv files in
 (define (release--hot-host-script stage base elixir priv)
   (let ((order '("compos_scheme" "compos_core" "compos_rpc" "compos_ui")))
     (string-append
       "set -e\n"
       "R=$(ls -d \"$HOME\"/.local/share/.burrito/compos_erts-*+" base ".* 2>/dev/null | tail -1)\n"
       "[ -n \"$R\" ] || { echo \"ERR no installed release built from " base "\"; exit 1; }\n"
-      "RE=$(basename \"$(ls -d \"$R\"/lib/elixir-* | head -1)\" | sed 's/^elixir-//')\n"
-      "HE=$(elixir --version | tail -1 | awk '{print $2}')\n"
-      "[ \"$RE\" = \"$HE\" ] || { echo \"ERR this machine compiles with Elixir $HE, the release has $RE\"; exit 1; }\n"
+      "E=$(ls -d \"$R\"/erts-* | head -1)\n"
+      "B=$(ls \"$R\"/releases/*/start_clean.boot | head -1 | sed 's/\\.boot$//')\n"
       "PA=''; for e in \"$R\"/lib/*/ebin; do PA=\"$PA -pa $e\"; done\n"
+      "hot_compile() {\n"
+      "  out=\"$1\"; shift\n"
+      "  ROOTDIR=\"$R\" BINDIR=\"$E/bin\" \"$E/bin/erlexec\" -noshell +fnu -boot \"$B\" -boot_var RELEASE_LIB \"$R/lib\" $PA -eval 'application:ensure_all_started(elixir), application:ensure_all_started(logger), [Out | Files] = [list_to_binary(A) || A <- init:get_plain_arguments()], case '\''Elixir.Kernel.ParallelCompiler'\'':compile_to_path(Files, Out) of {ok, _, _} -> halt(0); _ -> halt(1) end.' -extra \"$out\" \"$@\"\n"
+      "}\n"
       "cd " (sh-quote stage) "\n"
       (apply string-append
         (map (lambda (app)
@@ -462,7 +465,7 @@
                  (if (null? files) ""
                      (string-append
                        "mkdir -p beams/" app "\n"
-                       "elixirc $PA -o beams/" app " " (release--words files) " 2>&1 | grep -E '^(\\*\\* |error)' && exit 1 || true\n"
+                       "hot_compile beams/" app " " (release--words files) "\n"
                        "D=$(ls -d \"$R\"/lib/" app "-*/ebin | head -1); cp beams/" app "/*.beam \"$D\"/\n"
                        "echo \"compiled " app ": $(ls beams/" app " | wc -l) modules\"\n"))))
              order))

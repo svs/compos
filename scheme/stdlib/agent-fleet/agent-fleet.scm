@@ -326,6 +326,8 @@
                           (else (chats-todo-index--build (todo-tasks))))))
           (set! *chats-todo-index* (list now idx stamp))
           idx))))
+(public! 'chats-todo-index "(chats-todo-index) -- alist of chat id to the todo it works, memoized: rebuilt only when a todo file changed")
+(catalog-meta! 'function "chats-todo-index" 'domain 'chat 'effects '(read))
 
 (define (chats-todo-icon b)
   (let* ((id (ibuffer-row-local b 'chat-id))

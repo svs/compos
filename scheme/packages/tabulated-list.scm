@@ -609,14 +609,19 @@
     ;; buffer are narrower than the list now holds
     (not (= (length before) (length rest)))))
 
+(define (list-filter--refreshes? fs)
+  (and (or (assoc "hidden" fs) (assoc "attached" fs)) #t))
+
 (define (list-filter-pop! buf)
-  (let ((fs (list-filters buf)))
+  (let* ((fs (list-filters buf))
+         (dropped (if (null? fs) '() (list (car fs)))))
     (unless (null? fs) (buffer-set-local! buf 'list-filters (cdr fs)))
-    (list-redraw! buf)))
+    (if (list-filter--refreshes? dropped) (list-refresh! buf) (list-redraw! buf))))
 
 (define (list-filter-clear! buf)
-  (buffer-set-local! buf 'list-filters '())
-  (list-redraw! buf))
+  (let ((fs (list-filters buf)))
+    (buffer-set-local! buf 'list-filters '())
+    (if (list-filter--refreshes? fs) (list-refresh! buf) (list-redraw! buf))))
 
 ;;; tab and sort — the view a list shows and the order it shows it in.
 ;;; One of each per list, on the list's buffer, so they survive a quit

@@ -94,6 +94,11 @@
    ibuffer-toggle-preview turns it on or off in one list."
   'group 'chat)
 
+(defcustom 'chat-list-hide-attached #t
+  "Whether chat lists hide attached chats (companion/inline chats of a buffer and chats assigned to a todo) by default.
+   Press . (ibuffer-toggle-hidden) or run chats-toggle-attached to show them in a list."
+  'group 'chat)
+
 (define (chats-live-log-paths)
   ;; every open chat's log, from one read of the chats' locals: a chat's
   ;; log lies in its group's folder, and each folder is looked up once
@@ -335,6 +340,45 @@
     (cond ((not hit) (buffer-icon b))
           ((cdr hit) "◇")
           (else "✓"))))
+
+(define (chats--rels-attached? rels)
+  (and (pair? rels)
+       (let ((c (assoc 'companion rels))
+             (i (assoc 'inline rels)))
+         (or (and c (cadr c))
+             (and i (cadr i))))
+       #t))
+
+(define (chat-attached? b)
+  (and (string? b)
+       (buffer-known? b)
+       (or (chats--rels-attached? (buffer-local-value 'relations b))
+           (let ((id (buffer-local-value 'chat-id b)))
+             (and (string? id) (assoc id (chats-todo-index)))))
+       #t))
+
+(public! 'chat-attached? "(chat-attached? BUF) -- #t when chat BUF is attached to a buffer (companion or inline) or to a task")
+(catalog-meta! 'function "chat-attached?" 'domain 'chat 'effects '(read))
+
+(define (chats-unattached names)
+  (if (null? names)
+      '()
+      (let ((todo-idx (chats-todo-index))
+            (rows (buffer-read-many names '() '(relations chat-id))))
+        (map car
+             (filter (lambda (r)
+                       (let ((rels (nth 1 r))
+                             (cid (nth 2 r)))
+                         (not (or (chats--rels-attached? rels)
+                                  (and (string? cid) (assoc cid todo-idx))))))
+                     rows)))))
+(public! 'chats-unattached "(chats-unattached NAMES) -- the chat buffer names in NAMES that are attached to no buffer and no task")
+(catalog-meta! 'function "chats-unattached" 'domain 'chat 'effects '(read))
+
+(define (chats-show-attached? buf)
+  (or (not chat-list-hide-attached)
+      (and (assoc "attached" (list-filters buf)) #t)
+      (and (assoc "hidden" (list-filters buf)) #t)))
 
 (define (chats-alert-name b)
   (string-append
@@ -1002,7 +1046,9 @@
 
 ;; attention first, then the order you last used them: the chat you were
 ;; last in is the one you come back to
-(define (chat-prompt-live-bufs) (chat-list-bufs))
+(define (chat-prompt-live-bufs)
+  (let ((bs (chat-list-bufs)))
+    (if chat-list-hide-attached (chats-unattached bs) bs)))
 
 (define (chat-prompt-tag r)
   (if (equal? (nth 2 r) "saved") (chat-log-leaf (nth 3 r)) (nth 3 r)))
@@ -1312,6 +1358,20 @@
       (message (if on "The 100 newest archived chats; A shows the live ones again" "The live chats"))))
   'modes '(chat-list-mode))
 
+(define-command "chats-toggle-attached" "Show the attached chats in this list too, or put them away"
+  ;; the switch is a filter, attached:on, so it shows in the filter line and \\ pops it
+  (lambda ()
+    (let* ((buf (or (mb-list-target) (current-buffer)))
+           (fs (list-filters buf)))
+      (if (assoc "attached" fs)
+          (buffer-set-local! buf 'list-filters
+            (filter (lambda (f) (not (equal? (car f) "attached"))) fs))
+          (list-filter-push! buf (list "attached" "on")))
+      (list-refresh! buf)
+      (list-goto-first-entry buf)
+      (message (string-append "Filter: " (list-filters-text buf)))))
+  'modes '(chat-list-mode))
+
 ;; is:needs keeps the chats in a state: working, needs you, streaming and
 ;; the rest, the words the row shows.
 (define (chats-row-status-label e)
@@ -1325,6 +1385,8 @@
          (and (string? e) (equal? (symbol->string (chats-needs-of e)) (cadr f))))
         ((equal? (car f) "subject")
          (and (string? e) (equal? (or (chat-subject e) "no subject") (cadr f))))
+        ((equal? (car f) "attached")
+         (if (equal? (cadr f) "only") (chat-attached? e) #t))
         (else
          (let ((m (plist-get *ibuffer-opts* 'filter)))
            (if m (m buf e f) #t)))))
@@ -1529,6 +1591,8 @@
     ;; a new chat list previews only when chat-list-preview says so
     'locals (lambda () (list 'listing-preview-disabled (not chat-list-preview)))
     'member? (lambda (row) (or (derived-mode? (cadr row) "chat-mode") (and (list-ref row 2) #t)))
+    'scope-filter (lambda (buf names)
+                    (if (chats-show-attached? buf) names (chats-unattached names)))
     'defaults '(sort recent grouping needs)
     ;; a subject runs through every group: < puts the chats under their subjects
     'groupings (list (list 'subject (lambda (b) (or (chat-subject b) "no subject")) "no subject"))
@@ -1564,8 +1628,8 @@
                "conversation at the bottom, RET reads it back. SPC marks, as in "
                "ibuffer. s steers the chat at point or the marked ones, y and d "
                "answer a permission, r gives a title, k kills, a archives, D deletes, "
-               "+ starts a chat, P stars the chat (a starred chat comes first in its group), w watches: one list, the busiest first, kept up as chats change, . shows the hidden chats too, the ones an agent "
-               "started for itself, and puts them away again, A shows the 100 newest archived chats alone and the live ones again, g reads the "
+               "+ starts a chat, P stars the chat (a starred chat comes first in its group), w watches: one list, the busiest first, kept up as chats change, . shows the hidden and attached chats too "
+               "(companion chats, todo chats, and agent-started chats) and puts them away again, A shows the 100 newest archived chats alone and the live ones again, g reads the "
                "chats again, and q gives the frame back.")
         'category 'chat
         ;; the title says whether the rows follow the chats (w) or stand still

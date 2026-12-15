@@ -85,6 +85,10 @@
 (defcustom 'todo-default-project "general"
   "The project of a task created without one.")
 
+(defcustom 'todo-hide-attached #t
+  "Whether todo-mode hides attached tasks (tasks with a 'source, such as an ATS application, PR, or issue, and their sub-tasks) by default.
+   Press . (todo-toggle-attached) to show them in a list.")
+
 (define *todo-states* '("inbox" "todo" "doing" "waiting" "blocked" "review" "done" "cancelled"))
 
 ;; The state machine: each state and the states a task may move to from it.
@@ -1309,9 +1313,32 @@
               ts)
     (reverse out)))
 
+(define (todo-attached? t &optional all)
+  ;; #t when task T has a non-empty 'source, or an ancestor task does
+  (let ((pool (if (and (not all) (plist-get t 'parent)) (todo--all) all)))
+    (let loop ((cur t) (n 0))
+      (let ((src (and cur (plist-get cur 'source))))
+        (cond ((and (string? src) (> (string-length src) 0)) #t)
+              ((and cur pool (< n 50) (plist-get cur 'parent))
+               (let ((p (find (lambda (x) (equal? (plist-get x 'id) (plist-get cur 'parent))) pool)))
+                 (and p (loop p (+ n 1)))))
+              (else #f))))))
+
+(public! 'todo-attached? "(todo-attached? TASK [ALL]) -- #t when TASK is attached to an external source (its 'source or an ancestor's 'source)")
+(catalog-meta! 'function "todo-attached?" 'domain 'writing 'effects '(read))
+
+(define (todo--show-attached? buf)
+  (or (not todo-hide-attached)
+      (and (assoc "attached" (list-filters buf)) #t)))
+
 (define (todo--rows buf)
   (let* ((by (todo--sort-by buf))
-         (ts (todo--with-parents (todo--resort (todo-list (todo--view-spec buf)) by))))
+         (all (todo--all))
+         (raw (todo-list (todo--view-spec buf)))
+         (kept (if (todo--show-attached? buf)
+                   raw
+                   (filter (lambda (t) (not (todo-attached? t all))) raw)))
+         (ts (todo--with-parents (todo--resort kept by))))
     (list-keep buf (todo--sections buf (if (equal? by "status") (todo--sort-trees ts) ts)))))
 
 ;;; `<` cycles what a section is; a section heading is a row of kind sep
@@ -1362,6 +1389,7 @@
           ((equal? k "priority") (equal? (s 'priority) v))
           ((equal? k "title") (completion-match? (s 'title) v 'substring))
           ((equal? k "content") (completion-match? (string-append (s 'title) " " (s 'notes)) v 'substring))
+          ((equal? k "attached") (if (equal? v "only") (todo-attached? t (todo--all)) #t))
           ((equal? k "not") (not (list-filter-match? buf t (nth 2 f))))
           ((equal? k "or") (or (list-filter-match? buf t (nth 2 f)) (list-filter-match? buf t (nth 3 f))))
           (else #t))))
@@ -1369,10 +1397,15 @@
 (define *todo-facets*
   (list (list 'label "Group" 'kind "group"
               'options (lambda (buf)
-                         (let* ((ids (fold (lambda (acc t) (let ((g (plist-get t 'group)))
+                         (let* ((all (todo--all))
+                                (raw (todo-list (todo--view-spec buf)))
+                                (tasks (if (todo--show-attached? buf)
+                                           raw
+                                           (filter (lambda (t) (not (todo-attached? t all))) raw)))
+                                (ids (fold (lambda (acc t) (let ((g (plist-get t 'group)))
                                                              (if (or (not g) (member g acc)) acc (cons g acc))))
                                            '()
-                                           (todo-list (todo--view-spec buf))))
+                                           tasks))
                                 ;; the group the list shows has a name even with no tasks
                                 (shown (let ((f (assoc "group" (list-filters buf)))) (and f (cadr f))))
                                 (live (filter group-name (if (and shown (not (member shown ids))) (cons shown ids) ids))))
@@ -3417,15 +3450,17 @@ task that matches, and every ancestor of one so it keeps its place, as
 (define (todo--tab-counts buf all)
   ;; every tab counts what it would show under the list's facets and the
   ;; text typed after /, so the counts move as you type
-  (let* ((fs (filter (lambda (f) (member (car f) '("group" "project" "state"))) (list-filters buf)))
+  (let* ((show-att? (todo--show-attached? buf))
+         (visible (if show-att? all (filter (lambda (t) (not (todo-attached? t all))) all)))
+         (fs (filter (lambda (f) (member (car f) '("group" "project" "state" "attached"))) (list-filters buf)))
          (q (list-query buf))
-         (key (list all fs q todo-user (todo--today)))
+         (key (list all show-att? fs q todo-user (todo--today)))
          (hit *todo-tab-counts*))
     (if (and hit (equal? (car hit) key))
         (cadr hit)
         (let* ((scoped (filter (lambda (t) (and (null? (remove (lambda (f) (todo--filter buf t f)) fs))
                                                 (or (equal? q "") (todo--match buf t q))))
-                               all))
+                               visible))
                (counts (map (lambda (v) (todo--tab-count all scoped v)) *todo-views*)))
           (set! *todo-tab-counts* (list key counts))
           counts))))
@@ -3591,6 +3626,20 @@ task that matches, and every ancestor of one so it keeps its place, as
       (message "Filters off")))
   'modes '(todo-mode))
 
+(define-command "todo-toggle-attached" "Show the attached tasks in this list too, or put them away"
+  ;; the switch is a filter, attached:on, the way dired's dot filter and chat-list's hidden filter work
+  (lambda ()
+    (let* ((buf (or (mb-list-target) (todo--list-buffer)))
+           (fs (list-filters buf)))
+      (if (assoc "attached" fs)
+          (buffer-set-local! buf 'list-filters
+            (filter (lambda (f) (not (equal? (car f) "attached"))) fs))
+          (list-filter-push! buf (list "attached" "on")))
+      (list-refresh! buf)
+      (list-goto-first-entry buf)
+      (message (string-append "Filter: " (list-filters-text buf)))))
+  'modes '(todo-mode))
+
 (for-each (lambda (p) (define-key "todo-filter-map" (car p) (cadr p)))
   '(("g" "todo-filter-by-group") ("p" "todo-filter-by-project") ("s" "todo-filter-by-state")
     ("@" "todo-filter-by-assignee") ("#" "todo-filter-by-tag") ("i" "todo-filter-by-priority")
@@ -3689,7 +3738,7 @@ task that matches, and every ancestor of one so it keeps its place, as
     'nest-cell 2
     'footer (lambda (buf)
               '(("←→" "status") ("RET" "open") ("a" "actions") ("TAB" "fold") ("t" "accept") ("s" "start") ("i" "inbox") ("d" "done") ("x" "cancel") ("W" "wait")
-                ("M-o" "agent") ("c" "capture") ("+" "sub-task") ("/" "search") ("f" "filter") ("<" "group") (">" "sort") ("g" "refresh") ("w" "watch") ("q" "quit")))
+                ("M-o" "agent") ("c" "capture") ("+" "sub-task") ("/" "search") ("f" "filter") ("." "attached") ("<" "group") (">" "sort") ("g" "refresh") ("w" "watch") ("q" "quit")))
     'noun "task"
     ;; u/d remapping comes from define-list-mode!
     'keys '(("RET" "todo-show")
@@ -3713,11 +3762,12 @@ task that matches, and every ancestor of one so it keeps its place, as
             ("F" "todo-filter-project")
             ;; f filters as / does in Emacs ibuffer; / is the text search
             ("f" (keymap "todo-filter-map"))
+            ("." "todo-toggle-attached")
             (">" "todo-next-sort")
             ("g" "todo-refresh")
             ("k" "todo-dismiss")
             ("q" "quit-window"))
-    'doc "The shared todo list from todo-directories, most urgent first: blocked (a question for you), review, then doing, todo, inbox and waiting. `t` accepts a task (triage it, approve it from review, say a blocked one is answered, or reopen a done or cancelled one), `i` sends it back to the inbox, `d` closes it, `x` cancels, `W` parks it, `s` starts it. `s` also opens its chat. `M-o` goes to its chat, or hands it to a new chat in a group, `N` adds a note. `a` opens the task's action menu: every move, and the deadline, project, priority and urgent mark, which the task's page also has as `D`, `P`, `!` and `T`. With tasks marked (`SPC`, or `*` for every task the filter shows), `t`, `i`, `d`, `x`, `W`, `s`, `M-o`, `N` and the action menu act on the marked tasks after asking. imenu picks a status tab. `c` files a new task, `+` a sub-task under the task at point. The status tabs, each with its count, head the list: open, blocked, inbox, waiting, closed, all; left and right (or `v`) step them, and a click takes one. `>` cycles the order: status, urgency (urgent first), deadline, created (newest first). `<` cycles the sections: none, group, project, status. It opens on the tasks of the group you are in. `/` searches the title, notes, project, state, assignee, tags and id; words narrow further: p:project, g:group, s:state, @assignee, #tag, !priority; on a task's page `/` searches the list too. `f` filters as Emacs ibuffer's `/` does, and the filters stack: `f g` group, `f p` project, `f s` state, `f @` assignee, `f #` tag, `f i` priority, `f n` title, `f c` title or notes, `f !` negates the newest filter, `f |` ors the two newest, `f /` drops them all; `f t` picks Group, Project or Status from tabs. The status tabs count what the filters and the typed text leave. `\\` drops the newest filter. A sub-task sits under its task, indented; `TAB` folds the sub-tasks under a task, and `S-TAB` folds them all or opens them all. `RET` shows the task as its own page; `k` dismisses a task: its page and its chats close, the state stays; `e` opens the task's file."))
+    'doc "The shared todo list from todo-directories, most urgent first: blocked (a question for you), review, then doing, todo, inbox and waiting. `t` accepts a task (triage it, approve it from review, say a blocked one is answered, or reopen a done or cancelled one), `i` sends it back to the inbox, `d` closes it, `x` cancels, `W` parks it, `s` starts it. `s` also opens its chat. `M-o` goes to its chat, or hands it to a new chat in a group, `N` adds a note. `a` opens the task's action menu: every move, and the deadline, project, priority and urgent mark, which the task's page also has as `D`, `P`, `!` and `T`. With tasks marked (`SPC`, or `*` for every task the filter shows), `t`, `i`, `d`, `x`, `W`, `s`, `M-o`, `N` and the action menu act on the marked tasks after asking. imenu picks a status tab. `c` files a new task, `+` a sub-task under the task at point. The status tabs, each with its count, head the list: open, blocked, inbox, waiting, closed, all; left and right (or `v`) step them, and a click takes one. `>` cycles the order: status, urgency (urgent first), deadline, created (newest first). `<` cycles the sections: none, group, project, status. It opens on the tasks of the group you are in. `/` searches the title, notes, project, state, assignee, tags and id; words narrow further: p:project, g:group, s:state, @assignee, #tag, !priority; on a task's page `/` searches the list too. `f` filters as Emacs ibuffer's `/` does, and the filters stack: `f g` group, `f p` project, `f s` state, `f @` assignee, `f #` tag, `f i` priority, `f n` title, `f c` title or notes, `f !` negates the newest filter, `f |` ors the two newest, `f /` drops them all; `f t` picks Group, Project or Status from tabs. The status tabs count what the filters and the typed text leave. `\\` drops the newest filter. Attached tasks (those with a `'source`, such as an app item or PR, and their sub-tasks) stay out of the list until `.` (`todo-toggle-attached`) asks for them. A sub-task sits under its task, indented; `TAB` folds the sub-tasks under a task, and `S-TAB` folds them all or opens them all. `RET` shows the task as its own page; `k` dismisses a task: its page and its chats close, the state stays; `e` opens the task's file."))
 
 ;; the list is an index and a task's page its detail: RET opens it beside
 ;; the list, and the detail steps to the next and previous task in place

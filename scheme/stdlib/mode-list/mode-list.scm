@@ -77,8 +77,10 @@
 
 (define (mode-list-scope mode buf)
   ;; the tab filters before the limit, so a group's chats are its recent ones
-  (let ((all (ibuffer-tab-filter buf (mode-list-buffers mode)))
-        (limit (mode-list-opt mode 'recent-limit)))
+  (let* ((filter-fn (mode-list-opt mode 'scope-filter))
+         (raw (ibuffer-tab-filter buf (mode-list-buffers mode)))
+         (all (if filter-fn (filter-fn buf raw) raw))
+         (limit (mode-list-opt mode 'recent-limit)))
     (if (and limit (mode-list--blank? (list-query buf)))
         (take all (limit))
         all)))

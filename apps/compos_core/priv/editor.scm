@@ -4106,7 +4106,7 @@
 ;; calls set-mode! by name; auto-mode only decides a new buffer's mode.
 (define (auto-mode path)
   (let ((m (auto-mode-for-buffer (current-buffer) path)))
-    (when (and m (not (equal? m (buffer-local-value 'mode-name (current-buffer)))))
+    (when (and m (not (buffer-derived-mode? (current-buffer) m)))
       (set-mode! m))))
 
 ;; The directory the file candidates come from. A candidate is a bare

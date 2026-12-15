@@ -3123,6 +3123,16 @@
 (define (buffer-derived-mode? buf name)
   (derived-mode? (buffer-local-value 'mode-name buf) name))
 
+(define (mode-ancestors name)
+  (let loop ((m name) (acc '()) (seen '()))
+    (if (or (not m) (member m seen))
+        (reverse acc)
+        (loop (mode-parent m) (cons m acc) (cons m seen)))))
+
+(define (mode-family name)
+  (let ((all (filter (lambda (m) (derived-mode? m name)) (registry-names 'mode))))
+    (if (member name all) all (cons name all))))
+
 ;; Run a major mode's setup. A derived mode inherits the behavior instead
 ;; of copying it, so the two cannot drift apart.
 ;; A mode whose package did not load is not a mode. The buffer used to
@@ -8118,6 +8128,10 @@
 (public! 'buffer-derived-mode? "(buffer-derived-mode? BUF NAME) — #t when the buffer's major mode is NAME or descends from it")
 (catalog-meta! 'function "derived-mode?" 'effects '(pure))
 (catalog-meta! 'function "buffer-derived-mode?" 'effects '(read))
+(public! 'mode-ancestors "(mode-ancestors NAME) -- NAME followed by each parent mode in order")
+(public! 'mode-family "(mode-family NAME) -- NAME and every registered mode derived from it")
+(catalog-meta! 'function "mode-ancestors" 'effects '(read))
+(catalog-meta! 'function "mode-family" 'effects '(read))
 (public! 'mode-setup! "(mode-setup! NAME) — run NAME's setup in the current buffer, the way a derived mode inherits it")
 (public! 'marginalia! "(marginalia! CATEGORY FN) — FN turns one candidate of CATEGORY ('file 'buffer 'command) into the text beside it; replaces the annotator for that category")
 (public! 'annotate "(annotate CATEGORY NAMES) — NAMES as (LABEL HINT) candidates, through CATEGORY's annotator; NAMES unchanged when nothing registered one")
@@ -8630,7 +8644,7 @@
     builtin-split-window! builtin-delete-window-id! window-set-point!
     client-select! client-slide! transient-show! completion-show!
     completion-dismiss! minibuffer-input! minibuffer-rail!
-    minibuffer-style! minibuffer-tabs! set-modeline-extra!
+    minibuffer-style! minibuffer-anchor! minibuffer-tabs! set-modeline-extra!
     frame-chrome-set! set-frame-group-label! set-frame-group-style!
     buffer-windows-follow-point! agent-ask-permission!))
 (domain! 'windows)

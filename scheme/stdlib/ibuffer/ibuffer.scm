@@ -70,7 +70,7 @@
 ;; ((LIST-MODE NAME SECTIONS-FN DEFAULT?) ...). SECTIONS-FN takes the
 ;; view and its rows and answers the rows with their headings, as
 ;; ibuffer-section builds them.
-(define *ibuffer-extra-groupings* '())
+(define *ibuffer-extra-groupings* (if (boundp '*ibuffer-extra-groupings*) *ibuffer-extra-groupings* '()))
 
 (define (ibuffer-define-grouping! list-mode name sections-fn &optional default?)
   "(ibuffer-define-grouping! LIST-MODE NAME SECTIONS-FN [DEFAULT?]) -- views in LIST-MODE may group by NAME; SECTIONS-FN (BUF ROWS) builds the sections; DEFAULT? makes it the mode's first grouping"
@@ -177,16 +177,23 @@
 (define *ibuffer-kind-notes* '())
 
 (define (ibuffer-buffer-kind b mode)
-  ;; the kind of a known buffer whose mode is MODE: a kind that declares
-  ;; 'mode takes the buffers of that mode, one that declares 'buffers? asks
-  ;; its when?, and the rest -- archived logs, subagents -- are no buffers
-  (let loop ((ks *ibuffer-kinds*))
-    (if (null? ks)
-        'buffer
-        (let ((p (cadr (car ks))))
-          (cond ((and (plist-get p 'mode) (equal? (plist-get p 'mode) mode)) (car (car ks)))
-                ((and (plist-get p 'buffers?) ((plist-get p 'when?) b)) (car (car ks)))
-                (else (loop (cdr ks))))))))
+  ;; the kind of a known buffer whose mode is MODE: exact 'mode wins,
+  ;; then a parent mode it derives from, then a 'buffers? predicate
+  (or (let exact ((ks *ibuffer-kinds*))
+        (cond ((null? ks) #f)
+              ((and (plist-get (cadr (car ks)) 'mode)
+                    (equal? (plist-get (cadr (car ks)) 'mode) mode))
+               (car (car ks)))
+              (else (exact (cdr ks)))))
+      (let loop ((ks *ibuffer-kinds*))
+        (if (null? ks)
+            'buffer
+            (let ((p (cadr (car ks))))
+              (cond ((and (plist-get p 'mode) (derived-mode? mode (plist-get p 'mode)))
+                     (car (car ks)))
+                    ((and (plist-get p 'buffers?) ((plist-get p 'when?) b))
+                     (car (car ks)))
+                    (else (loop (cdr ks)))))))))
 (define (ibuffer-page-size buf)
   (let* ((shown (filter (lambda (w) (equal? (nth 1 w) buf)) (window-list-all)))
          (rows (if (pair? shown) (window-rows (car (car shown))) (window-rows))))
@@ -988,8 +995,11 @@
 
 ;; the mode grouping keys on the row's label: the mode of a buffer, the
 ;; state of a chat
+(define (ibuffer-row-major-mode b)
+  (if (buffer-known? b) (ibuffer-buffer-label b) (ibuffer-row-label b)))
+
 (define (ibuffer-mode-sections buf rows)
-  (ibuffer-keyed-sections buf rows ibuffer-row-label ibuffer-mode-family-face #f))
+  (ibuffer-keyed-sections buf rows ibuffer-row-major-mode ibuffer-mode-family-face #f))
 
 (define (ibuffer-directory-sections buf rows)
   (ibuffer-keyed-sections buf rows ibuffer-row-directory (lambda (k) "accent")
@@ -1783,8 +1793,16 @@
 (define (ibuffer-filter-row? buf e f)
   (if (not (string? e)) #t
       (let ((kind (car f)) (arg (cadr f)))
-        (cond ((equal? kind "mode") (equal? (or (buffer-local-value 'mode-name e) "Fundamental") arg))
+        (cond ((equal? kind "mode")
+               (let ((m (or (buffer-local-value 'mode-name e) "Fundamental")))
+                 (or (equal? m arg) (and (derived-mode? m arg) #t))))
               ((equal? kind "derived") (and (buffer-derived-mode? e arg) #t))
+              ((equal? kind "group") (equal? (ibuffer-row-group-label e) arg))
+              ((equal? kind "state")
+               (cond ((equal? arg "modified") (and (buffer-path e) (buffer-modified? e) #t))
+                     ((equal? arg "visiting") (and (buffer-path e) #t))
+                     ((equal? arg "starred") (string-prefix? "*" e))
+                     (else #f)))
               ((equal? kind "name") (ibuffer-re? arg e))
               ((equal? kind "file") (ibuffer-re? arg (ibuffer-row-path e)))
               ((equal? kind "dir") (let ((p (ibuffer-row-path e))) (and p (ibuffer-re? arg (ibuffer-dir-of p)))))
@@ -1872,22 +1890,13 @@
                    (loop (cdr rows) keep (if keep (cons (car rows) out) out))))
                 (else (loop (cdr rows) inside (if inside (cons (car rows) out) out))))))))
 
-(define-command "ibuffer-narrow-group" "Narrow this list to the group at point"
+(define-command "ibuffer-narrow-group" "Narrow this list to the section at point"
   (lambda ()
-    (let* ((buf (ibuffer-view)) (head (ibuffer-section-at buf)))
-      (if (and head (not (equal? (nth 2 head) "match")))
-          (begin
-            (buffer-set-local! buf 'ibuffer-narrow-group
-              (list (ibuffer-heading-key head) (ibuffer-heading-label head)))
-            (list-render! buf 'view))
-          (message "no group at point")))))
+    (with-current-buffer (ibuffer-view) (lambda () (run-command "list-narrow-section")))))
 
-(define-command "ibuffer-widen-group" "Show every group, keeping the text filter"
+(define-command "ibuffer-widen-group" "Show every section, keeping other filters"
   (lambda ()
-    (let ((buf (ibuffer-view)))
-      (when (buffer-local-value 'ibuffer-narrow-group buf)
-        (buffer-set-local! buf 'ibuffer-narrow-group #f)
-        (list-render! buf 'view)))))
+    (with-current-buffer (ibuffer-view) (lambda () (run-command "list-widen-section")))))
 
 (domain! 'buffers)
 (effects! '(read))
@@ -2302,6 +2311,7 @@
                       (append *ibuffer-prompt-legend*
                         '(("C-c i" "info") ("C-c p" "pretty")))
                       *ibuffer-prompt-legend*))
+            (list 'anchor #f)
             (list 'style "filter")))
     (set! *mb-list-flush* flush)
     (set! *ibuffer-prompt-line-ms* (- (monotonic-ms) t0))))
@@ -2395,14 +2405,16 @@
 ;; RET in the window form and RET in the minibuffer form are one act
 ;; (ibuffer-pick!). Only the presentation differs.
 (define-command "ibuffer-visit"
-  "Enter the selected buffer's group and show it; on a heading, open the section"
+  "Enter the selected buffer's group and show it; on a folded heading unfold it, on an open heading narrow to it"
   (lambda ()
     (let ((b (ibuffer-current)) (view (ibuffer-view)))
-      (if (ibuffer-heading? b)
-          (ibuffer-toggle-fold! (ibuffer-heading-key b))
-          (begin
-            ;; RET opens the pick beside the table; only q leaves it
-            (listing-visit-beside! view b)))))
+      (cond ((and (ibuffer-heading? b) (ibuffer-heading-folded? b))
+             (ibuffer-toggle-fold! (ibuffer-heading-key b)))
+            ((ibuffer-heading? b)
+             (with-current-buffer view (lambda () (run-command "list-narrow-section"))))
+            (else
+             ;; RET opens the pick beside the table; only q leaves it
+             (listing-visit-beside! view b)))))
   'modes '(ibuffer-mode ibuffer-pretty-mode))
 
 (define-command "ibuffer-quit" "Dismiss the preview, else give the frame back"
@@ -2810,6 +2822,92 @@
             ((memq (car f) *ibuffer-opt-in-fields*) "chat-tokens")
             (else "buffer-activity"))) (ibuffer-fields buf all))))))
 
+(define (ibuffer--source-buffers buf)
+  (filter (lambda (r) (and (string? r) (buffer-known? r)))
+          (or (list-filter-source buf) (list-entries buf) '())))
+
+(define (ibuffer-mode-facet-options buf)
+  (let* ((bufs (ibuffer--source-buffers buf))
+         (modes (dedupe-names (map ibuffer-buffer-label bufs)))
+         (sorted (map cadr (sort (map (lambda (m) (list (string-downcase m) m)) modes))))
+         (parent-in-set (lambda (m)
+                          (let loop ((p (mode-parent m)) (seen (list m)))
+                            (cond ((or (not p) (member p seen)) #f)
+                                  ((member p sorted) p)
+                                  (else (loop (mode-parent p) (cons p seen)))))))
+         (roots (filter (lambda (m) (not (parent-in-set m))) sorted))
+         (children-of (lambda (p) (filter (lambda (m) (equal? (parent-in-set m) p)) sorted)))
+         (count-of (lambda (m)
+                     (length (filter (lambda (b)
+                                       (let ((bm (ibuffer-buffer-label b)))
+                                         (or (equal? bm m) (derived-mode? bm m))))
+                                     bufs)))))
+    (let walk ((ms roots) (depth 0))
+      (apply append
+        (map (lambda (m)
+               (let ((label (if (= depth 0) m
+                                (string-append (make-string (* (- depth 1) 2) " ") "  └ " m)))
+                     (cnt (number->string (count-of m))))
+                 (cons (list label m cnt)
+                       (walk (children-of m) (+ depth 1)))))
+             ms)))))
+
+(define (ibuffer-group-facet-options buf)
+  (let* ((bufs (ibuffer--source-buffers buf))
+         (groups (dedupe-names (filter (lambda (g) (not (equal? g "")))
+                                       (map ibuffer-row-group-label bufs))))
+         (sorted (map cadr (sort (map (lambda (g) (list (string-downcase g) g)) groups)))))
+    (map (lambda (g)
+           (list g g (number->string (length (filter (lambda (b) (equal? (ibuffer-row-group-label b) g)) bufs)))))
+         sorted)))
+
+(define (ibuffer-dir-facet-options buf)
+  (let* ((bufs (ibuffer--source-buffers buf))
+         (dirs (dedupe-names (filter string?
+                                     (map (lambda (b) (let ((p (ibuffer-row-path b))) (and p (ibuffer-dir-of p)))) bufs))))
+         (sorted (map cadr (sort (map (lambda (d) (list (string-downcase d) d)) dirs)))))
+    (map (lambda (d)
+           (list d d (number->string (length (filter (lambda (b) (let ((p (ibuffer-row-path b))) (and p (equal? (ibuffer-dir-of p) d)))) bufs)))))
+         sorted)))
+
+(define (ibuffer-state-facet-options buf)
+  (let ((bufs (ibuffer--source-buffers buf)))
+    (list (list "modified" "modified"
+                (number->string (length (filter (lambda (b) (and (buffer-path b) (buffer-modified? b))) bufs))))
+          (list "visiting file" "visiting"
+                (number->string (length (filter (lambda (b) (buffer-path b)) bufs))))
+          (list "starred" "starred"
+                (number->string (length (filter (lambda (b) (string-prefix? "*" b)) bufs)))))))
+
+(define (ibuffer-facets buf)
+  (list (list 'label "Mode" 'kind "mode" 'options ibuffer-mode-facet-options)
+        (list 'label "Group" 'kind "group" 'options ibuffer-group-facet-options)
+        (list 'label "Directory" 'kind "dir" 'options ibuffer-dir-facet-options)
+        (list 'label "State" 'kind "state" 'options ibuffer-state-facet-options)))
+
+(define *ibuffer-inline-filters*
+  (list
+    (list "m:" (lambda (buf e)
+                 (if (not (string? e)) ""
+                     (if (buffer-known? e)
+                         (mode-ancestors (ibuffer-buffer-label e))
+                         (list (ibuffer-row-label e)))))
+          "major or derived mode")
+    (list "g:" (lambda (buf e) (if (string? e) (ibuffer-row-group-label e) "")) "group")
+    (list "d:" (lambda (buf e)
+                 (let ((p (and (string? e) (ibuffer-row-path e))))
+                   (if p (ibuffer-dir-of p) "")))
+          "directory")
+    (list "is:" (lambda (buf e)
+                  (if (not (string? e)) ""
+                      (string-join
+                        (filter string?
+                                (list (and (buffer-path e) (buffer-modified? e) "modified")
+                                      (and (buffer-path e) "file")
+                                      (and (string-prefix? "*" e) "starred")))
+                        " ")))
+          "state: modified, file, starred")))
+
 (define *ibuffer-opts*
   (list
     ;; no face of its own: the rows draw in the font every list grid uses
@@ -2839,6 +2937,18 @@
     'before-draw (lambda (buf) (ibuffer-cells-clear!))
     'separator? (lambda (buf b) (ibuffer-separator? buf b))
     'section? (lambda (buf b) (ibuffer-heading? b))
+    'section-members (lambda (buf head) (if (ibuffer-heading? head) (ibuffer-heading-members head) '()))
+    'section-label (lambda (buf head) (if (ibuffer-heading? head) (ibuffer-heading-label head) ""))
+    'unfold-section (lambda (buf head)
+                      (when (and (ibuffer-heading? head) (ibuffer-heading-folded? head))
+                        (ibuffer-toggle-fold! (ibuffer-heading-key head) buf)))
+    'groupings (lambda (buf) (ibuffer-groupings-for buf))
+    'current-grouping (lambda (buf) (ibuffer-grouping buf))
+    'set-grouping (lambda (buf g)
+                    (ibuffer-set-grouping! g buf)
+                    (message (string-append "grouped by " (symbol->string g))))
+    'facets ibuffer-facets
+    'filters *ibuffer-inline-filters*
     ;; a row sits under its listed parent; the name cell takes the indent
     'parent (lambda (buf b) (let ((p (and (string? b) (ibuffer-row-parent b)))) (and p (list-key buf p))))
     ;; the name cell: after the dot and the icon, or the icon alone
@@ -2937,8 +3047,8 @@
     'filter (lambda (buf e f) (ibuffer-filter-row? buf e f))
     'keys '(("M-<down>" "ibuffer-next-group") ("M-<up>" "ibuffer-previous-group")
             ("<right>" "ibuffer-tab-next") ("<left>" "ibuffer-tab-prev")
-            ;; / searches as on every list; Emacs ibuffer's filters are the f prefix
-            ("/" "list-filter") ("f" (keymap "ibuffer-filter-map"))
+            ;; / searches inline (with m:, g:, d:, is:, !, comma OR); f opens the facet picker
+            ("/" "list-filter") ("f" "list-facets")
             ("M-n" "ibuffer-next-group") ("M-p" "ibuffer-previous-group")
             ("C-c i" "ibuffer-toggle-info") ("C-c p" "ibuffer-toggle-pretty")
             ("C-x o" "listing-preview-open-other") ("s-RET" "listing-preview-open-other")
@@ -3297,3 +3407,4 @@ buffers[profile=pretty] .ibuffer-section-info { padding-right: 1ch; }
 (effects! '(read))
 (public! 'ibuffer-starred-first "(ibuffer-starred-first ROWS) — ROWS with the starred ones first, each part in its order; ROWS itself when none is starred")
 (public! 'ibuffer-grouping "(ibuffer-grouping [BUF]) — how the table BUF, else the view at hand, is sectioned: 'group, 'mode, 'directory, 'none, or a list mode's own key")
+(public! 'ibuffer-groupings-for "(ibuffer-groupings-for BUF) — the groupings view BUF cycles through: its list mode's own first, then 'group 'mode 'directory 'none")

@@ -270,17 +270,59 @@
 (define (list-marks-column? buf)
   (or (pair? (list-flags buf)) (list-table? buf)))
 
+(define (list-section-label buf heading)
+  (let ((f (list-opt buf 'section-label)))
+    (cond (f (f buf heading))
+          ((and (pair? heading) (string? (car heading))) (car heading))
+          (else (string-trim (list-row-text buf heading))))))
+
+(define (list-section-rows buf heading-index)
+  "all markable rows belonging to the section heading at HEADING-INDEX"
+  (let* ((es (list-entries buf))
+         (n (length es)))
+    (if (or (not heading-index) (< heading-index 0) (>= heading-index n))
+        '()
+        (let ((visible
+                (let loop ((k (+ heading-index 1)) (out '()))
+                  (cond ((>= k n) (reverse out))
+                        ((list-section-start? buf (nth k es)) (reverse out))
+                        ((list-markable? buf (nth k es)) (loop (+ k 1) (cons (nth k es) out)))
+                        (else (loop (+ k 1) out))))))
+          (if (pair? visible)
+              visible
+              (let ((members-fn (list-opt buf 'section-members)))
+                (if members-fn
+                    (filter (lambda (r) (list-markable? buf r))
+                            (members-fn buf (nth heading-index es)))
+                    '())))))))
+
+(define (list-mark-section! buf heading-index ch)
+  (let ((rows (list-section-rows buf heading-index)))
+    (if (null? rows)
+        (message "empty section")
+        (begin
+          (for-each (lambda (r) (list-mark! buf r ch)) rows)
+          (list-redraw! buf)
+          (when heading-index (list-goto-index! buf heading-index))
+          (let ((cnt (number->string (length rows))))
+            (message (cond ((not ch) (string-append "unmarked " cnt " rows"))
+                           ((equal? ch *list-mark-char*) (string-append "marked " cnt " rows"))
+                           (else (string-append "flagged " cnt " rows with " ch)))))))))
+
 (define (list-mark-at-point! ch)
   (let* ((buf (current-buffer))
          (e (list-current buf))
          (i (list-index buf)))
-    (if (not (and e (list-markable? buf e)))
-        (message "no entry on this line")
-        ;; a mark changes no row — redraw what the list has; a refresh
-        ;; would call the source (the network, for sentry) per keypress
-        (begin (list-mark! buf e ch)
-               (list-redraw! buf)
-               (list-goto-index! buf (+ (or i 0) 1))))))
+    (cond ((and e i (list-section-start? buf e))
+           (list-mark-section! buf i ch))
+          ((not (and e (list-markable? buf e)))
+           (message "no entry on this line"))
+          ;; a mark changes no row — redraw what the list has; a refresh
+          ;; would call the source (the network, for sentry) per keypress
+          (else
+           (list-mark! buf e ch)
+           (list-redraw! buf)
+           (list-goto-index! buf (+ (or i 0) 1))))))
 
 ;; a mark is only as real as the row it sits on. Marks persist with the
 ;; buffer (durable lifecycle), so after a restart they can name rows the
@@ -318,12 +360,22 @@
 
 ;; one key that marks and unmarks: a marked or flagged row loses its
 ;; mark, any other row gets one
-(define-command "list-toggle-mark" "Mark the entry at point, or unmark a marked one"
+(define-command "list-toggle-mark" "Mark the entry at point, or on a section heading mark every row in that section"
   (lambda ()
     (let* ((buf (current-buffer))
-           (e (list-current buf)))
-      (list-mark-at-point!
-        (if (and e (not (equal? (list-mark-of buf e) " "))) #f *list-mark-char*))))
+           (e (list-current buf))
+           (i (list-index buf)))
+      (if (and e i (list-section-start? buf e))
+          (let* ((rows (list-section-rows buf i))
+                 (all-marked?
+                   (and (pair? rows)
+                        (let loop ((rs rows))
+                          (cond ((null? rs) #t)
+                                ((equal? (list-mark-of buf (car rs)) *list-mark-char*) (loop (cdr rs)))
+                                (else #f))))))
+            (list-mark-section! buf i (if all-marked? #f *list-mark-char*)))
+          (list-mark-at-point!
+            (if (and e (not (equal? (list-mark-of buf e) " "))) #f *list-mark-char*)))))
   'modes '(list-mode))
 
 (define-command "list-unmark-all" "Drop every mark and flag in this list"
@@ -468,6 +520,7 @@
   '(("?" "list-keys-toggle")
     ("/" "list-filter") ("f" "list-facets") ("\\" "list-filter-pop")
     ("<" "list-cycle-grouping") (">" "list-cycle-sorting")
+    ("C-x n n" "list-narrow-section") ("C-x n w" "list-widen-section")
     ("n" "list-next") ("p" "list-prev")
     ("<down>" "list-next") ("<up>" "list-prev")
     ("<next>" "list-page-down")
@@ -706,31 +759,66 @@
 
 ;; the matcher one draw shares: the mode's own, or the row text, behind
 ;; the mode's filters. A list without filters keeps its matcher as it was.
+(define (list-match-field? hay v)
+  (if (equal? v "")
+      #t
+      (let ((alts (filter (lambda (a) (not (equal? a ""))) (string-split v ","))))
+        (if (null? alts)
+            #t
+            (let ((match-one (lambda (alt)
+                               (cond ((string? hay) (completion-match? hay alt 'substring))
+                                     ((pair? hay)
+                                      (let loop ((hs hay))
+                                        (and (pair? hs)
+                                             (or (and (string? (car hs))
+                                                      (completion-match? (car hs) alt 'substring))
+                                                 (loop (cdr hs))))))
+                                     (else #f)))))
+              (let loop ((as alts))
+                (and (pair? as) (or (match-one (car as)) (loop (cdr as))))))))))
+
 (define (list-matcher buf)
   (let ((m (list-opt buf 'match))
         (fs (let ((all (list-mode-filters (list-mode-of buf))))
               ;; the longest prefix answers first, so "p:" wins over "p"
               (map (lambda (k) (assoc (cadr k) all))
                    (sort (map (lambda (f) (list (- 0 (string-byte-length (car f))) (car f))) all))))))
-    (if (null? fs)
-        m
-        (lambda (buf e input)
-          (let loop ((ws (string-split input " ")) (plain '()))
-            (cond ((null? ws)
-                   (let ((q (string-join (reverse plain) " ")))
-                     (or (equal? q "")
-                         (if m (m buf e q)
-                             (completion-match? (list-row-text buf e) q 'substring)))))
-                  ((equal? (car ws) "") (loop (cdr ws) plain))
-                  (else
-                   (let* ((w (car ws))
-                          (f (find (lambda (f) (string-prefix? (car f) w)) fs)))
-                     (if f
-                         (let ((v (substring-bytes w (string-byte-length (car f)) (string-byte-length w)))
-                               (hay (or ((cadr f) buf e) "")))
-                           (and (or (equal? v "") (completion-match? hay v 'substring))
-                                (loop (cdr ws) plain)))
-                         (loop (cdr ws) (cons w plain)))))))))))
+    (lambda (buf e input)
+      (let ((match-plain (lambda (q)
+                           (if m (m buf e q)
+                               (completion-match? (list-row-text buf e) q 'substring)))))
+        (if (and (null? fs) (not (string-contains? input "!")))
+            (match-plain input)
+            (let loop ((ws (string-split input " ")) (plain '()) (negated '()))
+              (cond ((null? ws)
+                     (let ((q (string-join (reverse plain) " ")))
+                       (and (or (equal? q "") (match-plain q))
+                            (let check-neg ((ns negated))
+                              (cond ((null? ns) #t)
+                                    ((match-plain (car ns)) #f)
+                                    (else (check-neg (cdr ns))))))))
+                    ((equal? (car ws) "") (loop (cdr ws) plain negated))
+                    (else
+                     (let* ((w (car ws))
+                            (neg-pfx? (and (> (string-byte-length w) 1)
+                                           (or (string-prefix? "!" w) (string-prefix? "-" w))))
+                            (w-body (if neg-pfx? (substring-bytes w 1 (string-byte-length w)) w))
+                            (f (find (lambda (f) (string-prefix? (car f) w)) fs))
+                            (nf (and (not f) neg-pfx?
+                                     (find (lambda (f) (string-prefix? (car f) w-body)) fs))))
+                       (cond (f
+                              (let ((v (substring-bytes w (string-byte-length (car f)) (string-byte-length w)))
+                                    (hay ((cadr f) buf e)))
+                                (and (list-match-field? hay v)
+                                     (loop (cdr ws) plain negated))))
+                             (nf
+                              (let ((v (substring-bytes w-body (string-byte-length (car nf)) (string-byte-length w-body)))
+                                    (hay ((cadr nf) buf e)))
+                                (and (or (equal? v "") (not (list-match-field? hay v)))
+                                     (loop (cdr ws) plain negated))))
+                             ((and (string-prefix? "!" w) (> (string-byte-length w) 1))
+                              (loop (cdr ws) plain (cons (substring-bytes w 1 (string-byte-length w)) negated)))
+                             (else (loop (cdr ws) (cons w plain) negated))))))))))))
 
 ;; every list gets the "match" kind; the mode's own 'filter fn reads the
 ;; kinds it invented. A list with neither keeps every row.
@@ -738,6 +826,12 @@
   (cond
    ((equal? (car f) "match")
       (list-match? buf e (car (cdr f)) ctx))
+   ((equal? (car f) "section") #t)
+   ((equal? (car f) "not")
+    (not (list-filter-match? buf e (nth 2 f) ctx)))
+   ((equal? (car f) "or")
+    (or (list-filter-match? buf e (nth 2 f) ctx)
+        (list-filter-match? buf e (nth 3 f) ctx)))
    ;; a column facet keeps the rows whose cell in that column reads the value
    ((and (string? (car f)) (string-prefix? "column:" (car f)))
     (equal? (list-column-text buf e (string->number (substring (car f) 7 (string-length (car f)))))
@@ -790,14 +884,22 @@
   ;; mode table and the layout profile. Asking for it once per entry cost
   ;; 90ms of every keystroke in the filter line of a 277-row table, so it
   ;; is read once, here.
-  (let ((start? (or (list-opt buf 'section?) list-separator?)))
+  (let* ((start? (or (list-opt buf 'section?) list-separator?))
+         (sec-filter (assoc "section" filters))
+         (sec-key (and sec-filter (cadr sec-filter)))
+         (row-filters (if sec-filter (alist-delete filters "section") filters))
+         (emit (lambda (heading rows)
+                 (if (and sec-key
+                          (not (and heading (equal? (list-key buf heading) sec-key))))
+                     '()
+                     (list-keep-section-emit buf heading rows row-filters ctx)))))
     (let walk ((rest entries) (heading #f) (rows '()) (out '()))
       (cond ((null? rest)
              (apply append
-               (reverse (cons (list-keep-section-emit buf heading rows filters ctx) out))))
+               (reverse (cons (emit heading rows) out))))
             ((start? buf (car rest))
              (walk (cdr rest) (car rest) '()
-                   (cons (list-keep-section-emit buf heading rows filters ctx) out)))
+                   (cons (emit heading rows) out)))
             (else (walk (cdr rest) heading (cons (car rest) rows) out))))))
 
 (define (list-keep buf entries)
@@ -836,6 +938,10 @@
                        (or (not can-extend) (can-extend (cadr old-query) (cadr query)))
                        (equal? source (caddr previous))
                        (not (equal? (cadr old-query) ""))
+                       (not (string-contains? (cadr query) "!"))
+                       (not (string-contains? (cadr query) ","))
+                       (not (string-contains? (cadr query) " -"))
+                       (not (string-prefix? "-" (cadr query)))
                        (string-prefix? (string-downcase (cadr old-query))
                                        (string-downcase (cadr query)))
                        (equal? (alist-delete filters "match")
@@ -1249,14 +1355,23 @@
 
 ;; what you typed reads back as you typed it; a kind the mode invented
 ;; says its name
+(define (list-filter-one-text buf f)
+  (cond ((equal? (car f) "match")
+         (string-append "/" (car (cdr f))))
+        ((equal? (car f) "section")
+         (string-append "section: " (if (> (length f) 2) (nth 2 f) (cadr f))))
+        ((and (equal? (car f) "not") (> (length f) 2))
+         (string-append "!" (list-filter-one-text buf (nth 2 f))))
+        ((and (equal? (car f) "or") (> (length f) 3))
+         (string-append "(" (list-filter-one-text buf (nth 2 f))
+                        " | " (list-filter-one-text buf (nth 3 f)) ")"))
+        ((list-facet buf (car f))
+         (string-append (plist-get (list-facet buf (car f)) 'label) ": "
+                        (list-facet-display buf (car f) (car (cdr f)))))
+        (else (string-append (car f) ":" (car (cdr f))))))
+
 (define (list-filters-text buf)
-  (string-join (map (lambda (f)
-                      (if (equal? (car f) "match")
-                          (string-append "/" (car (cdr f)))
-                          (if (list-facet buf (car f))
-                              (string-append (plist-get (list-facet buf (car f)) 'label) ": "
-                                             (list-facet-display buf (car f) (car (cdr f))))
-                              (string-append (car f) ":" (car (cdr f))))))
+  (string-join (map (lambda (f) (list-filter-one-text buf f))
                     (reverse (list-filters buf)))
                " "))
 
@@ -2112,7 +2227,11 @@
 ;;; 'options (buf) gives its choices as (DISPLAY VALUE). Every tab leads
 ;;; with All, the value #f, which drops the facet. A facet that is not a
 ;;; filter brings 'get (buf) and 'set (buf value) of its own.
-(define (list-facets buf) (or (list-opt buf 'facets) (list-column-facets buf)))
+(define (list-facets buf)
+  (let ((f (list-opt buf 'facets)))
+    (cond ((procedure? f) (f buf))
+          ((pair? f) f)
+          (else (list-column-facets buf)))))
 
 ;; A list that declares no facets still picks from tabs on /: each column
 ;; whose rows hold a handful of values (a kind, a state, a source) is a tab,
@@ -2159,84 +2278,157 @@
 (define (list-facet-options buf facet)
   (cons (list "All" #f) ((plist-get facet 'options) buf)))
 
-(define (list-facet-value buf facet)
+(define (list-filter-of-kind? f kind)
+  (or (equal? (car f) kind)
+      (and (equal? (car f) "not") (> (length f) 2) (equal? (car (nth 2 f)) kind))))
+
+(define (list-facet-entry buf facet &optional filters)
+  (let ((kind (plist-get facet 'kind))
+        (fs (if filters filters (list-filters buf))))
+    (find (lambda (f) (list-filter-of-kind? f kind)) fs)))
+
+(define (list-facet-value buf facet &optional filters)
   (let ((get (plist-get facet 'get)))
     (if get
         (get buf)
-        (let ((f (assoc (plist-get facet 'kind) (list-filters buf))))
-          (and f (car (cdr f)))))))
+        (let ((f (list-facet-entry buf facet filters)))
+          (cond ((not f) #f)
+                ((equal? (car f) "not") (cadr (nth 2 f)))
+                (else (cadr f)))))))
 
-(define (list-facet-set! buf facet value)
-  "set FACET of list BUF to VALUE; #f drops it"
-  (let ((set (plist-get facet 'set))
-        (kind (plist-get facet 'kind)))
+(define (list-facet-negated? buf facet &optional filters)
+  (let ((f (list-facet-entry buf facet filters)))
+    (and f (equal? (car f) "not"))))
+
+(define (list-facet-apply-filters buf facet filters value negate?)
+  (let* ((kind (plist-get facet 'kind))
+         (rest (filter (lambda (f) (not (list-filter-of-kind? f kind))) filters)))
+    (if value
+        (cons (if negate? (list "not" "exclude" (list kind value)) (list kind value)) rest)
+        rest)))
+
+(define (list-facet-set! buf facet value &optional negate?)
+  "set FACET of list BUF to VALUE (negated when NEGATE?); #f drops it"
+  (let ((set (plist-get facet 'set)))
     (if set
         (begin (set buf value) (list-refresh! buf) (list-goto-first-entry buf))
-        (list-set-filters! buf (append (if value (list (list kind value)) '())
-                                       (alist-delete (list-filters buf) kind))))))
+        (let ((next (list-facet-apply-filters buf facet (list-filters buf) value negate?)))
+          (if (list-opt buf 'local-filter)
+              (begin (buffer-set-local! buf 'list-filters next)
+                     (list-filter-forget! buf)
+                     (list-redraw! buf)
+                     (list-goto-first-entry buf))
+              (list-set-filters! buf next))))))
 
 (define (list-facet-display buf kind value)
   "the DISPLAY of VALUE among the options of facet KIND, else VALUE"
   (let* ((facet (list-facet buf kind))
          (hit (and facet (filter (lambda (o) (equal? (cadr o) value)) (list-facet-options buf facet)))))
-    (if (pair? hit) (car (car hit)) value)))
+    (if (pair? hit) (string-trim (car (car hit))) value)))
+
+(define (list-facet-count buf facet base-filters value)
+  (if (or (not value) (plist-get facet 'set) (not (list-opt buf 'local-filter)))
+      #f
+      (let* ((kind (plist-get facet 'kind))
+             (sep (or (list-opt buf 'section?) (list-opt buf 'separator?)))
+             (ctx (list-row-ctx buf))
+             (other (filter (lambda (f) (not (list-filter-of-kind? f kind))) base-filters))
+             (test (list kind value))
+             (rows (filter (lambda (e)
+                             (and (not (and sep (sep buf e)))
+                                  (list-entry-kept? buf e other ctx)
+                                  (list-filter-match? buf e test ctx)))
+                           (list-filter-source buf))))
+        (number->string (length rows)))))
 
 (define (list-facet-prompt! buf)
-  (let* ((before (list-query buf))
-         ;; the text typed so far: while it is not empty it IS the query,
-         ;; and the tabs step aside
-         (typed before)
+  (let* ((before-filters (list-filters buf))
          (facets (list-facets buf))
          (labels (map (lambda (f) (plist-get f 'label)) facets))
          (tab (mb-tab-recall (string-append "list-facet:" buf) labels 0))
+         (negate? #f)
          (facet (lambda () (nth tab facets)))
+         (opts-cache '())
+         (get-opts (lambda ()
+                     (let ((hit (assoc tab opts-cache)))
+                       (if hit (cadr hit)
+                           (let ((os (list-facet-options buf (facet))))
+                             (set! opts-cache (cons (list tab os) opts-cache))
+                             os)))))
          (cands (lambda ()
-                  (let ((now (list-facet-value buf (facet))))
-                    (map (lambda (o) (list (car o) (if (equal? (cadr o) now) "current" "")))
-                         (list-facet-options buf (facet))))))
-         ;; You type, and then you select: with text in the input the prompt
-         ;; offers no values, so its arrows move the rows behind it. An empty
-         ;; input offers the values of the tab to pick from.
-         (shown (lambda () (if (equal? typed "") (cands) '())))
-         (rows-follow! (lambda ()
-                         (set! *mb-list-buffer* (if (equal? typed "") #f buf))
-                         (set! *mb-list-prompt* #f)
-                         (set! *mb-list-flush* #f)))
+                  (let* ((f (facet))
+                         (now (list-facet-value buf f before-filters))
+                         (now-neg (list-facet-negated? buf f before-filters))
+                         (os (get-opts)))
+                    (if negate?
+                        (map (lambda (o)
+                               (let* ((meta (if (> (length o) 2) (nth 2 o)
+                                                (or (list-facet-count buf f before-filters (cadr o)) "")))
+                                      (tag (if (and now-neg (equal? (cadr o) now)) "excluded" "exclude")))
+                                 (list (string-append "!" (car o))
+                                       (if (equal? meta "") tag (string-append meta " · " tag)))))
+                             (filter (lambda (o) (cadr o)) os))
+                        (map (lambda (o)
+                               (let* ((val (cadr o))
+                                      (meta (if (> (length o) 2) (nth 2 o)
+                                                (or (list-facet-count buf f before-filters val) "")))
+                                      (tag (cond ((not (equal? val now)) "")
+                                                 ((not val) "")
+                                                 (now-neg "excluded")
+                                                 (else "active"))))
+                                 (list (car o)
+                                       (cond ((equal? tag "") meta)
+                                             ((equal? meta "") tag)
+                                             (else (string-append meta " · " tag))))))
+                             os)))))
+         (lookup-opt (lambda (label)
+                       (let ((clean (if (and negate? (string-prefix? "!" label))
+                                        (substring-bytes label 1 (string-byte-length label))
+                                        label)))
+                         (assoc clean (get-opts)))))
+         (preview-filters! (lambda (fs)
+                             (when (list-opt buf 'local-filter)
+                               (with-buffer-display-update buf
+                                 (lambda ()
+                                   (buffer-set-local! buf 'list-filters fs)
+                                   (list-filter-forget! buf)
+                                   (list-redraw! buf))))))
+         (on-select (lambda (label)
+                      (let ((f (facet)))
+                        (when (and (not (plist-get f 'set)) (string? label))
+                          (let ((hit (lookup-opt label)))
+                            (when hit
+                              (preview-filters!
+                                (list-facet-apply-filters buf f before-filters (cadr hit) negate?))))))))
          (on-confirm (lambda (label)
-                       (set! *mb-list-buffer* #f)
-                       (let ((hit (and (equal? typed "") (assoc label (list-facet-options buf (facet))))))
-                         ;; a picked value sets its facet; typed text stays the
-                         ;; query, on the row the arrows chose
-                         (if hit
-                             (list-facet-set! buf (facet) (cadr hit))
-                             (list-set-query! buf typed))))))
-    (minibuffer-read-preview *list-filter-prompt* (shown)
-      (lambda (label) #f) on-confirm
-      ;; C-g gives back the rows the prompt opened on
-      (lambda () (set! *mb-list-buffer* #f) (list-set-query! buf before) (list-goto-first-entry buf))
+                       (let* ((f (facet))
+                              (hit (lookup-opt label))
+                              (now (list-facet-value buf f before-filters))
+                              (now-neg (list-facet-negated? buf f before-filters)))
+                         ;; restore baseline so toggle checks and set! start clean
+                         (unless (plist-get f 'set)
+                           (buffer-set-local! buf 'list-filters before-filters))
+                         (when hit
+                           (let* ((val (cadr hit))
+                                  (same? (and val (equal? val now) (eq? (not (not negate?)) (not (not now-neg))))))
+                             (list-facet-set! buf f (if same? #f val) negate?)))))))
+    (minibuffer-read-preview "Filter (! to exclude): " (cands)
+      on-select on-confirm
+      ;; C-g restores the filters the prompt opened with
+      (lambda () (preview-filters! before-filters))
       #f "minibuffer")
-    ;; text narrows the rows as you type, as / does in a list with no tabs
     (set! *mb-change-fn*
       (lambda (input)
-        (let ((was typed))
-          (set! typed (string-trim input))
-          (with-buffer-display-update buf
-            (lambda ()
-              (unless (equal? typed (list-query buf))
-                (list-set-query! buf typed)
-                (list-goto-first-entry buf))))
-          (unless (eq? (equal? was "") (equal? typed ""))
-            (rows-follow!)
-            (minibuffer-preview-candidates! (shown) on-confirm)))))
-    ;; the shared tab row: the side arrows step, SPC KEY jumps, TAB locks
+        (let ((want-neg (string-prefix? "!" (string-trim input))))
+          (unless (eq? want-neg negate?)
+            (set! negate? want-neg)
+            (minibuffer-preview-candidates! (cands) on-confirm)))))
+    ;; the shared tab row: side arrows step, SPC KEY jumps, TAB locks
     (minibuffer-tabbed! (map (lambda (l) (list l l)) labels) (nth tab labels)
       (lambda (label)
         (set! tab (let loop ((ls labels) (i 0)) (cond ((null? ls) tab) ((equal? (car ls) label) i) (else (loop (cdr ls) (+ i 1))))))
         (mb-tab-remember! (string-append "list-facet:" buf) label)
-        (minibuffer-preview-candidates! (shown) on-confirm)))
-    (rows-follow!)
-    ;; the prompt opens holding the query the list already has
-    (unless (equal? before "") (minibuffer-input! before))))
+        (minibuffer-preview-candidates! (cands) on-confirm)))))
 
 (define-command "list-filter"
   "Search this list: keep the rows whose name or content matches what you type. / is the search key on every list"
@@ -2256,9 +2448,87 @@
          (cycle (list-opt buf option)))
     (if cycle (cycle buf) (message absent))))
 
+(define (list-clear-section-filter! buf)
+  (let ((fs (list-filters buf)))
+    (when (assoc "section" fs)
+      (buffer-set-local! buf 'list-filters (alist-delete fs "section"))
+      (list-filter-forget! buf))))
+
+(define-command "list-narrow-section"
+  "Narrow this list to the section at point, keeping other filters"
+  (lambda ()
+    (let* ((buf (current-buffer))
+           (idx (list-section-here buf (or (list-index buf) 0))))
+      (if (not idx)
+          (message "no section at point")
+          (let* ((head (nth idx (list-entries buf)))
+                 (key (list-key buf head))
+                 (label (list-section-label buf head))
+                 (unfold (list-opt buf 'unfold-section))
+                 (rest (alist-delete (list-filters buf) "section")))
+            (when unfold (unfold buf head))
+            (buffer-set-local! buf 'list-filters (cons (list "section" key label) rest))
+            (list-filter-forget! buf)
+            (list-redraw! buf)
+            (list-goto-first-entry buf)
+            (message (string-append "narrowed to " label))))))
+  'modes '(list-mode))
+
+(define-command "list-widen-section"
+  "Show every section in this list, keeping other filters"
+  (lambda ()
+    (let* ((buf (current-buffer))
+           (had-sec (assoc "section" (list-filters buf)))
+           (had-ib (buffer-local-value 'ibuffer-narrow-group buf)))
+      (if (not (or had-sec had-ib))
+          (message "not narrowed to a section")
+          (begin
+            (when had-ib (buffer-set-local! buf 'ibuffer-narrow-group #f))
+            (when had-sec
+              (buffer-set-local! buf 'list-filters (alist-delete (list-filters buf) "section")))
+            (list-filter-forget! buf)
+            (list-redraw! buf)
+            (message "widened")))))
+  'modes '(list-mode))
+
+(define-command "list-pick-grouping"
+  "Pick how this list groups its rows"
+  (lambda ()
+    (let* ((buf (current-buffer))
+           (gs-opt (list-opt buf 'groupings))
+           (set-g (list-opt buf 'set-grouping)))
+      (if (not (and gs-opt set-g))
+          (list-cycle-declared! 'regroup "this list has no grouping")
+          (let* ((raw (if (procedure? gs-opt) (gs-opt buf) gs-opt))
+                 (cur-opt (list-opt buf 'current-grouping))
+                 (cur (and cur-opt (cur-opt buf)))
+                 (pairs (map (lambda (g)
+                               (if (pair? g) (list (cadr g) (car g))
+                                   (list (symbol->string g) g)))
+                             raw))
+                 (cands (map (lambda (p)
+                               (list (car p) (if (equal? (cadr p) cur) "current" "")))
+                             pairs)))
+            (minibuffer-read-preview "Group by: " cands
+              (lambda (label) #f)
+              (lambda (label)
+                (let ((hit (assoc label pairs)))
+                  (when hit
+                    (list-clear-section-filter! buf)
+                    (set-g buf (cadr hit)))))
+              (lambda () #f)
+              #f "minibuffer")))))
+  'modes '(list-mode))
+
 (define-command "list-cycle-grouping"
-  "Cycle through the grouping mechanisms declared by this list"
-  (lambda () (list-cycle-declared! 'regroup "this list has no grouping"))
+  "Cycle through the grouping mechanisms declared by this list; with C-u pick one directly"
+  (lambda ()
+    (let ((buf (current-buffer)))
+      (if (and (current-prefix-arg) (list-opt buf 'groupings) (list-opt buf 'set-grouping))
+          (run-command "list-pick-grouping")
+          (begin
+            (list-clear-section-filter! buf)
+            (list-cycle-declared! 'regroup "this list has no grouping")))))
   'modes '(list-mode))
 
 (define-command "list-cycle-sorting"
@@ -2270,13 +2540,17 @@
           (list-cycle-declared! 'resort "this list has no sorting"))))
   'modes '(list-mode))
 
-(define-command "list-filter-pop" "Drop the most recent filter on this list"
+(define-command "list-filter-pop" "Drop the most recent filter on this list; with C-u drop every filter"
   (lambda ()
     (let ((buf (current-buffer)))
-      (if (null? (list-filters buf))
-          (message "no filter")
-          (begin (list-filter-pop! buf)
-                 (list-goto-first-entry buf)))))
+      (cond ((null? (list-filters buf)) (message "no filter"))
+            ((current-prefix-arg)
+             (list-filter-clear! buf)
+             (list-goto-first-entry buf)
+             (message "cleared all filters"))
+            (else
+             (list-filter-pop! buf)
+             (list-goto-first-entry buf)))))
   'modes '(list-mode))
 
 (domain! 'unknown)
@@ -3920,11 +4194,13 @@ mode's own buffer when no other group holds it, else a copy BUF<n>"
 (public! 'list-row-ctx "(list-row-ctx ...) — what every row of one draw shares")
 (public! 'list-sort "(list-sort BUF [DEFAULT]) — the sort of list BUF")
 (public! 'list-tab "(list-tab BUF [DEFAULT]) — the tab of list BUF")
+(public! 'list-section-rows "(list-section-rows BUF HEADING-INDEX) -- all markable rows in the section at HEADING-INDEX" 'ui)
 (effects! '(write))
 (public! 'list-more! "(list-more! BUF) — fetch the next page of list BUF")
 (public! 'list-refresh! "(list-refresh! BUF) — redraw every copy of list BUF")
 (public! 'list-render! "(list-render! BUF FETCH) — draw list BUF once it is shown; FETCH #t reads the rows again, 'cached reuses them, #f redraws only")
 (public! 'list-set-query! "(list-set-query! BUF Q [FETCH]) — set the query of list BUF")
+(public! 'list-facet-set! "(list-facet-set! BUF FACET VALUE [NEGATE?]) -- set, negate, or clear a list facet" 'ui)
 (public! 'list-sort-set! "(list-sort-set! BUF BY) — set the sort of list BUF")
 (public! 'list-sort-step! "(list-sort-step! BUF SORTS STEP [DEFAULT]) — step the sort of list BUF")
 (public! 'list-tab-set! "(list-tab-set! BUF TAB) — set the tab of list BUF")

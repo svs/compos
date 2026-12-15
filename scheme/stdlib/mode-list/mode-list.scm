@@ -64,12 +64,12 @@
 (define (mode-list-buffers mode)
   ;; read again each time: a buffer can change its mode, or become an
   ;; agent, without the buffer list changing. One read of the buffer rows
-  ;; names the buffers in MODE, and every agent's when the list takes
-  ;; agents, most recent first, as (NAME MODE AGENT) rows for the rule below.
+  ;; names the buffers in MODE (or derived from MODE), and every agent's
+  ;; when the list takes agents, most recent first, as (NAME MODE AGENT).
   (let* ((agents? (mode-list-opt mode 'agents #f))
          (member? (mode-list-opt mode 'member?
-                    (lambda (row) (equal? (cadr row) mode))))
-         (rows (cadr (buffer-rows (list 'modes (list mode) 'agents agents? 'context-only #t
+                    (lambda (row) (derived-mode? (cadr row) mode))))
+         (rows (cadr (buffer-rows (list 'modes (mode-family mode) 'agents agents? 'context-only #t
                                         'fields '(mode agent))))))
     (map car (filter member? rows))))
 
@@ -87,7 +87,15 @@
 ;; The rows
 
 (define (mode-list-groupings mode)
-  (append '(none group) (map car (mode-list-opt mode 'groupings '()))))
+  (append '(none group)
+          (if (> (length (mode-family mode)) 1) '(mode) '())
+          (map car (mode-list-opt mode 'groupings '()))))
+
+(define (mode-list-all-groupings buf)
+  (let* ((mode (mode-list-of buf))
+         (extra (map cadr (ibuffer-extra-groupings-of buf)))
+         (base (mode-list-groupings mode)))
+    (append extra (filter (lambda (g) (not (member g extra))) base))))
 
 (define (mode-list-rows buf)
   (let* ((mode (mode-list-of buf))
@@ -249,6 +257,7 @@
                  (or (equal? old new)
                      (not (string-suffix? "-mode" (string-downcase (string-trim old)))))))
         'regroup (lambda (buf) (mode-list-regroup! buf))
+        'groupings mode-list-all-groupings
         'keys '(("RET" "mode-list-visit") ("t" "mode-list-toggle-groups")))
       (mode-list-opt mode 'opts '()))))
 
@@ -357,7 +366,7 @@
                     (home-pane (and l home (let ((k (panes-key-of-handle l home))) (and k (panes-pane-of l k)))))
                     (kin (find (lambda (w) (and (not (equal? w home))
                                                 (not (window-outside-panes? w))
-                                                (equal? (window-mode w) mode)))
+                                                (derived-mode? (window-mode w) mode)))
                                (map car (window-list))))
                     (empty (and (not kin) l
                                 (let ((ep (find (lambda (pid)
@@ -367,7 +376,7 @@
                                   (and ep (plist-get (panes-pane l ep) 'blank)))))
                     (mode-pane (and (not kin) (not empty) l
                                     (let ((k (find (lambda (k)
-                                                     (and (equal? (panes-window-mode l k) mode)
+                                                     (and (derived-mode? (panes-window-mode l k) mode)
                                                           (not (equal? (panes-pane-of l k) home-pane))))
                                                    (panes-window-keys l))))
                                       (and k (panes-pane-of l k))))))

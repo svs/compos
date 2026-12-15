@@ -381,7 +381,7 @@
 
 (ibuffer-kind! 'chat
   (list 'mode "chat-mode"
-        'when? (lambda (b) (and (buffer-known? b) (chat-buffer? b)))
+        'when? (lambda (b) (and (buffer-known? b) (or (chat-buffer? b) (buffer-derived-mode? b "chat-mode"))))
         ;; a round dot, lit by what the chat is doing: the eye reads a
         ;; colour before it reads a word, and the live one pulses
         ;; ? is a question this chat waits on you for
@@ -1316,10 +1316,38 @@
   (and (string? e) (not (string-prefix? "/" e)) (chats-row-label e)))
 
 (define (chats-filter buf e f)
-  (if (equal? (car f) "status")
-      (equal? (chats-row-status-label e) (cadr f))
-      (let ((m (plist-get *ibuffer-opts* 'filter)))
-        (if m (m buf e f) #t))))
+  (cond ((equal? (car f) "status")
+         (equal? (chats-row-status-label e) (cadr f)))
+        ((equal? (car f) "needs")
+         (and (string? e) (equal? (symbol->string (chats-needs-of e)) (cadr f))))
+        ((equal? (car f) "subject")
+         (and (string? e) (equal? (or (chat-subject e) "no subject") (cadr f))))
+        (else
+         (let ((m (plist-get *ibuffer-opts* 'filter)))
+           (if m (m buf e f) #t)))))
+
+(define (chats-needs-facet-options buf)
+  (let ((bufs (ibuffer--source-buffers buf)))
+    (map (lambda (s)
+           (let* ((sym (car s))
+                  (lbl (nth 1 s))
+                  (cnt (length (filter (lambda (b) (eq? (chats-needs-of b) sym)) bufs))))
+             (list lbl (symbol->string sym) (number->string cnt))))
+         *chats-needs-sections*)))
+
+(define (chats-subject-facet-options buf)
+  (let* ((bufs (ibuffer--source-buffers buf))
+         (subs (dedupe-names (map (lambda (b) (or (chat-subject b) "no subject")) bufs)))
+         (sorted (map cadr (sort (map (lambda (s) (list (string-downcase s) s)) subs)))))
+    (map (lambda (s)
+           (list s s (number->string (length (filter (lambda (b) (equal? (or (chat-subject b) "no subject") s)) bufs)))))
+         sorted)))
+
+(define (chats-facets buf)
+  (list (list 'label "Mode" 'kind "mode" 'options ibuffer-mode-facet-options)
+        (list 'label "Group" 'kind "group" 'options ibuffer-group-facet-options)
+        (list 'label "Needs" 'kind "needs" 'options chats-needs-facet-options)
+        (list 'label "Subject" 'kind "subject" 'options chats-subject-facet-options)))
 
 (list-define-filter! "chat-list-mode" "is:"
   (lambda (buf e) (or (chats-row-status-label e) "")) "status")
@@ -1497,7 +1525,7 @@
     'agents #t
     ;; a new chat list previews only when chat-list-preview says so
     'locals (lambda () (list 'listing-preview-disabled (not chat-list-preview)))
-    'member? (lambda (row) (or (equal? (cadr row) "chat-mode") (and (list-ref row 2) #t)))
+    'member? (lambda (row) (or (derived-mode? (cadr row) "chat-mode") (and (list-ref row 2) #t)))
     'defaults '(sort recent grouping needs)
     ;; a subject runs through every group: < puts the chats under their subjects
     'groupings (list (list 'subject (lambda (b) (or (chat-subject b) "no subject")) "no subject"))
@@ -1549,13 +1577,14 @@
         ;; changes, and a mark stays on the chat it was put on
         'key (lambda (buf b)
                (if (and (string? b) (buffer-known? b)
-                        (equal? (buffer-local-value 'mode-name b) "chat-mode"))
+                        (buffer-derived-mode? b "chat-mode"))
                    (chat-stable-id! b)
                    ((plist-get *ibuffer-opts* 'key) buf b)))
         ;; a chat's transcript size is not what you pick a chat by
         'hide-fields '(size)
         'show-fields '(cost turn)
         'filter chats-filter
+        'facets chats-facets
         'section-note (lambda (buf members) (chats-live-note members))
         ;; the list stands still: g draws it again when you ask
         'stamp #f
@@ -1566,8 +1595,9 @@
                 ("P" "chat-toggle-star")
                 ("+" "agent-open")
                 ("." "ibuffer-toggle-hidden") ("A" "chats-show-archived")
-                ;; / searches as on every list; f is ibuffer's filter prefix
-                ("/" "list-filter") ("f" (keymap "ibuffer-filter-map"))))))
+                ;; / searches inline (with m:, g:, is:, !, comma OR); f opens the facet picker
+                ("/" "list-filter") ("f" "list-facets")))))
+
 
 (define (chat-list-preview!) (ibuffer-preview! (chat-list-buffer)))
 

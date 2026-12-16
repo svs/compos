@@ -176,6 +176,7 @@
    scrolls sideways, so the button after it stays in view */
 .dseg-tabs { display: inline-flex; align-items: baseline; gap: .8em; flex: 0 1 auto;
              min-width: 0; overflow: auto hidden; scrollbar-width: none; }
+.dseg-tabs::-webkit-scrollbar { display: none; }
 .dseg-tabs > * { flex: none; }
 .dseg-tabs .c-tabs { flex-wrap: nowrap; margin: 0; padding: 0; border-bottom: 0; }
 /* the tabs and their arrow keys are a step smaller than the buffer name

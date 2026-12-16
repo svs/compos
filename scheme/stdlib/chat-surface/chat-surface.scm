@@ -427,10 +427,10 @@ text the chat appended between the read and this delete stays."
     ("C-d" "chat-surface-delete-forward")
     ("M->" "chat-surface-to-bottom")
     ("M-<" "chat-surface-to-top")
-    ("M-<up>" "chat-surface-previous-entry")
-    ("M-<down>" "chat-surface-next-entry")))
+    ("M-p" "chat-surface-previous-entry")
+    ("M-n" "chat-surface-next-entry")))
 
 (mode-doc! "chat-surface-mode"
-  "The chat interface every kind of chat shares. Type into the input at the foot: RET sends it, S-RET starts a new line, <up> and <down> walk what you sent here. M-> goes to the newest message and keeps to it, M-< to the first; M-<up> and M-<down> step through the messages. Scroll up to read and the transcript stays; type and it comes back to the newest.")
+  "The chat interface every kind of chat shares. Type into the input at the foot: RET sends it, S-RET starts a new line, <up> and <down> walk what you sent here. M-> goes to the newest message and keeps to it, M-< to the first; M-p and M-n step through the messages; M-<up> and M-<down> stay free for scroll-other-window. Scroll up to read and the transcript stays; type and it comes back to the newest.")
 
 (provide 'chat-surface)

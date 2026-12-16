@@ -253,16 +253,24 @@
 ;; anchors, anchor-mode on, so C-v, C-n, TAB and M-<down> move through it.
 ;; Point keeps its line across a redraw, so an answer landing does not
 ;; throw the reader back to the top.
-(define (anchor-page! buf blocks)
+(define (anchor-page! buf blocks &rest opts)
   (let* ((page (anchor-page blocks))
          (text (car page))
          (blks (cadr page))
+         (tabs (and (pair? opts) (plist-get opts 'tabs)))
+         (keys (and (pair? opts) (plist-get opts 'keys)))
          (old (and (buffer-exists? buf) (buffer-local-value 'render-blocks buf) (buffer-point buf))))
     (buffer-set-text! buf text #t)
     (buffer-set-local! buf 'render-mode "blocks")
     (buffer-set-local! buf 'render-blocks blks)
     (anchor-set-blocks! buf text blks)
     (unless (minor-mode-on? buf "anchor-mode") (enable-minor-mode! buf "anchor-mode"))
+    (when (and tabs (boundp 'header-tabs!))
+      (header-tabs! buf tabs))
+    (when (and keys (boundp 'component))
+      (desktop-skip! buf 'footer-line-blocks)
+      (buffer-set-local! buf 'footer-line-blocks
+        (list (component 'ui/keys-bar (list 'main keys)))))
     (when (and old (> old 0)) (buffer-goto! buf (min old (string-byte-length text))))
     (anchor-sync! buf)
     page))
@@ -531,6 +539,24 @@
              (when (< dir 0) (anchor--clamp-top! buf))))
           (else (message (if (> dir 0) "No next anchor" "No previous anchor"))))))
 
+;; Step WIN's anchor-mode buffer by one anchor in SIGN's direction without
+;; changing focus. Returns #t when an anchor moved, #f when none lies ahead
+;; so scroll-other-window can fall back to paging.
+(define (anchor-step-window! win sign)
+  (let* ((buf (window-buffer win))
+         (as (and buf (minor-mode-on? buf "anchor-mode") (anchor-list buf))))
+    (and (pair? as)
+         (let* ((pos (window-point win))
+                (hit (if (> sign 0) (anchor--after buf pos) (anchor--before buf pos))))
+           (and hit
+                (begin
+                  (window-set-point! win (anchor-start hit))
+                  (buffer-goto! buf (anchor-start hit))
+                  (anchor-sync! buf)
+                  (message (let ((d (anchor-data hit)))
+                             (or (and (pair? d) (plist-get d 'title)) (anchor-name hit))))
+                  #t))))))
+
 (define-command "anchor-read-next" "Move to the next anchor, or one page down past the last"
   (lambda () (anchor--read! 1))
   'modes '(anchor-mode))
@@ -723,6 +749,8 @@
 (minor-mode-keys! "anchor-mode"
   '(("TAB" "anchor-next")
     ("S-TAB" "anchor-previous")
+    ("M-n" "anchor-next")
+    ("M-p" "anchor-previous")
     ("M-g a" "anchor-jump")
     ("<right>" "anchor-right")
     ("<left>" "anchor-left")
@@ -733,7 +761,7 @@
     ("=" "anchor-scale-increase")))
 
 (mode-doc! "anchor-mode"
-  "The page's parts, one key apart. `TAB` goes to the next anchor and `S-TAB` to the previous one; `M-<down>` and `M-<up>` stay free for scrolling the other window. `M-g a` goes to one by name. `-` shows less of the part at point and `+` more, as far as it declares; outside a part they zoom the page. The anchor point stands in puts its own keys in front of the buffer's, so the same letter can mean a different thing in each part of the page.")
+  "The page's parts, one key apart. `TAB` and `M-n` go to the next anchor, and `S-TAB` and `M-p` go to the previous one; `M-<down>` and `M-<up>` stay free for scrolling the other window. `M-g a` goes to one by name. `-` shows less of the part at point and `+` more, as far as it declares; outside a part they zoom the page. The anchor point stands in puts its own keys in front of the buffer's, so the same letter can mean a different thing in each part of the page.")
 
 (define-command "anchor-mode" "Walk this buffer's anchors, each with its own keys"
   (lambda () (toggle-minor-mode! "anchor-mode")))
@@ -803,13 +831,14 @@
 (public! 'anchor-blocks "(anchor-blocks BLOCKS) — the stops a block tree names: (NAME FIRST-LINE LAST-LINE [KEYMAP DATA]) for each block with anchor-name and lines")
 (public! 'anchor-set-blocks! "(anchor-set-blocks! BUF TEXT BLOCKS) — set BUF's anchors from the stops BLOCKS name, TEXT being BUF's text")
 (public! 'anchor-page "(anchor-page BLOCKS) — (TEXT BLOCKS) for a page drawn as blocks: one text line per part and per row inside it (table row, stat, list or key-value row), each part an anchor stop and each row a scroll knot; controls get no line")
-(public! 'anchor-page! "(anchor-page! BUF BLOCKS) — draw BLOCKS as BUF's page so it scrolls and walks by itself: sets its text from anchor-page, render-mode blocks, its anchors and anchor-mode; point keeps its place across redraws")
+(public! 'anchor-page! "(anchor-page! BUF BLOCKS ['tabs TABS] ['keys KEYS]) — draw BLOCKS as BUF's page with anchor-mode, optional header-tabs! TABS, and optional ui/keys-bar footer KEYS; point keeps its place across redraws")
 (public! 'anchor-page-control-tags "anchor-page-control-tags — block tags anchor-page leaves without a line (action bars, tabs, keys bars)")
 (public! 'anchor-list "(anchor-list BUF) — BUF's anchors, in the order they appear")
 (public! 'anchor-at "(anchor-at BUF POS) — the innermost anchor holding byte POS, or #f")
 (public! 'anchor-find "(anchor-find BUF NAME) — BUF's anchor called NAME, or #f")
 (public! 'anchor-goto! "(anchor-goto! BUF NAME) — put point at the start of that anchor")
 (public! 'anchor-sync! "(anchor-sync! BUF) — put the anchor at point's keymap and highlight in force now; the post-command hook already does this")
+(public! 'anchor-step-window! "(anchor-step-window! WIN SIGN) — step WIN's anchor-mode buffer one anchor in SIGN's direction without changing focus; #f when none lies ahead")
 (public! 'anchor-follow-scroll! "(anchor-follow-scroll! WIN LINE) — WIN's page scrolled point off screen: point goes to LINE, the first part in view")
 (public! 'anchor-name "(anchor-name ANCHOR) — its name")
 (public! 'anchor-start "(anchor-start ANCHOR) — its first byte")

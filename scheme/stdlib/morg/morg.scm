@@ -1218,9 +1218,8 @@ morg-paint-quiet-ms on agent/process bursts, and only while a window shows it"
   ;; motion, org's own spelling: C-n/C-p walk every heading, C-f/C-b walk
   ;; the siblings. Links take M-n and M-p, because C-c C-x is the tangler.
   
-  ;; M-<up> and M-<down> shadow the global scroll-other-window pair here,
-  ;; the way org-mode shadows them for subtree motion. In a note, moving is
-  ;; what the reader wants from that key.
+  ;; M-<up> and M-<down> stay free for scroll-other-window; M-n and M-p walk
+  ;; all landmarks (headings, paragraphs, fences, and links).
   
   ;; The core chords keep their meaning while the mode supplies its own
   ;; structural unit: heading instead of an arbitrary marked region.
@@ -1303,11 +1302,9 @@ morg-paint-quiet-ms on agent/process bursts, and only while a window shows it"
     ("C-c C-p" "morg-previous-heading")
     ("C-c C-f" "morg-forward-same-level")
     ("C-c C-b" "morg-backward-same-level")
-    ("M-<up>" "morg-previous-landmark")
-    ("M-<down>" "morg-next-landmark")
     ("C-c SPC" "morg-select-block")
-    ("M-n" "morg-next-link")
-    ("M-p" "morg-previous-link")
+    ("M-n" "morg-next-landmark")
+    ("M-p" "morg-previous-landmark")
     ("C-c C-c" "morg-babel")
     ("C-c C-x" "morg-tangle")
     ("C-x n n" "morg-narrow")

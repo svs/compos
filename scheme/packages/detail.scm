@@ -154,6 +154,45 @@
     (when (and g (not (equal? g (buffer-group name))))
       (buffer-move-to-group! name g))))
 
+;; Every detail page shown beside a listing gets anchor-mode (when it draws
+;; blocks) and a drawn keys bar in its footer (when it has not set one), so an
+;; app never lands without anchors or visible keybindings.
+(define (detail--default-keys buf)
+  (let* ((mode (buffer-local-value 'mode-name buf))
+         (km (and mode (mode-keymap mode)))
+         (raw (if (and km (member km (keymap-names))) (keymap-bindings km) '()))
+         (skip '("TAB" "S-TAB" "M-<up>" "M-<down>" "<left>" "<right>" "<up>" "<down>" "q" "M-n" "M-p"))
+         (short (lambda (cmd)
+                  (let ((parts (string-split cmd "-")))
+                    (car (reverse parts)))))
+         (own (let loop ((ps raw) (n 0) (acc '()))
+                (cond ((or (null? ps) (>= n 6)) (reverse acc))
+                      ((or (member (car (car ps)) skip)
+                           (string-prefix? "keymap:" (cadr (car ps))))
+                       (loop (cdr ps) n acc))
+                      (else (loop (cdr ps) (+ n 1)
+                                  (cons (list (car (car ps)) (short (cadr (car ps)))) acc)))))))
+    (append own
+            (if (and (boundp 'minor-mode-on?) (minor-mode-on? buf "anchor-mode"))
+                '(("TAB" "anchors"))
+                '())
+            '(("C-`" "next page") ("M-RET" "keep") ("q" "quit")))))
+
+(define (detail--ensure-ux! buf)
+  (when (and buf (buffer-exists? buf))
+    (let ((blocks (buffer-local-value 'render-blocks buf)))
+      (when (and blocks (boundp 'anchor-set-blocks!) (boundp 'minor-mode-on?))
+        (when (and (boundp 'anchor-list) (null? (anchor-list buf)))
+          (anchor-set-blocks! buf (buffer-text buf) blocks))
+        (unless (minor-mode-on? buf "anchor-mode")
+          (enable-minor-mode! buf "anchor-mode"))
+        (when (boundp 'anchor-sync!) (anchor-sync! buf))))
+    (when (and (not (buffer-local-value 'footer-line-blocks buf))
+               (boundp 'component))
+      (desktop-skip! buf 'footer-line-blocks)
+      (buffer-set-local! buf 'footer-line-blocks
+        (list (component 'ui/keys-bar (list 'main (detail--default-keys buf))))))))
+
 (define (display-buffer-detail! name &optional owner)
   (let* ((o (or owner (window-buffer (active-window))))
          ;; a page lives in its list's group: a page another group made
@@ -194,6 +233,7 @@
       (detail-window-note! o win)
       (detail-adopt! o name)
       (detail--claim-app! o name)
+      (detail--ensure-ux! name)
       (when (boundp 'chat-follow!) (chat-follow! name)))
     win))
 

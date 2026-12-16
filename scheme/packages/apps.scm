@@ -450,9 +450,11 @@
 ;;
 ;; Answers the keys it mirrored.
 (define app--listing-own-keys
-  ;; Moving between rows belongs to the listing even where its map leaves the
-  ;; key to the global one; mirroring these would scroll the page instead.
-  '("<up>" "<down>" "C-n" "C-p" "<prior>" "<next>" "<home>" "<end>"))
+  ;; Moving between rows and global navigation belong to the listing even where
+  ;; its map leaves the key to the global one; mirroring these would hijack
+  ;; scroll-other-window or the listing's own walk/fold keys.
+  '("<up>" "<down>" "C-n" "C-p" "<prior>" "<next>" "<home>" "<end>"
+    "M-<down>" "M-<up>" "C-M-v" "C-M-S-v" "TAB" "S-TAB" "M-n" "M-p"))
 
 (define (app-detail-keys! list-mode detail-mode)
   (let ((lmap (mode-keymap list-mode))

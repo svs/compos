@@ -57,7 +57,7 @@
       (buffer-kill! buf))))
 
 (deftest 'stepping-and-following-the-newest
-  "M-<up> leaves the bottom for an entry; past the newest the chat keeps to it again"
+  "chat-surface-previous-entry leaves the bottom for an entry; past the newest the chat keeps to it again"
   (lambda ()
     (let ((buf (t--surface-chat!)))
       (with-current-buffer buf

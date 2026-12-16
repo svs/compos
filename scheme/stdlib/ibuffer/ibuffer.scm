@@ -3066,8 +3066,7 @@
     'preview (lambda (buf b) (ibuffer-preview! buf b))
     'header-tabs (lambda (buf) (ibuffer-header-tabs buf))
     'filter (lambda (buf e f) (ibuffer-filter-row? buf e f))
-    'keys '(("M-<down>" "ibuffer-next-group") ("M-<up>" "ibuffer-previous-group")
-            ("<right>" "ibuffer-tab-next") ("<left>" "ibuffer-tab-prev")
+    'keys '(("<right>" "ibuffer-tab-next") ("<left>" "ibuffer-tab-prev")
             ;; / searches inline (with m:, g:, d:, is:, !, comma OR); f opens the facet picker
             ("/" "list-filter") ("f" "list-facets")
             ("M-n" "ibuffer-next-group") ("M-p" "ibuffer-previous-group")

@@ -164,3 +164,17 @@
           (check-equal! (window-buffer (active-window)) "*zz-app-open-home*" "the listing keeps the focus")
           (panes-choose-layout! target)
           (set-frame-local! 'current-group group))))))
+
+(deftest 'detail-ensure-ux-adds-anchor-mode-and-keys-bar
+  "detail--ensure-ux! turns on anchor-mode for block detail buffers and supplies a default keys footer"
+  (lambda ()
+    (let ((buf "*zz-det-ux*"))
+      (buffer-create buf)
+      (buffer-set-text! buf "Title\nBody" #t)
+      (buffer-set-local! buf 'render-mode "blocks")
+      (buffer-set-local! buf 'render-blocks (list (list 'tag "div" 'lines '(1 2) 'anchor-name "Title")))
+      (detail--ensure-ux! buf)
+      (check-true! (minor-mode-on? buf "anchor-mode") "anchor-mode enabled automatically")
+      (check-true! (pair? (anchor-list buf)) "anchors derived from render-blocks")
+      (check-true! (pair? (buffer-local-value 'footer-line-blocks buf)) "default keys bar drawn in footer")
+      (buffer-kill! buf))))

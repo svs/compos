@@ -41,7 +41,7 @@
 (define questions-verbs
   '(("a" "questions-answer" "Write an answer" "good")
     ("o" "questions-open-task" "Open the task")
-    ("c" "questions-chat" "Open the chat")
+    ("M-o" "questions-chat" "Open the chat")
     ("x" "questions-drop" "No longer needed" "bad")
     ("v" "questions-toggle-answered" "Open or answered")
     ("g" "questions-refresh" "Refresh")))
@@ -53,8 +53,7 @@
           (map (lambda (v) (list (car v) (string-downcase (caddr v)))) questions-verbs) extra))
 (define (questions--key-table)
   (append (map (lambda (v) (list (car v) (cadr v))) questions-verbs)
-          (map (lambda (n) (list (number->string n) (questions--pick-command n))) questions--digits)
-          '(("M-o" "questions-chat"))))
+          (map (lambda (n) (list (number->string n) (questions--pick-command n))) questions--digits)))
 
 ;;; ------------------------------------------------------------- the record
 ;; The notes of a filed question hold one line a fact, "Key: text".
@@ -350,7 +349,7 @@
     'doc (string-append
            "Every question an agent has for you, the one due first on top. Moving the point shows the question's page beside the list: "
            "the suggestion, the options, the facts, the WhatsApp thread, the files and the task. "
-           "RET opens the question and the chat that asked it, at the place it asked. 1 to 9 take that option (RET sends it, or add words first), a writes your own answer, o opens the task, c the chat that asked, "
+           "RET opens the question and the chat that asked it, at the place it asked. 1 to 9 take that option (RET sends it, or add words first), a writes your own answer, o opens the task, M-o the chat that asked, "
            "x drops a question you no longer need, v shows the answered ones or the open ones, g reads again. "
            "/ narrows, w watches, q quits. The same keys work on the page.")
     'buffer "*questions*"
@@ -394,7 +393,7 @@
 ;;; ------------------------------------------------------------- page
 (define-mode *questions-detail-mode* (lambda () (buffer-set-read-only! (current-buffer) #t)))
 (mode-keys! *questions-detail-mode* (append (questions--key-table) '(("RET" "questions-visit"))))
-(mode-doc! *questions-detail-mode* "One question and all you need to answer it. 1 to 9 take an option, a writes your own answer, o opens the task, c the chat that asked, x drops the question, v shows the answered ones or the open ones in the list, g reads again; C-` walks the pages you opened, M-RET keeps this one.")
+(mode-doc! *questions-detail-mode* "One question and all you need to answer it. 1 to 9 take an option, a writes your own answer, o opens the task, M-o the chat that asked, x drops the question, v shows the answered ones or the open ones in the list, g reads again; C-` walks the pages you opened, M-RET keeps this one.")
 (detail-name! *questions-detail-mode* (lambda (buf) (string-append "*" (or (buffer-local-value 'questions-name buf) buf) "*")))
 (app-detail-keys! *questions-mode* *questions-detail-mode*)
 (app-watch-define! *questions-mode*)

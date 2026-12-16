@@ -13,10 +13,6 @@ permissions:
   contents: write
 
 jobs:
-  # The release heartbeat: every compos-dev package whose tests pass with
-  # this compos goes into priv/standard.lock at the commit that passed; one
-  # without tests goes in at its newest commit. compos-update's
-  # first boot moves the user's pins to these commits (package-update).
   # The 57 packages are tested on four runners at once (one at a time on
   # one runner took ~15 min); each shard writes its lock lines and the lock
   # job joins them in name order.

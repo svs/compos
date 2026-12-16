@@ -148,30 +148,73 @@
     (let ((ks (filter (lambda (k) (< (cadr k) (point))) (html-element--level-nodes (point)))))
       (if (null? ks) (message "No element before point") (goto-char! (cadr (car (reverse ks))))))))
 
-;; M-up and M-down go by parent: from an element's text the step is the
-;; element around it, so a heading's text walks its section and the ones
-;; beside it; from a tag, where these leave point, the element itself
-(define (html-element--walk-unit pos)
-  (let ((n (html-element-at pos))
-        (here (ts-node "" pos pos 'at)))
-    (cond ((not n) #f)
-          ((and here (equal? (car here) "text")) (or (html-element-parent n) n))
-          (else n))))
+;; Preorder element walk: TAB/S-TAB and M-n/M-p visit every element in
+;; document order, matching anchor-mode's reading walk.
+(define (html-element--deepest-last n)
+  (let loop ((cur n))
+    (let ((ks (filter html-element--el? (html-element--kids cur))))
+      (if (null? ks) cur (loop (car (reverse ks)))))))
 
-(define-command "html-element-down" "Go to the next element, by parent from text"
-  (lambda ()
-    (let ((n (html-element--walk-unit (html-element--pos))))
-      (if (not n) (message "No element here")
-          (let ((m (html-element-sibling n 'next)))
-            (if m (goto-char! (cadr m)) (message "No next element")))))))
+(define (html-element--next-el-sibling n)
+  (let loop ((m (html-element--rel n 'next)))
+    (cond ((not m) #f)
+          ((html-element--el? m) m)
+          (else (loop (html-element--rel m 'next))))))
 
-(define-command "html-element-up" "Go to the start of this element, or the one before, by parent from text"
+(define (html-element--prev-el-sibling n)
+  (let loop ((m (html-element--rel n 'prev)))
+    (cond ((not m) #f)
+          ((html-element--el? m) m)
+          (else (loop (html-element--rel m 'prev))))))
+
+(define (html-element--preorder-next pos)
+  (let ((n (html-element-at pos)))
+    (if (not n)
+        (let ((ks (filter (lambda (k) (and (html-element--el? k) (> (cadr k) pos)))
+                          (html-element--level pos))))
+          (and (pair? ks) (car ks)))
+        (let ((child (find (lambda (k) (and (html-element--el? k) (> (cadr k) pos)))
+                           (html-element--kids n))))
+          (or child
+              (let climb ((cur n))
+                (let ((sib (html-element--next-el-sibling cur)))
+                  (cond ((and sib (> (cadr sib) pos)) sib)
+                        (else (let ((p (html-element-parent cur)))
+                                (and p (climb p))))))))))))
+
+(define (html-element--preorder-prev pos)
+  (let ((n (html-element-at pos)))
+    (cond ((not n)
+           (let ((ks (filter (lambda (k) (and (html-element--el? k) (< (cadr k) pos)))
+                             (html-element--level pos))))
+             (and (pair? ks) (html-element--deepest-last (car (reverse ks))))))
+          ((> pos (cadr n))
+           (let ((before (filter (lambda (k) (and (html-element--el? k) (< (cadr k) pos)))
+                                 (html-element--kids n))))
+             (if (pair? before)
+                 (html-element--deepest-last (car (reverse before)))
+                 n)))
+          (else
+           (let ((sib (html-element--prev-el-sibling n)))
+             (if sib
+                 (html-element--deepest-last sib)
+                 (html-element-parent n)))))))
+
+(define-command "html-element-walk-next" "Go to the next element in document order"
   (lambda ()
-    (let ((n (html-element--walk-unit (html-element--pos))))
-      (cond ((not n) (message "No element here"))
-            ((> (html-element--pos) (cadr n)) (goto-char! (cadr n)))
-            (else (let ((m (html-element-sibling n 'prev)))
-                    (if m (goto-char! (cadr m)) (message "No previous element"))))))))
+    (let ((hit (html-element--preorder-next (point))))
+      (if hit (goto-char! (cadr hit)) (message "No next element")))))
+
+(define-command "html-element-walk-previous" "Go to the previous element in document order"
+  (lambda ()
+    (let ((hit (html-element--preorder-prev (point))))
+      (if hit (goto-char! (cadr hit)) (message "No previous element")))))
+
+(define-command "html-element-down" "Go to the next element in document order"
+  (lambda () (run-command "html-element-walk-next")))
+
+(define-command "html-element-up" "Go to the previous element in document order"
+  (lambda () (run-command "html-element-walk-previous")))
 
 (define-command "html-tag-match" "Jump between the start tag and the end tag"
   (lambda ()
@@ -228,11 +271,17 @@
             (fold-toggle! buf 'html-element (html-element--fold-range n))
             (goto-char! (cadr n)))))))
 
-(define-command "html-element-tab" "Fold the element at point in a read-only buffer, else indent"
+(define-command "html-element-tab" "Indent in editing state, else walk to the next element"
   (lambda ()
-    (if (buffer-read-only? (current-buffer))
-        (run-command "html-element-fold")
-        (run-command "indent-for-tab"))))
+    (let ((buf (current-buffer)))
+      (if (and (not (buffer-read-only? buf))
+               (boundp 'editing-state?)
+               (editing-state? buf))
+          (run-command "html-indent-line")
+          (run-command "html-element-walk-next")))))
+
+(when (boundp 'editing-neutral-commands!)
+  (editing-neutral-commands! '("html-element-tab" "html-element-walk-next" "html-element-walk-previous")))
 
 (define-command "html-element-unfold-all" "Unfold every folded element"
   (lambda () (fold-set! (current-buffer) 'html-element '())))
@@ -660,14 +709,19 @@
     ("C-c ! n" "next-diagnostic")
     ("C-c ! p" "previous-diagnostic")
     ("C-c ! l" "diagnostics-list")
-    ("TAB" "html-indent-line")
+    ("TAB" "html-element-tab")
+    ("S-TAB" "html-element-walk-previous")
+    ("M-n" "html-element-walk-next")
+    ("M-p" "html-element-walk-previous")
     ("C-M-\\" "html-indent-region")
     ("C-M-f" "html-element-forward")
     ("C-M-b" "html-element-backward")
+    ("C-M-u" "html-element-parent")
+    ("C-M-d" "html-element-child")
+    ("C-M-a" "html-element-beginning")
+    ("C-M-e" "html-element-end")
     ("C-M-k" "html-element-kill-sexp")
-    ("C-M-SPC" "html-element-mark-sexp")
-    ("M-<up>" "html-element-up")
-    ("M-<down>" "html-element-down")
+    ("C-M-SPC" "html-element-select")
     ("M-." "html-element-goto")))
 
 ;; html-edit is a package of its own: with it, its page and the source meet

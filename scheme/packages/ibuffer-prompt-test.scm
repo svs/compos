@@ -387,8 +387,8 @@
     (set! ibuffer-group-by 'group) (set! ibuffer-info #t)
     (ip-cleanup!)))
 
-(deftest 'ibuffer-M-arrows-jump-groups
-  "M-<down> and M-<up> go to the next and previous heading, and stop at the first"
+(deftest 'ibuffer-group-jumps-step-headings
+  "ibuffer-next-group and ibuffer-previous-group step headings and leave scroll-other-window free"
   (lambda ()
     (ip-setup!)
     (run-command "ibuffer")
@@ -398,12 +398,21 @@
               (ibuffer-table-heading "B" "b" "separator" '("*picker-target*")) "*picker-target*"))
       (list-redraw! view)
       (list-goto-index! view 1)
-      (ip-key! "M-<down>")
-      (check-equal! (ibuffer-heading-label (list-current view)) "B" "down")
-      (ip-key! "M-<up>")
-      (check-equal! (ibuffer-heading-label (list-current view)) "A" "up")
-      (ip-key! "M-<up>")
-      (check-equal! (ibuffer-heading-label (list-current view)) "A" "stops")
+      (with-current-buffer view
+        (lambda ()
+          (run-command "ibuffer-next-group")
+          (check-equal! (ibuffer-heading-label (list-current view)) "B" "down")
+          (run-command "ibuffer-previous-group")
+          (check-equal! (ibuffer-heading-label (list-current view)) "A" "up")
+          (run-command "ibuffer-previous-group")
+          (check-equal! (ibuffer-heading-label (list-current view)) "A" "stops")))
+      (let ((scroll-keys (filter (lambda (p)
+                                   (member (cadr p) '("scroll-other-window" "scroll-other-window-down")))
+                                 (global-keys))))
+        (for-each (lambda (p)
+                    (check-false! (keymap-lookup "ibuffer-mode-map" (car p))
+                                  (string-append "ibuffer-mode-map leaves " (cadr p) " unshadowed")))
+                  scroll-keys))
       (buffer-kill! view))
     (ip-cleanup!)))
 

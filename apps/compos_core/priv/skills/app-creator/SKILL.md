@@ -306,12 +306,20 @@ A detail page that is only `label  value` rows is a debug dump. Users call it na
 
 There is no button without a key, and the key is drawn on it. Draw the bar with `ui/actions`; an action is `(CLICK LABEL KEY [CLASS])`, CLASS its tone (`good`, `bad`). Take the site's own key when it has one, else the first free letter of the label. A button the app cannot press itself still gets its key: it opens the page on the site, and the label says so (`↗`). The same key works from the listing (`app-detail-keys!`).
 
+### Header tabs on listings and multi-view pages
+
+Every app with views, buckets, or sections puts them in the window header line — never in body prose or a plain title string:
+
+- On a listing (`define-list-mode!`), pass `'header-tabs (lambda (buf) '((CMD LABEL CURRENT? [KEY]) ...))`. `tabulated-list` calls `header-tabs!` automatically, drawing clickable tabs with `←`/`→` stepping and `SPC <key>` shortcuts.
+- On a detail page with tabs, call `(header-tabs! buf tabs)` or pass `'tabs TABS` to `(anchor-page! buf blocks 'tabs TABS 'keys KEYS)`.
+- `demo-app.scm` shows the exact pattern (`demo-app--header-tabs`).
+
 ### Every page shows its keymap
 
 Every buffer of the app draws its keys: the listing and each page. A key that works but is not drawn does not exist for the user.
 
 - The listing draws its keys card from `'footer`.
-- Each page draws the same card with `ui/keys-bar` in its `footer-line-blocks`, set on every draw. Add the keys that only a page has, such as `` C-` `` and `M-RET`.
+- Each page draws the same card by passing `'keys KEYS` to `(anchor-page! buf blocks 'keys KEYS)` (or setting `footer-line-blocks` with `ui/keys-bar` on every draw). Include `TAB` (`anchors`), `` C-` ``, and `M-RET`. (`display-buffer-detail!` falls back to a default keys bar and enables `anchor-mode` if a page forgets, but declare yours explicitly from the verb table.)
 - Make both cards, both keymaps and the action bar from one table of verbs. Then a verb cannot be bound in one place and missing in another. `demo-app-verbs` in the model app does this.
 
 ### Anchor the content, never the controls
@@ -326,7 +334,7 @@ The page declares its anchors with `anchor-set!` after every draw and turns on `
 - No breadcrumbs or position line on the page. The listing is the navigation.
 - End the page with a mark under the last part (a rule and `end`), so the reader knows there is no more.
 
-`TAB` and `S-TAB` walk the anchors on the page, leaving `M-<down>` and `M-<up>` free to scroll the other window. From the listing, `M-<down>` and `M-<up>` walk the page beside it: move the detail window's own point (`window-set-point!`), not only its buffer's, or nothing visible happens.
+`TAB` / `S-TAB` and `M-n` / `M-p` walk the anchors on the page, `f` folds an anchor, and `M-g a` jumps by name. Never bind `M-<down>` or `M-<up>` on the listing or the detail page: global `scroll-other-window` automatically targets the detail window opened with `display-buffer-detail!`, steps its anchors (and pages past the end), and scrolls the other window from the detail page.
 
 Agents read a page the same way: `(buffer-outline BUF)` first, then `(buffer-section BUF NAME)`. A page with no anchors is a wall to them too.
 
@@ -375,7 +383,9 @@ One command named after the app, and it is the only way in. When you report the 
 
 0. Look at it. Show the listing and one page in a real window and read them as the user will. A wall of `label  value` rows, or a page with no buttons, is not done.
 1. `(boundp 'NAME)` for every new public name, then `(apropos ...)` for its metadata.
-1a. Keys on BOTH buffers. `(keymap-bindings (mode-keymap "amazon-mode"))` and the same for the detail mode hold every verb. Each buffer draws its keys: the listing's keys card comes from `'footer`, and the page draws its action bar with the key on each button. A key that is bound and not drawn does not exist for the user.
+1a. Header tabs, keys, and `anchor-mode` on BOTH buffers:
+    - Listing has `'header-tabs` (`(buffer-local-value 'header-line-blocks LIST)` non-empty when the app has views/buckets) and `'footer` (`footer-line-blocks` non-empty).
+    - Detail page has `(minor-mode-on? DETAIL "anchor-mode")` true, `(anchor-list DETAIL)` non-empty, `footer-line-blocks` non-empty, and every verb bound on both `(mode-keymap LIST-MODE)` and `(mode-keymap DETAIL-MODE)` via `app-detail-keys!`.
 2. Open the app. `(window-list-all)` shows three panes in ONE frame, and `(buffer-group BUF)` is the group you opened it in, for the listing AND every detail.
 3. Move down two rows, then `(buffer-list)`: one detail buffer per visited row, and `(detail-window "*amazon*")` is the same window id throughout.
 4. Drive `` C-` `` through `KeyDispatch.handle_key/1` and confirm it walks those buffers rather than reporting one.

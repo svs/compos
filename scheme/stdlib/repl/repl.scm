@@ -498,8 +498,6 @@
     ("C-a" "scheme-repl-beginning-of-input")
     ("M-p" "scheme-repl-previous-input")
     ("M-n" "scheme-repl-next-input")
-    ("M-<up>" "scheme-repl-previous-matching-input")
-    ("M-<down>" "scheme-repl-next-matching-input")
     ("C-c C-p" "scheme-repl-previous-prompt")
     ("C-c C-n" "scheme-repl-next-prompt")
     ("C-c M-r" "scheme-repl-search-history")

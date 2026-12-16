@@ -248,3 +248,36 @@
               (check-equal! (car picked) "zz-ah:two" "with header ui/tabs, anchor-left wraps backward"))
             (lambda ()
               (remove-hook! (list 'block-click 'zz-anchor-ht) #f))))))))
+
+(deftest 'anchor-step-window-steps-other-window-and-falls-back
+  "anchor-step-window! advances an anchor-mode window and answers #f past the end"
+  (lambda ()
+    (t--anchor-with
+      (lambda ()
+        (let ((win (active-window))
+              (saved (window-buffer (active-window))))
+          (window-set-buffer! win *t-anchor-buf*)
+          (window-set-point! win 1)
+          (check-true! (anchor-step-window! win 1) "steps from header to tabs")
+          (check-equal! (window-point win) 13 "window point moves to tabs")
+          (check-true! (anchor-step-window! win 1) "tabs to assessment")
+          (check-equal! (window-point win) 23 "window point moves to assessment")
+          (check-true! (anchor-step-window! win 1) "assessment to candidate")
+          (check-equal! (window-point win) 39 "window point moves to candidate")
+          (check-false! (anchor-step-window! win 1) "past the last anchor answers #f so scroll-other-window pages")
+          (check-true! (anchor-step-window! win -1) "steps backward to assessment")
+          (check-equal! (window-point win) 23 "window point moves back to assessment")
+          (when (and saved (buffer-exists? saved))
+            (window-set-buffer! win saved)))))))
+
+(deftest 'anchor-page!-accepts-tabs-and-keys
+  "anchor-page! wires header-tabs! and a ui/keys-bar footer when passed 'tabs and 'keys"
+  (lambda ()
+    (buffer-create *t-anchor-buf*)
+    (anchor-page! *t-anchor-buf* (t--anchor-page-blocks)
+      'tabs '(("t1" "One" #t "o") ("t2" "Two" #f "t"))
+      'keys '(("TAB" "anchors") ("q" "quit")))
+    (check-true! (minor-mode-on? *t-anchor-buf* "anchor-mode") "anchor-mode is on")
+    (check-true! (pair? (buffer-local-value 'header-line-blocks *t-anchor-buf*)) "header-tabs set header-line-blocks")
+    (check-true! (pair? (buffer-local-value 'footer-line-blocks *t-anchor-buf*)) "keys set footer-line-blocks")
+    (buffer-kill! *t-anchor-buf*)))

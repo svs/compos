@@ -512,7 +512,7 @@
       // heading the page's end keeps from the top is passed by the next
       // press, so the step never sticks on it. (C-Down and C-Up belong to
       // macOS.)
-      const secDir = plain && e.key === "n" ? 1 : plain && e.key === "p" ? -1 : 0;
+      const secDir = (plain && e.key === "n") || spec === "M-n" ? 1 : (plain && e.key === "p") || spec === "M-p" ? -1 : 0;
       if (secDir) {
         const m = 16;
         const heads = this.heads(d);
@@ -551,8 +551,8 @@
         }
         return moved();
       }
-      const poiDir = plain && ((e.key === "}") || (e.key === "Tab" && !e.shiftKey)) ? 1
-        : plain && ((e.key === "{") || (e.key === "Tab" && e.shiftKey)) ? -1 : 0;
+      const poiDir = plain && e.key === "Tab" && !e.shiftKey ? 1
+        : plain && e.key === "Tab" && e.shiftKey ? -1 : 0;
       if (poiDir) {
         // a marked paragraph with no link marked: go on from the paragraph
         const para = this.marked(d, "reading-para");
@@ -3320,6 +3320,7 @@
         this.syncCursorFocus();
         this.syncKeyboardOwner();
         this.positionInputSink();
+        if (window.tabScroll) window.tabScroll.sync();
       },
       updated() {
         if (this.bootCheck()) return;
@@ -3521,6 +3522,7 @@
         if (window.rowMotion) window.rowMotion.after();
         if (window.splitResize) window.splitResize.after();
         if (window.nativeWeb) window.nativeWeb.sync();
+        if (window.tabScroll) window.tabScroll.sync();
       }
     },
     params: () => ({

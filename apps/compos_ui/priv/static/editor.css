@@ -1894,10 +1894,13 @@ nav.app-menu, nav.app-menu .app-submenu { font-size: var(--fs-meta); line-height
    keeps its case. */
 .ml-tabs {
   display: flex; align-items: center; gap: 1px;
-  min-width: 0; flex: 0 1 auto; overflow: hidden;
+  min-width: 0; flex: 0 1 auto; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none;
   align-self: center;
 }
+.ml-tabs::-webkit-scrollbar { display: none; }
 .ml-tab {
+  flex: none;
   cursor: default; white-space: nowrap;
   font-size: var(--fs-label); font-weight: var(--fw-reg);
   letter-spacing: var(--ls-label); text-transform: uppercase;
@@ -2394,7 +2397,7 @@ c-action-key {
   padding-bottom: 0;
 }
 .mb-label-row .mb-tabs {
-  flex: 1 1 auto; margin: 0 0 -1px; padding: 0; border-bottom: none;
+  flex: 1 1 auto; min-width: 0; margin: 0 0 -1px; padding: 0; border-bottom: none;
 }
 .mb-label-row .mb-tabs .c-tab, .mb-head .mb-tabs .c-tab { color: var(--text-faint); }
 /* tab keys are case sensitive (SPC G): the names show as written, so the
@@ -2413,7 +2416,7 @@ c-action-key {
 }
 /* the palette's sections sit beside its title */
 .mb-head .mb-tabs {
-  flex: 0 0 auto; margin: 0; padding: 0; border-bottom: none;
+  flex: 0 1 auto; min-width: 0; margin: 0; padding: 0; border-bottom: none;
   flex-wrap: nowrap; white-space: nowrap;
 }
 .mb-tabs-hint {

@@ -36,7 +36,7 @@ window.composKeys.scroll = function (signal) {
     // still using the windowed path
     if (
       e.target.closest &&
-      e.target.closest("[data-block-list], .blocks-scroll, .buf.client-scroll, .terminal-view")
+      e.target.closest("[data-block-list], .blocks-scroll, .buf.client-scroll, .terminal-view, c-tabs, .dseg-tabs")
     )
       return;
     e.preventDefault();

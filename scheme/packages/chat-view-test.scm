@@ -281,12 +281,19 @@
           (check-equal! (buffer-local-value 'follow-place buf) #f "past the newest the view follows the bottom")))
       (buffer-kill! buf))))
 
-(deftest 'chat-view-meta-arrows-walk-the-history
-  "M-<up>/M-<down> step a chat's blocks; M-S-<up>/M-S-<down> walk its family"
+(deftest 'chat-view-leaves-scroll-other-window-free
+  "chat-mode leaves global scroll-other-window keys unshadowed and binds block stepping"
   (lambda ()
-    (check-equal! (keymap-lookup "chat-mode-map" "M-<up>") "chat-previous-block" "up the history")
-    (check-equal! (keymap-lookup "chat-mode-map" "M-<down>") "chat-next-block" "down to the bottom")
-    (check-equal! (keymap-lookup "chat-mode-map" "M-S-<down>") "window-next-child-chat" "the family")))
+    (let ((scroll-keys (filter (lambda (p)
+                                 (member (cadr p) '("scroll-other-window" "scroll-other-window-down")))
+                               (global-keys)))
+          (cmds (map cadr (keymap-bindings "chat-mode-map"))))
+      (for-each (lambda (p)
+                  (check-false! (keymap-lookup "chat-mode-map" (car p))
+                                (string-append "chat-mode-map leaves " (cadr p) " unshadowed")))
+                scroll-keys)
+      (check-true! (and (member "chat-previous-block" cmds) #t) "chat-previous-block is bound")
+      (check-true! (and (member "chat-next-block" cmds) #t) "chat-next-block is bound"))))
 
 (deftest 'chat-view-listener-wake-is-a-folded-agent-update
   "a listener's wake draws as the agent's own update, one line over the whole brief, not as YOU"

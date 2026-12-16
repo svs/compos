@@ -7241,6 +7241,9 @@
 (define (editing-neutral-command? cmd)
   (if (and (string? cmd) (member cmd *editing-neutral-commands*)) #t #f))
 
+;; Scrolling the other window does not change whether the user is editing this one.
+(editing-neutral-commands! '("scroll-other-window" "scroll-other-window-down"))
+
 (define (editing--after-command! &optional cmd)
   (let ((buf (current-buffer))
         (cmd (or cmd (editing--command-name)))
@@ -7722,9 +7725,9 @@
 (global-set-key "C-c C-a" "app-preview")
 (global-set-key "C-c C-r" "app-reload")
 (global-set-key "C-M-v" "scroll-other-window")
-;; the other window, without leaving this one — the reference page beside
-;; the work is the case this exists for. org-mode keeps M-<up>/M-<down>
-;; for its subtrees: a buffer-local key wins over a global one.
+(global-set-key "C-M-S-v" "scroll-other-window-down")
+;; The other window, without leaving this one: M-<down> and M-<up> scroll or
+;; step anchors in the other window everywhere, and buffer modes leave them free.
 (global-set-key "M-<down>" "scroll-other-window")
 (global-set-key "M-<up>" "scroll-other-window-down")
 (global-set-key "C-v" "scroll-up-command")

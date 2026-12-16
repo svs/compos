@@ -47,6 +47,7 @@ defmodule Compos.Ui.Layouts do
         <script src={"/window-motion.js?v=" <> @boot_id}></script>
         <script src={"/split-resize.js?v=" <> @boot_id}></script>
         <script src={"/row-motion.js?v=" <> @boot_id}></script>
+        <script src={"/tab-scroll.js?v=" <> @boot_id}></script>
         <script src={"/fullscreen.js?v=" <> @boot_id}></script>
         <script src={"/media-stop.js?v=" <> @boot_id}></script>
         <script src={"/appearance.js?v=" <> @boot_id}></script>

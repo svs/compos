@@ -1007,7 +1007,7 @@
     (t--morg-done!)))
 
 (deftest 'morg-landmarks-are-headings-paragraphs-blocks-and-links
-  "M-<down> and M-<up> walk the anchors: headings, paragraphs, fences, links"
+  "morg-next-landmark and morg-previous-landmark walk headings, paragraphs, fences, and links"
   (lambda ()
     (t--morg! t--morg-fixture 0)
     (check-equal! (morg--landmarks t--morg-buf) '(0 4 9 18 24 28)
@@ -1027,7 +1027,7 @@
     (t--morg-done!)))
 
 (deftest 'a-landmark-farther-than-a-page-away-is-a-page
-  "when no anchor lies within one page, M-<up> and M-<down> page instead"
+  "when no anchor lies within one page, morg-previous-landmark and morg-next-landmark page instead"
   (lambda ()
     ;; one paragraph of PAGE+8 lines: its first line is the only anchor
     ;; between the two headings

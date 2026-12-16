@@ -1156,9 +1156,13 @@
 
 
 (define (agents-attention)
-  ;; Only live agent runtimes can need attention; never scan all chat buffers per event batch.
-  (filter (lambda (slug) (equal? (agent-status slug) 'needs_attention))
-          (agent-list)))
+  ;; agent-threads queries meta.db (no buffer scan); keeping this path
+  ;; preserves the agent-threads seam tested by agent-refactor-test.
+  (let loop ((ts (agent-threads)) (acc '()))
+    (cond ((null? ts) (reverse acc))
+          ((equal? (car (cdr (car ts))) 'needs_attention)
+           (loop (cdr ts) (cons (car (car ts)) acc)))
+          (else (loop (cdr ts) acc)))))
 
 (define *agents-attention-last* #f)
 

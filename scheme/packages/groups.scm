@@ -1776,7 +1776,12 @@ is forgotten and that group falls back to creation order in the switcher."
       (frame-group)
       (begin
         ;; A buffer shown by any path is no longer context-only.
-        (for-each (lambda (row) (buffer-promote! (cadr row))) (window-list))
+        (for-each (lambda (row)
+                    (let ((b (cadr row)))
+                      (buffer-promote! b)
+                      (when (memq 'group-display (or (buffer-local-value 'dirty? b) '()))
+                        (buffer-modeline-group-refresh! b))))
+                  (window-list))
         (unless *group-current-inhibit*
           (let* ((pinned (group-pinned))
                  (rows (group-visible-groups))

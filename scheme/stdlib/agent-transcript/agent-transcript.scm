@@ -45,7 +45,7 @@
     (if (and (pair? old) (eqv? (car old) n))
         (cdr old)
         (let ((ix (filter (lambda (r) (and (cadr r) (buffer-exists? (car r))))
-                          (cadr (buffer-rows '(agents #t hidden #t fields (agent)))))))
+                          (cadr (buffer-rows '(agents #t hidden #t context-only #t fields (agent)))))))
           (job-local-set! 'agent-buf-index (cons n ix))
           ix))))
 

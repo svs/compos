@@ -216,14 +216,18 @@
   "(questions-of-chat CHAT-ID) -- the open questions that chat filed"
   (filter (lambda (q) (equal? (plist-get q 'chat) chat-id)) (questions--todo-questions)))
 
-(define (questions-open)
-  "(questions-open) -- every open question for the user as plists, the one due first on top"
+(define (questions--open-all)
+  "every open question, the ones whose answer is on its way too"
   (let* ((kept (questions--todo-questions))
          (asked (map (lambda (q) (plist-get q 'chat)) kept))
          (live (filter (lambda (q) (not (member (plist-get q 'chat) asked)))
                        (map questions--live-record (questions--waiting-chats)))))
     (map caddr (sort (map (lambda (q) (list (or (plist-get q 'due) "9999") (plist-get q 'id) q))
                           (append kept live (map questions--permission-record (questions--permission-chats))))))))
+
+(define (questions-open)
+  "(questions-open) -- every open question for the user as plists, the one due first on top"
+  (filter (lambda (q) (not (member (plist-get q 'id) *questions-sending*))) (questions--open-all)))
 
 (define (questions-answered)
   "(questions-answered) -- every question that was answered or dropped, the newest first"
@@ -690,44 +694,71 @@
                           'by todo-user))
     (todo-done id text todo-user)))
 
+(define *questions-sending* '())
+
+(define (questions--record-answer! q text)
+  "keep the user's answer TEXT to Q with it and on its tasks, close it, and show it in the chat that asked; a permission answer goes to its agent"
+  (let ((id (plist-get q 'id))
+        (note (string-append "The user's answer, " (format-time (current-time) "%Y-%m-%d %H:%M") ": " text
+                             "\n(to: " (plist-get q 'question) ")"))
+        (kind (plist-get q 'kind)))
+    (cond ((eq? kind 'permission)
+           (let* ((t (string-downcase (string-trim text)))
+                  (slug (buffer-local-value 'agent-slug (plist-get q 'buffer))))
+             (cond ((string-prefix? "allow" t) (agent-answer-permission! slug "allow_once" "allow"))
+                   ((or (string-prefix? "deny" t) (string-prefix? "reject" t)) (agent-answer-permission! slug "reject_once" "reject"))
+                   (else (agent-answer-permission! slug "reject_once" "reject")
+                         (ignore-errors (lambda () (agent-wake! (plist-get q 'buffer) 'todo
+                                                     (string-append "The user denied the call and said: " text))))))))
+          ((eq? kind 'filed)
+           (for-each (lambda (x) (ignore-errors (lambda () (todo-update x (list 'note note 'by todo-user))))) (plist-get q 'todos))
+           (questions--close! id text))
+          ((eq? kind 'blocked)
+           (todo-update id (list 'state "todo" 'note note 'log (string-append "answered: " text) 'by todo-user)))
+          ;; a chat that filed nothing: file it now, so the question and the answer are kept
+          ((plist-get q 'group)
+           (let* ((said (or (ignore-errors (lambda () (subagent-last-assistant (plist-get q 'buffer)))) ""))
+                  (title (questions--one-line (plist-get q 'question)))
+                  (new (questions--unique-id!
+                         (todo-create title
+                           (list 'group (plist-get q 'group) 'state "blocked" 'tags '("question") 'by (plist-get q 'chat)
+                                 'notes (questions--notes
+                                          (list 'chat (plist-get q 'chat)
+                                                'facts (map questions--plain
+                                                            (filter (lambda (l) (not (questions--blank? l))) (string-split said "\n")))))))
+                         title)))
+             (questions--close! new text))))
+    (notifications-resolve! (questions--page id))
+    (questions-chat-sync! (plist-get q 'chat))))
+
 (define (questions-answer! id text)
   "(questions-answer! ID TEXT) -- the user's answer to question ID: kept with it and on its tasks, then given to the chat that asked; only the user answers"
-  (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open))))
+  (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions--open-all))))
     (if (not q) "that question is already closed"
-        (let ((note (string-append "The user's answer, " (format-time (current-time) "%Y-%m-%d %H:%M") ": " text
-                                   "\n(to: " (plist-get q 'question) ")"))
-              (kind (plist-get q 'kind)))
-          (cond ((eq? kind 'permission)
-                 (let* ((t (string-downcase (string-trim text)))
-                        (slug (buffer-local-value 'agent-slug (plist-get q 'buffer))))
-                   (cond ((string-prefix? "allow" t) (agent-answer-permission! slug "allow_once" "allow"))
-                         ((or (string-prefix? "deny" t) (string-prefix? "reject" t)) (agent-answer-permission! slug "reject_once" "reject"))
-                         (else (agent-answer-permission! slug "reject_once" "reject")
-                               (ignore-errors (lambda () (agent-wake! (plist-get q 'buffer) 'todo
-                                                           (string-append "The user denied the call and said: " text))))))))
-                ((eq? kind 'filed)
-                 (for-each (lambda (x) (ignore-errors (lambda () (todo-update x (list 'note note 'by todo-user))))) (plist-get q 'todos))
-                 (questions--close! id text))
-                ((eq? kind 'blocked)
-                 (todo-update id (list 'state "todo" 'note note 'log (string-append "answered: " text) 'by todo-user)))
-                ;; a chat that filed nothing: file it now, so the question and the answer are kept
-                ((plist-get q 'group)
-                 (let* ((said (or (ignore-errors (lambda () (subagent-last-assistant (plist-get q 'buffer)))) ""))
-                        (title (questions--one-line (plist-get q 'question)))
-                        (new (questions--unique-id!
-                               (todo-create title
-                                 (list 'group (plist-get q 'group) 'state "blocked" 'tags '("question") 'by (plist-get q 'chat)
-                                       'notes (questions--notes
-                                                (list 'chat (plist-get q 'chat)
-                                                      'facts (map questions--plain
-                                                                  (filter (lambda (l) (not (questions--blank? l))) (string-split said "\n")))))))
-                               title)))
-                   (questions--close! new text))))
-          (notifications-resolve! (questions--page id))
-          (questions-chat-sync! (plist-get q 'chat))
+        (begin
+          (questions--record-answer! q text)
           ;; a permission answer goes to the agent itself, which goes on with its turn
-          (let ((r (if (eq? kind 'permission) "the chat goes on" (questions--tell! q text))))
+          (let ((r (if (eq? (plist-get q 'kind) 'permission) "the chat goes on" (questions--tell! q text))))
             (questions--redraw!) r)))))
+
+(define (questions-answer-later! id text)
+  "(questions-answer-later! ID TEXT) -- like questions-answer!, but the question leaves the list now and its chat is woken in a task; when the chat cannot take the answer, nothing is kept and the question comes back"
+  (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions--open-all))))
+    (cond ((not q) "that question is already closed")
+          ((eq? (plist-get q 'kind) 'permission) (questions-answer! id text))
+          (else
+           (set! *questions-sending* (cons id *questions-sending*))
+           (questions--redraw!)
+           (task-spawn
+             (lambda ()
+               (let ((ok (ignore-errors (lambda () (equal? (questions--tell! q text) "its chat has it")))))
+                 (when ok (ignore-errors (lambda () (questions--record-answer! q text))))
+                 (set! *questions-sending* (filter (lambda (x) (not (equal? x id))) *questions-sending*))
+                 (questions--redraw!)
+                 (unless ok
+                   (message (string-append "The chat could not take your answer; the question is back: "
+                                           (questions--short (plist-get q 'question) 60)))))))
+           "sending to its chat"))))
 
 ;;; ------------------------------------------------------------- notices
 ;; What agents-goal-notify! asks: a chat came to wait on the user, or no
@@ -843,7 +874,7 @@
   (read-string (string-append "Answer: " (questions--short (plist-get q 'question) 70) " ")
     (lambda (text)
       (if (questions--blank? text) (message "Nothing sent")
-          (let ((r (questions-answer! (plist-get q 'id) (string-trim text))))
+          (let ((r (questions-answer-later! (plist-get q 'id) (string-trim text))))
             (unless stay (questions--after!))
             (message (string-append "Answered: " r)))))
     'initial (or initial "")
@@ -864,7 +895,7 @@
                 (let ((o (plist-get q 'options)) (i (string->number n)))
                   (when (and i (< i (length o)))
                     (message (string-append "Answered " (car (list-ref o i)) ": "
-                                            (questions-answer! id (car (list-ref o i)))))))))
+                                            (questions-answer-later! id (car (list-ref o i)))))))))
          #t)))
 (add-hook! (list 'block-click 'questions-chat) questions--chat-click)
 
@@ -877,7 +908,7 @@
         (let ((opts (questions--notice-options q)))
           (if (< n (length opts))
               (let ((pick (car (list-ref opts n))))
-                (message (string-append "Answered " pick ": " (questions-answer! (plist-get q 'id) pick))))
+                (message (string-append "Answered " pick ": " (questions-answer-later! (plist-get q 'id) pick))))
               (questions--send! q #f #t #f)))))))
 
 (for-each
@@ -1001,6 +1032,7 @@
 (public! 'questions-ask! "(questions-ask! QUESTION PROPS) -- file a question for the user in M-x questions; PROPS: by suggest options ((LABEL EFFECT) ...) where LABEL is two or three words for a button; facts todos files whatsapp (\"JID NAME\") due client group chat; the same QUESTION again replaces its context; answers its id, and your chat is woken with the answer")
 (effects! '(write external spend))
 (public! 'questions-answer! "(questions-answer! ID TEXT) -- record the user's own answer to question ID and wake the chat that asked; only the user answers")
+(public! 'questions-answer-later! "(questions-answer-later! ID TEXT) -- like questions-answer!, but the question leaves the list now and its chat is woken in a task; it comes back when the chat cannot take the answer")
 (effects! '(write display external))
 (public! 'questions-visit! "(questions-visit! ID) -- open M-x questions with question ID's page")
 

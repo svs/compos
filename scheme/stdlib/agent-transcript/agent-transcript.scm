@@ -1812,7 +1812,12 @@ open, one button per option and Other…; answered, the answer under it"
     buf))
 (public! 'chat-continue! "(chat-continue! BUF) -- send the draft in chat BUF's input, else Continue.")
 
+;; a turn's summary box puts its SUMMARY label on a line of its own above
+;; the text: as a column of its own it took a fifth of a narrow window
 (define-style! 'chat-status-card "
+.ag-status { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.ag-status .ag-label { line-height: 1.2; }
+.ag-status .ag-status-prev { justify-self: start; text-align: left; }
 .ag-status .ag-status-card { grid-column: 1 / -1; margin: 6px 0 0; }
 .ag-status-card {
   border-color: var(--status-tone, var(--accent-fg, #26356b));

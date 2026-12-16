@@ -491,7 +491,20 @@
           tasks))))
 
 (define (todo--all)
-  (fold (lambda (acc f) (append acc (todo--parsed f))) '() (todo--files)))
+  ;; one command asks this many times (questions, the security gate, package
+  ;; hooks): reading *todo-parse-cache* copies all of it out of the shared
+  ;; table, ~100 ms on vidura each time. Keep the answer for the job while
+  ;; every file's stamp stands; a file without one (just written, or open
+  ;; with unsaved edits) is read afresh
+  (let* ((files (todo--files))
+         (stamps (map todo--file-stamp files))
+         (memo (job-local 'todo-all)))
+    (if (and (pair? memo) (not (memv #f stamps)) (equal? (car memo) (cons files stamps)))
+        (cdr memo)
+        (let ((all (fold (lambda (acc f) (append acc (todo--parsed f))) '() files)))
+          (unless (memv #f stamps)
+            (job-local-set! 'todo-all (cons (cons files stamps) all)))
+          all))))
 
 (define (todo-tasks)
   "(todo-tasks) — every task, open and closed, in file order: no filter and no sort, for an index"

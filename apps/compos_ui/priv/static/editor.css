@@ -2573,18 +2573,28 @@ c-action-key {
 }
 .mb-panel.mb-geom-window .mb-label-row {
   padding: 6px 14px 5px;
+  white-space: normal; overflow-wrap: anywhere;
 }
 .mb-panel.mb-geom-window .mb-input-row {
   padding: 7px 14px 8px;
-  align-items: flex-start;
+  flex-wrap: wrap;
+  align-items: baseline;
+  row-gap: 4px;
+  overflow-y: auto;
+}
+.mb-panel.mb-geom-window .prompt {
+  flex: 0 1 auto; min-width: 0; max-width: 100%;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 .mb-panel.mb-geom-window .mb-input {
-  flex: 1 1 auto; min-width: 0;
+  flex: 1 1 12ch; min-width: 0; max-width: 100%;
   white-space: pre-wrap; overflow-wrap: anywhere;
+  line-height: 1.4;
 }
 .mb-panel.mb-geom-window .mb-spacer { display: none; }
 .mb-panel.mb-geom-window .mb-count {
-  flex: 0 0 auto; margin-left: 10px; white-space: nowrap;
+  flex: 0 0 auto; margin-left: auto; padding-left: 10px; white-space: nowrap;
 }
 /* The popup takes the minibuffer's rows without the minibuffer's
    cost: it covers the windows instead of taking their space, so

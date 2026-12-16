@@ -438,6 +438,7 @@
 ;; on the host: "BASE HEAD", the commit its release was built from and
 ;; the commit the last hot deploy brought it to
 (define release--hot-marker "~/.local/state/compos/hot-deploy-last")
+(define release--scheme-hot-marker "~/.local/state/compos/hot-scheme-last")
 
 (define (release--words xs) (string-join (map sh-quote xs) " "))
 
@@ -572,6 +573,8 @@
                                  (release--peer host (string-append
                                    "(begin (write-file! (expand-file-name " (release--lit release--hot-marker) ") "
                                    (release--lit (string-append base " " head)) ")"
+                                   " (write-file! (expand-file-name " (release--lit release--scheme-hot-marker) ") "
+                                   (release--lit (string-append base " " head)) ")"
                                    " (when (boundp 'build-identity-publish!) (set! *build-identity* #f) (build-identity-publish!)))")))
                                (when restart?
                                  (release--sh (string-append "ssh " (sh-quote host) " 'systemctl --user restart compos.service'")))
@@ -582,6 +585,80 @@
                                                     (if (pair? failed) (string-append "; did not load: " (string-join (map car failed) ", ")) "")
                                                     (if restart? "; compos restarts" (if (pair? priv) "; reload its page" "")))))))))))))))))
 
+(define (release--read-peer-marker host path base)
+  (let ((s (release--peer host (string-append
+             "(let ((p (expand-file-name " (release--lit path) "))) (and (file-exists? p) (read-file p)))"))))
+    (and (string? s)
+         (let ((ws (string-split (string-trim s) " ")))
+           (and (= (length ws) 2) (equal? (car ws) base) (cadr ws))))))
+
+(define (release-hot-patch-peer! &optional host k)
+  "(release-hot-patch-peer! [HOST [K]]) -- in a task, ship newly committed Scheme files since HOST's last Scheme hot-patch into HOST's live overlay with no restart; skips quietly when no Scheme files changed"
+  (let ((host (or host release-hot-deploy-host)))
+    (task-spawn
+      (lambda ()
+        (let* ((finish (lambda (r quiet?)
+                         (unless quiet? (message r))
+                         (event-publish! "release" 'hot-patched-peer r)
+                         (when (procedure? k) (k r))
+                         r))
+               (base (release--peer host "(release-stable-commit)"))
+               (version (release--peer host "(release-running-version)")))
+          (if (not (and (string? base) (string? version)))
+              (finish (string-append host " does not answer, or runs no release") #t)
+              (let* ((head (string-trim (release--sh "git rev-parse --short HEAD")))
+                     (last (or (release--read-peer-marker host release--scheme-hot-marker base)
+                               (release--read-peer-marker host release--hot-marker base)
+                               base)))
+                (if (equal? last head)
+                    (finish (string-append host " Scheme already at " head) #t)
+                    (let* ((since-raw (release--sh (string-append "git diff --name-status " (sh-quote last) " HEAD")))
+                           (since-rows (filter (lambda (l) (> (string-length l) 2)) (string-split (string-trim since-raw) "\n")))
+                           (since-rels (map (lambda (l) (car (reverse (string-split l "\t"))))
+                                            (filter (lambda (l) (not (string-prefix? "D" l))) since-rows)))
+                           (fresh-scheme (filter (lambda (r) (eq? (release-hot-kind r) 'scheme)) since-rels)))
+                      (if (null? fresh-scheme)
+                          (finish (string-append host ": no new Scheme since " last) #t)
+                          (let* ((all-raw (release--sh (string-append "git diff --name-status " (sh-quote base) " HEAD")))
+                                 (all-rows (filter (lambda (l) (> (string-length l) 2)) (string-split (string-trim all-raw) "\n")))
+                                 (all-rels (map (lambda (l) (car (reverse (string-split l "\t"))))
+                                                (filter (lambda (l) (not (string-prefix? "D" l))) all-rows)))
+                                 (scheme (filter (lambda (r) (eq? (release-hot-kind r) 'scheme)) all-rels))
+                                 (stage (string-append "/tmp/compos-hot-scheme-" head))
+                                 (copy (string-trim (release--sh (string-append
+                                         "git archive HEAD -- " (release--words scheme)
+                                         " | ssh " (sh-quote host) " " (sh-quote (string-append "rm -rf " stage " && mkdir -p " stage " && tar -x -C " stage))
+                                         " 2>&1")))))
+                            (if (not (equal? copy ""))
+                                (finish (string-append "Scheme copy to " host " failed: " copy) #f)
+                                (begin
+                                  (release--peer host (string-append
+                                    "(begin (define *compos-hot* 'running) (task-spawn (lambda () (set! *compos-hot* (release-overlay-apply! "
+                                    (release--lit stage) " " (release--lit scheme) " " (release--lit base) " " (release--lit version)
+                                    ")))) 'started)"))
+                                  (let* ((loaded (let wait ((n 0))
+                                                   (let ((r (release--peer host "*compos-hot*")))
+                                                     (cond ((pair? r) r)
+                                                           ((> n 90) '())
+                                                           (else (app-pause 1000) (wait (+ n 1)))))))
+                                         (failed (filter (lambda (r) (not (eq? (cadr r) 'ok))) loaded)))
+                                    (when (null? failed)
+                                      (release--peer host (string-append
+                                        "(write-file! (expand-file-name " (release--lit release--scheme-hot-marker) ") "
+                                        (release--lit (string-append base " " head)) ")")))
+                                    (finish (string-append host " Scheme hot-patched to " head ": "
+                                                           (number->string (length fresh-scheme)) " new ("
+                                                           (number->string (length scheme)) " in overlay)"
+                                                           (if (pair? failed)
+                                                               (string-append "; did not load: " (string-join (map car failed) ", "))
+                                                               ""))
+                                            #f)))))))))))))))
+
+(define-command "compos-hot-patch-peer" "Ship newly committed Scheme changes to release-hot-deploy-host without restarting it"
+  (lambda ()
+    (message (string-append "hot-patching Scheme on " release-hot-deploy-host "…"))
+    (release-hot-patch-peer! release-hot-deploy-host)))
+
 (define-command "compos-hot-deploy" "Ship the committed changes to release-hot-deploy-host without a release: Scheme live, Elixir compiled there, page files copied"
   (lambda ()
     (message (string-append "hot deploy to " release-hot-deploy-host "…"))
@@ -591,6 +668,7 @@
 (public! 'release-hot-kind "(release-hot-kind REL) -- how a hot deploy ships checkout file REL: scheme, elixir, priv, skip or release")
 (effects! '(write execute external))
 (public! 'release-hot-deploy! "(release-hot-deploy! HOST [K]) -- ship the committed changes since HOST's commit to HOST without a release; K gets the report")
+(public! 'release-hot-patch-peer! "(release-hot-patch-peer! [HOST [K]]) -- ship newly committed Scheme files since HOST's last Scheme hot-patch into HOST's live overlay with no restart; skips quietly when no Scheme files changed")
 
 (effects! '(write))
 (defvar 'release--overlay-booted #f "#t once this session loaded its overlay; the overlay's own release.scm must not load it again")

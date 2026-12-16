@@ -51,3 +51,18 @@
                       (check-equal! (release-overlay-boot!) '() "another commit loads nothing")
                       (check-false! (file-exists? (string-append state "/overlay/zzrel.scm")) "and clears the overlay")))))))))
       (t--rel-rm! root))))
+
+(deftest 'release-hot-patch-peer-skips-when-already-at-head
+  "release-hot-patch-peer! does nothing when the peer's scheme marker matches HEAD"
+  (lambda ()
+    (let ((got #f))
+      (with-stubs (list (list 'release--peer (lambda (host code)
+                                               (cond ((string-contains? code "release-stable-commit") "aaa1111")
+                                                     ((string-contains? code "release-running-version") "0.9.47")
+                                                     ((string-contains? code "hot-scheme-last") "aaa1111 bbb2222")
+                                                     (else #f))))
+                        (list 'release--sh (lambda (cmd) "bbb2222\n")))
+        (lambda ()
+          (let ((t (release-hot-patch-peer! "vidura" (lambda (r) (set! got r)))))
+            (task-await t 5000))))
+      (check-equal! got "vidura Scheme already at bbb2222" "already up to date"))))

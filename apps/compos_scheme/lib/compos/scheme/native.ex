@@ -37,7 +37,7 @@ defmodule Compos.Scheme.Native do
 
   # Bumped when the lowering changes, so a hot reload compiles new modules
   # instead of reusing the ones the old lowering loaded.
-  @version 7
+  @version 8
 
   # the lambdas a batch/1 queues, in the process dictionary
   @batch :compos_scheme_native_batch
@@ -158,32 +158,55 @@ defmodule Compos.Scheme.Native do
   defp compile_batch([]), do: %{}
 
   defp compile_batch(entries) do
-    mod = module_name("b", entries)
-
     # the k-th lambda of its top-level form: what source/1 finds again
-    {named, _} =
+    {jobs, _} =
       entries
       |> Enum.with_index()
       |> Enum.map_reduce(%{}, fn {{p, c, where}, i}, seen ->
         k = Map.get(seen, where, 0)
-        {{make_name(i), p, c, where && Tuple.insert_at(where, tuple_size(where), k)}, Map.put(seen, where, k + 1)}
+        {{i, p, c, where && Tuple.insert_at(where, tuple_size(where), k)}, Map.put(seen, where, k + 1)}
       end)
 
-    case load(mod, fn -> module(mod, named) end) do
-      {:ok, mod} -> Map.new(mod.compiled(), &{&1, {mod, make_name(&1)}})
-      :error -> %{}
+    # one module per lambda, named by the lambda alone: an edit or a line shift
+    # recompiles only the lambdas it changed. Misses compile on every core.
+    made =
+      case jobs do
+        [job] ->
+          [compile_one(job)]
+
+        _ ->
+          jobs
+          |> Task.async_stream(&compile_one/1, timeout: :infinity, max_concurrency: System.schedulers_online())
+          |> Enum.map(fn {:ok, r} -> r end)
+      end
+
+    for {i, m} <- made, m != nil, into: %{}, do: {i, m}
+  end
+
+  # a lambda with a place gets it at make time, so the module holds no line
+  defp compile_one({i, params, code, nil}) do
+    case compile(params, code) do
+      {:ok, made} -> {i, made}
+      :error -> {i, nil}
+    end
+  end
+
+  defp compile_one({i, params, code, place}) do
+    mod = module_name("f", [params, code])
+
+    case load(mod, fn -> module(mod, [{:make, params, code, :runtime}]) end) do
+      {:ok, mod} -> {i, {mod, :make, place}}
+      :error -> {i, nil}
     end
   rescue
     e in Unsupported ->
       Logger.debug("native: #{e.message}")
-      %{}
+      {i, nil}
 
     e ->
-      Logger.warning("native batch compile failed: #{Exception.message(e)}")
-      %{}
+      Logger.warning("native compile failed: #{Exception.message(e)}")
+      {i, nil}
   end
-
-  defp make_name(i), do: String.to_atom("make_" <> Integer.to_string(i))
 
   defp module_name(kind, term) do
     key = {@version, :erlang.system_info(:otp_release), term}
@@ -195,6 +218,9 @@ defmodule Compos.Scheme.Native do
   # the closure a compiled lambda node makes over ENV
   # ROOT is true when ENV is a root frame, where an inlined name is fixed
   # (Env.inlined_name?/1): a call to one there skips its lookup
+  # a lambda compiled apart from its place: the locator's parts are arguments
+  def make({mod, fun, {file, first, last, k}}, env, root), do: apply(mod, fun, [env, root, file, first, last, k])
+
   def make({mod, fun}, env, root) do
     if function_exported?(mod, fun, 2),
       do: apply(mod, fun, [env, root]),
@@ -315,10 +341,11 @@ defmodule Compos.Scheme.Native do
         try do
           ref = var()
           root = var()
+          {at, place} = if place == :runtime, do: runtime_place(), else: {[], place}
           ctx = %{vars: %{}, ref: ref, root: root, place: place, inner: inner_index(code), tail: true, fun: nil}
           {f, fdefs} = lambda_def(params, code, ctx)
-          make = :cerl.c_fun([ref, root], :cerl.c_letrec(fdefs, closure_tuple(f, params, code, ctx)))
-          {[{:cerl.c_fname(name, 2), make} | defs], [i | ok]}
+          make = :cerl.c_fun([ref, root | at], :cerl.c_letrec(fdefs, closure_tuple(f, params, code, ctx)))
+          {[{:cerl.c_fname(name, 2 + length(at)), make} | defs], [i | ok]}
         rescue
           e in Unsupported ->
             Logger.debug("native: #{e.message}")
@@ -394,19 +421,31 @@ defmodule Compos.Scheme.Native do
         :cerl.c_case(spread, [clause(list(vs), run)])
       end
 
-    entry = if calls?, do: :cerl.c_seq(call(Eval, :count_nesting!, [lit(source_of(code, ctx))]), bound), else: bound
+    entry = if calls?, do: :cerl.c_seq(call(Eval, :count_nesting!, [source_expr(code, ctx)]), bound), else: bound
     defs = [{f, :cerl.c_fun([args, fs], entry)}]
     {f, if(g, do: [{g, :cerl.c_fun(vs ++ [s], run)} | defs], else: defs)}
   end
 
   defp closure_tuple(f, params, code, ctx),
-    do: :cerl.c_tuple([atom(:closure), lit(params), :cerl.c_tuple([atom(:ncode), f, lit(source_of(code, ctx))]), ctx.ref])
+    do: :cerl.c_tuple([atom(:closure), lit(params), :cerl.c_tuple([atom(:ncode), f, source_expr(code, ctx)]), ctx.ref])
 
   # What a module keeps for the source of CODE. With a place, a locator
   # {:at, file, first, last, k, j, hash}: the j-th lambda inside (0 is
   # itself) the k-th top-level lambda of the form on those lines, and the
   # hash of its source, so a file changed since cannot answer wrong.
   # Without one (an eval with no file), the source itself.
+  # make's arguments for a place it gets when it runs: file, first, last, k
+  defp runtime_place do
+    vs = [var(), var(), var(), var()]
+    {vs, {:runtime, vs}}
+  end
+
+  # the source locator as an expression: built at make time for a runtime place
+  defp source_expr({:lcode, _body, source, _slots} = code, %{place: {:runtime, vs}} = ctx),
+    do: :cerl.c_tuple([atom(:at) | vs] ++ [lit(Map.get(ctx.inner, code, 0)), lit(:erlang.phash2(source))])
+
+  defp source_expr(code, ctx), do: lit(source_of(code, ctx))
+
   defp source_of({:lcode, _body, source, _slots} = code, %{place: {file, first, last, k}} = ctx),
     do: {:at, file, first, last, k, Map.get(ctx.inner, code, 0), :erlang.phash2(source)}
 

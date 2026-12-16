@@ -1208,9 +1208,16 @@
 ;;; name replaces the old handler, so a package reload does not stack
 ;;; duplicates.
 
-(block-on-click!
-  (lambda (buf id)
-    (if (run-hook-with-args-until-success 'block-click buf id) #t #f)))
+(define (block-click-dispatch! buf id)
+  (cond ((run-hook-with-args-until-success 'block-click buf id) #t)
+        ((and (string? id) (command-fn id))
+         (if (equal? (current-buffer) buf)
+             (run-command id)
+             (with-current-buffer buf (lambda () (run-command id))))
+         #t)
+        (else #f)))
+
+(block-on-click! (lambda (buf id) (block-click-dispatch! buf id)))
 
 (define-style! 'components "
 .c-section { font-family: var(--font-mono); font-size: .85em; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--dim-fg); padding: 12px 2px 6px; border-bottom: 1px solid var(--border-bg); }

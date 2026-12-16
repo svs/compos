@@ -151,3 +151,27 @@
               (minibuffer-cancel!))
             (lambda ()
               (when (minibuffer-active?) (minibuffer-cancel!)))))))))
+
+(deftest 'questions-page-answer-buttons-are-clickable
+  "clicking an option button or Other on a question page runs its answer command in that window"
+  (lambda ()
+    (t--questions-in-group
+      (lambda (g)
+        (let* ((id (t--questions-ask g))
+               (q (questions-get id))
+               (page (questions--page! q))
+               (win (active-window)))
+          (unwind-protect
+            (lambda ()
+              (window-set-buffer! win page)
+              (check-true! (block-click-dispatch! page "questions-pick-1") "option 1 button click handled")
+              (check-equal! (minibuffer-input) "Send" "option 1 button prefills option label")
+              (check-equal! (plist-get (minibuffer-state) 'anchor) win "option 1 prompt anchors in the question window")
+              (minibuffer-cancel!)
+              (check-true! (block-click-dispatch! page "questions-answer") "Other button click handled")
+              (check-equal! (minibuffer-input) "" "Other button opens empty prompt")
+              (check-equal! (plist-get (minibuffer-state) 'anchor) win "Other prompt anchors in the question window")
+              (minibuffer-cancel!))
+            (lambda ()
+              (when (minibuffer-active?) (minibuffer-cancel!))
+              (when (buffer-known? page) (buffer-kill! page)))))))))

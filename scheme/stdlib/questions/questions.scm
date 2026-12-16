@@ -474,8 +474,11 @@
       (if (plist-get q 'suggest) (list (questions--group "Suggestion" (list (questions--line "c-prose" (plist-get q 'suggest))))) '())
       (if (pair? (plist-get q 'options))
           (list (questions--group "What each answer does"
-                  (map (lambda (o n) (component 'ui/row (list 'segs (list (list "c-strong" (string-append (number->string n) "  " (car o)))
-                                                                          (list "" (string-append "   " (cadr o)))))))
+                  (map (lambda (o n)
+                         (component 'ui/row
+                           (append (list 'segs (list (list "c-strong" (string-append (number->string n) "  " (car o)))
+                                                     (list "" (string-append "   " (cadr o)))))
+                                   (if (plist-get q 'open) (list 'click (questions--pick-command n)) '()))))
                        (take-n (plist-get q 'options) 9) (take-n questions--digits (min 9 (length (plist-get q 'options)))))))
           '())
       (if (pair? (plist-get q 'facts))

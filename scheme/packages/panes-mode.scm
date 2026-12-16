@@ -54,9 +54,18 @@
   "Groups are sealed: a buffer another group holds never enters the
    model of G, whatever window showed it when the layout changed. A
    buffer of no group stays. Only a string G seals; another key keeps
-   LAYOUT as it is."
+   LAYOUT as it is. meta.db answers for every buffer in one query; a
+   buffer it does not place in G asks the buffer itself, so the answer
+   is the buffer's own while big stacks stay cheap."
   (if (string? g)
-      (panes-validate layout (lambda (b) (or (not (buffer-group b)) (buffer-in-group? b g))))
+      (let* ((bs (panes--uniq (append (panes-buffers layout) (panes-hidden-buffers layout))))
+             (rows (cadr (meta-query (list 'names bs 'fields '(group) 'limit (+ 10 (length bs)))))))
+        (panes-validate layout
+                        (lambda (b)
+                          (let ((r (assoc b rows)))
+                            (or (and r (or (not (cadr r)) (equal? (cadr r) g)))
+                                (not (buffer-group b))
+                                (buffer-in-group? b g))))))
       layout))
 
 (define (panes--layout-store! g layout)
@@ -1585,6 +1594,31 @@
                 (at (list-ref cols ci) (+ ri (if (equal? dir 'down) 1 -1))))
                (else #f)))))
 
+(define (panes--focus-only! layout)
+  "LAYOUT, which differs from the model only in its focus, becomes the
+   model and its focused pane's window is selected. Moving the focus
+   changes no stack, so nothing is checked, sealed or arranged: on
+   vidura panes-apply! spent ~200 ms of each Cmd-L/R on the group seal
+   of 282 buffers. #f when the focused pane's window is not on screen,
+   for panes-apply! to draw it."
+  (let* ((handles (map (lambda (i) (if (pair? i) (car i) i)) (panes--pane-handles layout)))
+         (target (and (pair? handles) (panes--focus-handle layout handles))))
+    (and target (window-exists? target)
+         (let ((g (panes--group-key)))
+           (set-frame-local! 'panes-layouts (alist-put (panes--store) (or g 'none) layout))
+           (when (and (string? g) (group-resolve-id g) (not (panes-frame-layout)))
+             (group-layout-set! g layout))
+           (when (boundp 'panes-history-note!) (panes-history-note! layout))
+           (set! panes--applying #t)
+           (unwind-protect
+             (lambda () (unless (equal? (active-window) target) (select-window! target)))
+             (lambda () (set! panes--applying #f)))
+           layout))))
+
+(define (panes--focus! layout)
+  "The focus moved: the short way when its window is on screen."
+  (or (panes--focus-only! layout) (panes-apply! layout)))
+
 (define (focus-move! dir)
   "The focus goes to the pane DIR; at the edge it goes to the sidebar on
    that edge (sidebar.scm), else a message. From the sidebar, the way
@@ -1595,11 +1629,11 @@
         (if (and (member dir '(left right)) (not (equal? dir edge)))
             (let* ((l (panes--ensure-layout!)) (ids (panes-pane-ids l)))
               (when (pair? ids)
-                (panes-apply! (panes-set-focus l (if (equal? edge 'left) (car ids) (car (reverse ids)))))
+                (panes--focus! (panes-set-focus l (if (equal? edge 'left) (car ids) (car (reverse ids)))))
                 (chat-snap-to-input!)))
             (message (string-append "No window " (symbol->string dir))))
         (let* ((l (panes--ensure-layout!)) (to (panes--pane-toward l dir)))
-          (cond (to (panes-apply! (panes-set-focus l to)) (chat-snap-to-input!))
+          (cond (to (panes--focus! (panes-set-focus l to)) (chat-snap-to-input!))
                 ((and side (equal? dir edge))
                  (set-frame-local! 'sidebar-return (active-window))
                  (select-window! side))

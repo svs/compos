@@ -1088,6 +1088,11 @@ body.unfocused .window.active .cursor {
 .app-preview {
   flex: 1; width: 100%; min-height: 0; border: 0; background: var(--app-canvas);
 }
+/* a live web page: the shell's native view lies over the host, else the
+   iframe fills it */
+.web-host { flex: 1; width: 100%; min-height: 0; display: flex; background: var(--app-canvas); }
+.web-host > .web-slot { flex: 1; display: flex; min-height: 0; }
+.web-preview { flex: 1; width: 100%; min-height: 0; border: 0; }
 .region { background: var(--region-bg); }
 .region.cursor { background: var(--cursor-bg); color: var(--window-bg); }
 .window.inactive .region.cursor { background: var(--region-bg); color: inherit; box-shadow: inset 0 0 0 1px var(--cursor-bg); }

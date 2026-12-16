@@ -8,7 +8,8 @@ description = "Desktop shell for compos.el — a thin Tauri client over the edit
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+# unstable: more than one webview in a window, for the native web view
+tauri = { version = "2", features = ["unstable"] }
 tauri-plugin-dialog = "2"
 
 # the Dock icon: each daemon's shell wears that daemon's logo

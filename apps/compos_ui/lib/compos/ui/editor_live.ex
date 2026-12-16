@@ -39,6 +39,14 @@ defmodule Compos.Ui.EditorLive do
       # frame displays — the group it stands in, for one.
       Input.run(fid, fn -> Compos.Core.Session.call_named("frame-attached!", []) end)
 
+      # the desktop shell draws a live web page as a native web view, which
+      # no site can refuse: browse need not ask the site whether it frames
+      if get_connect_params(socket)["native_web"] do
+        Input.run(fid, fn ->
+          Compos.Core.Session.eval("(when (boundp 'web-native-frame!) (web-native-frame! (selected-frame)))")
+        end)
+      end
+
       # ?layout=single: this frame keeps one window whatever its group's
       # layout holds, as the extension's side panel does. Before the link,
       # so the buffer opens into that one window.
@@ -2658,18 +2666,19 @@ defmodule Compos.Ui.EditorLive do
         </c-preview>
       <% else %>
       <%= if @node.render_mode == "web" and is_binary(@node.web_url) do %>
-        <%!-- A web page in its own origin, as a tab would hold it. The
-             browser refuses it every reach into this page; a site that
-             forbids framing shows the browser's refusal, and o opens it in
-             the real browser. --%>
+        <%!-- A live web page. The NativeWeb hook lays the desktop shell's
+             native web view over the host, which no site can refuse; in a
+             browser tab it puts an iframe in the ignored slot, and a site
+             that forbids framing shows the browser's refusal there. --%>
         <c-preview kind="web" source={@node.web_url} buffer={@node.buffer} style="display: contents">
-        <iframe
-          class="app-preview"
-          src={@node.web_url}
-          sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-modals"
-          referrerpolicy="no-referrer"
-          title={@node.buffer}
-        ></iframe>
+        <c-page
+          class="web-host"
+          id={"web-#{@node.id}"}
+          phx-hook="NativeWeb"
+          data-win={@node.id}
+          data-url={@node.web_url}
+          data-buffer={@node.buffer}
+        ><c-card class="web-slot" id={"web-#{@node.id}-slot"} phx-update="ignore"></c-card></c-page>
         </c-preview>
       <% else %>
       <%= if @node.render_mode == "app" and Map.has_key?(@node, :app_url) do %>

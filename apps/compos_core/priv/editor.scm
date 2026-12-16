@@ -856,6 +856,23 @@
          (buffer-mark-dirty! buf key)
          #f)))
 
+;; Like buffer-when-shown!, but strictly visible in some window of some frame.
+;; An agent or background job running with BUF current must not paint a hidden buffer.
+(define (buffer-when-visible! buf key thunk)
+  (cond ((not (buffer-exists? buf)) #f)
+        ((buffer-shown? buf)
+         (buffer-set-local! buf 'shown-thunks
+           (alist-delete (or (buffer-local-value 'shown-thunks buf) '()) key))
+         (buffer-clear-dirty! buf key)
+         (thunk)
+         #t)
+        (else
+         (desktop-skip! buf 'shown-thunks)
+         (buffer-set-local! buf 'shown-thunks
+           (alist-put (or (buffer-local-value 'shown-thunks buf) '()) key thunk))
+         (buffer-mark-dirty! buf key)
+         #f)))
+
 (define (buffer-request-refresh! buf key thunk)
   ;; Sources request a reload; a 500 ms tick consumes the latest request.
   ;; Hidden buffers retain their request until shown. No source data is copied.
@@ -4798,9 +4815,11 @@
     (when old (remove-on-change! (cadr old)))
     (set! *font-lock-hooks* (alist-put *font-lock-hooks* buf (on-change! buf
                     (lambda (pos inserted deleted source)
-                      (unless (equal? source "locals") (font-lock-refontify! buf)))
+                      (unless (equal? source "locals")
+                        (buffer-when-visible! buf 'font-lock
+                          (lambda () (font-lock-refontify! buf)))))
                     'eager)))
-    (font-lock-refontify! buf)))
+    (buffer-when-shown! buf 'font-lock (lambda () (font-lock-refontify! buf)))))
 
 (define (font-lock-disable! buf)
   (let ((old (assoc buf *font-lock-hooks*)))
@@ -7328,13 +7347,11 @@
 
 (define-command "buffer-unselect-all" "Clear selection on every buffer"
   (lambda ()
-    (let ((cleared 0))
+    (let* ((targets (buffer-find '(selected #t awake #t)))
+           (cleared (length targets)))
       (for-each
-        (lambda (buf)
-          (when (buffer-local-value 'buffer-selected buf)
-            (buffer-set-local! buf 'buffer-selected #f)
-            (set! cleared (+ cleared 1))))
-        (buffer-list))
+        (lambda (buf) (buffer-set-local! buf 'buffer-selected #f))
+        targets)
       (message (string-append "Unselected " (number->string cleared)
                              " buffer" (if (= cleared 1) "" "s"))))))
 
@@ -8214,6 +8231,8 @@
 (public! 'buffer-request-refresh! "(buffer-request-refresh! BUF KEY THUNK) - coalesce reload requests by KEY; run the latest THUNK on the UI lane when BUF is visible")
 (catalog-meta! 'function "buffer-request-refresh!" 'domain 'buffers 'effects '(write execute))
 (public! 'buffer-when-shown! "(buffer-when-shown! BUF KEY THUNK [NOW?]) — run THUNK now when BUF is shown (or NOW?), else keep the newest THUNK for KEY and run it once when a window shows BUF")
+(public! 'buffer-when-visible! "(buffer-when-visible! BUF KEY THUNK) - run THUNK now only when a window shows BUF, else keep the newest THUNK for KEY and run it once when shown")
+(catalog-meta! 'function "buffer-when-visible!" 'domain 'buffers 'effects '(write execute))
 (public! 'buffer-dirty? "(buffer-dirty? BUF [KEY]) — #t when BUF has pending refresh work, KEY's or any")
 (public! 'buffer-clear-dirty! "(buffer-clear-dirty! BUF KEY) — drop KEY's pending work; the package did it another way")
 (public! 'buffer-refresh-pending! "(buffer-refresh-pending! BUF) — run buffer-refresh-hook for BUF's pending keys now and clear them")
@@ -8412,8 +8431,8 @@
   fn)
 
 (define (jit-lock-refontify-all!)
-  "(jit-lock-refontify-all!) - make every buffer fontify its drawn lines again"
-  (for-each jit-lock-refontify! (buffer-list)))
+  "(jit-lock-refontify-all!) - make visible buffers fontify their drawn lines now, and hidden ones when shown"
+  (buffer-invalidate-all! 'jit-lock jit-lock-refontify!))
 
 (public! 'jit-lock-register! "(jit-lock-register! FN) — call FN with (BUF START END) for each range a window draws, once per edit of that range")
 (public! 'jit-lock-unregister! "(jit-lock-unregister! FN) — stop calling FN for drawn ranges")

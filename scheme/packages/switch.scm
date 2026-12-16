@@ -44,9 +44,14 @@
 ;; remembered list (project.scm learns one from every visited file),
 ;; plus any root an open buffer implies. A switch founds its group.
 (define (switch-project-roots)
-  (let ((gs (group-names)))
-    (let loop ((cs (append (known-projects)
-                           (map buffer-project-root (buffer-list))))
+  (let* ((gs (group-names))
+         (from-db (map (lambda (r)
+                         (let ((p (cadr r)))
+                           (if (and (string? p) (not (equal? p "")))
+                               (buffer-project-root (car r))
+                               #f)))
+                       (cadr (buffer-rows '(has-path #t fields (project)))))))
+    (let loop ((cs (append (known-projects) from-db))
                (out '()))
       (if (null? cs)
           (reverse out)
@@ -634,7 +639,7 @@
     'match switch-match?
     ;; C-x k kills a buffer from anywhere, and a chat can end on its own:
     ;; the count moves, the list re-renders
-    'stamp (lambda (buf) (length (buffer-list-mru)))
+    'stamp (lambda (buf) (car (buffer-rows '(limit 0))))
     'columns (lambda (buf)
                (list (list "" 1)
                      (list "buffer" #f)
@@ -735,11 +740,7 @@
 ;; every buffer for the candidate panel, and that cost 800ms the table
 ;; never shows.
 (define (switch-prompt-buffers here my-group win)
-  (let* ((bufs (filter (lambda (b)
-                         (and (not (string-prefix? " " b))
-                              (not (equal? b *switch-buffer*))
-                              (not (buffer-context-only? b))))
-                       (buffer-list-mru)))
+  (let* ((bufs (map car (cadr (buffer-rows (list 'sort 'recent 'exclude-names (list *switch-buffer*))))))
          (rest (filter (lambda (b) (not (equal? b here))) bufs)))
     (append rest (if (member here bufs) (list here) '()))))
 

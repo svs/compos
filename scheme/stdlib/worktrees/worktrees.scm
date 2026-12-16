@@ -94,13 +94,14 @@
 ;; Git remains the source of truth. The reminder therefore survives reloads
 ;; without another persistent buffer local.
 (define (workspace--buffers workspace)
-  (filter (lambda (b) (equal? (buffer-local-value 'workspace-root b) workspace))
-          (buffer-list)))
+  (if (string? workspace)
+      (buffer-find (list 'workspace-roots (list workspace) 'awake #t))
+      '()))
 
 (define (workspace--unsaved workspace)
-  (length
-    (filter (lambda (b) (and (buffer-path b) (buffer-modified? b)))
-            (workspace--buffers workspace))))
+  (if (string? workspace)
+      (car (buffer-rows (list 'workspace-roots (list workspace) 'has-path #t 'modified #t 'hidden #t 'context-only #t 'limit 0)))
+      0))
 
 ;;; --- workspace LLM defaults --------------------------------------------------
 
@@ -121,10 +122,10 @@
 
 (define (workspace--llm-defaults workspace)
   (let ((sources
-          (filter (lambda (b)
-                    (and (equal? (buffer-local-value 'workspace-root b) workspace)
-                         (pair? (buffer-local-value 'workspace-llm-defaults b))))
-                  (buffer-list-mru))))
+          (filter (lambda (b) (pair? (buffer-local-value 'workspace-llm-defaults b)))
+                  (if (string? workspace)
+                      (map car (cadr (buffer-rows (list 'workspace-roots (list workspace) 'sort 'recent 'hidden #t 'context-only #t))))
+                      '()))))
     (and (pair? sources) (buffer-local-value 'workspace-llm-defaults (car sources)))))
 
 (define (workspace-llm-defaults-note! buf)
@@ -133,9 +134,8 @@
       (let ((defaults (workspace--llm-defaults-from buf)))
         (for-each
           (lambda (b)
-            (when (equal? (buffer-local-value 'workspace-root b) workspace)
-              (buffer-set-local! b 'workspace-llm-defaults defaults)))
-          (buffer-list))
+            (buffer-set-local! b 'workspace-llm-defaults defaults))
+          (workspace--buffers workspace))
         defaults))))
 
 (define (workspace--apply-llm-defaults! chat defaults)
@@ -236,11 +236,10 @@
 (define (worktree-mode--refresh-workspace! workspace)
   (for-each
     (lambda (b)
-      (when (equal? (buffer-local-value 'workspace-root b) workspace)
-        (unless (minor-mode-on? b "worktree-mode")
-          (enable-minor-mode! b "worktree-mode"))
-        (worktree-mode--apply! b)))
-    (buffer-list)))
+      (unless (minor-mode-on? b "worktree-mode")
+        (enable-minor-mode! b "worktree-mode"))
+      (worktree-mode--apply! b))
+    (workspace--buffers workspace)))
 
 (define (worktree-mode--maybe-enable! buf)
   (let ((checkout (git-root (buffer-directory buf))))
@@ -407,11 +406,11 @@
          (substring b 6 (string-length b)))))
 
 (define (worktree--chat path)
-  (let ((hits
-          (filter (lambda (b)
-                    (and (chat-buffer? b)
-                         (equal? (buffer-local-value 'workspace-root b) path)))
-                  (buffer-list-mru))))
+  (let ((hits (if (string? path)
+                  (map car (cadr (buffer-rows (list 'modes (mode-family "chat-mode")
+                                                    'workspace-roots (list path)
+                                                    'sort 'recent 'context-only #t 'limit 1))))
+                  '())))
     (if (pair? hits) (car hits) #f)))
 
 (define (worktree--agent-status chat slug)
@@ -752,11 +751,10 @@
         (daemon-name-workspace! workspace (workspace--project-name project) name))
       (for-each
         (lambda (b)
-          (when (equal? (buffer-local-value 'workspace-root b) workspace)
-            (buffer-set-local! b 'workspace-name name)
-            (when (minor-mode-on? b "worktree-mode")
-              (worktree-mode--apply! b))))
-        (buffer-list)))
+          (buffer-set-local! b 'workspace-name name)
+          (when (minor-mode-on? b "worktree-mode")
+            (worktree-mode--apply! b)))
+        (workspace--buffers workspace)))
     name))
 
 (define (worktree--next-task-name root)

@@ -1296,7 +1296,7 @@
 
 (define (agent-claimed-slugs)
   (filter (lambda (s) s)
-          (map (lambda (b) (buffer-local-value 'agent-slug b)) (buffer-list))))
+          (map cadr (cadr (buffer-rows '(agents #t hidden #t context-only #t fields (agent)))))))
 
 (define (agent-chat-buffer slug) (string-append "*chat:" slug "*"))
 

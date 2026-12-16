@@ -53,3 +53,23 @@
       (with-current-buffer buf (lambda () (run-command "hl-line-mode")))
       (check-true! (hl-line-on? buf) "on again")
       (buffer-kill! buf))))
+
+(deftest 'buffer-when-visible-defers-hidden-even-when-current
+  "a background with-current-buffer call on a hidden buffer defers until shown"
+  (lambda ()
+    (let ((shown (test-buffer! "zz-fl-shown" "a\n"))
+          (hidden (test-buffer! "zz-fl-hidden" "b\n"))
+          (ran 0))
+      (delete-other-windows!)
+      (switch-to-buffer! shown)
+      (with-current-buffer hidden
+        (lambda ()
+          (buffer-when-visible! hidden 'zz-vis-test (lambda () (set! ran (+ ran 1))))))
+      (check-equal! ran 0 "did not run while hidden even though current")
+      (check-true! (buffer-dirty? hidden 'zz-vis-test) "marked dirty")
+      (switch-to-buffer! hidden)
+      (buffer-refresh-pending! hidden)
+      (check-equal! ran 1 "ran once when shown")
+      (switch-to-buffer! shown)
+      (buffer-kill! hidden)
+      (buffer-kill! shown))))

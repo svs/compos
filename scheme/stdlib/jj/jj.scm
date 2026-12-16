@@ -274,7 +274,7 @@
   (jj-read-line! root)
   ;; the chat that caused the commit watches it go by too
   (let ((chat (and slug (boundp 'agent-buf) (agent-buf slug))))
-    (let loop ((bufs (append (map cadr (window-list)) (if chat (list chat) '())))
+    (let loop ((bufs (append (visible-buffers-all) (if chat (list chat) '())))
                  (done '()))
         (when (pair? bufs)
           (let ((b (car bufs)))

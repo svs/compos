@@ -1387,7 +1387,7 @@
   (when (buffer-exists? buf)
     (unless-buffer-gone buf
       (lambda ()
-        (if (member buf (map cadr (window-list-all)))
+        (if (buffer-shown? buf)
             (dashboard--render! buf)
             (buffer-mark-dirty! buf 'dashboard))))))
 
@@ -1509,7 +1509,7 @@
 ;; when what it shows changed: after a command, and when a mode goes on or
 ;; off by any road (a click, M-x, Scheme), not only by a key.
 (define (dash--panel-sync! buf)
-  (when (and (buffer-exists? buf) (modeline-cache-get buf 'expanded))
+  (when (and (buffer-exists? buf) (buffer-shown? buf) (modeline-cache-get buf 'expanded))
     (let ((fp (dash--fingerprint buf)))
       (unless (equal? fp (modeline-cache-get buf 'dash-fp))
         (modeline-cache-set! buf 'dash-fp fp 'dash-blocks (dashboard-blocks buf))))))

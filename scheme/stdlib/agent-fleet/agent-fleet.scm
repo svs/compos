@@ -18,8 +18,9 @@
 
 
 (define (agent-threads)
-  (map (lambda (b) (list (buffer-local-value 'agent-slug b) (chat-row-status b)))
-       (filter (lambda (b) (buffer-local-value 'agent-slug b)) (chat-list-bufs))))
+  (map (lambda (r) (list (cadr r) (agent-status (cadr r))))
+       (filter (lambda (r) (cadr r))
+               (cadr (buffer-rows '(agents #t context-only #t sort recent fields (agent)))))))
 
 (define (agent-status-rank s)
   (cond ((equal? s 'needs_attention) 0)
@@ -103,7 +104,7 @@
   ;; every open chat's log, from one read of the chats' locals: a chat's
   ;; log lies in its group's folder, and each folder is looked up once
   (let ((known (group-ids)) (dirs '()))
-    (let loop ((rows (buffer-read-many (chat-list-bufs) '() '(chat-log-id group-id mode-name)))
+    (let loop ((rows (cadr (buffer-rows (list 'modes (mode-family "chat-mode") 'agents #t 'context-only #t 'fields '(chat-log-id group mode)))))
                (acc '()))
       (if (null? rows)
           acc
@@ -363,15 +364,17 @@
 (define (chats-unattached names)
   (if (null? names)
       '()
-      (let ((todo-idx (chats-todo-index))
-            (rows (buffer-read-many names '() '(relations chat-id))))
-        (map car
-             (filter (lambda (r)
-                       (let ((rels (nth 1 r))
-                             (cid (nth 2 r)))
-                         (not (or (chats--rels-attached? rels)
-                                  (and (string? cid) (assoc cid todo-idx))))))
-                     rows)))))
+      (let* ((todo-idx (chats-todo-index))
+             (by-name (cadr (buffer-rows (list 'names names 'hidden #t 'context-only #t 'fields '(attached chat-id))))))
+        (filter (lambda (name)
+                  (let ((r (assoc name by-name)))
+                    (if r
+                        (let ((att (nth 1 r))
+                              (cid (nth 2 r)))
+                          (not (or att
+                                   (and (string? cid) (assoc cid todo-idx)))))
+                        #t)))
+                names))))
 (public! 'chats-unattached "(chats-unattached NAMES) -- the chat buffer names in NAMES that are attached to no buffer and no task")
 (catalog-meta! 'function "chats-unattached" 'domain 'chat 'effects '(read))
 
@@ -974,7 +977,7 @@
 ;; local survives a daemon restart the way chat-turn-active does. So a
 ;; restart between the two commands loses nothing.
 (define (chats-was-running-bufs)
-  (filter (lambda (b) (buffer-local-value 'chat-was-running b)) (chat-list-bufs)))
+  (map car (cadr (buffer-rows (list 'modes (mode-family "chat-mode") 'agents #t 'context-only #t 'chat-was-running #t)))))
 
 (define-command "chats-stop-all"
   "Stop every chat runtime and keep the transcripts"
@@ -1153,11 +1156,9 @@
 
 
 (define (agents-attention)
-  (let loop ((ts (agent-threads)) (acc '()))
-    (cond ((null? ts) (reverse acc))
-          ((equal? (car (cdr (car ts))) 'needs_attention)
-           (loop (cdr ts) (cons (car (car ts)) acc)))
-          (else (loop (cdr ts) acc)))))
+  ;; Only live agent runtimes can need attention; never scan all chat buffers per event batch.
+  (filter (lambda (slug) (equal? (agent-status slug) 'needs_attention))
+          (agent-list)))
 
 (define *agents-attention-last* #f)
 
@@ -1728,7 +1729,7 @@
 (define (chat-finder--live-paths)
   ;; ((PATH BUF) ...) for every open chat
   (let ((known (group-ids)))
-    (let loop ((rows (buffer-read-many (chat-list-bufs) '() '(chat-log-id group-id mode-name))) (acc '()))
+    (let loop ((rows (cadr (buffer-rows (list 'modes (mode-family "chat-mode") 'agents #t 'context-only #t 'fields '(chat-log-id group mode))))) (acc '()))
       (if (null? rows)
           acc
           (let* ((row (car rows)) (id (nth 1 row)) (gid (nth 2 row)))

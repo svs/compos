@@ -262,22 +262,28 @@
 ;; return pointer so `C-c s` keeps toggling. The same applies to the way back
 ;; out of a project scratch.
 (define (scratch--buffer-renamed! old new)
-  (for-each
-    (lambda (b)
-      (when (equal? (buffer-local-value 'scratch-buffer b) old)
-        (buffer-set-local! b 'scratch-buffer new))
-      (when (equal? (buffer-local-value 'scratch-from b) old)
-        (buffer-set-local! b 'scratch-from new)))
-    (buffer-list))
-  (buffer-set-local! new 'scratch-buffer
-    (if (equal? (buffer-local-value 'scratch-buffer new) old)
-        new
-        (buffer-local-value 'scratch-buffer new)))
-  (for-each
-    (lambda (b)
-      (when (equal? (buffer-local-value 'project-scratch-from b) old)
-        (buffer-set-local! b 'project-scratch-from new)))
-    (buffer-list)))
+  (when (equal? (buffer-local-value 'scratch-buffer new) old)
+    (buffer-set-local! new 'scratch-buffer new))
+  (let* ((g (buffer-group new))
+         (peers (if g (group-buffers g) '()))
+         (scratch-buf (buffer-local-value 'scratch-buffer new))
+         (targets (if (and (string? scratch-buf) (buffer-exists? scratch-buf) (not (member scratch-buf peers)))
+                      (cons scratch-buf peers)
+                      peers)))
+    (for-each
+      (lambda (b)
+        (when (equal? (buffer-local-value 'scratch-buffer b) old)
+          (buffer-set-local! b 'scratch-buffer new))
+        (when (equal? (buffer-local-value 'scratch-from b) old)
+          (buffer-set-local! b 'scratch-from new))
+        (when (equal? (buffer-local-value 'project-scratch-from b) old)
+          (buffer-set-local! b 'project-scratch-from new)))
+      targets)
+    (for-each
+      (lambda (b)
+        (when (equal? (buffer-local-value 'project-scratch-from b) old)
+          (buffer-set-local! b 'project-scratch-from new)))
+      (buffer-find '(modes ("scratch-mode") awake #t)))))
 (add-hook! 'buffer-renamed-hook 'scratch--buffer-renamed!)
 
 ;; Desktop restore and hot reload can expose the old one-hop owner relation.

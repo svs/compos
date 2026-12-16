@@ -280,22 +280,24 @@
     (set! *goto-address-hooks* (alist-put *goto-address-hooks* buf (on-change! buf
                     (lambda (pos inserted deleted source)
                       (unless (equal? source "locals")
-                        (goto-address-repaint! buf pos inserted))))))
-    ;; the first paint reads the whole buffer once. A small buffer paints
-    ;; now. A large one paints a moment later through debounce!, a timer
-    ;; that lands on the UI lane after this call returns: a task here
-    ;; would call the Session back, and at boot the Session is the caller
-    ;; (the await_boot self-call). A buffer past the first-paint size gets
-    ;; its links as its lines change instead.
-    (let ((size (buffer-size buf)))
-      (cond ((<= size goto-address-small-bytes) (goto-address-paint! buf))
-            ((<= size goto-address-first-paint-bytes)
-             (debounce! (string-append "goto-address:" buf) 50
-                        (lambda (b)
-                          (run-on-lane! (string-append "goto-address:" b)
-                            (lambda () (goto-address-paint! b))))
-                        buf))
-            (else #f)))))
+                        (if (buffer-shown? buf)
+                            (goto-address-repaint! buf pos inserted)
+                            (buffer-when-visible! buf 'goto-address
+                              (lambda () (goto-address-paint! buf)))))))))
+    ;; Paint only while a window shows BUF; hidden buffers paint once on show.
+    (if (buffer-shown? buf)
+        (let ((size (buffer-size buf)))
+          (cond ((<= size goto-address-small-bytes) (goto-address-paint! buf))
+                ((<= size goto-address-first-paint-bytes)
+                 (debounce! (string-append "goto-address:" buf) 50
+                            (lambda (b)
+                              (when (buffer-shown? b)
+                                (run-on-lane! (string-append "goto-address:" b)
+                                  (lambda () (goto-address-paint! b)))))
+                            buf))
+                (else #f)))
+        (buffer-when-visible! buf 'goto-address
+          (lambda () (goto-address-paint! buf))))))
 
 (define (goto-address-unwatch! buf)
   (let ((old (assoc buf *goto-address-hooks*)))
@@ -473,5 +475,5 @@
 (public! 'goto-address-href-at
   "(goto-address-href-at BUF POS) — the link target under byte POS, or #f")
 
-;; the buffers that exist already, at boot and on a reload
-(for-each goto-address--new-buffer! (buffer-list))
+;; only the buffers visible now; hidden ones join on buffer-shown-hook
+(for-each goto-address--new-buffer! (visible-buffers-all))

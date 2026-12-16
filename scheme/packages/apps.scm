@@ -32,7 +32,7 @@
 ;; point: a detail nobody is looking at is still part of the app, and
 ;; leaving it behind splits the instance across two groups.
 (define (app-buffers id)
-  (and id (filter (lambda (buf) (equal? (app-id buf) id)) (buffer-list))))
+  (and id (buffer-find (list 'app-ids (list id) 'awake #t))))
 
 ;; ((WINDOW-ID BUFFER-NAME) ...), the shape window-list answers, for the
 ;; instance's visible windows alone. This is for layout work; a move
@@ -307,11 +307,14 @@
 (define (app--ids keep?)
   ;; every app with a buffer KEEP? takes, the one of this buffer first
   (let* ((here (app-id (current-buffer)))
+         (rows (cadr (buffer-rows '(has-app #t hidden #t context-only #t fields (app-id)))))
          (ids (reverse
-               (fold (lambda (acc buf)
-                       (let ((id (app-id buf)))
-                         (if (and id (keep? buf) (not (member id acc))) (cons id acc) acc)))
-                     '() (buffer-list)))))
+               (fold (lambda (acc row)
+                       (let ((buf (car row)) (id (cadr row)))
+                         (if (and id (buffer-exists? buf) (keep? buf) (not (member id acc)))
+                             (cons id acc)
+                             acc)))
+                     '() rows))))
     (if (member here ids) (cons here (filter (lambda (i) (not (equal? i here))) ids)) ids)))
 
 (define (app--choose prompt ids none then)

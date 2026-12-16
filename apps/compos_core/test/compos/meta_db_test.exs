@@ -115,4 +115,73 @@ defmodule Compos.Core.MetaDbTest do
 
     assert Enum.sort(Enum.map(excluded, &hd/1)) == Enum.sort([file_buf, plain_buf])
   end
+
+  test "query projects and filters extended listing metadata columns" do
+    MetaDb.ensure_started()
+    n = System.unique_integer([:positive])
+    buf = "zz-mdb-ext-#{n}"
+    Compos.Core.create_buffer(buf)
+    Buffer.append(buf, "hello world")
+
+    Buffer.set_locals(buf, %{
+      "chat-summary" => "brief summary",
+      "chat-log-id" => "log-#{n}",
+      "chat-log-size" => 4096,
+      "subagent-parent" => "a0",
+      "workspace-root" => "/tmp/ws-#{n}",
+      "app-id" => "app:#{n}",
+      "render-mode" => "app",
+      "chat-was-running" => true,
+      "buffer-selected" => true,
+      "relations" => [
+        [{:sym, "owner"}, "*parent*", []],
+        [{:sym, "companion"}, "*doc*", []]
+      ]
+    })
+
+    assert {1,
+            [[
+              ^buf,
+              11,
+              "brief summary",
+              log_id,
+              4096,
+              "a0",
+              ws,
+              app,
+              "app",
+              "*parent*",
+              true,
+              true,
+              true
+            ]]} =
+             MetaDb.query(%{
+               "names" => [buf],
+               "fields" => [
+                 "size",
+                 "summary",
+                 "chat-log-id",
+                 "chat-log-size",
+                 "subagent-parent",
+                 "workspace-root",
+                 "app-id",
+                 "render-mode",
+                 "owner-parent",
+                 "attached",
+                 "chat-was-running",
+                 "buffer-selected"
+               ]
+             })
+
+    assert log_id == "log-#{n}"
+    assert ws == "/tmp/ws-#{n}"
+    assert app == "app:#{n}"
+
+    assert {1, [[^buf]]} = MetaDb.query(%{"names" => [buf], "workspace-roots" => [ws]})
+    assert {1, [[^buf]]} = MetaDb.query(%{"names" => [buf], "app-ids" => [app]})
+    assert {1, [[^buf]]} = MetaDb.query(%{"names" => [buf], "has-app" => true})
+    assert {1, [[^buf]]} = MetaDb.query(%{"names" => [buf], "render-modes" => ["app"]})
+    assert {1, [[^buf]]} = MetaDb.query(%{"names" => [buf], "chat-was-running" => true})
+    assert {1, [[^buf]]} = MetaDb.query(%{"names" => [buf], "selected" => true})
+  end
 end

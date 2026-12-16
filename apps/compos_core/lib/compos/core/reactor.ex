@@ -29,7 +29,7 @@ defmodule Compos.Core.Reactor do
 
   require Logger
 
-  alias Compos.Core.{Buffer, Editor, Events}
+  alias Compos.Core.{Buffer, Editor, Events, MetaDb}
 
   defstruct rules: %{}, by_buffer: %{}, next_id: 1, scope: :idle
 
@@ -264,6 +264,9 @@ defmodule Compos.Core.Reactor do
   # on screen. One Task asks which, never the Reactor: a busy Editor answers
   # in seconds, and every on_change queued behind it. Changes that land while
   # the Task asks make it ask once more.
+  # Locals never change which buffers a window shows; skip the scope task.
+  def handle_info({:editor_change, :locals}, state), do: {:noreply, state}
+
   def handle_info({:editor_change, _what}, state) do
     if Map.get(state, :scope, :idle) == :idle,
       do: {:noreply, check_scope(state)},
@@ -288,7 +291,8 @@ defmodule Compos.Core.Reactor do
 
     task = fn ->
       screen = screen()
-      send(reactor, {:in_scope, for({id, ref} <- parked, in_scope?(ref, screen), do: id)})
+      groups = groups_for_screen(parked, screen)
+      send(reactor, {:in_scope, for({id, ref} <- parked, in_scope?(ref, screen, groups), do: id)})
     end
 
     case parked != [] and Task.Supervisor.start_child(Compos.Core.TaskSupervisor, task) do
@@ -391,33 +395,57 @@ defmodule Compos.Core.Reactor do
   end
 
   # in scope: on screen, or in the same group as a current buffer
-  defp in_scope?(_b, :all), do: true
+  defp in_scope?(ref, screen, groups \\ nil)
+  defp in_scope?(_b, :all, _groups), do: true
 
-  defp in_scope?(ref, %{visible: visible, current: current}) do
+  defp in_scope?(ref, %{visible: visible, current: current}, groups) do
     name = buffer_name(ref)
-    group = name && group_of(ref)
 
-    name != nil and
-      (name in visible or (group != nil and group in Enum.map(current, &group_of/1)))
+    cond do
+      name == nil -> false
+      name in visible -> true
+      true ->
+        by_name = groups || meta_groups([name | current])
+        group = Map.get(by_name, name)
+        group != nil and Enum.any?(current, &(Map.get(by_name, &1) == group))
+    end
+  end
+
+  defp groups_for_screen(_parked, :all), do: %{}
+
+  defp groups_for_screen(parked, %{current: current}) do
+    names =
+      parked
+      |> Enum.map(fn {_id, ref} -> buffer_name(ref) end)
+      |> Enum.reject(&is_nil/1)
+
+    meta_groups(Enum.uniq(names ++ current))
+  end
+
+  # Read buffer groups from meta.db in one query rather than asking each buffer.
+  defp meta_groups([]), do: %{}
+
+  defp meta_groups(names) do
+    if Process.whereis(MetaDb) do
+      {_n, rows} =
+        MetaDb.query(%{
+          "names" => names,
+          "hidden" => true,
+          "context-only" => true,
+          "fields" => ["group"]
+        })
+
+      Map.new(rows, fn [name, group] -> {name, group} end)
+    else
+      %{}
+    end
+  catch
+    :exit, _ -> %{}
   end
 
   # a buffer's name, or nil when its process is gone
   defp buffer_name(ref) do
     Buffer.name(ref)
-  catch
-    :exit, _ -> nil
-  end
-
-  # the group is the 'group-id buffer-local. Scheme moves an older 'group
-  # tag into it and sets 'group to #f, so reading 'group alone found no
-  # group at all. 'companion-of is the pre-group pointer that doubles as a
-  # tag (same fallback as buffer-group).
-  defp group_of(b) do
-    Compos.Core.Buffer.get_local(b, "group-id") ||
-      Compos.Core.Buffer.get_local(b, "group") ||
-      Compos.Core.Buffer.get_local(b, "companion-of")
-  rescue
-    _ -> nil
   catch
     :exit, _ -> nil
   end

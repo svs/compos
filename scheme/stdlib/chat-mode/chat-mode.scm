@@ -128,7 +128,7 @@
   ;; the clients that read it
   (when (minor-mode-on? buf "llm-mode")
     (buffer-set-local! buf 'llm-responses (llm-mode--response-ranges buf))
-    (llm-mode--paint! buf)))
+    (buffer-when-visible! buf 'llm-mode-paint (lambda () (llm-mode--paint! buf)))))
 
 (define (llm-mode--agent-write? buf source)
   (let ((inline (buffer-local-value 'llm-session-id buf)))
@@ -174,11 +174,11 @@
       (cons (list buf
                   (on-change! buf
                     (lambda (pos inserted deleted source)
-                      (unless (or (equal? source "locals")
-                                  (llm-mode--agent-write? buf source))
-                        (llm-mode--declassify-edited-results!
-                          buf pos inserted deleted))
-                      (llm-mode--sync-ranges! buf)
+                      (unless (equal? source "locals")
+                        (unless (llm-mode--agent-write? buf source)
+                          (llm-mode--declassify-edited-results!
+                            buf pos inserted deleted))
+                        (llm-mode--sync-ranges! buf))
                       ;; Text after the last answer is the next user turn.
                       ;; Editing anything earlier rewrites conversation
                       ;; history, so the next send starts a new native thread.

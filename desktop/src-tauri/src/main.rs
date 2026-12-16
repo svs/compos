@@ -19,13 +19,16 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::collections::HashMap;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use tauri::ipc::CapabilityBuilder;
 use tauri::menu::{Menu, MenuItem, Submenu};
-use tauri::Manager;
+use tauri::{LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 /// A hard reload: fetch the document and every script and stylesheet
@@ -159,6 +162,148 @@ fn spawn_daemon() {
     }
 }
 
+// --- the native web view ---------------------------------------------------
+//
+// A browse page shown live (render mode "web") is a real webview here, not
+// an iframe: a child of the main window laid over the editor window that
+// shows it. No site can refuse it, as a site refuses a frame. The editor
+// page drives it through the commands below; it measures the window and
+// sends the rect in CSS pixels, which are this window's logical pixels.
+
+/// Each live view: its label, and the URL the editor last gave it. The
+/// page navigates on its own; only a new URL from the editor moves it.
+#[derive(Default)]
+struct WebViews(Mutex<HashMap<String, String>>);
+
+fn web_label(id: &str) -> String {
+    let clean: String = id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    format!("web-{clean}")
+}
+
+fn err<E: std::fmt::Display>(e: E) -> String {
+    e.to_string()
+}
+
+/// C-g in a web view gives the keyboard back to the editor. The page has no
+/// IPC, so it asks by navigating to a scheme the shell catches and cancels.
+const RELEASE_SCHEME: &str = "compos-release";
+const WEB_INIT_JS: &str = r#"
+window.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "g" || e.key === "G")) {
+    e.preventDefault();
+    e.stopPropagation();
+    location.href = "compos-release://focus";
+  }
+}, true);
+"#;
+
+fn give_back_focus<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    if let Some(main) = app.get_webview("main") {
+        let _ = main.set_focus();
+        let _ = main.eval("document.getElementById('kb-sink')?.focus()");
+    }
+}
+
+/// Show the view ID at URL over the rect X Y W H, making it the first time.
+/// Async: a webview made on the main thread from a sync command deadlocks.
+#[tauri::command]
+async fn web_show(
+    app: tauri::AppHandle,
+    views: tauri::State<'_, WebViews>,
+    id: String,
+    url: String,
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+) -> Result<(), String> {
+    let label = web_label(&id);
+    let pos = LogicalPosition::new(x, y);
+    let size = LogicalSize::new(w.max(1.0), h.max(1.0));
+    let parsed: tauri::Url = url.parse().map_err(err)?;
+    if let Some(view) = app.get_webview(&label) {
+        view.set_position(pos).map_err(err)?;
+        view.set_size(size).map_err(err)?;
+        view.show().map_err(err)?;
+        let mut map = views.0.lock().unwrap();
+        if map.get(&label) != Some(&url) {
+            view.navigate(parsed).map_err(err)?;
+            map.insert(label, url);
+        }
+        return Ok(());
+    }
+    let window = app.get_window("main").ok_or("no main window")?;
+    let handle = app.clone();
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
+        .initialization_script(WEB_INIT_JS)
+        .on_navigation(move |u| {
+            if u.scheme() == RELEASE_SCHEME {
+                give_back_focus(&handle);
+                false
+            } else {
+                true
+            }
+        });
+    window.add_child(builder, pos, size).map_err(err)?;
+    views.0.lock().unwrap().insert(label, url);
+    Ok(())
+}
+
+/// Hide the view ID: its window shows something else, or is covered.
+#[tauri::command]
+async fn web_hide(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    if let Some(view) = app.get_webview(&web_label(&id)) {
+        view.hide().map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Close the view ID: the editor window that held it is gone.
+#[tauri::command]
+async fn web_close(
+    app: tauri::AppHandle,
+    views: tauri::State<'_, WebViews>,
+    id: String,
+) -> Result<(), String> {
+    let label = web_label(&id);
+    views.0.lock().unwrap().remove(&label);
+    if let Some(view) = app.get_webview(&label) {
+        view.close().map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Close every view: the editor page loaded afresh and knows none of them.
+#[tauri::command]
+async fn web_reset(app: tauri::AppHandle, views: tauri::State<'_, WebViews>) -> Result<(), String> {
+    let labels: Vec<String> = views.0.lock().unwrap().drain().map(|(l, _)| l).collect();
+    for label in labels {
+        if let Some(view) = app.get_webview(&label) {
+            let _ = view.close();
+        }
+    }
+    Ok(())
+}
+
+/// back, forward or reload in the view ID.
+#[tauri::command]
+async fn web_go(app: tauri::AppHandle, id: String, action: String) -> Result<(), String> {
+    let js = match action.as_str() {
+        "back" => "history.back()",
+        "forward" => "history.forward()",
+        "reload" => "location.reload()",
+        _ => return Err(format!("unknown action {action}")),
+    };
+    if let Some(view) = app.get_webview(&web_label(&id)) {
+        view.eval(js).map_err(err)?;
+        view.set_focus().map_err(err)?;
+    }
+    Ok(())
+}
+
 fn main() {
     let url = daemon_url();
     let (host, port) = host_port(&url);
@@ -170,6 +315,8 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(WebViews::default())
+        .invoke_handler(tauri::generate_handler![web_show, web_hide, web_close, web_reset, web_go])
         // closing the window asks first: a stray Cmd-W must not drop the
         // shell. The daemon keeps running either way.
         .on_window_event(|window, event| {
@@ -193,6 +340,18 @@ fn main() {
             }
         })
         .setup(move |app| {
+            // the editor page comes from the daemon, a remote origin to
+            // Tauri: grant it the web view commands, and nothing more
+            let mut cap = CapabilityBuilder::new("native-web")
+                .window("main")
+                .remote(format!("{}/*", url.trim_end_matches('/')))
+                .remote("http://localhost:*/*".to_string())
+                .remote("http://127.0.0.1:*/*".to_string());
+            for cmd in ["web-show", "web-hide", "web-close", "web-reset", "web-go"] {
+                cap = cap.permission(format!("allow-{cmd}"));
+            }
+            app.add_capability(cap)?;
+
             // the default menu, plus a Shell menu with the two browser
             // reloads: Cmd-R re-reads the page, Cmd-Shift-R first fetches
             // the page and its scripts and styles past the cache. The
@@ -211,7 +370,9 @@ fn main() {
             menu.append(&shell_menu)?;
             app.set_menu(menu)?;
             app.on_menu_event(|handle, event| {
-                let Some(w) = handle.get_webview_window("main") else { return };
+                // get_webview, not get_webview_window: once a web view is
+                // its child, main is a window holding several webviews
+                let Some(w) = handle.get_webview("main") else { return };
                 match event.id().as_ref() {
                     "reload" => {
                         let _ = w.eval("location.reload()");
@@ -233,7 +394,7 @@ fn main() {
                     if daemon_up(&host, port) {
                         // give the splash a beat to exist before navigating
                         std::thread::sleep(Duration::from_millis(200));
-                        if let Some(w) = handle.get_webview_window("main") {
+                        if let Some(w) = handle.get_webview("main") {
                             let _ = w.eval(&format!("location.replace({url:?})"));
                         }
                         // wear the daemon's logo, so each daemon's shell
@@ -246,7 +407,7 @@ fn main() {
                     std::thread::sleep(Duration::from_millis(300));
                 }
 
-                if let Some(w) = handle.get_webview_window("main") {
+                if let Some(w) = handle.get_webview("main") {
                     let _ = w.eval(
                         "var s = document.getElementById('status'); \
                          if (s) { s.textContent = 'daemon did not come up — check ~/.local/state/compos/daemon.log'; \

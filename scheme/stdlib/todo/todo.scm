@@ -569,7 +569,7 @@
     (lambda (_)
       (for-each (lambda (b) (list-render! b #t))
                 (filter app-watching? (todo--buffers)))
-      (for-each (lambda (b) (if (window-showing b) (todo--detail-render! b) (buffer-mark-dirty! b 'todo-detail)))
+      (for-each (lambda (b) (if (buffer-shown? b) (todo--detail-render! b) (buffer-mark-dirty! b 'todo-detail)))
                 (filter app-watching? (todo--detail-buffers))))
     #f))
 
@@ -3207,7 +3207,7 @@ task that matches, and every ancestor of one so it keeps its place, as
 (define (todo--on-chat-event e)
   (when (todo--chat-changed? (plist-get e 'topic))
     (for-each (lambda (b)
-                (if (window-showing b)
+                (if (buffer-shown? b)
                     (todo--cards-redraw-soon! b)
                     (list-render! b #f)))
               (todo--buffers))))

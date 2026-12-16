@@ -888,7 +888,8 @@ is forgotten and that group falls back to creation order in the switcher."
 
 (define (buffer-set-tab-color! buf slot)
   (buffer-set-local! buf 'tab-color (and (group-color-slot? slot) slot))
-  (buffer-modeline-group-refresh! buf)
+  (buffer-when-visible! buf 'modeline-group
+    (lambda () (buffer-modeline-group-refresh! buf)))
   ;; the visible lists that show it redraw their rows
   (for-each (lambda (b)
               (when (list-mode-of b)
@@ -923,14 +924,14 @@ is forgotten and that group falls back to creation order in the switcher."
 ;; above stays out of this: it runs over every buffer there is, and a
 ;; dashboard apiece is what made a keystroke cost 175ms once.
 (define (buffer-group-display-refresh! b)
-  (buffer-modeline-group-refresh! b)
   ;; A compound move refreshes after entering its final group. A hidden
-  ;; buffer catches up when shown, rather than building an unseen dashboard.
+  ;; buffer catches up when shown, rather than writing locals or building an unseen dashboard.
   (if (or *group-current-inhibit*
-          (not (member b (map cadr (window-list-all)))))
+          (not (buffer-shown? b)))
       (buffer-mark-dirty! b 'group-display)
       (begin
         (buffer-clear-dirty! b 'group-display)
+        (buffer-modeline-group-refresh! b)
         (dashboard--sync! b))))
 
 ;; a move under *group-current-inhibit* marks the buffer again, so it
@@ -2749,13 +2750,13 @@ is forgotten and that group falls back to creation order in the switcher."
 
 (define (group-preview-cleanup!)
   ;; Kill ephemeral dormant-preview buffers once the frame no longer shows them.
-  (let ((shown (map cadr (window-list-all))))
+  (let ((shown (visible-buffers-all)))
     (for-each (lambda (b)
                 (when (and (group-preview-buffer? b)
                            (not (member b shown))
                            (buffer-exists? b))
                   (buffer-kill! b)))
-              (buffer-list))))
+              (buffer-find '(hidden #t context-only #t match " *group-preview:" awake #t)))))
 
 (define (mode-group-mode-of id)
   (let ((hit (find (lambda (row)
@@ -4041,7 +4042,7 @@ is forgotten and that group falls back to creation order in the switcher."
   (lambda ()
     (let ((g (frame-group)))
       (if g (group-fill-buffers g)
-          (filter (lambda (b) (not (buffer-context-only? b))) (buffer-list-mru))))))
+          (map car (cadr (buffer-rows '(sort recent))))))))
 
 (set! window-fill-member?
   (lambda (b) (or (not (frame-group)) (buffer-in-group? b (frame-group)))))
@@ -4273,7 +4274,8 @@ is forgotten and that group falls back to creation order in the switcher."
         (lambda (buf)
           (unless (member buf *group-migrated-buffers*)
             (buffer-group buf)
-            (buffer-modeline-group-refresh! buf)))
+            (when (buffer-shown? buf)
+              (buffer-modeline-group-refresh! buf))))
         live)
       (set! *group-migrated-buffers* live)))
   #t)
@@ -4928,9 +4930,7 @@ is forgotten and that group falls back to creation order in the switcher."
                              (equal? (list-opt buf 'category) 'buffer))
                         (filter buffer-known? (filter string? (list-targets buf))))
                        (else '())))
-         (selected (filter (lambda (candidate)
-                             (buffer-local-value 'buffer-selected candidate))
-                           (buffer-list-mru))))
+         (selected (map car (cadr (buffer-rows '(sort recent selected #t))))))
     (filter group-membership-buffer? (dedupe-names (append marked selected)))))
 
 ;; With no selection at all, the command means the current buffer.

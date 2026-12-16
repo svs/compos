@@ -947,20 +947,8 @@
 ;; handler writes 'morg-folds itself, so reacting to the phantom is a
 ;; feedback loop. Folds and overlays depend on the text only.
 (define (morg-when-visible! buf key thunk)
-  "run THUNK now when a window shows BUF; else once, when one does. Unlike
-buffer-when-shown!, being the current buffer is not enough: an agent's edit
-runs with BUF current and must not paint it"
-  (if (buffer-shown? buf)
-      (begin
-        (buffer-set-local! buf 'shown-thunks
-          (filter (lambda (e) (not (eq? (car e) key))) (or (buffer-local-value 'shown-thunks buf) '())))
-        (buffer-clear-dirty! buf key)
-        (thunk))
-      (begin
-        (desktop-skip! buf 'shown-thunks)
-        (buffer-set-local! buf 'shown-thunks
-          (alist-put (or (buffer-local-value 'shown-thunks buf) '()) key thunk))
-        (buffer-mark-dirty! buf key))))
+  "run THUNK now when a window shows BUF; else once, when one does"
+  (buffer-when-visible! buf key thunk))
 
 (define morg-paint-quiet-ms 300)
 (define morg-paint-edit-ms 25)

@@ -235,11 +235,27 @@
   (unless (member key *ibuffer-row-local-keys*)
     (set! *ibuffer-row-local-keys* (append *ibuffer-row-local-keys* (list key)))))
 
+(define *ibuffer-meta-db-key-map*
+  '((id . id)
+    (agent-slug . agent)
+    (subagent-parent . subagent-parent)
+    (chat-id . chat-id)
+    (chat-log-size . chat-log-size)
+    (chat-log-id . chat-log-id)
+    (owner-parent . owner-parent)))
+
 (define (ibuffer-note-locals! rows)
-  (set! *ibuffer-row-locals*
-        (if (null? *ibuffer-row-local-keys*)
-            '()
-            (buffer-read-many (filter string? rows) '() *ibuffer-row-local-keys*))))
+  (let ((names (filter string? rows)))
+    (set! *ibuffer-row-locals*
+          (if (or (null? *ibuffer-row-local-keys*) (null? names))
+              '()
+              (let* ((fields (map (lambda (k)
+                                    (let ((m (assoc k *ibuffer-meta-db-key-map*)))
+                                      (and m (cdr m))))
+                                  *ibuffer-row-local-keys*)))
+                (if (null? (filter (lambda (f) (not f)) fields))
+                    (cadr (buffer-rows (list 'names names 'hidden #t 'context-only #t 'fields fields)))
+                    (buffer-read-many names '() *ibuffer-row-local-keys*)))))))
 
 (define (ibuffer-row-local b key)
   (let ((row (assoc b *ibuffer-row-locals*))
@@ -793,12 +809,12 @@
 ;; Nesting is list-mode's ('parent in *ibuffer-opts*): a row whose parent
 ;; is listed follows it, indented. The parent is the kind's 'parent, else
 ;; the buffer's dismissal parent.
-(ibuffer-prefetch-local! 'relations)
+(set! *ibuffer-row-local-keys* (remove (lambda (k) (eq? k 'relations)) *ibuffer-row-local-keys*))
+(ibuffer-prefetch-local! 'id)
+(ibuffer-prefetch-local! 'owner-parent)
 (define (ibuffer-buffer-parent b)
   (and (buffer-known? b)
-       (let* ((rels (or (ibuffer-row-local b 'relations) '()))
-              (entry (assoc 'owner rels))
-              (p (and entry (cadr entry))))
+       (let ((p (ibuffer-row-local b 'owner-parent)))
          (and (string? p) (buffer-known? p) p))))
 (define (ibuffer-row-parent b) (ibuffer-ask b 'parent ibuffer-buffer-parent))
 ;; the activity order keeps every row in its own place: a child is not
@@ -2783,7 +2799,13 @@
 ;; keeps; a row that names no buffer (a saved chat's path) is its own key.
 (define (ibuffer-row-id b)
   (if (string? b)
-      (or (cadr (car (buffer-read-many (list b) '(id) '()))) b)
+      (or (let ((row (assoc b *ibuffer-row-locals*))
+                (tail (member 'id *ibuffer-row-local-keys*)))
+            (and row tail
+                 (list-ref row (- (+ (length *ibuffer-row-local-keys*) 1) (length tail)))))
+          (let ((rows (cadr (buffer-rows (list 'names (list b) 'hidden #t 'context-only #t 'fields '(id))))))
+            (and (pair? rows) (cadr (car rows))))
+          b)
       b))
 
 ;; The renderer keeps a whitelist of attribute names, so a row says how
@@ -3007,7 +3029,7 @@
                                (nth 2 head) visible (ibuffer-heading-face head)))))
     'local-filter #t
     'incremental-filter #t
-    'stamp (lambda (buf) (length (buffer-list-mru)))
+    'stamp (lambda (buf) (car (buffer-rows '(limit 0))))
     'layouts
       (list
         (list 'name 'narrow
@@ -3136,30 +3158,27 @@
 (define (ibuffer-table-load! buf names)
   (let* ((current (frame-group))
          (groups (ibuffer-table-group-labels))
-         (raw (buffer-read-many names '(path modified size)
-                 '(mode-name chat-title chat-summary group-id group context-only)))
-         ;; the snapshot applies ibuffer-row? from the data this one call
-         ;; already read, so opening the table is one pass over the scope,
-         ;; not a per-buffer filter and then another pass
+         (db-rows (if (null? names)
+                      '()
+                      (cadr (buffer-rows (list 'names names
+                                               'exclude-names (map car *ibuffer-views*)
+                                               'exclude-modes *ibuffer-view-modes*
+                                               'fields '(path modified size mode title summary group))))))
+         (ordered (filter (lambda (r) r) (map (lambda (n) (assoc n db-rows)) names)))
          (eligible (filter (lambda (r)
-                             (let ((name (car r)) (path (nth 1 r)) (mode (or (nth 4 r) "")))
-                               (and (not (string-prefix? " " name))
-                                    (not (assoc name *ibuffer-views*))
-                                    (not (member mode *ibuffer-view-modes*))
-                                    (not (nth 9 r))
-                                    (ibuffer-workspace-path? path))))
-                           raw))
+                             (ibuffer-workspace-path? (nth 1 r)))
+                           ordered))
          (rows
            (map (lambda (r)
              (let* ((name (car r)) (path (nth 1 r)) (mode (or (nth 4 r) ""))
                     (title (nth 5 r)) (summary (nth 6 r))
                     (chat? (derived-mode? mode "chat-mode"))
                     (label (if (and chat? (string-prefix? "*" name))
-                               (cond ((and (string? title) (not (equal? title ""))) title)
+                               (cond ((and (string? title) (not (equal? title "")) (not (equal? title name))) title)
                                      ((string? summary) summary)
                                      (else name))
                                (if path (abbreviate-file-name path) name)))
-                    (id (let ((held (or (nth 7 r) (nth 8 r)))) (and (string? held) held)))
+                    (id (let ((held (nth 7 r))) (and (string? held) held)))
                     (group (if id (let ((g (assoc id groups))) (if g (cadr g) id)) "")))
                ;; NAME TITLE MODE GROUP MODIFIED PATH GROUP-ID SIZE. The template and
                ;; matcher consume only this value, never a live buffer.

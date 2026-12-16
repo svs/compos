@@ -2549,7 +2549,6 @@ defmodule Compos.Core.Buffer do
   # :locals source triggers no reactor rule, so no paint loop starts.
   defp repainted(state, overlays) do
     state = %{state | overlays: overlays, overlay_gen: state.overlay_gen + 1}
-    Events.broadcast_editor(:locals)
     broadcast(state, state.point, "", 0, :locals)
     state
   end

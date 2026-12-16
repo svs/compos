@@ -71,11 +71,15 @@
 (effects! '(read))
 
 (define (panes--ids bufs)
-  "The ids of the buffers BUFS, in order, in one read. An entry no
+  "The ids of the buffers BUFS, in order, in one meta.db query. An entry no
    buffer is named stays as it is: an id already, or a made-up name."
   (if (null? bufs)
       '()
-      (map (lambda (row) (or (cadr row) (car row))) (buffer-read-many bufs '(id) '()))))
+      (let ((by-name (cadr (buffer-rows (list 'names bufs 'hidden #t 'context-only #t 'fields '(id))))))
+        (map (lambda (b)
+               (let ((hit (assoc b by-name)))
+                 (or (and hit (cadr hit)) b)))
+             bufs))))
 
 (define (panes--id buf)
   "The id of buffer BUF; BUF itself when no buffer has that name."

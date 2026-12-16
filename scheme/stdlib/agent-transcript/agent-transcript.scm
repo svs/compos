@@ -1741,14 +1741,16 @@ open, one button per option and Other…; answered, the answer under it"
 
 ;; a diagram that lands draws again the chats whose replies hold one: the
 ;; memo forgets them, so the next sync builds their views afresh
+(define (chat--mermaid-refresh! b)
+  (when (and (buffer-exists? b)
+             (assoc b *chat-view-memo*)
+             (string-contains? (buffer-text b) "```mermaid"))
+    (set! *chat-view-memo* (alist-delete *chat-view-memo* b))
+    (chat-view-sync! b)))
+
 (mermaid-on-drawn! "chat"
   (lambda ()
-    (for-each (lambda (m)
-                (let ((b (car m)))
-                  (when (and (buffer-exists? b) (string-contains? (buffer-text b) "```mermaid"))
-                    (set! *chat-view-memo* (filter (lambda (x) (not (equal? (car x) b))) *chat-view-memo*))
-                    (chat-view-sync! b))))
-              *chat-view-memo*)))
+    (buffer-invalidate-all! 'chat-mermaid chat--mermaid-refresh!)))
 
 ;; the clicks the tree carries: a tool card, a permission verb, an answer
 ;; The help behind the ? of the input row: how to talk to an agent chat.

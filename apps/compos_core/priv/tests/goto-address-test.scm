@@ -247,3 +247,22 @@
     (check-false! (assoc t--ga-buf *goto-address-hooks*) "a list mode is not watched")
     (check-equal! (length (t--ga-links)) 0 "and wears no link")
     (t--ga-done!)))
+
+(deftest 'a-hidden-buffer-defers-link-paint-until-shown
+  "creating a hidden buffer marks goto-address dirty instead of painting off screen"
+  (lambda ()
+    (let ((other (test-buffer! "zz-ga-other.txt" "plain\n"))
+          (hidden (test-buffer! "zz-ga-hidden.txt" "see https://deferred.example\n")))
+      (delete-other-windows!)
+      (switch-to-buffer! other)
+      (goto-address-unwatch! hidden)
+      (goto-address-watch! hidden)
+      (check-equal! (buffer-overlays hidden 'goto-address) '() "no links painted while hidden")
+      (check-true! (buffer-dirty? hidden 'goto-address) "marked dirty for when shown")
+      (switch-to-buffer! hidden)
+      (buffer-refresh-pending! hidden)
+      (check-equal! (goto-address-href-at hidden 8) "https://deferred.example"
+                    "links paint once a window shows the buffer")
+      (switch-to-buffer! other)
+      (buffer-kill! hidden)
+      (buffer-kill! other))))

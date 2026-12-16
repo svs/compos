@@ -62,12 +62,10 @@
        (not (string-prefix? "*pane card" buf))))
 
 (define (compos-menu--group-mru)
-  (let* ((mru (if (boundp 'buffer-list-mru) (buffer-list-mru) (buffer-list)))
-         (g (and (boundp 'frame-group) (frame-group)))
-         (scoped (if (and g (boundp 'group-members-of))
-                     (group-members-of mru g)
-                     mru)))
-    (filter compos-menu--visible-buffer? scoped)))
+  (let* ((g (and (boundp 'frame-group) (frame-group)))
+         (rows (cond ((and g (boundp 'group-user-buffers-mru)) (group-user-buffers-mru g))
+                     (else (map car (cadr (buffer-rows '(sort recent))))))))
+    (filter compos-menu--visible-buffer? rows)))
 
 (define (compos-menu--buffer-label buf)
   (cond

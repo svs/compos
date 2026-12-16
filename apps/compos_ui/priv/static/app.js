@@ -825,6 +825,75 @@
   // hook reads its which-key filter from here
   let keysHook = null;
 
+  // The native web view. In the desktop shell a live web page is a real
+  // webview, a child of the shell window laid over the editor window that
+  // shows it: no site can refuse it as sites refuse a frame. This keeps
+  // each view on its window's rect, hides it while a window or a popup
+  // covers it, and closes it with the window. In a browser tab the page is
+  // an iframe, as before.
+  window.nativeWeb = (() => {
+    const tauri = window.__TAURI__ && window.__TAURI__.core;
+    const views = new Map(); // host id -> { hook, last }
+    const invoke = (cmd, args) =>
+      tauri.invoke(cmd, args).catch((e) => console.warn("native web:", cmd, e));
+    const overlays = ".mb-panel, .which-key, .transient-panel";
+    let queued = false;
+    const covered = (r) => {
+      for (const o of document.querySelectorAll(overlays)) {
+        const q = o.getBoundingClientRect();
+        if (q.width && q.height && q.left < r.right && q.right > r.left &&
+            q.top < r.bottom && q.bottom > r.top) return true;
+      }
+      return false;
+    };
+    const syncNow = () => {
+      queued = false;
+      for (const [id, v] of views) {
+        const el = v.hook.el;
+        const url = el.dataset.url;
+        const r = el.getBoundingClientRect();
+        const shown = el.isConnected && !document.hidden && url &&
+          r.width > 1 && r.height > 1 && !covered(r);
+        const key = shown
+          ? [url, r.left, r.top, r.width, r.height].map((n) => (typeof n === "number" ? Math.round(n) : n)).join("|")
+          : "hidden";
+        if (key === v.last) continue;
+        v.last = key;
+        if (shown) invoke("web_show", { id, url, x: r.left, y: r.top, w: r.width, h: r.height });
+        else invoke("web_hide", { id });
+      }
+    };
+    const sync = () => {
+      if (queued || !views.size) return;
+      queued = true;
+      requestAnimationFrame(syncNow);
+    };
+    if (tauri) {
+      // a fresh page knows no view: close the ones the last page left
+      invoke("web_reset", {});
+      window.addEventListener("resize", sync);
+      document.addEventListener("visibilitychange", sync);
+      document.addEventListener("transitionend", sync, true);
+      document.addEventListener("animationend", sync, true);
+    }
+    return {
+      native: !!tauri,
+      add(hook) {
+        views.set(hook.el.id, { hook, last: null });
+        hook.ro = new ResizeObserver(sync);
+        hook.ro.observe(hook.el);
+        sync();
+      },
+      remove(hook) {
+        if (hook.ro) hook.ro.disconnect();
+        views.delete(hook.el.id);
+        invoke("web_close", { id: hook.el.id });
+      },
+      sync,
+      go(id, action) { if (tauri) invoke("web_go", { id, action }); }
+    };
+  })();
+
   const Hooks = {
     // The frame header wears this daemon's logo (Compos.Ui.Logo); the tab's
     // icon follows it, so each daemon's tab says which daemon it is.
@@ -1921,6 +1990,38 @@
     // An app is in another origin, so contentDocument is closed to
     // us. Everything travels as messages, and the app's half of the
     // wire is the bridge script the app server injects.
+    // A live web page: the native web view in the desktop shell, else an
+    // iframe in the host's ignored slot. Only data-url changes on a patch.
+    NativeWeb: {
+      mounted() {
+        if (window.nativeWeb.native) window.nativeWeb.add(this);
+        else this.frame();
+      },
+      updated() {
+        if (window.nativeWeb.native) window.nativeWeb.sync();
+        else this.frame();
+      },
+      destroyed() {
+        if (window.nativeWeb.native) window.nativeWeb.remove(this);
+      },
+      frame() {
+        const slot = this.el.firstElementChild;
+        const url = this.el.dataset.url;
+        if (!slot || !url) return;
+        let f = slot.querySelector("iframe");
+        if (!f) {
+          // a page in its own origin, as a tab would hold it; a site that
+          // forbids framing shows the browser's refusal
+          f = document.createElement("iframe");
+          f.className = "web-preview";
+          f.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-popups allow-modals");
+          f.setAttribute("referrerpolicy", "no-referrer");
+          f.title = this.el.dataset.buffer || "";
+          slot.appendChild(f);
+        }
+        if (f.getAttribute("src") !== url) f.setAttribute("src", url);
+      }
+    },
     AppFrame: {
       mounted() {
         this.onMsg = (e) => {
@@ -3419,11 +3520,15 @@
         if (window.windowMotion) window.windowMotion.after();
         if (window.rowMotion) window.rowMotion.after();
         if (window.splitResize) window.splitResize.after();
+        if (window.nativeWeb) window.nativeWeb.sync();
       }
     },
     params: () => ({
       _csrf_token: csrf,
       origin: window.location.origin,
+      // the desktop shell draws live web pages natively, so no site
+      // can refuse them: browse need not ask whether a site frames
+      native_web: !!(window.__TAURI__ && window.__TAURI__.core),
       // per-tab frame id; one-shot migration claims the old
       // per-profile key for the first tab that connects
       frame:

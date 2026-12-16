@@ -669,7 +669,7 @@
       (when (and (dired-buffer? buf)
                  (equal? (dired-dir buf) root)
                  (buffer-local-value 'dired-watch-armed buf))
-        (if (window-showing buf)
+        (if (buffer-shown? buf)
             (begin
               (buffer-set-local! buf 'dired-stale #f)
               (dired-refresh-buffer! buf))

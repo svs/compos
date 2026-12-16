@@ -102,8 +102,11 @@
 (define (group-transfer--buffer-ids id layout)
   (let ((from-layout (apply append (map (lambda (w) (or (plist-get w 'buffers) '()))
                                         (group-transfer--windows layout))))
-        (members (filter string?
-                         (map cadr (buffer-read-many (group-known-buffers id) '(id) '())))))
+        (members (let ((known (group-known-buffers id)))
+                   (if (null? known)
+                       '()
+                       (filter string?
+                               (map cadr (cadr (buffer-rows (list 'names known 'hidden #t 'context-only #t 'fields '(id))))))))))
     (append from-layout members)))
 
 (define (group-transfer--windows layout)

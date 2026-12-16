@@ -92,14 +92,26 @@
     (relations--of buf)))
 
 (define (relations--renamed! old new)
-  (let ((swap (lambda (b) (if (equal? b old) new b))))
+  ;; Both halves are indexed on NEW, so only its direct parents and children can name OLD.
+  (let* ((swap (lambda (b) (if (equal? b old) new b)))
+         (peers (let loop ((es (relations--of new)) (acc '()))
+                  (if (null? es)
+                      acc
+                      (let* ((e (car es))
+                             (p (car (cdr e)))
+                             (cs (car (cdr (cdr e))))
+                             (acc (if (and (string? p) (not (member p acc))) (cons p acc) acc)))
+                        (loop (cdr es)
+                              (fold (lambda (a c) (if (and (string? c) (not (member c a))) (cons c a) a))
+                                    acc cs)))))))
     (for-each
       (lambda (buf)
-        (let* ((rs (relations--of buf))
-               (next (map (lambda (e) (list (car e) (swap (car (cdr e))) (map swap (car (cdr (cdr e))))))
-                          rs)))
-          (unless (equal? rs next) (buffer-set-local! buf 'relations next))))
-      (buffer-list))))
+        (when (buffer-known? buf)
+          (let* ((rs (relations--of buf))
+                 (next (map (lambda (e) (list (car e) (swap (car (cdr e))) (map swap (car (cdr (cdr e))))))
+                            rs)))
+            (unless (equal? rs next) (buffer-set-local! buf 'relations next)))))
+      peers)))
 
 (advice-add! 'buffer-kill! 'before 'buffer-relations 'relations--before-kill!)
 (add-hook! 'buffer-renamed-hook 'relations--renamed!)

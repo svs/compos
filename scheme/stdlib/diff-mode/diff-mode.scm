@@ -1367,7 +1367,7 @@
     (lambda (b)
       (when (and (equal? (buffer-local-value 'diff-root b) root)
                  (buffer-local-value 'diff-watch b))
-        (if (window-showing b)
+        (if (buffer-shown? b)
             (begin
               (buffer-clear-dirty! b 'diff)
               (diff-refresh b))

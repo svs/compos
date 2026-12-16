@@ -232,7 +232,9 @@
       (cons (list buf
                   (on-change! buf
                     (lambda (pos inserted deleted source)
-                      (writing--update-count! buf))))
+                      (unless (equal? source "locals")
+                        (buffer-when-visible! buf 'writing-count
+                          (lambda () (writing--update-count! buf)))))))
             *writing-hooks*))))
 
 (define (writing--remove-hook! buf)

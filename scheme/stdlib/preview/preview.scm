@@ -274,7 +274,9 @@
     (alist-put *preview-csv-hooks* buf
       (on-change! buf
         (lambda (pos inserted deleted source)
-          (unless (equal? source "locals") (preview--csv-sync! buf)))
+          (unless (equal? source "locals")
+            (buffer-when-visible! buf 'preview-csv
+              (lambda () (preview--csv-sync! buf)))))
         'eager))))
 
 (define (preview--csv-off! buf)
@@ -392,8 +394,8 @@
   (let ((buf (current-buffer)))
     (preview-tabs-sync! buf (minor-mode-on? buf "preview-mode"))))
 (add-hook! 'morg-mode-hook 'preview--morg-tabs!)
-(for-each (lambda (buf) (preview-tabs-sync! buf (minor-mode-on? buf "preview-mode")))
-          (buffer-list))
+(buffer-invalidate-all! 'preview-tabs
+  (lambda (buf) (preview-tabs-sync! buf (minor-mode-on? buf "preview-mode"))))
 
 (public! 'preview-tabs-sync! "(preview-tabs-sync! BUF ON) — a Morg BUF's raw and preview tabs in its header line, preview lit when ON")
 
@@ -674,10 +676,7 @@
     (buffer-set-local! buf 'app-message (json-encode (list 'n n 'data data)))))
 
 (define (preview-app-buffers)
-  (let loop ((bs (buffer-list)) (acc '()))
-    (cond ((null? bs) (reverse acc))
-          ((app-buffer? (car bs)) (loop (cdr bs) (cons (car bs) acc)))
-          (else (loop (cdr bs) acc)))))
+  (buffer-find '(render-modes ("app") awake #t)))
 
 ;; An app talks back to the package that made it through one door. The
 ;; app server hands GET, PUT and POST on the page's relative URL
@@ -712,7 +711,9 @@
 ;; sibling file shows on the next reload too. An app that writes its own
 ;; source (html-edit) keeps its page.
 (define (preview--after-save-hook!)
-  (for-each (lambda (b) (unless (buffer-local-value 'app-keep-on-save b) (app-reload! b)))
+  (for-each (lambda (b)
+              (unless (buffer-local-value 'app-keep-on-save b)
+                (buffer-when-visible! b 'app-reload (lambda () (app-reload! b)))))
             (preview-app-buffers)))
 
 (add-hook! 'after-save-hook 'preview--after-save-hook!)

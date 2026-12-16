@@ -45,12 +45,24 @@ defmodule Compos.Core.MetaDb do
     "chat-id" => "b.chat_id",
     "icon" => "b.icon",
     "project" => "b.project",
-    "workspace" => "b.workspace"
+    "workspace" => "b.workspace",
+    "size" => "b.size",
+    "summary" => "b.summary",
+    "chat-log-id" => "b.chat_log_id",
+    "chat-log-size" => "b.chat_log_size",
+    "subagent-parent" => "b.subagent_parent",
+    "workspace-root" => "b.workspace_root",
+    "app-id" => "b.app_id",
+    "render-mode" => "b.render_mode",
+    "owner-parent" => "b.owner_parent",
+    "attached" => "b.attached",
+    "chat-was-running" => "b.chat_was_running",
+    "buffer-selected" => "b.buffer_selected"
   }
 
   # the version `migrate/1` brings a file to; a running process behind it
   # (a hot reload keeps the old one) migrates on the next `ensure_started`
-  @schema 2
+  @schema 3
 
   def start_link(opts \\ []), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -129,7 +141,11 @@ defmodule Compos.Core.MetaDb do
         path TEXT, mode TEXT, title TEXT, group_id TEXT,
         modified INTEGER, read_only INTEGER, context_only INTEGER,
         icon TEXT, project TEXT, workspace TEXT, agent TEXT,
-        chat_id TEXT);
+        chat_id TEXT, size INTEGER, summary TEXT,
+        chat_log_id TEXT, chat_log_size INTEGER, subagent_parent TEXT,
+        workspace_root TEXT, app_id TEXT, render_mode TEXT,
+        owner_parent TEXT, attached INTEGER,
+        chat_was_running INTEGER, buffer_selected INTEGER);
       CREATE INDEX IF NOT EXISTS buffers_mode ON buffers (mode);
       CREATE INDEX IF NOT EXISTS buffers_group ON buffers (group_id);
       CREATE INDEX IF NOT EXISTS buffers_path ON buffers (path);
@@ -263,8 +279,23 @@ defmodule Compos.Core.MetaDb do
     _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN id TEXT")
     # a chat's id never changes; its name and its agent slug can
     _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN chat_id TEXT")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN size INTEGER")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN summary TEXT")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN chat_log_id TEXT")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN chat_log_size INTEGER")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN subagent_parent TEXT")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN workspace_root TEXT")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN app_id TEXT")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN render_mode TEXT")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN owner_parent TEXT")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN attached INTEGER")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN chat_was_running INTEGER")
+    _ = Sqlite3.execute(db, "ALTER TABLE buffers ADD COLUMN buffer_selected INTEGER")
     :ok = Sqlite3.execute(db, "CREATE INDEX IF NOT EXISTS buffers_id ON buffers (id)")
     :ok = Sqlite3.execute(db, "CREATE INDEX IF NOT EXISTS buffers_chat_id ON buffers (chat_id)")
+    :ok = Sqlite3.execute(db, "CREATE INDEX IF NOT EXISTS buffers_workspace_root ON buffers (workspace_root)")
+    :ok = Sqlite3.execute(db, "CREATE INDEX IF NOT EXISTS buffers_app_id ON buffers (app_id)")
+    :ok = Sqlite3.execute(db, "CREATE INDEX IF NOT EXISTS buffers_render_mode ON buffers (render_mode)")
     :persistent_term.put({__MODULE__, :schema}, @schema)
   end
 
@@ -350,12 +381,20 @@ defmodule Compos.Core.MetaDb do
         run(
           state,
           """
-          INSERT INTO buffers (name, path, mode, title, group_id, modified, read_only, context_only, agent, id, chat_id)
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+          INSERT INTO buffers (name, path, mode, title, group_id, modified, read_only, context_only, agent, id, chat_id,
+            size, summary, chat_log_id, chat_log_size, subagent_parent, workspace_root, app_id, render_mode,
+            owner_parent, attached, chat_was_running, buffer_selected)
+          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
           ON CONFLICT (name) DO UPDATE SET id = excluded.id, path = excluded.path, mode = excluded.mode,
             title = excluded.title, group_id = excluded.group_id, modified = excluded.modified,
             read_only = excluded.read_only, context_only = excluded.context_only,
-            agent = excluded.agent, chat_id = excluded.chat_id
+            agent = excluded.agent, chat_id = excluded.chat_id,
+            size = excluded.size, summary = excluded.summary,
+            chat_log_id = excluded.chat_log_id, chat_log_size = excluded.chat_log_size,
+            subagent_parent = excluded.subagent_parent, workspace_root = excluded.workspace_root,
+            app_id = excluded.app_id, render_mode = excluded.render_mode,
+            owner_parent = excluded.owner_parent, attached = excluded.attached,
+            chat_was_running = excluded.chat_was_running, buffer_selected = excluded.buffer_selected
           """,
           facts
         )
@@ -366,10 +405,37 @@ defmodule Compos.Core.MetaDb do
   end
 
   defp facts(name) do
-    keys = ~w(mode-name group-id list-title chat-title context-only agent-slug chat-id)
+    keys =
+      ~w(mode-name group-id list-title chat-title context-only agent-slug chat-id
+         chat-summary chat-log-id chat-log-size subagent-parent workspace-root
+         app-id render-mode relations chat-was-running buffer-selected)
 
-    case BufferView.project(name, [:path, :modified, :read_only, :id], keys) do
-      {:ok, [path, modified, ro, id, mode, gid, title, chat_title, ctx, agent, chat_id]} ->
+    case BufferView.project(name, [:path, :modified, :read_only, :id, :size], keys) do
+      {:ok,
+       [
+         path,
+         modified,
+         ro,
+         id,
+         size,
+         mode,
+         gid,
+         title,
+         chat_title,
+         ctx,
+         agent,
+         chat_id,
+         summary,
+         log_id,
+         log_size,
+         sub_parent,
+         ws_root,
+         app_id,
+         render_mode,
+         rels,
+         was_running,
+         selected
+       ]} ->
         {:ok,
          [
            name,
@@ -382,12 +448,38 @@ defmodule Compos.Core.MetaDb do
            flag(ctx),
            str(agent),
            str(id),
-           str(chat_id)
+           str(chat_id),
+           int(size),
+           str(summary),
+           str(log_id),
+           int(log_size),
+           str(sub_parent),
+           str(ws_root),
+           str(app_id),
+           str(render_mode),
+           relation_parent(rels, "owner"),
+           attached_flag(rels),
+           flag(was_running),
+           flag(selected)
          ]}
 
       _ ->
         :error
     end
+  end
+
+  defp relation_parent(rels, kind) when is_list(rels) do
+    Enum.find_value(rels, fn
+      [{:sym, ^kind}, parent | _] when is_binary(parent) -> parent
+      [^kind, parent | _] when is_binary(parent) -> parent
+      _ -> nil
+    end)
+  end
+
+  defp relation_parent(_, _), do: nil
+
+  defp attached_flag(rels) do
+    if relation_parent(rels, "companion") || relation_parent(rels, "inline"), do: 1, else: 0
   end
 
   # a list names a row by its `list-title`, a chat by its `chat-title`
@@ -411,6 +503,12 @@ defmodule Compos.Core.MetaDb do
         in_clause("b.group_id", opts["groups"]),
         in_clause("coalesce(b.group_id, '')", opts["exclude-groups"], "NOT IN"),
         in_clause("b.chat_id", opts["chat-ids"]),
+        in_clause("b.workspace_root", opts["workspace-roots"]),
+        in_clause("b.app_id", opts["app-ids"]),
+        if(opts["has-app"] == true, do: {"b.app_id IS NOT NULL AND b.app_id <> ''", []}, else: nil),
+        in_clause("b.render_mode", opts["render-modes"]),
+        if(opts["chat-was-running"] == true, do: {"coalesce(b.chat_was_running, 0) = 1", []}, else: nil),
+        if(opts["selected"] == true, do: {"coalesce(b.buffer_selected, 0) = 1", []}, else: nil),
         in_clause("b.name", opts["exclude-names"], "NOT IN"),
         dirs_clause(opts["dirs"]),
         if(opts["modified"] == true, do: {"coalesce(b.modified, 0) = 1", []}, else: nil),
@@ -515,8 +613,14 @@ defmodule Compos.Core.MetaDb do
     order |> Enum.reverse() |> Enum.map(&[&1 | Enum.reverse(by[&1])])
   end
 
-  defp out(f, v) when f in ["modified", "read-only"], do: v == 1
+  defp out(f, v)
+       when f in ["modified", "read-only", "attached", "chat-was-running", "buffer-selected"],
+       do: v == 1
+
   defp out(_f, v), do: v
+
+  defp int(v) when is_integer(v), do: v
+  defp int(_), do: nil
 
   defp str(v) when is_binary(v), do: v
   defp str(_), do: nil

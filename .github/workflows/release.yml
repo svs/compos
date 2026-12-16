@@ -63,8 +63,15 @@ jobs:
             i=$((i + 1))
             [ $((i % 4)) -eq ${{ matrix.shard }} ] || continue
             if ls "$dir"/*-test.scm >/dev/null 2>&1; then
-              SCHEME_TESTS="$n" COMPOS_PACKAGE_REPOS="$repos" mix test --include packages apps/compos_core/test/compos/package_suite_test.exs > "$RUNNER_TEMP/$n.log" 2>&1 \
-                || { echo "::warning::$n failed its tests; the release does not vouch for it"; continue; }
+              # a package that passes on a second run was a flake of the
+              # runner (do and recording each failed once here and pass
+              # locally); one that fails twice shows why in the job log
+              t() { SCHEME_TESTS="$n" COMPOS_PACKAGE_REPOS="$repos" mix test --include packages apps/compos_core/test/compos/package_suite_test.exs > "$RUNNER_TEMP/$n.log" 2>&1; }
+              if ! t && ! t; then
+                echo "::warning::$n failed its tests twice; the release does not vouch for it"
+                echo "::group::$n test log"; tail -40 "$RUNNER_TEMP/$n.log"; echo "::endgroup::"
+                continue
+              fi
             fi
             printf ' ("%s" "%s" "%s")\n' "$n" "https://github.com/compos-dev/compos-$n.git" "$(git -C "$dir" rev-parse HEAD)" >> "$part"
           done

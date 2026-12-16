@@ -53,7 +53,8 @@
           (map (lambda (v) (list (car v) (string-downcase (caddr v)))) questions-verbs) extra))
 (define (questions--key-table)
   (append (map (lambda (v) (list (car v) (cadr v))) questions-verbs)
-          (map (lambda (n) (list (number->string n) (questions--pick-command n))) questions--digits)))
+          (map (lambda (n) (list (number->string n) (questions--pick-command n))) questions--digits)
+          '(("M-o" "questions-chat"))))
 
 ;;; ------------------------------------------------------------- the record
 ;; The notes of a filed question hold one line a fact, "Key: text".

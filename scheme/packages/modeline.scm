@@ -963,12 +963,60 @@
 
 ;; a chat's children by state, "2 streaming · 1 your turn · 3 done"; a
 ;; child whose buffer is gone does not count
+;; slug -> #t/#f: whether a child with no live buffer ended "done" with an
+;; archived log. A dead child does not change, so each slug is read once.
+(define *dash-dead-done* '())
+
+(define (dash--dead-done? slug)
+  (let ((hit (assoc slug *dash-dead-done*)))
+    (if hit (cdr hit)
+        (let* ((v (subagent-verdict-of slug))
+               (done? (and v (equal? (car v) "done") (subagent-archived-path slug) #t)))
+          (set! *dash-dead-done* (cons (cons slug done?) *dash-dead-done*))
+          done?))))
+
+;; One meta.db snapshot maps every agent slug to (SLUG BUFFER TURN-END),
+;; instead of walking the buffer list once per child. The snapshot costs
+;; ~80 ms, so every mode line drawn within 2 s shares one.
+(define *dash-slug-index* (cons -100000 '()))
+
+(define (dash--slug-index)
+  (let ((now (monotonic-ms)))
+    (if (< (- now (car *dash-slug-index*)) 2000)
+        (cdr *dash-slug-index*)
+        (let ((ix (dash--slug-index-read)))
+          (set! *dash-slug-index* (cons (monotonic-ms) ix))
+          ix))))
+
+(define (dash--slug-index-read)
+  (fold (lambda (acc r)
+          (let* ((b (car r)) (s1 (cadr r)) (s2 (caddr r)) (te (cadddr r))
+                 (acc (if (and s1 (not (assoc s1 acc))) (cons (list s1 b te) acc) acc)))
+            (if (and s2 (not (assoc s2 acc))) (cons (list s2 b te) acc) acc)))
+        '()
+        (buffer-read-many (buffer-list) '() '(agent-slug herdr-agent-slug subagent-turn-end))))
+
+;; subagents-status + subagents-state-label for a live child, from the snapshot.
+(define (dash--live-child-label slug te agents)
+  (let ((said (let ((v (subagent-verdict-of slug))) (and v (car v)))))
+    (cond ((equal? said "done") "done")
+          ((and (member slug agents)
+                (member (agent-status slug) '(running starting needs_attention)))
+           (if (equal? (agent-status slug) 'needs_attention) "your turn" "streaming"))
+          ((equal? said "wait") "your turn")
+          (te "stopped")
+          (else "idle"))))
+
 (define (dash--child-counts buf)
-  (let* ((kids (if (chat-buffer? buf)
-                   (filter (lambda (c) (or (subagent-live-buffer c) (subagent-archived-path c)))
-                           (subagent-children buf))
-                   '()))
-         (labels (map (lambda (c) (subagents-state-label (subagents-status c))) kids)))
+  (let* ((kids (if (chat-buffer? buf) (subagent-children buf) '()))
+         (ix (if (pair? kids) (dash--slug-index) '()))
+         (agents (if (pair? kids) (agent-list) '()))
+         (labels (fold (lambda (acc c)
+                         (let ((live (assoc c ix)))
+                           (cond (live (cons (dash--live-child-label c (caddr live) agents) acc))
+                                 ((dash--dead-done? c) (cons "done" acc))
+                                 (else acc))))
+                       '() kids)))
     (filter (lambda (row) (> (cadr row) 0))
             (map (lambda (l) (list l (length (filter (lambda (x) (equal? x l)) labels))))
                  *dash-child-states*))))

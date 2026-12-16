@@ -29,10 +29,16 @@
                    (if group (group-display-name group) owner)
                    "*")))
 
+(define (scratch--id buf)
+  (and (string? buf) (or (buffer-id buf) buf)))
+
+(define (scratch--resolve ref)
+  (and (string? ref) (or (car (buffer-ids->names (list ref))) ref)))
+
 (define (scratch--for owner)
   (let* ((group (buffer-group owner))
          (shared (and group (group-buffer-as group 'scratch)))
-         (saved (buffer-local-value 'scratch-buffer owner)))
+         (saved (scratch--resolve (buffer-local-value 'scratch-buffer owner))))
     (cond ((and shared (buffer-exists? shared)) shared)
           ((and saved (buffer-exists? saved)) saved)
           (else (scratch--name owner)))))
@@ -55,30 +61,30 @@
       (scratch--inherit-llm! owner scratch))))
 
 (define (scratch--attach-group! from scratch group)
-  (buffer-add-group-as! scratch group 'scratch)
-  ;; Clear the short-lived duplicate from development hot loads. Membership
-  ;; and the role above are the single durable ownership record.
-  (buffer-set-local! scratch 'scratch-group-id #f)
-  (buffer-set-local! scratch 'scratch-from from)
-  (buffer-set-local! scratch 'scratch-owner #f)
-  (buffer-set-local! scratch 'scratch-buffer scratch)
-  ;; The group owns one scratch. Work buffers point to it for layouts and
-  ;; mode refreshes. Chats reach it through their group, not a private link.
-  ;; A member can vanish under this loop: a new chat is renamed to its title
-  ;; while the group still lists the old name. Skip it, so one renamed chat
-  ;; cannot crash whoever is attaching the scratch (a todo, a webhook).
-  (for-each
-    (lambda (member)
-      (when (buffer-exists? member)
-        (ignore-errors
-          (lambda ()
-            (cond ((chat-buffer? member)
-                   (when (equal? (buffer-local-value 'scratch-buffer member) scratch)
-                     (buffer-set-local! member 'scratch-buffer #f)))
-                  ((not (equal? member scratch))
-                   (buffer-set-local! member 'scratch-buffer scratch)))))))
-    (group-buffers group))
-  scratch)
+  (let ((from-id (scratch--id from))
+        (scratch-id (scratch--id scratch)))
+    (buffer-add-group-as! scratch group 'scratch)
+    ;; Clear the short-lived duplicate from development hot loads. Membership
+    ;; and the role above are the single durable ownership record.
+    (buffer-set-local! scratch 'scratch-group-id #f)
+    (buffer-set-local! scratch 'scratch-from from-id)
+    (buffer-set-local! scratch 'scratch-owner #f)
+    (buffer-set-local! scratch 'scratch-buffer scratch-id)
+    ;; The group owns one scratch. Work buffers point to it by buffer id for
+    ;; layouts and mode refreshes, so renames need no rewrite. Chats reach it
+    ;; through their group, not a private link. Skip any member that vanished.
+    (for-each
+      (lambda (member)
+        (when (buffer-exists? member)
+          (ignore-errors
+            (lambda ()
+              (cond ((chat-buffer? member)
+                     (when (equal? (scratch--resolve (buffer-local-value 'scratch-buffer member)) scratch)
+                       (buffer-set-local! member 'scratch-buffer #f)))
+                    ((not (equal? member scratch))
+                     (buffer-set-local! member 'scratch-buffer scratch-id)))))))
+      (group-buffers group))
+    scratch))
 
 ;; A scratch is a Morg note that belongs to a group, so scratch-mode runs
 ;; morg-mode's own setup instead of copying it, and mode-parent! tells every
@@ -109,7 +115,7 @@
     (scratch--inherit-llm! owner scratch)))
 
 (define (scratch--return-buffer scratch group)
-  (let ((from (buffer-local-value 'scratch-from scratch)))
+  (let ((from (scratch--resolve (buffer-local-value 'scratch-from scratch))))
     (if (and from (buffer-exists? from) (buffer-in-group? from group))
         from
         (let ((members
@@ -235,14 +241,14 @@
   ;; the way back: this scratch is reached from many buffers, so it
   ;; remembers the last one instead of owning one
   (when (and from (not (equal? from scratch)))
-    (buffer-set-local! scratch 'project-scratch-from from))
+    (buffer-set-local! scratch 'project-scratch-from (scratch--id from)))
   (project-scratch--inherit-once! from scratch))
 
 (define-command "project-scratch"
   "Toggle between this buffer and its project's scratch buffer"
   (lambda ()
     (let* ((here (current-buffer))
-           (back (buffer-local-value 'project-scratch-from here)))
+           (back (scratch--resolve (buffer-local-value 'project-scratch-from here))))
       (cond
         ;; inside the project scratch: go back where the user came from
         ((and (buffer-local-value 'project-scratch-root here) back (buffer-exists? back))
@@ -258,33 +264,8 @@
 
 (define-key "project-prefix-map" "s" "project-scratch")
 
-;; A renamed group scratch keeps its role. Move each work-buffer pointer and
-;; return pointer so `C-c s` keeps toggling. The same applies to the way back
-;; out of a project scratch.
-(define (scratch--buffer-renamed! old new)
-  (when (equal? (buffer-local-value 'scratch-buffer new) old)
-    (buffer-set-local! new 'scratch-buffer new))
-  (let* ((g (buffer-group new))
-         (peers (if g (group-buffers g) '()))
-         (scratch-buf (buffer-local-value 'scratch-buffer new))
-         (targets (if (and (string? scratch-buf) (buffer-exists? scratch-buf) (not (member scratch-buf peers)))
-                      (cons scratch-buf peers)
-                      peers)))
-    (for-each
-      (lambda (b)
-        (when (equal? (buffer-local-value 'scratch-buffer b) old)
-          (buffer-set-local! b 'scratch-buffer new))
-        (when (equal? (buffer-local-value 'scratch-from b) old)
-          (buffer-set-local! b 'scratch-from new))
-        (when (equal? (buffer-local-value 'project-scratch-from b) old)
-          (buffer-set-local! b 'project-scratch-from new)))
-      targets)
-    (for-each
-      (lambda (b)
-        (when (equal? (buffer-local-value 'project-scratch-from b) old)
-          (buffer-set-local! b 'project-scratch-from new)))
-      (buffer-find '(modes ("scratch-mode") awake #t)))))
-(add-hook! 'buffer-renamed-hook 'scratch--buffer-renamed!)
+;; Scratch pointers hold buffer ids, so renames need no hook.
+(remove-hook! 'buffer-renamed-hook 'scratch--buffer-renamed!)
 
 ;; Desktop restore and hot reload can expose the old one-hop owner relation.
 ;; The scratch role already names the group, so migrate without renaming or
@@ -292,16 +273,16 @@
 (for-each
   (lambda (scratch)
     (let ((group (buffer-group scratch))
-          (owner (buffer-local-value 'scratch-owner scratch)))
+          (owner (scratch--resolve (buffer-local-value 'scratch-owner scratch)))
+          (from (scratch--resolve (buffer-local-value 'scratch-from scratch))))
       (when (and group
                  (equal? (buffer-group-role scratch group) "scratch"))
         (scratch--attach-group!
           (cond ((and owner (buffer-exists? owner)) owner)
-                ((buffer-local-value 'scratch-from scratch)
-                 (buffer-local-value 'scratch-from scratch))
+                ((and from (buffer-exists? from)) from)
                 (else scratch))
           scratch group))))
-  (buffer-list))
+  (buffer-find '(modes ("scratch-mode") awake #t)))
 
 ;; The blank pane of a sealed group: its scratch, made from its most
 ;; recent work member when the group has none yet. A group with no work

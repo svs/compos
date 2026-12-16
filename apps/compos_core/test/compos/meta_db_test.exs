@@ -184,4 +184,29 @@ defmodule Compos.Core.MetaDbTest do
     assert {1, [[^buf]]} = MetaDb.query(%{"names" => [buf], "chat-was-running" => true})
     assert {1, [[^buf]]} = MetaDb.query(%{"names" => [buf], "selected" => true})
   end
+
+  test "owner-parent resolves a buffer id to the parent's current name across renames" do
+    MetaDb.ensure_started()
+    n = System.unique_integer([:positive])
+    parent = "zz-mdb-parent-\#{n}"
+    renamed = "zz-mdb-parent-renamed-\#{n}"
+    child = "zz-mdb-child-\#{n}"
+    Compos.Core.create_buffer(parent)
+    Compos.Core.create_buffer(child)
+
+    on_exit(fn ->
+      for b <- [parent, renamed, child], Buffer.exists?(b), do: Compos.Core.kill_buffer(b)
+    end)
+
+    pid = Buffer.id(parent)
+    Buffer.set_local(child, "relations", [[{:sym, "owner"}, pid, []]])
+
+    assert {1, [[^child, ^parent]]} =
+             MetaDb.query(%{"names" => [child], "fields" => ["owner-parent"]})
+
+    {:ok, ^renamed} = Compos.Core.rename_buffer(parent, renamed)
+
+    assert {1, [[^child, ^renamed]]} =
+             MetaDb.query(%{"names" => [child], "fields" => ["owner-parent"]})
+  end
 end

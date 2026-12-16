@@ -372,12 +372,12 @@
       (check-true! (member buf names) "the document is one")
       (check-true! (member scratch names) "and its scratch another")
 
-      (check-equal! (buffer-local-value 'scratch-buffer buf) scratch "the document names its scratch")
+      (check-equal! (buffer-local-value 'scratch-buffer buf) (buffer-id scratch) "the document points at its scratch by id")
       (check-false! (buffer-local-value 'scratch-owner scratch) "the document does not own it")
       (check-equal! (buffer-group-role scratch (buffer-group buf)) "scratch"
                     "the group membership owns the scratch")
-      (check-equal! (buffer-local-value 'scratch-from scratch) buf
-                    "navigation still returns to the document")
+      (check-equal! (buffer-local-value 'scratch-from scratch) (buffer-id buf)
+                    "navigation still returns to the document by id")
       ;; the ExUnit original read the LEGACY 'group local, which a group id
       ;; replaced; it has been asserting #f == buf ever since. What the
       ;; workspace means is that both sit in one group.

@@ -54,7 +54,7 @@ defmodule Compos.Core.MetaDb do
     "workspace-root" => "b.workspace_root",
     "app-id" => "b.app_id",
     "render-mode" => "b.render_mode",
-    "owner-parent" => "b.owner_parent",
+    "owner-parent" => "coalesce(op.name, b.owner_parent)",
     "attached" => "b.attached",
     "chat-was-running" => "b.chat_was_running",
     "buffer-selected" => "b.buffer_selected"
@@ -244,12 +244,21 @@ defmodule Compos.Core.MetaDb do
     [[total]] = all(state, "SELECT count(*)" <> from, args)
     fields = List.wrap(opts["fields"] || [])
     bucket = opts["bucket"]
+
+    owner_join =
+      if "owner-parent" in fields or bucket == "owner-parent",
+        do: " LEFT JOIN buffers op ON op.id = b.owner_parent",
+        else: ""
+
+    select_from =
+      " FROM buffers b LEFT JOIN groups g ON g.id = b.group_id" <> owner_join <> join <> where
+
     cols = Enum.map(fields ++ List.wrap(bucket || []), &Map.get(@columns, &1, "NULL"))
 
     sql =
       "SELECT " <>
         Enum.join(["b.name" | cols], ", ") <>
-        from <>
+        select_from <>
         order(opts["sort"], opts["group-by"]) <> " LIMIT ? OFFSET ?"
 
     rows = all(state, sql, args ++ [opts["limit"] || -1, opts["offset"] || 0])

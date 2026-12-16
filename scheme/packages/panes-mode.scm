@@ -1261,7 +1261,8 @@
          (layout--ensure (car (cdr pane))
                          (and (pair? (cdr (cdr pane))) (car (cdr (cdr pane))))))
         ((symbol? pane)
-         (let ((v (buffer-local-value pane anchor)))
+         (let* ((raw (buffer-local-value pane anchor))
+                (v (and (string? raw) (or (car (buffer-ids->names (list raw))) raw))))
            (and (string? v) (buffer-known? v) v)))
         (else #f)))
 

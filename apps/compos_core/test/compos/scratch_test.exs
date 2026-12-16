@@ -57,9 +57,9 @@ defmodule Compos.ScratchTest do
 
     assert Editor.current_buffer() == scratch
     assert Buffer.text(scratch) == "# Scratch — #{owner}\n\n"
-    assert Buffer.get_local(owner, "scratch-buffer") == scratch
+    assert Buffer.get_local(owner, "scratch-buffer") == Buffer.id(scratch)
     refute Buffer.get_local(scratch, "scratch-owner")
-    assert Buffer.get_local(scratch, "scratch-from") == owner
+    assert Buffer.get_local(scratch, "scratch-from") == Buffer.id(owner)
     assert group_of(scratch) == owner
     assert Buffer.get_local(scratch, "mode-name") == "scratch-mode"
     refute Buffer.get_local(scratch, "render-mode")
@@ -140,9 +140,9 @@ defmodule Compos.ScratchTest do
 
     assert Editor.current_buffer() == legacy
     assert Buffer.text(legacy) == old_text
-    assert Buffer.get_local(owner, "scratch-buffer") == legacy
+    assert Buffer.get_local(owner, "scratch-buffer") == Buffer.id(legacy)
     refute Buffer.get_local(legacy, "scratch-owner")
-    assert Buffer.get_local(legacy, "scratch-from") == owner
+    assert Buffer.get_local(legacy, "scratch-from") == Buffer.id(owner)
     refute Buffer.get_local(legacy, "render-mode")
     refute Buffer.get_local(legacy, "preview-renderer")
     refute Buffer.exists?("*scratch:#{owner}*")

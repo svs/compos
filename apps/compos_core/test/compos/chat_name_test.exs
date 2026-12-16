@@ -80,7 +80,8 @@ defmodule Compos.ChatNameTest do
       assert eval!(~s{(rename-buffer! "#{scratch}" "*zz-named-scratch*")}) ==
                ~s{"*zz-named-scratch*"}
 
-      assert Buffer.get_local(owner, "scratch-buffer") == "*zz-named-scratch*"
+      assert Buffer.get_local(owner, "scratch-buffer") == Buffer.id("*zz-named-scratch*")
+      assert eval!("(and (member 'scratch--buffer-renamed! (hook-functions 'buffer-renamed-hook)) #t)") == "#f"
 
       # from the renamed scratch, back to the owner; and back again to the
       # same buffer, not to a second one under the old name

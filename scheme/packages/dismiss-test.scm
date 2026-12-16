@@ -182,12 +182,18 @@
     (dz-cleanup!)))
 
 (deftest 'dismiss-rename-keeps-ownership
-  "renaming the parent keeps both sides of the link, and a runtime restore keeps it"
+  "renaming parent or child keeps both sides via buffer ids without a rename hook"
   (lambda ()
     (dz-setup!)
+    (check-false! (member 'relations--renamed! (hook-functions 'buffer-renamed-hook))
+                  "buffer-relations needs no rename hook")
     (buffer-child! "zz-dismiss-parent" "zz-dismiss-child")
     (rename-buffer! "zz-dismiss-parent" "zz-dismiss-renamed")
     (restore-buffer-runtime! "zz-dismiss-child")
-    (check-equal! (buffer-parent "zz-dismiss-child") "zz-dismiss-renamed" "child knows")
-    (check-equal! (buffer-children "zz-dismiss-renamed") '("zz-dismiss-child") "parent knows")
+    (check-equal! (buffer-parent "zz-dismiss-child") "zz-dismiss-renamed" "child knows renamed parent")
+    (check-equal! (buffer-children "zz-dismiss-renamed") '("zz-dismiss-child") "parent knows child")
+    (rename-buffer! "zz-dismiss-child" "zz-dismiss-child-renamed")
+    (check-equal! (buffer-parent "zz-dismiss-child-renamed") "zz-dismiss-renamed" "renamed child knows parent")
+    (check-equal! (buffer-children "zz-dismiss-renamed") '("zz-dismiss-child-renamed") "parent knows renamed child")
+    (buffer-kill! "zz-dismiss-child-renamed")
     (dz-cleanup!)))

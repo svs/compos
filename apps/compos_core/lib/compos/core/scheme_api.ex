@@ -819,6 +819,9 @@ defmodule Compos.Core.SchemeAPI do
         end,
       # a holder of ids (the panes model) reads names through this: the
       # read model maps an id to its name now, live or dormant, across renames
+      {"buffer-id",
+       "(buffer-id BUF) — return the immutable persisted id of BUF, live or dormant, or #f if unknown."} =>
+        fn [name] -> Buffer.id(name) || false end,
       {"buffer-ids->names",
        "(buffer-ids->names IDS) — the name of each buffer id in IDS, in order; #f for an id no buffer has. A rename keeps the id."} =>
         fn [ids] when is_list(ids) ->

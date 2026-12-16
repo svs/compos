@@ -260,9 +260,9 @@
                     "the membership carries the scratch role")
       (check-false! (buffer-local-value 'scratch-owner scratch)
                     "the chat does not own the scratch")
-      (check-equal! (buffer-local-value 'scratch-from scratch) chat
+      (check-equal! (buffer-local-value 'scratch-from scratch) (buffer-id chat)
                     "navigation remembers where the user came from")
-      (check-equal! (buffer-local-value 'scratch-buffer t--sw-first) scratch
+      (check-equal! (buffer-local-value 'scratch-buffer t--sw-first) (buffer-id scratch)
                     "the work buffer points to the shared scratch")
       (check-true! (member t--sw-first (buffer-family scratch))
                    "the scratch resolves through the group to its work buffer")
@@ -599,7 +599,7 @@
         (lambda ()
           (check-equal! (scratch-ensure! t--sw-first) scratch
                         "the scratch is still made")
-          (check-equal! (buffer-local-value 'scratch-buffer t--sw-first) scratch
+          (check-equal! (buffer-local-value 'scratch-buffer t--sw-first) (buffer-id scratch)
                         "the live member still points to it"))
         (lambda () (set! group-buffers real)))
       (when (buffer-known? scratch) (buffer-kill! scratch)))

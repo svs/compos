@@ -1488,6 +1488,7 @@
 (define (subagent-slug chat)
   (and (string? chat)
        (or (and (buffer-exists? chat) (agent-slug-of chat)) chat)))
+(public! 'subagent-slug "(subagent-slug CHAT) — the agent slug of the chat buffer CHAT, or CHAT itself when it is already a slug; #f for a non-string")
 
 ;; the chat that owns this eval. An agent calling over the eval door runs
 ;; inside with-edit-author agent:SLUG, the same signal jj.scm reads to

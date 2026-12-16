@@ -739,19 +739,24 @@
    tree of the list stays together and the trees go in the order of the
    most urgent task in each. A done parent pulled in for an open child no
    longer puts its tree out of place. Inside a tree the order stays."
-  (let* ((ids (map (lambda (t) (plist-get t 'id)) ts))
-         (by-id (map (lambda (t) (list (plist-get t 'id) t)) ts))
+  ;; each task's root is found once and the trees grouped in one pass: the
+  ;; walk per tree was O(n^3) and took ~1.3 s for ~340 tasks on vidura
+  (let* ((by-id (map (lambda (t) (cons (plist-get t 'id) t)) ts))
          (root-of (lambda (t)
                     (let loop ((t t) (n 0))
-                      (let ((pid (plist-get t 'parent)))
-                        (if (and pid (member pid ids) (< n 50))
-                            (loop (cadr (assoc pid by-id)) (+ n 1))
-                            (plist-get t 'id))))))
-         (roots (fold (lambda (acc t) (let ((r (root-of t))) (if (member r acc) acc (append acc (list r))))) '() ts))
-         (members (lambda (r) (filter (lambda (t) (equal? (root-of t) r)) ts)))
-         (best (lambda (r) (car (sort (map todo--sort-key (members r))))))
-         (ordered (map caddr (sort (map (lambda (r i) (list (best r) i r)) roots (iota (length roots)))))))
-    (apply append (map members ordered))))
+                      (let* ((pid (plist-get t 'parent))
+                             (p (and pid (< n 50) (assoc pid by-id))))
+                        (if p (loop (cdr p) (+ n 1)) (plist-get t 'id))))))
+         (groups (fold (lambda (acc t)
+                         (let ((r (root-of t)))
+                           (if (assoc r acc)
+                               (map (lambda (g) (if (equal? (car g) r) (cons r (cons t (cdr g))) g)) acc)
+                               (cons (list r t) acc))))
+                       '() ts))
+         (groups (reverse (map (lambda (g) (reverse (cdr g))) groups)))
+         (keyed (map (lambda (ms i) (list (car (sort (map todo--sort-key ms))) i ms))
+                     groups (iota (length groups)))))
+    (apply append (map caddr (sort keyed)))))
 
 (define (todo-list &optional spec)
   "(todo-list [SPEC]) — tasks, most urgent first. SPEC keys: state (one or a list), all, project, assignee (none = unassigned), tag, text, due-before, overdue, ready, parent, source (a prefix). Without state or all, only open tasks."

@@ -27,7 +27,7 @@ Almost every editor task should be completed in Scheme. Write Scheme unless the 
 New functionality often fits as an app. An app is a listing with one row per thing, a detail buffer for each row, and the same actions on both, opened by one command. A list with details, a dashboard, and a view of an outside service are apps.
 
 - When the request fits an app, suggest one and ask before you build; if the user says no, build what they asked for.
-- Load `(skill "app-creator")` before you write an app.
+- Load `(skill "app-creator")` before you write an app. Every app must have `'header-tabs` on the listing (and `header-tabs!` on multi-view pages), drawn keymaps on both buffers (`'footer` + `anchor-page! 'keys` + `app-detail-keys!`), `anchor-mode` via `(anchor-page! BUF BLOCKS ...)` on every detail page, and all anchors reachable through `imenu`.
 
 ## Async
 

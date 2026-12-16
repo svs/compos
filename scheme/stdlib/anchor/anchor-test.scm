@@ -281,3 +281,23 @@
     (check-true! (pair? (buffer-local-value 'header-line-blocks *t-anchor-buf*)) "header-tabs set header-line-blocks")
     (check-true! (pair? (buffer-local-value 'footer-line-blocks *t-anchor-buf*)) "keys set footer-line-blocks")
     (buffer-kill! *t-anchor-buf*)))
+
+(define (t--anchor-custom-imenu buf)
+  (list (list 1 "custom" "only-first" "")))
+
+(deftest 'all-anchors-are-reachable-through-imenu
+  "imenu-rows includes every anchor even when a buffer defines a custom imenu-index-function"
+  (lambda ()
+    (t--anchor-with
+      (lambda ()
+        (buffer-set-local! *t-anchor-buf* 'imenu-index-function 't--anchor-custom-imenu)
+        (let* ((rows (imenu-rows *t-anchor-buf*))
+               (names (map caddr rows))
+               (cand (find (lambda (r) (equal? (caddr r) "candidate")) rows)))
+          (check-true! (and (member "only-first" names) #t) "custom row stays")
+          (check-true! (and (member "tabs" names) #t) "tabs anchor is reachable")
+          (check-true! (and (member "assessment" names) #t) "assessment anchor is reachable")
+          (check-true! (and cand #t) "candidate anchor is reachable")
+          (goto-char! 1)
+          ((nth 4 cand))
+          (check-equal! (buffer-point *t-anchor-buf*) 39 "jumping via the imenu anchor target lands on the anchor"))))))

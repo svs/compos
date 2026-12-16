@@ -335,6 +335,84 @@
     ;; the list's own items, from here (index.scm)
     ("N" "index-next-item") ("P" "index-previous-item") ("^" "index-up") ("x" "index-hide-item")))
 
+;;; --- index-to-detail key forwarding -----------------------------------------
+;;; Any key sequence not caught by a read-only index/listing (or global map)
+;;; forwards to its open detail buffer's own keymaps (mode, minor, local, and
+;;; anchor-at-point maps) while focus stays in the index.
+
+(define *detail-forward-skip-maps* '("global" "movement-state-map" " *read-only*"))
+(define *detail-forward-skip-cmds*
+  '("self-insert-command" "index-up" "index-next-item" "index-previous-item" "index-hide-item"))
+
+(domain! 'windows)
+(effects! '(read))
+
+(define (detail--beside-window owner)
+  (let ((me (active-window)))
+    (let loop ((ws (window-list)))
+      (cond ((null? ws) #f)
+            ((and (not (equal? (car (car ws)) me))
+                  (equal? (buffer-relation (cadr (car ws)) 'detail) owner))
+             (car (car ws)))
+            (else (loop (cdr ws)))))))
+
+(define (detail--forward-maps buf)
+  (let ((maps (keymap--ladder buf #f #f)))
+    (filter (lambda (m) (not (member (car m) *detail-forward-skip-maps*))) maps)))
+
+(define (detail-forward-lookup buf seq)
+  (and (string? buf)
+       (buffer-exists? buf)
+       (buffer-read-only? buf)
+       (not (minibuffer-active?))
+       (let* ((ctx (key-context))
+              (over (cadr ctx))
+              (locked? (and (pair? over) (pair? (cdr over)) (cadr over))))
+         (and (not locked?)
+              (let* ((win (or (detail-window buf) (detail--beside-window buf)))
+                     (dbuf (and win (window-buffer win))))
+                (and dbuf (buffer-exists? dbuf) (not (equal? dbuf buf))
+                     (let ((r (keymap--resolve (detail--forward-maps dbuf) (keymap--seq seq))))
+                       (cond ((equal? r 'prefix) 'prefix)
+                             ((and (pair? r) (equal? (car r) 'command))
+                              (let ((cmd (keymap--remap dbuf (cadr r))))
+                                (and (not (member cmd *detail-forward-skip-cmds*))
+                                     (list 'command win dbuf cmd))))
+                             (else #f)))))))))
+
+(define (detail-forward-dispatch seq)
+  (let* ((buf (car (key-context)))
+         (hit (detail-forward-lookup buf seq)))
+    (cond ((equal? hit 'prefix) (list "prefix"))
+          ((and (pair? hit) (equal? (car hit) 'command)) (list "command" "detail-forward-command"))
+          (else #f))))
+
+(effects! '(write display))
+
+(define-command "detail-forward-command" "Run the detail buffer's binding for this key without leaving the index"
+  (lambda ()
+    (let* ((buf (current-buffer))
+           (hit (detail-forward-lookup buf (last-keys))))
+      (if (and (pair? hit) (equal? (car hit) 'command))
+          (let ((win (nth 1 hit)) (dbuf (nth 2 hit)) (cmd (nth 3 hit)))
+            (with-current-buffer dbuf
+              (lambda ()
+                (when win (goto-char! (window-point win)))
+                (run-command cmd)))
+            (when (and win (equal? (window-buffer win) dbuf))
+              (window-set-point! win (buffer-point dbuf))
+              (when (and (boundp 'minor-mode-on?) (minor-mode-on? dbuf "anchor-mode") (boundp 'anchor-sync!))
+                (anchor-sync! dbuf))))
+          (message "No detail command for this key"))))
+  'modes '(detail-mode))
+
+(when (boundp 'editing-neutral-commands!)
+  (editing-neutral-commands! '("detail-forward-command")))
+
+(effects! '(read))
+(public! 'detail-forward-lookup
+  "(detail-forward-lookup BUF SEQ) — 'prefix, ('command WIN DETAIL-BUF CMD), or #f when SEQ is unbound in read-only index BUF and bound in its open detail buffer")
+
 (public! 'display-buffer-detail!
   "(display-buffer-detail! NAME [OWNER]) — show NAME in the one window the list OWNER opens its rows into, keep that window for the next row, and select nothing")
 (public! 'detail-name!

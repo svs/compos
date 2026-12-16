@@ -42,10 +42,11 @@ jobs:
           path: |
             deps
             _build
+            apps/compos_core/priv/native
             ~/.cargo/registry
             ~/.cargo/git
-          key: lock-${{ runner.os }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: lock-${{ runner.os }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-
+          key: lock2-${{ runner.os }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: lock2-${{ runner.os }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-
 
       - name: Test this shard's packages
         run: |
@@ -166,18 +167,20 @@ jobs:
             echo "CARGO_TARGET_$(echo '${{ matrix.musl }}' | tr 'a-z-' 'A-Z_')_RUSTFLAGS=-C target-feature=-crt-static"
           } >> "$GITHUB_ENV"
 
-      # deps, the compiled apps and the Rust NIFs (rustler builds them under
-      # _build) from the last release on this target: a build recompiles
-      # only what changed
+      # deps, the compiled apps and the Rust NIFs from the last release on
+      # this target: a build recompiles only what changed. The NIFs land in
+      # priv/native, which git ignores: without it in the cache a warm build
+      # thinks them current and ships none
       - uses: actions/cache@v4
         with:
           path: |
             deps
             _build
+            apps/compos_core/priv/native
             ~/.cargo/registry
             ~/.cargo/git
-          key: build-${{ matrix.target }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-${{ github.sha }}
-          restore-keys: build-${{ matrix.target }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-
+          key: build2-${{ matrix.target }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: build2-${{ matrix.target }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-
 
       - name: xz
         run: ${{ runner.os == 'macOS' && 'brew install xz' || 'sudo apt-get install -y xz-utils' }}
@@ -187,6 +190,8 @@ jobs:
           mix local.hex --force && mix local.rebar --force
           mix deps.get
           mix release --overwrite
+          # a release without its NIFs boots to a crash: never ship one
+          ls _build/prod/rel/compos/lib/compos_core-*/priv/native/*.so >/dev/null || { echo "the release has no NIFs"; exit 1; }
           if [ "$RUNNER_OS" = Linux ]; then
             for f in _build/prod/rel/compos/lib/compos_core-*/priv/native/*.so; do
               if objdump -T "$f" | grep -q GLIBC_; then echo "$f needs glibc"; exit 1; fi

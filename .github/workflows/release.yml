@@ -17,8 +17,15 @@ jobs:
   # this compos goes into priv/standard.lock at the commit that passed; one
   # without tests goes in at its newest commit. compos-update's
   # first boot moves the user's pins to these commits (package-update).
-  lock:
+  # The 57 packages are tested on four runners at once (one at a time on
+  # one runner took ~15 min); each shard writes its lock lines and the lock
+  # job joins them in name order.
+  lock-shard:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
       MIX_ENV: test
       GH_TOKEN: ${{ github.token }}
@@ -34,7 +41,17 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Test the packages and write standard.lock
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: lock-${{ runner.os }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: lock-${{ runner.os }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-
+
+      - name: Test this shard's packages
         run: |
           mix local.hex --force && mix local.rebar --force
           mix deps.get && mix compile
@@ -42,30 +59,57 @@ jobs:
           for r in $(gh repo list compos-dev --limit 300 --no-archived --json name --jq '.[].name | select(startswith("compos-"))'); do
             git clone --quiet "https://github.com/compos-dev/$r.git" "$repos/${r#compos-}" || true
           done
-          lock=apps/compos_core/priv/standard.lock
+          part="$RUNNER_TEMP/lock-part-${{ matrix.shard }}"; : > "$part"
+          i=0
+          for dir in "$repos"/*; do
+            n=$(basename "$dir")
+            [ -f "$dir/$n.scm" ] || continue
+            i=$((i + 1))
+            [ $((i % 4)) -eq ${{ matrix.shard }} ] || continue
+            if ls "$dir"/*-test.scm >/dev/null 2>&1; then
+              SCHEME_TESTS="$n" COMPOS_PACKAGE_REPOS="$repos" mix test --include packages apps/compos_core/test/compos/package_suite_test.exs > "$RUNNER_TEMP/$n.log" 2>&1 \
+                || { echo "::warning::$n failed its tests; the release does not vouch for it"; continue; }
+            fi
+            printf ' ("%s" "%s" "%s")\n' "$n" "https://github.com/compos-dev/compos-$n.git" "$(git -C "$dir" rev-parse HEAD)" >> "$part"
+          done
+          cp "$part" lock-part-${{ matrix.shard }}
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lock-part-${{ matrix.shard }}
+          path: lock-part-${{ matrix.shard }}
+
+  # The release heartbeat: every compos-dev package whose tests pass with
+  # this compos goes into priv/standard.lock at the commit that passed; one
+  # without tests goes in at its newest commit. compos-update's
+  # first boot moves the user's pins to these commits (package-update).
+  lock:
+    needs: lock-shard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: lock-part-*
+          path: parts
+          merge-multiple: true
+
+      - name: Write standard.lock
+        run: |
+          mkdir -p priv
           {
             echo ';; standard.lock --- the standard packages this core works with: CI writes it'
             echo ';; at each release with the commit of each compos-dev package whose tests'
             echo ';; passed with it. A release bundles each; compos-update moves the pins to them.'
             echo '('
-          } > "$lock.new"
-          for dir in "$repos"/*; do
-            n=$(basename "$dir")
-            [ -f "$dir/$n.scm" ] || continue
-            if ls "$dir"/*-test.scm >/dev/null 2>&1; then
-              SCHEME_TESTS="$n" COMPOS_PACKAGE_REPOS="$repos" mix test --include packages apps/compos_core/test/compos/package_suite_test.exs > "$RUNNER_TEMP/$n.log" 2>&1 \
-                || { echo "::warning::$n failed its tests; the release does not vouch for it"; continue; }
-            fi
-            printf ' ("%s" "%s" "%s")\n' "$n" "https://github.com/compos-dev/compos-$n.git" "$(git -C "$dir" rev-parse HEAD)" >> "$lock.new"
-          done
-          echo ')' >> "$lock.new"
-          mv "$lock.new" "$lock"
-          cat "$lock"
+            cat parts/lock-part-* | LC_ALL=C sort
+            echo ')'
+          } > priv/standard.lock
+          cat priv/standard.lock
 
       - uses: actions/upload-artifact@v6
         with:
           name: standard-lock
-          path: apps/compos_core/priv/standard.lock
+          path: priv/standard.lock
 
   build:
     needs: lock
@@ -118,6 +162,19 @@ jobs:
             echo "COMPOS_CARGO=$RUNNER_TEMP/zcargo"
             echo "CARGO_TARGET_$(echo '${{ matrix.musl }}' | tr 'a-z-' 'A-Z_')_RUSTFLAGS=-C target-feature=-crt-static"
           } >> "$GITHUB_ENV"
+
+      # deps, the compiled apps and the Rust NIFs (rustler builds them under
+      # _build) from the last release on this target: a build recompiles
+      # only what changed
+      - uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: build-${{ matrix.target }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: build-${{ matrix.target }}-${{ hashFiles('mix.lock', '**/Cargo.lock') }}-
 
       - name: xz
         run: ${{ runner.os == 'macOS' && 'brew install xz' || 'sudo apt-get install -y xz-utils' }}

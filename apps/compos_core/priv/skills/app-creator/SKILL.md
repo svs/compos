@@ -304,7 +304,7 @@ A detail page that is only `label  value` rows is a debug dump. Users call it na
 
 ### Every button has a key
 
-There is no button without a key, and the key is drawn on it. Draw the bar with `ui/actions`; an action is `(CLICK LABEL KEY [CLASS])`, CLASS its tone (`good`, `bad`). Take the site's own key when it has one, else the first free letter of the label. A button the app cannot press itself still gets its key: it opens the page on the site, and the label says so (`↗`). The same key works from the listing (`app-detail-keys!`).
+There is no button without a key, and the key is drawn on it. Draw the bar with `ui/actions`; an action is `(CLICK LABEL KEY [CLASS])`, CLASS its tone (`good`, `bad`). Take the site's own key when it has one, else the first free letter of the label. A button the app cannot press itself still gets its key: it opens the page on the site, and the label says so (`↗`). The same key works from the listing automatically: any key not caught by a read-only index/listing forwards to its open detail buffer (including detail minor/anchor maps and multi-key chords). Keep calling `app-detail-keys!` when you want those commands listed in the listing's `C-h b` / `M-x`.
 
 ### Header tabs on listings and multi-view pages
 

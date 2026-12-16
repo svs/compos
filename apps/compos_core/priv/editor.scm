@@ -2285,13 +2285,19 @@
                          ((and (pair? r) (equal? (car r) 'command)) (list "command" (cadr r)))
                          (else (list "none")))))
          (r (keymap--lookup-here seq)))
-    (cond ((not (equal? r 'none)) (answer r))
+    (cond ((and (pair? r)
+                (equal? (car r) 'command)
+                (equal? (cadr r) "self-insert-command")
+                (boundp 'detail-forward-dispatch)
+                (detail-forward-dispatch seq)))
+          ((not (equal? r 'none)) (answer r))
           ;; ESC after a prefix cancels it, as C-g would; ESC that starts a
           ;; sequence is Meta (ESC f runs M-f)
           ((and (pair? seq) (pair? (cdr seq)) (equal? (car (reverse seq)) "ESC")) (list "command" "keyboard-quit"))
           ;; a lone unbound ESC pends as Meta for the next key
           ((and (pair? seq) (null? (cdr seq)) (equal? (car seq) "ESC")) (list "prefix"))
           ((keymap--esc-meta seq) (answer (keymap--lookup-here (keymap--esc-meta seq))))
+          ((and (boundp 'detail-forward-dispatch) (detail-forward-dispatch seq)))
           (else (keymap--undefined)))))
 
 ;; A buffer can take the keys no map binds: its 'undefined-key-command runs,

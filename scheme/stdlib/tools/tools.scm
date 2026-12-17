@@ -2774,6 +2774,13 @@ a command's stamp is the stamp of the procedure it binds"
     (cond
       (answer (base64-encode answer))
       (refusal (base64-encode refusal))
+      ;; a secret in the call asks the person, with the reason above the card;
+      ;; with no chat to ask, it is refused
+      ((and secret-hit slug (agent-info slug))
+       (when (boundp (quote security-gate--log!))
+         (security-gate--log! buf 'ask 'secret 0 (string-append name ": " (mcp-proxy--clip payload 120)) secret-hit))
+       (permission-warn! buf (string-append "security gate: " secret-hit))
+       (mcp-proxy--ask slug name args-json author raw))
       (secret-hit
        (when (boundp (quote security-gate--log!))
          (security-gate--log! buf 'deny 'secret 0 (string-append name ": " (mcp-proxy--clip payload 120)) secret-hit))

@@ -344,9 +344,16 @@
                        (lambda () (agent-answer-permission! slug "allow_always" "allow"))
                        (lambda () (agent-answer-permission! slug "reject_once" "reject"))))
                     (else
-                      ;; the security gate's reason for this card, above it
-                      (when (and (boundp (quote permission-warn!)) (string? reason))
-                        (permission-warn! buf (string-append "security gate: " reason)))
+                      ;; the security gate's reason for this card, above it: the
+                      ;; model's doubt, or a secret in the call. An editor card's
+                      ;; lane writes its own reason
+                      (when (boundp (quote permission-warn!))
+                        (let ((why (cond ((string? reason) reason)
+                                         ((plist-get e 'editor) #f)
+                                         ((boundp (quote security-gate-secret-hit))
+                                          (security-gate-secret-hit title kind raw buf))
+                                         (else #f))))
+                          (when why (permission-warn! buf (string-append "security gate: " why)))))
                       ;; what was asked, kept for the answer: the backend's pending
                       ;; record holds no arguments, and "Always" needs them to
                       ;; write a rule the policy can match next time. An editor card

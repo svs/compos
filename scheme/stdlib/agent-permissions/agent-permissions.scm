@@ -356,11 +356,12 @@
       (cond ((profile-denies? profile text) 'reject)
             ;; a tool of an MCP server the chat holds: no other gate reads it
             (mcp (permission-mcp-verdict buf mcp))
-            ;; deterministic secret and credential leak tripwire (0ms). Only a
-            ;; call to an MCP server the chat holds skips it, in the clause above
+            ;; deterministic secret and credential leak tripwire (0ms): it asks,
+            ;; and the card says why. Only a call to an MCP server the chat
+            ;; holds skips it, in the clause above
             ((and (boundp 'security-gate-secret-hit)
                   (security-gate-secret-hit title kind raw buf))
-             'reject)
+             'ask)
             ;; the rule engine (permission-rules.scm): the deny patterns,
             ;; the user's Always answers at every scope, and every rule the
             ;; user wrote in M-x permissions. It sits under the profile and

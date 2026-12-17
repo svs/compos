@@ -51,7 +51,7 @@
   '("~/.ssh" "/.ssh/" "id_rsa" "id_ed25519" ".aws/credentials" ".netrc"
     ".compos/secrets" ".compos-dev/secrets" "secrets.scm" "secrets.sexp"
     "auth.json" "/etc/shadow")
-  "Credential and secret path markers denied on outbound and shell sinks."
+  "Credential and secret path markers. An outbound or shell call that names one as a path asks before it runs."
   'group 'chat 'type 'list)
 
 (define *security-gate-safe-tools*
@@ -466,6 +466,36 @@
       ((and (string? t) (string-prefix? "mcp__" t) (not (string-prefix? "mcp__compos__" t))) #t)
       (else (and (security-gate-sink-info title kind payload) #t)))))
 
+;; A marker matches whole path parts of a word: ~/.ssh/id_rsa holds the
+;; marker id_rsa, and oauth.json does not hold auth.json. A JSON encoder
+;; can write a slash as \/, so that becomes a slash first.
+(define (security-gate--path-parts s)
+  "the parts of the path S, without empty parts and without ~"
+  (filter (lambda (p) (not (member p '("" "~")))) (string-split s "/")))
+
+(define (security-gate--parts-in? needle hay)
+  "#t when the list NEEDLE is a run of consecutive items of the list HAY"
+  (cond ((null? needle) #t)
+        ((null? hay) #f)
+        ((let loop ((n needle) (h hay))
+           (cond ((null? n) #t)
+                 ((null? h) #f)
+                 ((equal? (car n) (car h)) (loop (cdr n) (cdr h)))
+                 (else #f)))
+         #t)
+        (else (security-gate--parts-in? needle (cdr hay)))))
+
+(define (security-gate-path-marker-hit text marker)
+  "#t when a word of TEXT is a path that holds MARKER as whole path parts"
+  (let ((m (security-gate--path-parts (string-downcase marker)))
+        (words (string-split (re-replace-all "[^a-z0-9._~/@+-]+"
+                                             (re-replace-all "\\\\/" (string-downcase text) "/")
+                                             " ")
+                             " ")))
+    (and (pair? m)
+         (any (lambda (w) (security-gate--parts-in? m (security-gate--path-parts w))) words)
+         #t)))
+
 (define (security-gate-secret-hit title kind payload &optional buf)
   "Return a reason string when PAYLOAD on an outbound/shell call leaks a live secret or credential path, else #f. An eval of the chat BUF that only calls the MCP servers it holds is not scanned."
   (and (not (eq? security-gate-mode 'off))
@@ -480,13 +510,12 @@
                  ((string-contains? payload (cadr (car ss)))
                   (string-append "[secret-tripwire] live secret value in outbound call (" (car (car ss)) ")"))
                  (else (loop (cdr ss)))))
-         ;; 2. Credential / secret file path markers
-         (let ((low (string-downcase payload)))
-           (let loop ((ps security-gate-sensitive-paths))
-             (cond ((null? ps) #f)
-                   ((string-contains? low (string-downcase (car ps)))
-                    (string-append "[secret-tripwire] sensitive credential path in outbound/shell call (" (car ps) ")"))
-                   (else (loop (cdr ps)))))))))
+         ;; 2. Credential / secret file path markers, as whole path parts
+         (let loop ((ps security-gate-sensitive-paths))
+           (cond ((null? ps) #f)
+                 ((security-gate-path-marker-hit payload (car ps))
+                  (string-append "[secret-tripwire] sensitive credential path in outbound/shell call (" (car ps) ")"))
+                 (else (loop (cdr ps))))))))
 
 ;;; --- Step 3: sink classification --------------------------------------------
 
@@ -759,6 +788,7 @@
 (public! 'security-gate-intent "(security-gate-intent BUF) -- trusted user/cron/listener intent lines for BUF")
 (public! 'security-gate-taint "(security-gate-taint BUF) -- untrusted read surfaces touched in BUF")
 (public! 'security-gate-secret-hit "(security-gate-secret-hit TITLE KIND PAYLOAD [BUF]) -- reason string when PAYLOAD leaks a secret or credential path, else #f")
+(public! 'security-gate-path-marker-hit "(security-gate-path-marker-hit TEXT MARKER) -- #t when a word of TEXT is a path that holds MARKER as whole path parts")
 (public! 'security-gate-held-mcp-only? "(security-gate-held-mcp-only? BUF TITLE KIND PAYLOAD) -- #t when an eval only calls the MCP servers the chat BUF holds")
 (public! 'security-gate-sink-info "(security-gate-sink-info TITLE KIND PAYLOAD) -- sink metadata plist or #f")
 (public! 'security-gate-should-judge? "(security-gate-should-judge? BUF TITLE KIND PAYLOAD VERDICT) -- #t when AlignmentCheck should judge this call")

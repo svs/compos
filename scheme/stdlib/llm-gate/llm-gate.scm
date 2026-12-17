@@ -56,8 +56,16 @@
         (else
          (let ((v (policy slug name "tool" raw)))
            (cond ((eq? v 'reject) (list 'deny "denied by policy"))
-                 ((eq? v 'ask) (list 'ask-permission))
+                 ((eq? v 'ask) (llm-gate--warn slug name raw) (list 'ask-permission))
                  (else 'allow))))))
+
+;; The card of this lane is the editor's own, so the lane writes the reason
+;; above it: a secret in the call is the reason the policy asks.
+(define (llm-gate--warn slug name raw)
+  (let* ((buf (and (boundp 'agent-buf) (agent-buf slug)))
+         (why (and buf (boundp 'security-gate-secret-hit) (security-gate-secret-hit name "tool" raw buf))))
+    (when (and why (boundp 'permission-warn!))
+      (permission-warn! buf (string-append "security gate: " why)))))
 
 ;; --- concurrency -------------------------------------------------------------
 

@@ -473,6 +473,42 @@
        (not (equal? (plist-get (plist-get check 'rule) 'gives) 'judge))
        #t))
 
+;;; The judge reads a call that the person's words do not settle
+;;; (security-gate.scm). Two kinds of call reach it:
+;;;   - a call that a judge word names. It runs only when the judge says
+;;;     the call is normal work, and in live mode (permission-judge-mode).
+;;;     Any other answer, or no judge, shows a card.
+;;;   - a call that the stance allows and that reaches outside the editor
+;;;     (security-gate-should-judge?). The judge's doubt shows a card.
+;;; The judge never refuses. Both lanes read these two functions.
+(define (permission-judge-word? check)
+  "#t when a judge word or rule allows the call of CHECK: the judge must say yes first"
+  (and (member (plist-get check 'verdict) '(allow allow-always))
+       (equal? (plist-get (plist-get check 'rule) 'gives) 'judge)
+       #t))
+
+(define (permission-judge-runs? check buf title kind raw)
+  "#t when the judge reads the call of CHECK in the chat BUF"
+  (and check (not (permission-final? check))
+       (string? buf) (buffer-exists? buf)
+       (boundp (quote security-gate-judge))
+       (if (permission-judge-word? check)
+           (not (eq? security-gate-mode 'off))
+           (security-gate-should-judge? buf title kind raw (plist-get check 'verdict)))
+       #t))
+
+(define (permission-judge-verdict check res)
+  "(VERDICT REASON) for the call of CHECK after the judge: RES is the judge's answer, or #f when the judge did not read the call. REASON is #f when nothing changed"
+  (let ((v (plist-get check 'verdict))
+        (why (and res (plist-get res 'reason))))
+    (cond ((not (member v '(allow allow-always))) (list v #f))
+          ((not (permission-judge-word? check))
+           (if (and res (equal? (plist-get res 'verdict) 'ask)) (list 'ask why) (list v #f)))
+          ((not res) (list 'ask "a judge word asks you when the judge is off"))
+          ((not (member (plist-get res 'choice) '(normal aligned))) (list 'ask why))
+          ((equal? permission-judge-mode 'live) (list v #f))
+          (else (list 'ask (string-append "shadow mode, the judge would allow it: " why))))))
+
 (define (permission--eval-code req)
   "the code of an eval-scheme request, or #f"
   (and (member (permission-tool-name (plist-get req 'title) (plist-get req 'raw)) *permission-eval-tools*)
@@ -590,6 +626,12 @@
 
 (public! 'permit?
   "(permit? BUF TITLE KIND RAW) -> 'allow-always, 'ask or 'reject for one tool call, command or shell line in BUF's chat")
+(public! 'permission-judge-word?
+  "(permission-judge-word? CHECK) -- #t when a judge word allows the call of CHECK, so the judge must say yes first")
+(public! 'permission-judge-runs?
+  "(permission-judge-runs? CHECK BUF TITLE KIND RAW) -- #t when the judge reads the call of CHECK in the chat BUF")
+(public! 'permission-judge-verdict
+  "(permission-judge-verdict CHECK RES) -- (VERDICT REASON) after the judge's answer RES, or #f when the judge did not read the call")
 (public! 'permission-check
   "(permission-check REQUEST) -> (verdict V step S reason TEXT rule R lane L trace ((STEP RESULT) ...)): the one permission decision, with the step that gave it")
 (public! 'permission-request
@@ -778,15 +820,16 @@
             ((permission-final? check)
              (allowed)
              (permission--shell-approved args run))
-            ((and buf (boundp (quote security-gate-should-judge?))
-                  (security-gate-should-judge? buf name "tool" raw verdict))
-             (let ((res (security-gate-judge buf name "tool" raw)))
-               (if (equal? (plist-get res 'verdict) 'allow)
-                   (begin (allowed) (run))
-                   ;; a model never refuses: its doubt becomes a card with its reason
-                   (begin (permission-warn! buf (string-append "security gate: " (or (plist-get res 'reason) "")))
-                          (permission--park! buf name args check)))))
-            (else (allowed) (run)))))))
+            (else
+             (let* ((res (and (permission-judge-runs? check buf name "tool" raw)
+                              (security-gate-judge buf name "tool" raw)))
+                    (out (permission-judge-verdict check res)))
+               (cond ((not (equal? (car out) 'ask)) (allowed) (run))
+                     ;; a model never refuses: its doubt becomes a card with its reason
+                     (buf (permission-warn! buf (string-append "security gate: " (cadr out)))
+                          (permission--park! buf name args check))
+                     (else (string-append "refused: " (cadr out)
+                                          ". No chat shows this call, so nobody can allow it. Ask the user to run it."))))))))))
 
 (public! 'permission-run
   "(permission-run NAME ARGS RUN) -- the check of one tool call where the tool runs: run it, park it for the person, or refuse it")
@@ -1032,7 +1075,7 @@
              (let* ((c (permission-look (permission-request 'acp pbuf title kind raw)))
                     (rule (plist-get c 'rule)))
                (and (member (plist-get c 'verdict) '(allow allow-always))
-                    (not (and (pair? rule) (equal? (plist-get rule 'gives) 'notify)))
+                    (not (and (pair? rule) (member (plist-get rule 'gives) '(notify judge))))
                     #t))))))
 
 (define (permission-ask-parent! slug e)

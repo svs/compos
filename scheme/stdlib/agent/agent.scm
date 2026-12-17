@@ -385,14 +385,16 @@
                       (message (string-append "agent " slug " needs permission: " title)))))))
          ;; a call the editor serves is judged where it runs, by the proxy;
          ;; a call the person allowed by name no model reads (permission-final?)
-         (if (and check
-                  (not (permission-final? check))
-                  (boundp (quote security-gate-should-judge?))
-                  (security-gate-should-judge? buf title kind raw verdict))
-             (security-gate-judge-async! buf slug title kind raw
-               (lambda (res)
-                 (apply-verdict! (plist-get res 'verdict) (plist-get res 'reason))))
-             (apply-verdict! verdict #f))))
+         (cond ((and check (boundp (quote permission-judge-runs?))
+                     (permission-judge-runs? check buf title kind raw))
+                (security-gate-judge-async! buf slug title kind raw
+                  (lambda (res)
+                    (let ((out (permission-judge-verdict check res)))
+                      (apply-verdict! (car out) (cadr out))))))
+               ((and check (boundp (quote permission-judge-verdict)))
+                (let ((out (permission-judge-verdict check #f)))
+                  (apply-verdict! (car out) (cadr out))))
+               (else (apply-verdict! verdict #f)))))
 
       ;; an editor card at its deadline: its call answered the agent
       ;; "pending", and the card waits here for the person

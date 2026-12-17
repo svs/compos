@@ -2625,7 +2625,8 @@ a command's stamp is the stamp of the procedure it binds"
          (c (and buf (permission-look (permission-tool-request buf name (json-parse args-json)))))
          (rule (and c (plist-get c 'rule))))
     (and c (member (plist-get c 'verdict) '(allow allow-always))
-         (not (and (pair? rule) (equal? (plist-get rule 'gives) 'notify)))
+         ;; a judge word waits for the judge, so the call is not unasked
+         (not (and (pair? rule) (member (plist-get rule 'gives) '(notify judge))))
          #t)))
 
 ;; One proxied call. The check is where the tool runs (llm-tool-call), so

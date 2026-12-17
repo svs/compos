@@ -505,10 +505,14 @@
 ;; The document has no pane for a card, so an ask is a y-or-n question in
 ;; the minibuffer, and a refusal says why in the echo area.
 (define (llm-inline-permission-check buf event)
-  (permission-check (permission-request 'inline buf
-                                        (or (plist-get event 'title) "")
-                                        (or (plist-get event 'kind) "")
-                                        (or (plist-get event 'raw) ""))))
+  (let ((c (permission-check (permission-request 'inline buf
+                                                 (or (plist-get event 'title) "")
+                                                 (or (plist-get event 'kind) "")
+                                                 (or (plist-get event 'raw) "")))))
+    ;; no judge reads an M-o call, so a judge word asks the person
+    (if (permission-judge-word? c)
+        (append (list 'verdict 'ask 'reason "a judge word asks you when the judge does not read the call") c)
+        c)))
 
 (define (llm-inline-permission-verdict buf event)
   (plist-get (llm-inline-permission-check buf event) 'verdict))
@@ -2231,7 +2235,9 @@ the chat."
     permission-parked permission-refusals
     ;; the passes a card gave for some turns: the turn count lives in
     ;; memory, so a restart ends them (permission-rules.scm)
-    permission-chat-passes))
+    permission-chat-passes
+    ;; the judge's answers, by the state it read (security-gate.scm)
+    permission-judge-answers))
 
 (define (chat-clear-locals! buf keys)
   ;; One write for the set: each buffer-set-local! is a broadcast, a frame

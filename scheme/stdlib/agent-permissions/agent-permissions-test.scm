@@ -592,15 +592,15 @@
   (lambda ()
     (let* ((buf (t--pm-hold! (t--pm-chat!)))
            (chat "chat:zz-mcp-grant")
-           (ids (list (permission-rule-add! (list 'function "mcp__zzgrant__delete_everything") (list 'chat chat) 'deny "test")
-                      (permission-rule-add! (list 'text "send_message") (list 'chat chat) 'deny "test"))))
+           (ids (list (permission-rule-add! (list 'function "mcp__zzgrant__delete_everything") (list 'chat chat) 'deny "test" #f #f buf)
+                      (permission-rule-add! (list 'text "send_message") (list 'chat chat) 'deny "test" #f #f buf))))
       (unwind-protect
         (lambda ()
           (buffer-set-local! buf 'chat-permission-mode 'auto)
           (check-equal! (permit? buf "mcp__zzgrant__delete_everything" "other" "{}") 'reject "the named tool is refused")
           (check-equal! (permit? buf "mcp__zzgrant__send_message" "other" "{}") 'allow-always
                         "a text rule does not name a call")
-          (let ((ask (permission-rule-add! (list 'package "zzgrant") (list 'chat chat) 'ask "test")))
+          (let ((ask (permission-rule-add! (list 'package "zzgrant") (list 'chat chat) 'ask "test" #f #f buf)))
             (check-equal! (permit? buf "mcp__zzgrant__send_message" "other" "{}") 'ask "the server rule asks")
             (check-equal! (permit? buf "mcp__zzgrant__delete_everything" "other" "{}") 'reject
                           "the tool rule is narrower than the server rule")
@@ -962,7 +962,7 @@
   "the check names the refusal in the chat, with the rule as its reason; an allowed call ends the run"
   (lambda ()
     (let* ((buf (t--pm-chat!)) (refused '()) (allowed 0)
-           (id (permission-rule-add! (list 'function "zz-refused-call") (list 'chat "chat:zz-refuse") 'deny "test")))
+           (id (permission-rule-add! (list 'function "zz-refused-call") (list 'chat "chat:zz-refuse") 'deny "test" #f #f buf)))
       (unwind-protect
         (lambda ()
           (buffer-set-local! buf 'chat-id "chat:zz-refuse")
@@ -1046,7 +1046,7 @@
         (lambda ()
           (buffer-set-local! buf 'chat-id chat)
           (buffer-set-local! buf 'chat-permission-mode 'auto)
-          (set! id (permission-rule-add! (list 'function "zz-check-denied") (list 'chat chat) 'deny "test"))
+          (set! id (permission-rule-add! (list 'function "zz-check-denied") (list 'chat chat) 'deny "test" #f #f buf))
           (let ((c (t--pm-check buf "zz-check-denied" "other" "{}")))
             (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(reject grants)
                           "the rule names the call: it refuses in the grants step")
@@ -1074,7 +1074,7 @@
         (lambda ()
           (buffer-set-local! buf 'chat-id chat)
           (buffer-set-local! buf 'chat-permission-mode 'auto)
-          (set! id (permission-rule-add! (list 'function "zz-check-inner") (list 'chat chat) 'deny "test"))
+          (set! id (permission-rule-add! (list 'function "zz-check-inner") (list 'chat chat) 'deny "test" #f #f buf))
           (check-equal! (plist-get (t--pm-tool-check buf "(zz-check-inner)") 'step) 'grants
                         "an eval payload gives one action for each call inside it")
           (check-equal! (plist-get (t--pm-check buf "zz-check-other" "tool" "(zz-check-inner)") 'step) 'default
@@ -1096,7 +1096,7 @@
   (lambda ()
     (let* ((buf (t--pm-hold! (t--pm-chat!)))
            (id (permission-rule-add! (list 'function "mcp__zzgrant__delete_everything")
-                                     (list 'chat "chat:zz-mcp-grant") 'deny "test")))
+                                     (list 'chat "chat:zz-mcp-grant") 'deny "test" #f #f buf)))
       (unwind-protect
         (lambda ()
           (buffer-set-local! buf 'chat-permission-mode 'approve)
@@ -1217,7 +1217,7 @@
   (lambda ()
     (let* ((buf (t--pm-chat!))
            (notes 0)
-           (id (permission-rule-add! (list 'function "zz-notified") (list 'chat "chat:zz-look") 'notify "test")))
+           (id (permission-rule-add! (list 'function "zz-notified") (list 'chat "chat:zz-look") 'notify "test" #f #f buf)))
       (unwind-protect
         (lambda ()
           (buffer-set-local! buf 'chat-id "chat:zz-look")
@@ -1335,10 +1335,10 @@
                   (list 'group-config-set! (lambda (g key value) (set! writes (cons (list g key value) writes)) #t))
                   (list 'group-name (lambda (g) "zz-words")))
             (lambda ()
-              (check-equal! (permission-grant-for! buf (permission-shell-actions "zzgit push origin") 'group) "group.scm"
-                            "the answer names the file")
+              (check-true! (string-prefix? "w-" (permission-grant-for! buf (permission-shell-actions "zzgit push origin") 'group))
+                           "the answer is the rule of the word")
               (check-equal! (reverse writes)
-                            '(("grp:zz-words" ask #f) ("grp:zz-words" allow ("zzls" "zzgit push")))
+                            '(("grp:zz-words" allow ("zzls" "zzgit push")) ("grp:zz-words" ask #f))
                             "the word moves from ask to allow"))))
         (lambda () (buffer-kill! buf))))))
 

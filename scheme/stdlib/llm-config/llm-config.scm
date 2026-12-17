@@ -656,35 +656,21 @@
   (let ((buf (and scope (llm-config--session scope))))
     (and buf (buffer-exists? buf) (buffer-group buf))))
 
-(define (llm-config--group-rule-ids g pat)
-  "the ids of the rules file's rules that allow the pattern PAT in the group G"
-  (if (and g (boundp (quote permission-rules)))
-      (map (lambda (r) (plist-get r 'id))
-           (filter (lambda (r) (and (equal? (plist-get r 'selector) (list 'text pat))
-                                    (equal? (plist-get r 'scope) (list 'group g))
-                                    (equal? (plist-get r 'gives) 'allow)))
-                   (permission-rules)))
-      '()))
-
 (define (llm-config--allowed-verbs g)
-  "the always-ask patterns the group G allows: a (text PATTERN) entry of 'allow in its group.scm, or a rule of the rules file"
+  "the always-ask patterns the group G allows: the (text PATTERN) entries of 'allow in its group.scm"
   (if (not g)
       '()
-      (let ((pats (if (boundp (quote *permission-deny-patterns*)) *permission-deny-patterns* '()))
-            (entries (let ((v (group-setting g 'allow))) (if (pair? v) v '()))))
-        (append (apply append (map (lambda (e) (if (and (pair? e) (equal? (car e) 'text)) (list (cadr e)) '())) entries))
-                (filter (lambda (p) (pair? (llm-config--group-rule-ids g p))) pats)))))
+      (let ((entries (let ((v (group-setting g 'allow))) (if (pair? v) v '()))))
+        (apply append (map (lambda (e) (if (and (pair? e) (equal? (car e) 'text)) (list (cadr e)) '())) entries)))))
 
 (define (llm-config--allow-verb! g pat on)
-  "allow the pattern PAT in the group G's group.scm when ON, else take every allow of it back"
+  "allow the pattern PAT in the group G's group.scm when ON, else take the allow back"
   (if on
       (permission-group-allow! g (list 'text pat))
-      (begin
-        (let ((v (group-setting g 'allow)))
-          (when (and (pair? v) (member (list 'text pat) v))
-            (let ((left (filter (lambda (e) (not (equal? e (list 'text pat)))) v)))
-              (group-config-set! g 'allow (if (null? left) #f left)))))
-        (for-each (lambda (id) (permission-rule-remove! id "user")) (llm-config--group-rule-ids g pat)))))
+      (let ((v (group-setting g 'allow)))
+        (when (and (pair? v) (member (list 'text pat) v))
+          (let ((left (filter (lambda (e) (not (equal? e (list 'text pat)))) v)))
+            (group-config-set! g 'allow (if (null? left) #f left)))))))
 
 (define (llm-config--verb-label pat)
   "PAT as words: send[-_ ]*mail reads send mail"
@@ -696,7 +682,7 @@
     (string-replace s "|" "/")))
 
 (define (llm-config--asks-text scope)
-  (let* ((pats (if (boundp (quote *permission-deny-patterns*)) *permission-deny-patterns* '()))
+  (let* ((pats (permission-deny-patterns))
          (n (length (llm-config--allowed-verbs (llm-config--group scope)))))
     (string-append (number->string (length pats)) " verbs"
                    (if (> n 0) (string-append " · " (number->string n) " allowed here") ""))))
@@ -705,9 +691,9 @@
   (lambda ()
     (let* ((g (llm-config--group (transient-scope)))
            (allowed (llm-config--allowed-verbs g))
-           (pats (if (boundp (quote *permission-deny-patterns*)) *permission-deny-patterns* '()))
-           ;; an Always for a shell kind is not a pattern, but it is still
-           ;; this group's to take back
+           (pats (permission-deny-patterns))
+           ;; an allowed pattern that agent-ask no longer holds is still this
+           ;; group's to take back
            (keys (append pats (filter (lambda (v) (not (member v pats))) allowed)))
            (rows (map (lambda (k)
                         (list (llm-config--verb-label k)

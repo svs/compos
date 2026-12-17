@@ -207,13 +207,6 @@
   (lambda ()
     (let ((buf (t--perm-buf "*zz-always*"))
           (raw "{\"kind\":\"execute\",\"rawInput\":{\"command\":\"gh api repos/a\"}}"))
-      ;; the verb is the key: a command's arguments differ every time
-      (check-equal! (permission-signature "Run command" "execute" raw) "gh api"
-                    "an execute rule is keyed by the command's verb")
-      (check-equal! (permission-signature "Read notes.md" "read" "{}")
-                    "read read notes.md"
-                    "everything else is keyed by its own title")
-
       ;; approve asks before a shell command...
       (buffer-set-local! buf 'chat-permission-mode 'approve)
       (check-equal! (permit? buf "Run command" "execute" raw) 'ask

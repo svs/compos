@@ -326,10 +326,9 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 ;;
 ;; Every no the editor says to an agent is decided here, in one place:
 ;;
-;; - The permission verbs. A tool call, a command or a shell line whose
-;;   text names an act that cannot be taken back stops to ask, whatever
-;;   the chat's stance. permission-check in agent-permissions.scm
-;;   asks permission-denied-verb?.
+;; - The permission verbs. A shell command whose text names an act that
+;;   cannot be taken back stops to ask, whatever the chat's stance: the
+;;   default of agent-ask holds the patterns (permission-rules.scm).
 ;; - The shell commands of an eval-scheme payload. decide-shell-calls?
 ;;   says whether a payload calls a shell. The person's words and rules
 ;;   judge each command (permission-check), and the stance judges a
@@ -343,37 +342,13 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
   "Let agents run every git command without asking: the ones that rewrite the work tree, and a push."
   'group 'decide)
 
-(define *permission-deny-patterns*
-  (list
-        ;; Git that rewrites the work tree is a file write by another name:
-        ;; it lands text the editor never saw, and it can lose an unsaved
-        ;; buffer. Reading git, staging it, and committing it change no
-        ;; working file, so they stay out of this list.
-        "git[-_ ]+(checkout|restore|stash|clean|apply|pull|merge|rebase|revert)"
-        "git[-_ ]+reset[-_ ]+--(hard|merge)"
-        "send[-_ ]*mail" "sendmail" "mail[-_ ]*send" "smtp"
-        "send[-_ ]*(message|email|sms|text)"
-        "(permanently|forever)[-_ ]*delete" "delete[-_ ]*(permanently|forever)"
-        "empty[-_ ]*trash" "trash[-_ ]*empty" "expunge"
-        "rm[-_ ]+-[a-z]*[rf]"
-        ;; a push through jj is always allowed;
-        ;; agent identity rides in jj descriptions, never in authors.
-        "(?<!jj[-_ ])git[-_ ]+push" "force[-_ ]*push"
-        "\\bpublish\\b" "\\bdeploy\\b"))
-
 (define (decide--git-pattern? p) (string-contains? p "git[-_ ]+"))
 
 (define (permission-deny-patterns)
-  "the patterns that ask: the text rules everywhere that ask or deny, else *permission-deny-patterns*"
-  (if (boundp (quote permission-rules))
-      (apply append
-        (map (lambda (r) (let ((sel (plist-get r 'selector)))
-                           (if (and (= (length sel) 2) (equal? (car sel) 'text)
-                                    (equal? (plist-get r 'scope) 'everywhere)
-                                    (member (plist-get r 'gives) '(ask deny)))
-                               (list (cadr sel)) '())))
-             (permission-rules)))
-      *permission-deny-patterns*))
+  "the patterns that ask in every group: the (text P) entries of agent-ask and agent-deny"
+  (apply append
+    (map (lambda (e) (if (and (pair? e) (equal? (car e) 'text) (pair? (cdr e)) (null? (cddr e))) (list (cadr e)) '()))
+         (append (if (pair? agent-ask) agent-ask '()) (if (pair? agent-deny) agent-deny '())))))
 
 (define (permission-pattern-suspended? p)
   "#t when the pattern P does not apply now: git with decide-allow-git on, or a shell pattern the sandbox holds"

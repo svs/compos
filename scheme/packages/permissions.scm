@@ -1,11 +1,12 @@
 ;;; permissions.scm --- M-x permissions: every rule that decides what an agent may do.
 ;;;
-;;; One row per rule of the engine (permission-rules.scm in agent-permissions).
-;;; A rule names a selector (kind, effect, domain, package, function, text,
-;;; path), a scope (everywhere, a group, a chat, a task) and gives allow,
-;;; notify, ask or deny; the most specific rule wins. a adds a rule, k takes
-;;; one back, c gives it its next answer, l locks or unlocks it. A locked rule
-;;; only the user changes; a card never writes over it.
+;;; One row per rule a person wrote (permission-rules.scm in agent-permissions):
+;;; the words for every group (custom.scm), each group's words (group.scm),
+;;; and the rules each chat keeps. A rule names a selector (word, kind,
+;;; effect, domain, package, function, text, path), a scope (everywhere, a
+;;; group, a chat, a task) and gives allow, judge, ask or deny; the most
+;;; specific rule wins. a adds a rule, k takes one back, c gives it its next
+;;; answer. Each change goes into the store of the rule's scope.
 
 (require 'tabulated-list)
 
@@ -39,7 +40,7 @@
 (define (permissions--cells buf r)
   (list (permission--str (plist-get r 'gives))
         (permissions--scope-label (plist-get r 'scope))
-        (string-append (if (plist-get r 'lock) "locked " "") (permission--str (plist-get r 'by)))
+        (permission--str (plist-get r 'by))
         (permissions--selector-label (plist-get r 'selector))))
 
 (define (permissions--detail-text r)
@@ -55,9 +56,7 @@
       "rank      " (string-join (map number->string (permission-rule-rank r)) " ")
       "  (facet, facets, path, scope, strictness: the greater wins)\n\n"
       (permission--str (plist-get r 'why)) "\n\n"
-      (if (plist-get r 'lock)
-          "Locked: only you change it, here. l unlocks it.\n"
-          "k takes it back, c gives it the next answer (allow, notify, ask, deny), l locks it.\n")
+      "k takes it back, c gives it the next answer (allow, judge, ask, deny).\n"
       (if (equal? (plist-get sel 'kind) 'shell)
           "A shell rule judges shell commands only; an agent reads and edits through editor calls.\n"
           "")
@@ -93,7 +92,7 @@
       (buffer-set-local! (permissions--detail-buffer now) 'permission-row now)
       (buffer-set-text! (permissions--detail-buffer now) (permissions--detail-text now) #t))))
 
-(define *permissions-answers* '(allow notify ask deny))
+(define *permissions-answers* '(allow judge ask deny))
 
 (define (permissions-parse-rule text group)
   "(SEL SCOPE GIVES) from TEXT: GIVES FACET VALUE[, FACET VALUE...] [in everywhere|group|chat ID|task ID]; group means GROUP"
@@ -123,37 +122,38 @@
 (define-list-mode! "permissions-mode"
   (list
     'doc (string-append
-           "Every rule that decides what an agent may do. A rule names what it selects (kind, effect, domain, "
-           "package, function, text, path), where it holds (everywhere, a group, a chat, a task) and what it gives: "
-           "allow, notify (runs and tells you), ask or deny. The most specific rule wins: path, then function or text, "
-           "then package, domain, effect and kind; then more facets; then the narrower scope; then the stricter answer. "
-           "a adds a rule, k takes one back, c gives it the next answer, l locks or unlocks it, RET shows its page, "
-           "/ narrows, g reads them again, q quits.")
+           "Every rule you wrote that decides what an agent may do: your words for every group (custom.scm), "
+           "each group's words (group.scm), and the rules each chat keeps. A rule names what it selects (word, kind, "
+           "effect, domain, package, function, text, path), where it holds (everywhere, a group, a chat, a task) and "
+           "what it gives: allow, judge (runs when the judge finds it normal work), ask or deny. The most specific "
+           "rule wins: path, then function, word or text, then package, domain, effect and kind; then more facets; "
+           "then the narrower scope; then the stricter answer. a adds a rule, k takes one back, c gives it the next "
+           "answer, RET shows its page, / narrows, g reads them again, q quits.")
     'buffer *permissions-buffer*
     'transient #f
     'rows permissions--rows
     'key (lambda (buf r) (plist-get r 'id))
     'local-filter #t
     'tabs (list (list "all" (lambda (buf r) #t))
-                (list "granted" (lambda (buf r) (pair? (plist-get r 'scope))))
                 (list "everywhere" (lambda (buf r) (not (pair? (plist-get r 'scope)))))
-                (list "locked" (lambda (buf r) (and (plist-get r 'lock) #t))))
+                (list "groups" (lambda (buf r) (and (pair? (plist-get r 'scope)) (equal? (car (plist-get r 'scope)) 'group))))
+                (list "chats" (lambda (buf r) (and (pair? (plist-get r 'scope)) (not (equal? (car (plist-get r 'scope)) 'group))))))
     'body (lambda (buf r) (permissions--detail-text r))
     'columns (lambda (buf) (list (list "gives" 7) (list "where" 26) (list "by" 16) (list "rule" #f)))
     'cells permissions--cells
     'preview (lambda (buf row) (permissions-show-detail! row))
     'title (lambda (buf) "Permissions")
     'noun "rule"
-    'footer (lambda (buf) '(("RET" "page") ("a" "add") ("k" "take back") ("c" "next answer") ("l" "lock") ("/" "filter") ("g" "read again") ("q" "quit")))
+    'footer (lambda (buf) '(("RET" "page") ("a" "add") ("k" "take back") ("c" "next answer") ("/" "filter") ("g" "read again") ("q" "quit")))
     'keys '(("RET" "permissions-show") ("a" "permissions-add") ("k" "permissions-revoke") ("c" "permissions-cycle")
-            ("l" "permissions-lock") ("g" "permissions-refresh") ("q" "quit-window"))))
+            ("g" "permissions-refresh") ("q" "quit-window"))))
 
 (define-mode "permissions-detail-mode" (lambda () (buffer-set-read-only! (current-buffer) #t)))
 (mode-keys! "permissions-detail-mode"
-            '(("k" "permissions-revoke") ("c" "permissions-cycle") ("l" "permissions-lock") ("g" "permissions-refresh")))
-(mode-doc! "permissions-detail-mode" "One permission rule: what it selects, where it holds, what it gives, and why. k takes it back, c gives it the next answer, l locks or unlocks it, g reads it again.")
+            '(("k" "permissions-revoke") ("c" "permissions-cycle") ("g" "permissions-refresh")))
+(mode-doc! "permissions-detail-mode" "One permission rule: what it selects, where it holds, what it gives, and why. k takes it back, c gives it the next answer, g reads it again.")
 
-(define-command "permissions" "Open every rule that decides what an agent may do"
+(define-command "permissions" "Open every rule you wrote that decides what an agent may do"
   (lambda () (list-mode-show! "permissions-mode")))
 
 (define-command "permissions-show" "Show the rule at point as its own page beside the list"
@@ -169,9 +169,12 @@
   (lambda (text)
     (let ((parsed (permissions-parse-rule text (buffer-group (permissions--list)))))
       (if (not parsed)
-          (message "not a rule: say allow|notify|ask|deny, then facets such as function todo-handover!, then in group")
-          (let ((id (permission-rule-add! (car parsed) (cadr parsed) (caddr parsed) "user" "added in M-x permissions")))
-            (message (string-append "added: " (permission-describe-rule (permission-rule id))))
+          (message "not a rule: say allow|judge|ask|deny, then facets such as function todo-handover!, then in group")
+          (let ((id (ignore-errors (lambda () (permission-rule-add! (car parsed) (cadr parsed) (caddr parsed)
+                                                                    "user" "added in M-x permissions")))))
+            (message (if id
+                         (string-append "added: " (permission-describe-rule (permission-rule id)))
+                         "no store holds that scope here: no chat with that id, or no such group"))
             (permissions--redraw!)))))
   'modes '(permissions-mode permissions-detail-mode))
 
@@ -180,31 +183,22 @@
     (let ((r (permissions--at)))
       (if (not r)
           (message "no rule here")
-          (begin (permission-rule-remove! (plist-get r 'id) "user")
+          (begin (permission-rule-remove! (plist-get r 'id))
                  (message (string-append "took back: " (permission-describe-rule r)))
                  (permissions--redraw!)))))
   'modes '(permissions-mode permissions-detail-mode))
 
-(define-command "permissions-cycle" "Give the rule at point its next answer: allow, notify, ask, deny"
+(define-command "permissions-cycle" "Give the rule at point its next answer: allow, judge, ask, deny"
   (lambda ()
     (let ((r (permissions--at)))
       (if (not r)
           (message "no rule here")
           (let* ((tail (member (plist-get r 'gives) *permissions-answers*))
-                 (next (if (and tail (pair? (cdr tail))) (cadr tail) (car *permissions-answers*))))
-            (permission-rule-set! (plist-get r 'id) 'gives next "user")
-            (message (string-append "now: " (permission-describe-rule (permission-rule (plist-get r 'id)))))
-            (permissions--redraw! r)))))
-  'modes '(permissions-mode permissions-detail-mode))
-
-(define-command "permissions-lock" "Lock or unlock the rule at point: a locked rule only you change"
-  (lambda ()
-    (let ((r (permissions--at)))
-      (if (not r)
-          (message "no rule here")
-          (begin (permission-rule-set! (plist-get r 'id) 'lock (not (plist-get r 'lock)) "user")
-                 (message (string-append "now: " (permission-describe-rule (permission-rule (plist-get r 'id)))))
-                 (permissions--redraw! r)))))
+                 (next (if (and tail (pair? (cdr tail))) (cadr tail) (car *permissions-answers*)))
+                 (id (permission-rule-set-gives! (plist-get r 'id) next))
+                 (now (and id (permission-rule id))))
+            (message (if now (string-append "now: " (permission-describe-rule now)) "the store did not take it"))
+            (permissions--redraw! now)))))
   'modes '(permissions-mode permissions-detail-mode))
 
 (public! 'permissions-show-detail! "(permissions-show-detail! ROW) — show the page of a permissions rule beside the list")

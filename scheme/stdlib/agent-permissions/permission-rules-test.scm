@@ -1,39 +1,119 @@
-;;; permission-rules-test.scm --- the rule engine's contract: precedence and the first migration.
+;;; permission-rules-test.scm --- the rule engine's contract: precedence, the stores and the migration.
 
 (domain! 'permissions)
 (effects! '(read))
 
-(deftest 'a-new-home-gets-the-old-stores-as-rules
-  "the first use migrates: the deny patterns become locked asks"
+(define (t--prule sel scope gives)
+  "a rule as a store keeps it, for a test that passes rules in the context"
+  (list 'id (string-append "t-" (substring (content-hash (value->string (list sel scope gives))) 0 10))
+        'selector sel 'scope scope 'gives gives 'by "test" 'why "test" 'expires #f))
+
+(define (t--default-ask)
+  (append (map (lambda (p) (list 'text p)) *permission-deny-patterns*) '((effect "destroy") (effect "spend"))))
+
+(deftest 'the-default-asks-before-a-command-that-cannot-be-taken-back
+  "agent-ask holds the old deny patterns and the destroy and spend effects"
   (lambda ()
-    (let ((rules (map permission-describe-rule (permission-rules))))
-      (check-true! (member "ask text \\bdeploy\\b everywhere (locked)" rules)
-                   (string-append "a deny pattern is a locked ask; the rules: " (value->string rules))))))
+    (with-customs (list (list 'agent-allow '()) (list 'agent-judge '()) (list 'agent-ask (t--default-ask)) (list 'agent-deny '()))
+      (lambda ()
+        (let* ((ctx (list 'group #f 'chat #f 'task #f))
+               (gives (lambda (a) (let ((r (permission-decide a ctx))) (and r (plist-get r 'gives))))))
+          (check-equal! (gives (permission-shell-action "deploy now")) 'ask "a deploy asks")
+          (check-equal! (gives (permission-shell-action "git push origin main")) 'ask "a git push asks")
+          (check-false! (gives (permission-shell-action "jj git push")) "a push through jj does not")
+          (check-false! (gives (permission-shell-action "git status")) "a read of git does not"))))))
+
+(deftest 'the-old-rules-file-moves-into-the-words-and-the-chats
+  "each rule goes to the store of its scope, a seed is a default now, a pass and a shell kind go nowhere"
+  (lambda ()
+    (let* ((dir (compos-temp-dir))
+           (f (string-append dir "/zz-permission-rules.sexp"))
+           (saved '())
+           (rules (list (list 'id "r1" 'selector '(text "\\bdeploy\\b") 'scope 'everywhere 'gives 'ask
+                              'by "migration" 'why "was *permission-deny-patterns*" 'lock #t)
+                        (list 'id "r2" 'selector '(word "zzgh") 'scope 'everywhere 'gives 'allow 'by "user" 'why "card")
+                        (list 'id "r3" 'selector '(function "zz-make!") 'scope '(group "grp:zz-mig") 'gives 'notify
+                              'by "user" 'why "card")
+                        (list 'id "r4" 'selector '(kind shell domain "files") 'scope 'everywhere 'gives 'allow
+                              'by "user" 'why "card")
+                        (list 'id "r5" 'selector '(word "zzpass") 'scope '(chat "chat:zz-gone") 'gives 'allow
+                              'by "card" 'why "card" 'expires '(turns "chat:zz-gone" 3))
+                        (list 'id "r6" 'selector '(word "zzlost") 'scope '(chat "chat:zz-gone") 'gives 'allow
+                              'by "card" 'why "card"))))
+      ;; the old file: a comment, then one rule per line
+      (write-file! f (string-append ";; permission rules\n" (string-join (map value->string rules) "\n") "\n"))
+      (with-stubs
+        (list (list 'permission-rules-file (lambda () f))
+              (list 'customize-save! (lambda (name v) (set! saved (cons (list name v) saved))))
+              (list 'group-config-set! (lambda (g k v) (set! saved (cons (list g k v) saved)))))
+        (lambda ()
+          (with-customs (list (list 'agent-allow '()) (list 'agent-judge '()) (list 'agent-ask '()) (list 'agent-deny '()))
+            (lambda ()
+              (let ((lines (permission-rules-migrate!)))
+                (check-equal! (length lines) 6 (string-append "one line per rule: " (value->string lines)))
+                (check-true! (string-prefix? "a default now" (nth 0 lines)) "a seed is a default now")
+                (check-true! (string-prefix? "moved" (nth 1 lines)) "a word everywhere moves")
+                (check-true! (member (list 'agent-allow '("zzgh")) saved) "into agent-allow")
+                (check-true! (member (list "grp:zz-mig" 'allow '("zz-make!")) saved)
+                             (string-append "a notify of a group is an allow in its group.scm: " (value->string saved)))
+                (check-true! (string-prefix? "dropped" (nth 3 lines)) "a shell kind goes nowhere")
+                (check-true! (string-prefix? "dropped" (nth 4 lines)) "a pass goes nowhere")
+                (check-true! (string-prefix? "dropped" (nth 5 lines)) "a chat that is not here keeps nothing")
+                (check-false! (file-exists? f) "the old file is gone")
+                (check-true! (file-exists? (string-append f ".migrated")) "the .migrated file says where each went")
+                (check-equal! (permission-rules-migrate!) '() "a second run finds nothing to move"))))))
+      (delete-file! (string-append f ".migrated")))))
 
 (deftest 'the-most-specific-rule-wins
   "function over domain, narrow deny over wide allow, narrow scope over wide"
   (lambda ()
-    (let* ((g "grp:zz-perm") (ctx (list 'group g 'chat "chat:zz-perm" 'task #f))
-           (ids (list (permission-rule-add! (list 'kind 'call 'domain "writing" 'effect "write") (list 'group g) 'allow "test")
-                      (permission-rule-add! (list 'function "todo-handover!") (list 'group g) 'ask "test")
-                      (permission-rule-add! (list 'kind 'shell 'function "zzls") (list 'chat "chat:zz-perm") 'allow "test")
-                      (permission-rule-add! (list 'kind 'shell 'function "zzmix*") 'everywhere 'ask "test")
-                      (permission-rule-add! (list 'kind 'shell) (list 'chat "chat:zz-perm") 'allow "test")
-                      (permission-rule-add! (list 'kind 'shell 'function "rm*") (list 'group g) 'deny "test")))
+    (let* ((g "grp:zz-perm")
+           (ctx (list 'group g 'chat "chat:zz-perm" 'task #f
+                      'chat-rules (list (t--prule (list 'kind 'call 'domain "writing" 'effect "write") (list 'group g) 'allow)
+                                        (t--prule (list 'function "todo-handover!") (list 'group g) 'ask)
+                                        (t--prule (list 'kind 'shell 'function "zzls") (list 'chat "chat:zz-perm") 'allow)
+                                        (t--prule (list 'kind 'shell 'function "zzmix*") 'everywhere 'ask)
+                                        (t--prule (list 'kind 'shell) (list 'chat "chat:zz-perm") 'allow)
+                                        (t--prule (list 'kind 'shell 'function "rm*") (list 'group g) 'deny))))
            (gives (lambda (a) (let ((r (permission-decide a ctx))) (and r (plist-get r 'gives))))))
       (check-equal! (gives (permission-call-action "todo-create" #f)) 'allow "a write in the domain runs")
       (check-equal! (gives (permission-call-action "todo-handover!" #f)) 'ask "its exception asks")
       (check-equal! (gives (permission-shell-action "zzls -la")) 'allow "the chat's rule for the command")
       (check-equal! (gives (permission-shell-action "zzmix compile")) 'ask
                     "a wider chat rule loses to a narrower rule everywhere: the selector counts before the scope")
-      (check-equal! (gives (permission-shell-action "rm x")) 'deny "a narrow deny beats a wide allow")
-      (for-each (lambda (id) (permission-rule-remove! id)) ids))))
+      (check-equal! (gives (permission-shell-action "rm x")) 'deny "a narrow deny beats a wide allow"))))
+
+(deftest 'a-rule-goes-into-the-store-of-its-scope
+  "everywhere into agent-allow and its kin, a group into its group.scm, a chat into the chat; a remove takes it back out"
+  (lambda ()
+    (let ((buf (buffer-create "*zz-perm-store*")) (saved '()))
+      (buffer-set-local! buf 'chat-id "chat:zz-store")
+      (with-customs (list (list 'agent-allow '()) (list 'agent-judge '()) (list 'agent-ask '()) (list 'agent-deny '()))
+        (lambda ()
+          (with-stubs
+            (list (list 'customize-save! (lambda (name v) (set-symbol-value! name v) (set! saved (cons name saved)))))
+            (lambda ()
+              (let ((wid (permission-rule-add! (list 'word "zzeverywhere") 'everywhere 'allow)))
+                (check-equal! agent-allow '("zzeverywhere") "a rule everywhere is a word of agent-allow")
+                (check-true! (member 'agent-allow saved) "and custom.scm keeps it")
+                (check-true! (string? (permission-rule-set-gives! wid 'ask)) "the answer changes in the same store")
+                (check-equal! agent-allow '() "it left agent-allow")
+                (check-equal! agent-ask '("zzeverywhere") "for agent-ask")
+                (check-true! (permission-rule-remove! (plist-get (car (permission--words-rules #f)) 'id)) "a remove")
+                (check-equal! agent-ask '() "takes it out"))
+              (let ((cid (permission-rule-add! (list 'function "zz-chat-fn") (list 'chat "chat:zz-store") 'deny "test" #f #f buf)))
+                (check-equal! (plist-get (car (permission-chat-rules buf)) 'gives) 'deny "the chat keeps its rule")
+                (check-equal! (plist-get (permission-decide (permission-call-action "zz-chat-fn" #f) (permission-context buf)) 'gives)
+                              'deny "and the context of the chat holds it")
+                (check-true! (permission-rule-remove! cid) "a remove")
+                (check-equal! (permission-chat-rules buf) '() "takes it out of the chat"))))))
+      (buffer-kill! buf))))
 
 (deftest 'a-function-reached-without-its-name-is-checked-when-it-is-called
   "the read pass sees a name passed as a value; the call gate refuses one the eval builds at run time"
   (lambda ()
-    (let* ((ctx (list 'group "grp:zz-gate" 'chat "chat:zz-gate" 'task #f))
-           (rid (permission-rule-add! (list 'function "buffer-kill!") (list 'chat "chat:zz-gate") 'ask "test"))
+    (let* ((ctx (list 'group "grp:zz-gate" 'chat "chat:zz-gate" 'task #f
+                      'chat-rules (list (t--prule (list 'function "buffer-kill!") (list 'chat "chat:zz-gate") 'ask))))
            (gate (permission-call-gate ctx))
            (named (lambda (code) (map (lambda (n) (permission-call-action n #f)) (mcp-proxy--refs (scheme-read code))))))
       (buffer-create "zz-gate-probe")
@@ -45,8 +125,7 @@
       (check-true! (buffer-exists? "zz-gate-probe") "and the buffer is still there")
       (with-call-gate '() (list "buffer-kill!") (lambda () (buffer-kill! "zz-gate-probe")))
       (check-false! (buffer-exists? "zz-gate-probe") "an approved call runs")
-      (check-false! (call-gate-armed?) "and the gate is off after")
-      (permission-rule-remove! rid))))
+      (check-false! (call-gate-armed?) "and the gate is off after"))))
 
 ;;; --- words ----------------------------------------------------------------
 

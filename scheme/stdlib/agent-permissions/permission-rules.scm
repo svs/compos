@@ -8,14 +8,13 @@
 ;;; effect unknown until the decision model classifies it.
 ;;;
 ;;; A RULE is
-;;;   (id ID selector SEL scope SCOPE gives allow|notify|ask|deny lock BOOL by WHO why TEXT)
+;;;   (id ID selector SEL scope SCOPE gives allow|notify|judge|ask|deny by WHO why TEXT)
 ;;; SEL is a plist of facets, and every facet it names must match:
 ;;;   kind, effect, domain, package, function (a trailing * matches a
 ;;;   prefix), text (a regex on the request text), path (a folder), word
 ;;;   (a name as a person says it: see "words" below).
 ;;; SCOPE is everywhere, (group G), (chat ID) or (task ID). A task rule
-;;; holds while its task is open. A locked rule only the user changes, in
-;;; M-x permissions; a card or an agent never writes over it.
+;;; holds while its task is open.
 ;;;
 ;;; The most specific matching rule wins; the first difference decides:
 ;;;   1. the selector's top facet: path > function = text = word >
@@ -37,41 +36,12 @@
 ;;; names a tool, a Scheme function, an MCP server or package (every tool
 ;;; of it), a server's tool (github.create_issue), or the first words of a
 ;;; shell command. An entry that is a list is a selector as it stands:
-;;; '(text "git[-_ ]+push"). These rules live in the config, not in the
-;;; rules file, so the config file is the one place that says them.
+;;; '(text "git[-_ ]+push"). The config file is the one place that says
+;;; them. A card's answer for one chat, its task or a few turns is a rule
+;;; that the chat itself keeps (see "a chat's own rules").
 
 (domain! 'permissions)
 (effects! '(read))
-
-;;; --- the store ----------------------------------------------------------
-;;; One file under the compos home holds every rule; the registry table
-;;; 'permission-rule holds them live, so every lane reads the same rules.
-
-;; .sexp, not .scm: the compos home is on the load path, and a rules file
-;; named like this package shadowed it there
-(define (permission-rules-file) (string-append (compos-home) "/permission-rules.sexp"))
-
-(define (permission-rules--ensure!)
-  (unless (registry-lookup 'permission-meta 'loaded #f)
-    (registry-register! 'permission-meta 'loaded #t)
-    (let ((src (and (file-exists? (permission-rules-file))
-                    (read-file-source (permission-rules-file)))))
-      (when (string? src)
-        (for-each (lambda (r) (when (and (pair? r) (plist-get r 'id) (not (plist-get r 'expires)))
-                                (registry-register! 'permission-rule (plist-get r 'id) r)))
-                  (or (ignore-errors (lambda () (scheme-read src))) '())))
-      ;; a home with no rules file yet: the old stores become its rules
-      (unless (string? src) (permission-rules-migrate!)))))
-
-(define (permission-rules)
-  "every rule, in the order they were made"
-  (permission-rules--ensure!)
-  (map cadr (registry-list 'permission-rule)))
-
-(define (permission-rule id)
-  (permission-rules--ensure!)
-  (or (registry-lookup 'permission-rule id #f)
-      (find (lambda (r) (equal? (plist-get r 'id) id)) (permission-config-rules #f))))
 
 ;;; --- the person's words -------------------------------------------------
 ;;; Each entry of these lists, and of a group's 'allow, 'judge, 'ask and
@@ -79,15 +49,37 @@
 ;;; chats; these hold in every chat.
 
 (defcustom 'agent-allow '("cd" "pwd")
-  "Words an agent runs without a card in every group: a tool, a Scheme function, an MCP server or package, a server's tool (github.create_issue), or the first words of a shell command (git status). An allow is final: no stance, effect, shell policy or judge stops it. A group's 'allow in group.scm adds to these. The default names the shell commands that change nothing, so cd x && git status is settled by an allow of git."
+  "Words an agent runs without a card in every group: a tool, a Scheme function, an MCP server or package, a server's tool (github.create_issue), or the first words of a shell command (git status). An allow is final: no stance, effect or judge stops it. A group's 'allow in group.scm adds to these. The default names the shell commands that change nothing, so cd x && git status is settled by an allow of git."
   'group 'agent)
 
 (defcustom 'agent-judge '()
   "Words an agent runs in every group when the judge finds the call in the normal course of the work, else a card asks. A group's 'judge in group.scm adds to these."
   'group 'agent)
 
-(defcustom 'agent-ask '()
-  "Words that show a card in every group before an agent runs them. A group's 'ask in group.scm adds to these."
+;; The acts that cannot be taken back ask by default, in every stance.
+;; Each is a pattern on the text of a shell command.
+(define *permission-deny-patterns*
+  (list
+        ;; Git that rewrites the work tree is a file write by another name:
+        ;; it lands text the editor never saw, and it can lose an unsaved
+        ;; buffer. Reading git, staging it, and committing it change no
+        ;; working file, so they stay out of this list.
+        "git[-_ ]+(checkout|restore|stash|clean|apply|pull|merge|rebase|revert)"
+        "git[-_ ]+reset[-_ ]+--(hard|merge)"
+        "send[-_ ]*mail" "sendmail" "mail[-_ ]*send" "smtp"
+        "send[-_ ]*(message|email|sms|text)"
+        "(permanently|forever)[-_ ]*delete" "delete[-_ ]*(permanently|forever)"
+        "empty[-_ ]*trash" "trash[-_ ]*empty" "expunge"
+        "rm[-_ ]+-[a-z]*[rf]"
+        ;; a push through jj is always allowed;
+        ;; agent identity rides in jj descriptions, never in authors.
+        "(?<!jj[-_ ])git[-_ ]+push" "force[-_ ]*push"
+        "\\bpublish\\b" "\\bdeploy\\b"))
+
+(defcustom 'agent-ask
+  (append (map (lambda (p) (list 'text p)) *permission-deny-patterns*)
+          '((effect "destroy") (effect "spend")))
+  "Words that show a card in every group before an agent runs them. A group's 'ask in group.scm adds to these. The default asks before a shell command that cannot be taken back (git push, rm -rf, sendmail) and before a call that destroys or spends."
   'group 'agent)
 
 (defcustom 'agent-deny '()
@@ -112,11 +104,31 @@
     (map (lambda (e)
            (let ((sel (permission--entry-selector e)))
              (and sel
-                  (list 'id (string-append "w-" (substring (content-hash (value->string (list sel scope gives))) 0 10))
-                        'selector sel 'scope scope 'gives gives 'lock #f 'by from
+                  ;; the id names the word and its scope, not its answer: c in
+                  ;; M-x permissions moves the word and keeps the id
+                  (list 'id (string-append "w-" (substring (content-hash (value->string (list sel scope))) 0 10))
+                        'selector sel 'scope scope 'gives gives 'by from
                         'why (string-append from " says " (symbol->string gives) " " (permission--entry-text e))
-                        'expires #f 'config #t))))
+                        'expires #f 'config #t 'entry e))))
          entries)))
+
+(define *permission-words* '(allow judge ask deny))
+
+(define (permission--words-of g gives)
+  "the entries of the GIVES words of the group G's group.scm, or of agent-allow and its kin when G is #f"
+  (permission--entries
+    (if g
+        (and (boundp (quote group-setting)) (group-setting g gives))
+        (symbol-value (string->symbol (string-append "agent-" (symbol->string gives)))))))
+
+(define (permission--words-rules g)
+  "the rules of the words of the group G, or of the words for every group when G is #f"
+  (apply append
+    (map (lambda (gives)
+           (permission--config-rules-of (permission--words-of g gives) gives
+                                        (if g (list 'group g) 'everywhere)
+                                        (if g "group.scm" (string-append "agent-" (symbol->string gives)))))
+         *permission-words*)))
 
 ;; A held server's rule names the package and nothing else, in the widest
 ;; scope. Every rule of the person that names the server or one of its
@@ -126,41 +138,60 @@
   "an allow rule for each MCP server in SERVERS, which the chat holds: its package, everywhere"
   (map (lambda (s)
          (list 'id (string-append "h-" s) 'selector (list 'package s) 'scope 'everywhere 'gives 'allow
-               'lock #f 'by "held" 'why (string-append "the chat holds the MCP server " s)
+               'by "held" 'why (string-append "the chat holds the MCP server " s)
                'expires #f 'config #t))
        servers))
 
 (define (permission-config-rules ctx)
-  "the rules of the person's words in CTX: agent-allow, agent-judge, agent-ask and agent-deny everywhere, the 'allow, 'judge, 'ask and 'deny of the group's group.scm, and an allow rule for each MCP server the chat holds"
-  (let ((g (and ctx (plist-get ctx 'group)))
-        (table (list (list 'allow agent-allow) (list 'judge agent-judge)
-                     (list 'ask agent-ask) (list 'deny agent-deny))))
-    (append
-      (apply append
-        (map (lambda (row)
-               (append (permission--config-rules-of (permission--entries (cadr row)) (car row) 'everywhere "init.scm")
-                       (if (and g (boundp (quote group-setting)))
-                           (permission--config-rules-of (permission--entries (group-setting g (car row)))
-                                                        (car row) (list 'group g) "group.scm")
-                           '())))
-             table))
-      (permission--held-rules (or (and ctx (plist-get ctx 'servers)) '())))))
+  "every rule that can hold in CTX: the words of agent-allow and its kin, the words of the group's group.scm, an allow rule for each MCP server the chat holds, and the chat's own rules"
+  (append (permission--words-rules #f)
+          (permission--words-rules (and ctx (plist-get ctx 'group)))
+          (permission--held-rules (or (and ctx (plist-get ctx 'servers)) '()))
+          (or (and ctx (plist-get ctx 'chat-rules)) '())))
 
-(define (permission-rules-for ctx)
-  "every rule that can hold in CTX: the rules file and the person's words"
-  (append (permission-rules) (permission-config-rules ctx)))
+(define (permission-rules-for ctx) (permission-config-rules ctx))
 
-(define (permission-rules-version) (registry-lookup 'permission-meta 'version 0))
+;;; --- a chat's own rules ---------------------------------------------------
+;;; A card's answer for this chat, its task or a few turns holds in the
+;;; chat. 'permission-chat-rules keeps the rules for the chat and its
+;;; task: a conversation local, so a restart keeps them and a reset clears
+;;; them. 'permission-chat-passes keeps the passes, which end after some
+;;; turns: a runtime local, so a restart ends them too.
 
-(define (permission-rules--save!)
-  (registry-register! 'permission-meta 'version (+ 1 (permission-rules-version)))
-  (raw-write-file! (permission-rules-file)
-    (string-append ";; permission rules: M-x permissions edits them. One rule per line.\n"
-                   (string-join (map value->string (permission-rules)) "\n")
-                   "\n")))
+(define (permission-chat-rules buf)
+  "the rules that the chat BUF keeps: for the chat, for its task, and the passes that run"
+  (if (and (string? buf) (buffer-exists? buf))
+      (append (or (buffer-local-value 'permission-chat-rules buf) '())
+              (filter (lambda (r) (not (permission--expired? r)))
+                      (or (buffer-local-value 'permission-chat-passes buf) '())))
+      '()))
 
-(define (permission-rules--id sel scope)
-  (string-append "r-" (substring (content-hash (value->string (list sel scope))) 0 10)))
+(define (permission--chat-buffers)
+  (if (boundp (quote mode-family)) (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t)) '()))
+
+(define (permission--rule-buffers)
+  "the buffers that keep rules of their own"
+  (filter (lambda (b) (or (pair? (buffer-local-value b 'permission-chat-rules))
+                          (pair? (buffer-local-value b 'permission-chat-passes))))
+          (buffer-list)))
+
+(define (permission--chat-of-scope scope)
+  "the chat that keeps the rules of SCOPE: (chat ID) by its chat-id, (task T) by the task it works"
+  (find (lambda (b)
+          (if (equal? (car scope) 'chat)
+              (equal? (buffer-local-value 'chat-id b) (cadr scope))
+              (and (boundp (quote mcp-proxy--chat-task)) (equal? (mcp-proxy--chat-task b) (cadr scope)))))
+        (permission--chat-buffers)))
+
+(define (permission-rules)
+  "every rule a person wrote: the words for every group, the words of each group's group.scm, and the rules each chat keeps"
+  (append (permission--words-rules #f)
+          (apply append (map permission--words-rules (if (boundp (quote group-ids)) (group-ids) '())))
+          (apply append (map permission-chat-rules (permission--rule-buffers)))))
+
+(define (permission-rule id)
+  "the rule ID, or #f"
+  (find (lambda (r) (equal? (plist-get r 'id) id)) (permission-rules)))
 
 ;;; --- matching -----------------------------------------------------------
 
@@ -446,12 +477,13 @@
       '()))
 
 (define (permission-context buf)
-  "(group G chat ID task T servers S) of the chat BUF; S names the MCP servers the chat holds"
+  "(group G chat ID task T servers S chat-rules R) of the chat BUF; S names the MCP servers the chat holds, R the rules the chat keeps"
   (let ((ok (and (string? buf) (buffer-exists? buf))))
     (list 'group (and ok (buffer-group buf))
           'chat (and ok (buffer-local-value 'chat-id buf))
           'task (and ok (boundp (quote mcp-proxy--chat-task)) (mcp-proxy--chat-task buf))
-          'servers (if ok (permission-held-servers buf) '()))))
+          'servers (if ok (permission-held-servers buf) '())
+          'chat-rules (permission-chat-rules buf))))
 
 ;;; --- names with no stamp ------------------------------------------------
 ;;; A name with no catalog entry reads as unknown at once; the decision
@@ -479,37 +511,96 @@
             (registry-register! 'permission-classified name (list (permission--str pick)))))))))
 
 ;;; --- writing rules ------------------------------------------------------
+;;; A rule goes into the store that holds its scope: everywhere into the
+;;; words for every group (custom.scm), a group into its group.scm, a chat
+;;; or a task into the chat. A word goes in as the person would write it.
 
-(define (permission--locked-check r by)
-  (when (and r (plist-get r 'lock) (not (equal? by "user")))
-    (error "that rule is locked: only the user changes it, in M-x permissions")))
+(define (permission--word-of sel)
+  "the entry a person writes for the selector SEL: its word, a function it names alone, else SEL itself"
+  (let ((f (plist-get sel 'function)))
+    (cond ((plist-get sel 'word) (plist-get sel 'word))
+          ((and (string? f) (not (string-suffix? "*" f))
+                (null? (filter (lambda (k) (not (member k '(kind function)))) (permission--facets sel))))
+           f)
+          (else sel))))
 
-(define (permission-rule-add! sel scope gives &optional by why lock expires)
-  "add or replace the rule for SEL at SCOPE; answers its id. EXPIRES (turns CHAT-ID END) makes it a pass"
-  (permission-rules--ensure!)
-  (let* ((scope (or scope 'everywhere))
-         (id (permission-rules--id sel (if expires (list scope 'pass) scope))))
-    (permission--locked-check (registry-lookup 'permission-rule id #f) by)
-    (registry-register! 'permission-rule id
-      (list 'id id 'selector sel 'scope scope 'gives gives
-            'lock (and lock #t) 'by (or by "user") 'why (or why "")
-            'expires (or expires #f)
-            'created (format-time-string "%Y-%m-%d %H:%M")))
-    (permission-rules--save!)
-    id))
+(define (permission--set-words! g gives xs)
+  "make XS the GIVES words of the group G's group.scm, or of agent-allow and its kin when G is #f; answers #t when the store took them"
+  (if g
+      (and (boundp (quote group-config-set!)) (group-config-set! g gives (if (null? xs) #f xs)) #t)
+      (let ((name (string->symbol (string-append "agent-" (symbol->string gives)))))
+        (if (boundp (quote customize-save!))
+            (begin (customize-save! name xs) #t)
+            (begin (set-symbol-value! name xs) #t)))))
 
-(define (permission-rule-remove! id &optional by)
-  "take the rule ID back; a locked rule only the user takes back"
+(define (permission-config-word! g entry gives)
+  "move ENTRY into the GIVES words of the group G's group.scm, or of agent-allow and its kin when G is #f, and out of the other words there; answers the id of its rule, or #f when the store did not take it"
+  (unless (member gives *permission-words*)
+    (error (string-append "a word gives allow, judge, ask or deny, not " (permission--str gives))))
+  (let ((ok (fold (lambda (ok key)
+                    (let ((xs (permission--words-of g key)))
+                      (cond ((and (equal? key gives) (not (member entry xs)))
+                             (and (permission--set-words! g key (append xs (list entry))) ok))
+                            ((and (not (equal? key gives)) (member entry xs))
+                             (and (permission--set-words! g key (filter (lambda (x) (not (equal? x entry))) xs)) ok))
+                            (else ok))))
+                  #t *permission-words*)))
+    (and ok (plist-get (car (permission--config-rules-of (list entry) gives (if g (list 'group g) 'everywhere)
+                                                         (if g "group.scm" (string-append "agent-" (symbol->string gives)))))
+                       'id))))
+
+(define (permission--chat-rule-id sel scope expires)
+  (string-append (if expires "p-" "c-") (substring (content-hash (value->string (list sel scope))) 0 10)))
+
+(define (permission-rule-add! sel scope gives &optional by why expires buf)
+  "add the rule GIVES for SEL at SCOPE to the store that holds SCOPE; answers its id. A chat or task rule goes into BUF, else the chat of the scope. EXPIRES (turns CHAT-ID END) makes it a pass"
+  (let ((scope (or scope 'everywhere)))
+    (if (or (not (pair? scope)) (equal? (car scope) 'group))
+        (permission-config-word! (and (pair? scope) (cadr scope)) (permission--word-of sel) gives)
+        (let ((chat (or buf (permission--chat-of-scope scope)))
+              (key (if expires 'permission-chat-passes 'permission-chat-rules))
+              (id (permission--chat-rule-id sel scope expires)))
+          (unless chat (error (string-append "no chat keeps the rules of " (value->string scope))))
+          (buffer-set-local! chat key
+            (append (filter (lambda (r) (not (equal? (plist-get r 'id) id)))
+                            (or (buffer-local-value chat key) '()))
+                    (list (list 'id id 'selector sel 'scope scope 'gives gives 'by (or by "user") 'why (or why "")
+                                'expires (or expires #f) 'created (format-time-string "%Y-%m-%d %H:%M")))))
+          id))))
+
+(define (permission-rule-remove! id)
+  "take the rule ID back out of its store; answers #t when it was there. The rule of a held server goes with its preset, not here"
   (let ((r (permission-rule id)))
-    (permission--locked-check r by)
-    (and r (begin (registry-forget! 'permission-rule id) (permission-rules--save!) #t))))
+    (cond ((not r) #f)
+          ((plist-get r 'config)
+           ;; the word goes out of every list of its store
+           (let ((g (and (pair? (plist-get r 'scope)) (cadr (plist-get r 'scope)))))
+             (fold (lambda (ok gives)
+                     (let ((xs (permission--words-of g gives)))
+                       (if (member (plist-get r 'entry) xs)
+                           (and (permission--set-words! g gives (filter (lambda (x) (not (equal? x (plist-get r 'entry)))) xs)) ok)
+                           ok)))
+                   #t *permission-words*)))
+          (else
+           (for-each (lambda (b)
+                       (for-each (lambda (key)
+                                   (let ((xs (or (buffer-local-value b key) '())))
+                                     (when (find (lambda (x) (equal? (plist-get x 'id) id)) xs)
+                                       (buffer-set-local! b key (filter (lambda (x) (not (equal? (plist-get x 'id) id))) xs)))))
+                                 '(permission-chat-rules permission-chat-passes)))
+                     (permission--rule-buffers))
+           #t))))
 
-(define (permission-rule-set! id key value &optional by)
-  "change one field (gives, lock, why) of the rule ID"
+(define (permission-rule-set-gives! id gives)
+  "give the rule ID the answer GIVES, in the same store; answers its id now"
   (let ((r (permission-rule id)))
-    (permission--locked-check r by)
-    (and r (begin (registry-register! 'permission-rule id (plist-put r key value))
-                  (permission-rules--save!) #t))))
+    (and r
+         (let ((sel (if (plist-get r 'config) (plist-get r 'entry) (plist-get r 'selector)))
+               (scope (plist-get r 'scope)))
+           (if (plist-get r 'config)
+               (permission-config-word! (and (pair? scope) (cadr scope)) sel gives)
+               (begin (permission-rule-remove! id)
+                      (permission-rule-add! sel scope gives (plist-get r 'by) (plist-get r 'why) (plist-get r 'expires))))))))
 
 (define (permission-grant-selector action width)
   "the selector a card answer writes for ACTION: WIDTH is function, package or domain"
@@ -541,8 +632,7 @@
         (if (pair? e)
             (let ((left (- (caddr e) (permission-turns (cadr e)))))
               (string-append " for " (number->string left) (if (= left 1) " more turn" " more turns")))
-            ""))
-      (if (plist-get r 'lock) " (locked)" ""))))
+            "")))))
 
 ;;; --- the call gate ------------------------------------------------------
 ;;; The names an agent's eval may not reach without the user's answer: every
@@ -594,7 +684,7 @@
                                          (permission--call-rule? r)
                                          (permission--scope-match? (plist-get r 'scope) ctx)))
                         (permission-rules-for ctx)))
-         (key (list (permission-rules-version) (content-hash (value->string (permission-config-rules ctx))) (catalog-generation)
+         (key (list (content-hash (value->string (permission-config-rules ctx))) (catalog-generation)
                     (plist-get ctx 'group) (plist-get ctx 'chat) (plist-get ctx 'task)))
          (hit (registry-lookup 'permission-gate-cache (value->string (cdr (cdr key))) #f)))
     (cond ((null? rules) '())
@@ -627,8 +717,9 @@
 ;;; --- passes -------------------------------------------------------------
 ;;; A pass is a chat rule that ends after some turns of its chat: 'expires
 ;;; (turns CHAT-ID END) holds while the chat has ended fewer than END turns.
-;;; The count lives in memory, so a pass does not survive a restart; each
-;;; turn end takes the passes it ended out of the store.
+;;; The count lives in memory, and so do the passes (a runtime local of the
+;;; chat): a pass does not survive a restart. Each turn end takes the
+;;; passes it ended out of the chat.
 
 (define (permission-turns cid) (registry-lookup 'permission-turns cid 0))
 
@@ -641,82 +732,77 @@
   "the 'expires of a pass for chat CID that lasts TURNS turns, this one included"
   (list 'turns cid (+ (permission-turns cid) turns)))
 
-(define (permission-turn-ended! cid)
-  "count a turn of chat CID, and take out the passes it ended"
+(define (permission-turn-ended! cid &optional buf)
+  "count a turn of chat CID, and take the passes it ended out of the chat BUF"
   (when cid
     (registry-register! 'permission-turns cid (+ 1 (permission-turns cid)))
-    (let ((gone (filter permission--expired? (permission-rules))))
-      (when (pair? gone)
-        (for-each (lambda (r) (registry-forget! 'permission-rule (plist-get r 'id))) gone)
-        (permission-rules--save!)))))
+    (when (and (string? buf) (buffer-exists? buf))
+      (let* ((ps (or (buffer-local-value buf 'permission-chat-passes) '()))
+             (left (filter (lambda (r) (not (permission--expired? r))) ps)))
+        (unless (= (length left) (length ps))
+          (buffer-set-local! buf 'permission-chat-passes left))))))
 
 (add-hook! (list 'agent-turn-end "permission-passes")
   (lambda (slug stop-reason ok?)
     (let ((buf (and (boundp (quote agent-buf)) (agent-buf slug))))
       (when (and buf (buffer-exists? buf))
-        (permission-turn-ended! (buffer-local-value 'chat-id buf))))))
+        (permission-turn-ended! (buffer-local-value 'chat-id buf) buf)))))
 
-;;; --- migration ----------------------------------------------------------
-;;; The seven stores that came before this engine become rules, once: when
-;;; the engine first loads. The old stores stay as they were and
-;;; nothing reads them after. It runs once: a rule it made stops it again.
+;;; --- the old rules file -------------------------------------------------
+;;; Before the words, one file under the compos home held every rule. Its
+;;; rules move once into the stores above. The file then becomes
+;;; permission-rules.sexp.migrated, which starts with one line per rule:
+;;; where the rule went, or why it went nowhere.
 
-(define (permission--verb-selector verb)
-  "the selector of an old grant VERB: shell KIND, a deny pattern, or a tool name"
-  (cond ((string-prefix? "shell " verb)
-         (list 'kind 'shell 'domain (substring verb 6 (string-length verb))))
-        ((and (boundp (quote *permission-deny-patterns*)) (member verb *permission-deny-patterns*))
-         (list 'text verb))
-        (else (list 'function verb))))
+(define (permission-rules-file) (string-append (compos-home) "/permission-rules.sexp"))
+
+;; the rules the first engine made from its defaults: the defaults of
+;; agent-ask say them now
+(define *permission--seed-whys*
+  '("was decide-shell-policy" "was *permission-deny-patterns*" "an action that destroys asks"
+    "an action that spends asks" "was agent-sandbox-writable"))
+
+(define (permission--migrate-rule! r)
+  "move the old rule R into its store; answers one line that says where it went"
+  (let ((sel (plist-get r 'selector)) (scope (plist-get r 'scope))
+        (line (permission-describe-rule r)))
+    (cond ((member (plist-get r 'why) *permission--seed-whys*) (string-append "a default now: " line))
+          ((plist-get r 'expires) (string-append "dropped, a pass ends at a restart: " line))
+          ((and (equal? (plist-get sel 'kind) 'shell) (plist-get sel 'domain))
+           (string-append "dropped, shell kinds are gone: " line))
+          (else
+           (let* ((gives (if (equal? (plist-get r 'gives) 'notify) 'allow (plist-get r 'gives)))
+                  (id (ignore-errors (lambda () (permission-rule-add! sel scope gives (or (plist-get r 'by) "user")
+                                                                      (plist-get r 'why))))))
+             (if id
+                 (string-append "moved: " line (if (equal? gives (plist-get r 'gives)) "" ", as allow") " -> "
+                                (cond ((not (pair? scope)) "custom.scm")
+                                      ((equal? (car scope) 'group) "group.scm")
+                                      (else "the chat")))
+                 (string-append "dropped, no store holds its scope now: " line)))))))
 
 (define (permission-rules-migrate!)
-  "make rules of the old stores; answers (added N dropped (RULE ...)). Runs once: a rule it made stops it"
-  (if (pair? (filter (lambda (r) (equal? (plist-get r 'by) "migration")) (permission-rules)))
-      (list 'added 0 'dropped '() 'skipped "already migrated")
-      (let ((before (length (permission-rules))) (dropped '())
-            (add! (lambda (sel scope gives why &optional lock)
-                    (permission-rule-add! sel scope gives "migration" why lock))))
-        ;; 2. the deny patterns (1, the shell policy, is gone): locked asks; only the user changes them
-        (when (boundp (quote *permission-deny-patterns*))
-          (for-each (lambda (p) (add! (list 'text p) 'everywhere 'ask "was *permission-deny-patterns*" #t))
-                    *permission-deny-patterns*))
-        ;; 3. what an action that destroys or spends gets: a tool, and a
-        ;; stamped function an eval calls or reaches
-        (add! (list 'effect "destroy") 'everywhere 'ask "an action that destroys asks")
-        (add! (list 'effect "spend") 'everywhere 'ask "an action that spends asks")
-        ;; 4. the folders a sandboxed shell writes
-        (when (boundp (quote agent-sandbox-writable))
-          (for-each (lambda (d) (add! (list 'kind 'shell 'effect "write" 'path d) 'everywhere 'allow
-                                      "was agent-sandbox-writable"))
-                    agent-sandbox-writable))
-        ;; 5. the verbs a group answered Always for
-        (when (boundp (quote group-counts))
-          (for-each (lambda (gc)
-                      (for-each (lambda (v) (add! (permission--verb-selector v) (list 'group (nth 2 gc)) 'allow
-                                                  "was the group's Always"))
-                                (or (group-setting (nth 2 gc) 'always-verbs) '())))
-                    (group-counts)))
-        ;; 6 and 7. a chat's task grants and its Always rules
-        (for-each
-          (lambda (c)
-            (for-each (lambda (g)
-                        (when (permission--task-open? (cadr g))
-                          (add! (permission--verb-selector (car g)) (list 'task (cadr g)) 'allow
-                                "was a For this task grant")))
-                      (or (buffer-local-value 'task-grants c) '()))
-            (let ((cid (buffer-local-value 'chat-id c)))
-              (for-each (lambda (sig)
-                          ;; a verb of a shell command carries over; a whole
-                          ;; call matched only itself, so it goes
-                          (if (and cid (< (length (string-split sig " ")) 3) (not (string-contains? sig ":")))
-                              (add! (list 'kind 'shell 'function sig) (list 'chat cid) 'allow "was the chat's Always")
-                              (set! dropped (cons (list c sig) dropped))))
-                        (or (buffer-local-value 'permission-always-rules c) '()))))
-          (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t)))
-        (permission-rules--save!)
-        (list 'added (- (length (permission-rules)) before) 'dropped (reverse dropped)))))
+  "move the rules of the old rules file into the words and the chats, once; answers one line per rule"
+  (let ((f (permission-rules-file)))
+    (if (not (file-exists? f))
+        '()
+        (let* ((src (read-file-source f))
+               (rules (filter pair? (or (ignore-errors (lambda () (scheme-read src))) '())))
+               (lines (map permission--migrate-rule! rules)))
+          (write-file! (string-append f ".migrated")
+                       (string-append ";; the rules of permission-rules.sexp, moved on "
+                                      (format-time-string "%Y-%m-%d %H:%M") "\n"
+                                      (apply string-append (map (lambda (l) (string-append ";; " l "\n")) lines))
+                                      "\n" src))
+          (delete-file! f)
+          (message (string-append "permissions: " (number->string (length rules))
+                                   " rules of permission-rules.sexp moved; permission-rules.sexp.migrated says where"))
+          lines))))
 
-(public! 'permission-rules "(permission-rules) — every permission rule, as plists (id selector scope gives lock by why)")
+(after-init 'permission-rules-migrate!)
+
+(public! 'permission-rules "(permission-rules) — every rule a person wrote, as plists (id selector scope gives by why): the words and the rules each chat keeps")
+(public! 'permission-chat-rules "(permission-chat-rules CHAT) — the rules the chat keeps: for the chat, its task, and its passes")
 (public! 'permission-rule "(permission-rule ID) — one rule, or #f")
 (public! 'permission-explain "(permission-explain ACTION CTX) — every rule that matches ACTION in CTX, the winner first")
 (public! 'permission-decide "(permission-decide ACTION CTX) — the winning rule for ACTION in CTX, or #f")
@@ -728,8 +814,8 @@
 (public! 'permission-shell-actions "(permission-shell-actions CMD) — one action per simple command of the shell line CMD")
 (public! 'permission-shell-parts "(permission-shell-parts CMD) — the simple commands of a shell line, split outside quotes")
 (public! 'permission-shell-opaque? "(permission-shell-opaque? CMD) — #t when a shell command substitutes a command or redirects into a file")
-(public! 'permission-config-rules "(permission-config-rules CTX) — the rules of the person's words: agent-allow and its kin, and the group's group.scm")
-(public! 'permission-rules-for "(permission-rules-for CTX) — every rule that can hold in CTX: the rules file and the person's words")
+(public! 'permission-config-rules "(permission-config-rules CTX) — every rule that can hold in CTX: the words, the group's group.scm, the held servers and the chat's own rules")
+(public! 'permission-rules-for "(permission-rules-for CTX) — permission-config-rules, by its older name")
 (public! 'permission-context "(permission-context CHAT) — (group G chat ID task T servers S) of a chat; S names the MCP servers it holds")
 (public! 'permission-held-servers "(permission-held-servers CHAT) — the MCP servers the chat holds, by name: its presets' servers and its group's 'mcp-servers")
 (public! 'permission-group-servers "(permission-group-servers CHAT) — the MCP servers the group of the chat gives its agents: its 'mcp-servers in group.scm")
@@ -738,13 +824,13 @@
 (public! 'permission-grant-selector "(permission-grant-selector ACTION WIDTH) — the selector a card answer writes; WIDTH function, package or domain")
 (public! 'permission-scope-of "(permission-scope-of CTX SCOPE) — everywhere, (group G), (chat ID) or (task T) from CTX")
 (effects! '(write))
-(public! 'permission-rule-add! "(permission-rule-add! SEL SCOPE GIVES [BY WHY LOCK]) — add or replace a rule; answers its id")
-(public! 'permission-rule-remove! "(permission-rule-remove! ID [BY]) — take a rule back")
-(public! 'permission-rule-set! "(permission-rule-set! ID KEY VALUE [BY]) — change one field of a rule")
+(public! 'permission-rule-add! "(permission-rule-add! SEL SCOPE GIVES [BY WHY EXPIRES BUF]) — add a rule to the store of SCOPE: custom.scm, group.scm or the chat; answers its id")
+(public! 'permission-rule-remove! "(permission-rule-remove! ID) — take a rule back out of its store")
+(public! 'permission-rule-set-gives! "(permission-rule-set-gives! ID GIVES) — give a rule another answer; answers its id now")
+(public! 'permission-config-word! "(permission-config-word! GROUP ENTRY GIVES) — move a word into the GIVES words of GROUP's group.scm, or of agent-allow and its kin when GROUP is #f")
 (public! 'permission-turns "(permission-turns CHAT-ID) — how many turns the chat ended since the editor started")
 (public! 'permission-pass-expires "(permission-pass-expires CHAT-ID TURNS) — the 'expires of a pass that lasts TURNS turns, this one included")
 (public! 'permission-call-gate "(permission-call-gate CTX) — ((NAME REFUSAL) ...): the names a call rule gives ask or deny in CTX")
 (public! 'permission-call-trust "(permission-call-trust CTX) — the names a rule allows outright in CTX")
-(public! 'permission-rules-version "(permission-rules-version) — a number every change of the rules raises")
-(public! 'permission-rules-migrate! "(permission-rules-migrate!) — make rules of the old permission stores, once")
+(public! 'permission-rules-migrate! "(permission-rules-migrate!) — move the rules of the old rules file into the words and the chats, once")
 (public! 'permission-classify-later! "(permission-classify-later! NAME) — ask the model for an unstamped name's effects, off the lane")

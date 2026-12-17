@@ -75,32 +75,6 @@
           ((null? (cdr words)) (car words))
           (else (string-append (car words) " " (cadr words))))))
 
-(define (permission-signature title kind raw)
-  (string-downcase
-    (if (equal? kind "execute")
-        (permission-verb (permission-command-text title raw))
-        (string-trim (string-append (or kind "") " " (or title ""))))))
-
-(define (permission-always-rules buf)
-  (or (and buf (buffer-exists? buf) (buffer-local-value 'permission-always-rules buf))
-      '()))
-
-(define (permission-always-allow! buf sig)
-  (when (and buf (buffer-exists? buf) (not (equal? sig "")))
-    (buffer-set-local! buf 'permission-always-rules
-      (cons sig (remove (lambda (s) (equal? s sig))
-                        (permission-always-rules buf)))))
-  sig)
-
-(define (permission-always-allowed? buf title kind raw)
-  ;; ask mode says every tool call asks, and it means it: a standing rule
-  ;; does not survive the user turning the stance back up.
-  (and buf
-       (not (equal? (chat-permission-mode buf) 'ask))
-       (member (permission-signature title kind raw)
-               (permission-always-rules buf))
-       #t))
-
 (define (permission-tool-effects title)
   (let ((e (and title (catalog-entry 'tool title))))
     (and e (plist-get e 'effects))))
@@ -202,49 +176,6 @@
                (string-join (mcp-proxy--shell-commands forms) " ; ")
                code)))
         (else #f)))
-
-;; A turn that an outsider's words started may not send unasked. It holds
-;; text that nobody the user trusts wrote, and the editor holds the user's
-;; data, so a send in that turn waits for the user, whatever the stance:
-;; untrusted input, private data and a way out never meet without a
-;; person (the "Rule of Two"). The mark is the well-known untrusted? local
-;; at #t (docs/07. AGENTS.md); agent-note-turn-source!
-;; (agent-session.scm) sets it, and so may a security package. A read and
-;; a local write still run.
-(define *permission-send-effects* '("external" "spend" "destroy" "unknown" "execute"))
-
-;; Binary chat trust (untrusted? / chat-trusted?) is retired; security-gate.scm
-;; enforces an always-on paranoid posture on every turn instead.
-
-(define (permission-send-effects? fx)
-  (and (pair? fx)
-       (pair? (filter (lambda (f) (member f *permission-send-effects*)) fx))))
-
-(define (permission-may-send? title kind raw)
-  "#t when the call can send, spend or destroy: a shell line, an eval-scheme payload that runs a shell command, calls a function with such an effect or does not read, a tool or command with such an effect or none on record"
-  (let ((title (permission-tool-name title raw)))
-  (cond ;; eval-scheme-read refuses any code that writes, so it never sends
-        ((member title *permission-read-eval-tools*) #f)
-        ((member title *permission-eval-tools*)
-         (let* ((code (permission-eval-code raw))
-                (forms (and code (ignore-errors (lambda () (scheme-read code))))))
-           (or (not (pair? forms))
-               (not (boundp (quote mcp-proxy--calls)))
-               (pair? (mcp-proxy--shell-commands forms))
-               (pair? (filter (lambda (name)
-                                (let ((e (catalog-entry 'function name)))
-                                  (and e (permission-send-effects? (plist-get e 'effects)))))
-                              (mcp-proxy--calls forms))))))
-        ((equal? kind "execute") #t)
-        ((equal? kind "tool")
-         (let ((fx (permission-tool-effects title)))
-           (or (not fx) (permission-send-effects? fx))))
-        ((equal? kind "command")
-         (let ((e (catalog-entry 'command title)))
-           (or (not e) (permission-send-effects? (plist-get e 'effects)))))
-        ;; the adapter's own kinds: delete destroys, fetch goes out, and
-        ;; other says nothing of what it does
-        (else (and (member kind '("delete" "fetch" "other")) #t)))))
 
 ;;; --- an MCP server that the chat holds allows all of its tools -------------
 ;;; The person turns a server on for a chat with a preset, or for a group
@@ -682,8 +613,6 @@
 (public! 'allow-command-when!
   "(allow-command-when! NAME PREDICATE) — register a permission predicate that can allow one M-x command for a chat buffer")
 
-(public! 'permission-signature
-  "(permission-signature TITLE KIND RAW) — the verb an Always answer is remembered by")
 
 (effects! '(read))
 (effects! '(write))
@@ -709,8 +638,6 @@
   "(permission-shell-text TITLE KIND RAW) -- the shell text checked by the deny-list")
 
 (effects! '(write))
-(public! 'permission-always-rules
-  "(permission-always-rules BUF) — the verbs this chat answered Always for")
 
 (catalog-meta! 'function "allow-command-when!" 'domain 'permissions 'effects '(write))
 
@@ -992,7 +919,7 @@
 ;; labels; this is the rest of the answer to "am I seeing everything?"
 (define (permission-policy-report buf)
   (let ((stance (chat-permission-mode buf))
-        (rules (permission-always-rules buf)))
+        (rules (permission-config-rules (permission-context buf))))
     (string-append
       "Permissions — " buf "\n\n"
       "asks (C-c b k): " (symbol->string stance)
@@ -1007,19 +934,12 @@
       (if (equal? stance 'auto) "runs without asking" "asks first, unless a word settles it") "\n"
       "editor commands: catalogued effects decide — pure and read run, "
       "destroy and spend ask\n"
-      ;; what "Always" built. A standing rule is state the user made, so
-      ;; the page that explains the gate has to name it.
-      (if (null? rules)
-          ""
-          (string-append
-            "\nyou answered Always here, so these no longer ask:\n"
-            (apply string-append
-              (map (lambda (r) (string-append "  " r "\n")) rules))))
-      "\nalways stops to ask, whatever the stance:\n"
+      ;; the words and the rules that hold here: state the person made, so
+      ;; the page that explains the check has to name it
+      "\nyour words and rules here, whatever the stance (M-x permissions changes them):\n"
       (apply string-append
-        (map (lambda (p) (string-append "  " p "\n"))
-             (filter (lambda (p) (not (and decide-allow-git (decide--git-pattern? p))))
-                     *permission-deny-patterns*)))
+        (map (lambda (r) (string-append "  " (permission-describe-rule r) "  (" (permission--str (plist-get r 'by)) ")\n"))
+             rules))
       (if decide-allow-git "\ngit runs without asking (decide-allow-git)\n" ""))))
 
 ;; The stance, set outright. Cycling it and applying a bundle take the same
@@ -1184,10 +1104,11 @@
                                        "allow_once" "allow"))
   'modes '(chat-mode))
 
-;; A card's Always answer becomes a rule of the engine (permission-rules.scm)
-;; at the scope the user picked. The rule takes the selector of the rule
-;; that asked, so the narrower scope wins over it; a call no rule asked for
-;; gets a rule for its own function. An editor card (the MCP proxy) writes
+;; A card's Always answer becomes a rule at the scope the user picked, in
+;; the store of that scope (permission-rule-add!): a word of custom.scm,
+;; of the group's group.scm, or a rule the chat keeps. The rule takes the
+;; selector of the rule that asked, so the narrower scope wins over it; a
+;; call no rule asked for gets a rule for its own function. An editor card (the MCP proxy) writes
 ;; its rule where the call waits, in mcp-proxy--grant!, which has the call's
 ;; arguments; a backend's card keeps none, so its rule is written here from
 ;; what agent.scm recorded.
@@ -1212,29 +1133,12 @@
         (cons (permission-tool-action title #f)
               (if shell (permission-shell-actions shell) '())))))
 
-(define (permission--word-of sel)
-  "the entry a person writes in group.scm for the selector SEL: its word, a function it names alone, else SEL itself"
-  (let ((f (plist-get sel 'function)))
-    (cond ((plist-get sel 'word) (plist-get sel 'word))
-          ((and (string? f) (not (string-suffix? "*" f))
-                (null? (filter (lambda (k) (not (member k '(kind function)))) (permission--facets sel))))
-           f)
-          (else sel))))
-
 (define (permission-group-allow! g entry)
-  "move ENTRY into the 'allow of the group G's group.scm, and out of its 'ask and 'judge; answers #t when the file holds it"
-  (for-each (lambda (key)
-              (let ((xs (permission--entries (group-setting g key))))
-                (when (member entry xs)
-                  (let ((left (filter (lambda (x) (not (equal? x entry))) xs)))
-                    (group-config-set! g key (if (null? left) #f left))))))
-            '(ask judge))
-  (let ((xs (permission--entries (group-setting g 'allow))))
-    (or (and (member entry xs) #t)
-        (and (group-config-set! g 'allow (append xs (list entry))) #t))))
+  "move ENTRY into the 'allow of the group G's group.scm, and out of its 'judge, 'ask and 'deny; answers #t when the file holds it"
+  (and (permission-config-word! g entry 'allow) #t))
 
 (define (permission-grant-for! buf actions scope)
-  "write the rule a card's Always answer gives ACTIONS in chat BUF at SCOPE; answers its id, or \"group.scm\" for a group, or #f. A group's rule goes into its group.scm as a word. SCOPE (turns N) is a pass: this chat, for N turns, this one included"
+  "write the rule a card's Always answer gives ACTIONS in chat BUF at SCOPE: everywhere, group, chat, task, or (turns N), a pass for this chat and N turns, this one included. Answers its id, or #f"
   (when (and (or (equal? scope 'chat) (pair? scope)) (not (buffer-local-value 'chat-id buf)) (boundp (quote chat-stable-id!)))
     (chat-stable-id! buf))
   (let* ((ctx (permission-context buf))
@@ -1247,20 +1151,14 @@
                   (plist-get (cadr hit) 'selector)
                   (and (pair? actions) (null? (cdr actions))
                        (permission-grant-selector (car actions) 'function))))
-         (group (and sc sel (equal? scope 'group) (boundp (quote group-config-set!)) (plist-get ctx 'group)))
-         (entry (and group (permission--word-of sel)))
-         (id (cond (group (and (permission-group-allow! group entry) "group.scm"))
-                   ((and sc sel) (ignore-errors
-                                   (lambda () (permission-rule-add! sel sc 'allow "card"
-                                                                    (if pass "a pass given on a card" "answered Always on a card")
-                                                                    #f pass))))
-                   (else #f))))
-    (message (cond ((and group id) (string-append "group.scm of " (group-name group) " allows "
-                                                  (if (string? entry) entry (value->string entry))))
-                   (group "group.scm did not take it: allowed once")
-                   (id (string-append "rule added: " (permission-describe-rule (permission-rule id))))
+         (id (and sc sel
+                  (ignore-errors
+                    (lambda () (permission-rule-add! sel sc 'allow "card"
+                                                     (if pass "a pass given on a card" "answered Always on a card")
+                                                     pass buf))))))
+    (message (cond (id (string-append "allowed: " (permission-describe-rule (list 'selector sel 'scope sc 'gives 'allow))))
                    ((not sc) "no such scope here: allowed once")
-                   (else "that rule is locked: allowed once; M-x permissions changes it")))
+                   (else "the store did not take the rule: allowed once")))
     id))
 
 (define (permission--answer-always! scope)

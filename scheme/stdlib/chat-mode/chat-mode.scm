@@ -2186,6 +2186,9 @@ the chat."
     chat-goal-status chat-goal-why
     ;; trusted user intent and untrusted read sources for security-gate.scm
     security-trusted-intent security-tainted-sources
+    ;; the rules a card wrote for this chat and its task (permission-rules.scm):
+    ;; the person gave them to this conversation, so a reset clears them
+    permission-chat-rules
     ;; this chat had a runtime and something took it away, so chats-start-all
     ;; knows what to open again. A conversation local, not a global: the flag
     ;; outlives a daemon restart the way chat-turn-active does, and a reset
@@ -2225,7 +2228,10 @@ the chat."
     chat-auto-close-armed chat-auto-continue-armed chat-auto-continue-count chat-auto-continuing
     ;; proxied calls whose card parked at its deadline (tools.scm), and
     ;; the refusals since the person's last message (agent-permissions.scm)
-    permission-parked permission-refusals))
+    permission-parked permission-refusals
+    ;; the passes a card gave for some turns: the turn count lives in
+    ;; memory, so a restart ends them (permission-rules.scm)
+    permission-chat-passes))
 
 (define (chat-clear-locals! buf keys)
   ;; One write for the set: each buffer-set-local! is a broadcast, a frame

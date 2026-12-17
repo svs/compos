@@ -2607,14 +2607,14 @@ a command's stamp is the stamp of the procedure it binds"
 (define (mcp-proxy--ask-with-token token slug name args-json author raw)
   (let* ((buf (agent-buf slug))
          (call (list raw name args-json))
-         (ms (permission-ask-ms slug name args-json)))
+         (ms (permission-ask-ms slug name args-json))
+         (title (mcp-proxy--ask-title slug name args-json raw)))
     ;; the card holds no arguments; the parent that may answer it needs them
     (desktop-skip! buf 'permission-proxy-calls)
     (buffer-set-local! buf 'permission-proxy-calls
       (cons call (or (buffer-local-value 'permission-proxy-calls buf) '())))
     (task-run!
-      (lambda () (agent-ask-permission! slug (mcp-proxy--ask-title slug name args-json raw)
-                                         raw ms))
+      (lambda () (agent-ask-permission! slug title raw ms))
       (lambda (ok answer)
         (when (buffer-exists? buf)
           (buffer-set-local! buf 'permission-proxy-calls
@@ -2632,6 +2632,12 @@ a command's stamp is the stamp of the procedure it binds"
            (when (equal? answer 'always)
              (mcp-proxy--grant! slug name args-json raw))
            (mcp-proxy--run-approved token name args-json author))
+          ;; nobody answered in time: the agent hears pending and goes on,
+          ;; and the card waits in the chat for the person
+          ((and (equal? answer 'pending) (buffer-exists? buf))
+           (mcp-proxy--park! buf (list 'title title 'name name 'args args-json
+                                       'author author 'raw raw))
+           (eval-resolve! token (base64-encode (decide-refusal 'pending title))))
           (else
            (eval-resolve! token
              (base64-encode (decide-refusal 'denied (mcp-proxy--shell-kind name args-json))))))))
@@ -2640,19 +2646,98 @@ a command's stamp is the stamp of the procedure it binds"
 ;; The approved call. A lone shell command runs in its own Task, as any
 ;; shell command does, so an install that takes minutes is not killed at the
 ;; shell time limit. Anything else runs here, and the shell gate lets this
-;; one payload through while it does.
-(define (mcp-proxy--run-approved token name args-json author)
+;; one payload through while it does. K gets the output as a string.
+(define (mcp-proxy--run-then name args-json author k)
   (let ((parts (and (equal? name "eval-scheme") (mcp-proxy--shell-code args-json))))
     (if parts
-        (let ((resolve (lambda (out)
-                         (eval-resolve! token (base64-encode (value->string out))))))
-          (mcp-proxy--shell-run! parts author resolve))
+        (mcp-proxy--shell-run! parts author (lambda (out) (k (value->string out))))
         (let ((code (mcp-proxy--code args-json))
               (gate? (boundp (quote decide-shell-approve!))))
           (when (and code gate?) (decide-shell-approve! code))
           (let ((out (mcp-proxy--sync name args-json author)))
             (when gate? (decide-shell-approve! #f))
-            (eval-resolve! token (base64-encode out)))))))
+            (k out))))))
+
+(define (mcp-proxy--run-approved token name args-json author)
+  (mcp-proxy--run-then name args-json author
+    (lambda (out) (eval-resolve! token (base64-encode out)))))
+
+;; A parked card. The call waited for a card that nobody answered before
+;; its deadline. The agent heard "pending" and went on; the card stays in
+;; the chat. The person's answer runs the call and wakes the agent with the
+;; result, or wakes it with the refusal. Parked calls live in the chat local
+;; permission-parked, oldest first. They belong to this runtime, so the
+;; desktop skips them and a restart or a reset clears them.
+(defcustom 'permission-parked-result-chars 8000
+  "The most characters of a parked call's result that the wake carries to the agent."
+  'group 'chat 'type 'integer)
+
+(define (mcp-proxy--park! buf call)
+  (desktop-skip! buf 'permission-parked)
+  (buffer-set-local! buf 'permission-parked
+    (append (or (buffer-local-value 'permission-parked buf) '()) (list call)))
+  (when (boundp 'questions-permission-changed!) (questions-permission-changed! buf)))
+
+(define (mcp-proxy-parked buf)
+  "(mcp-proxy-parked BUF) — the calls of chat BUF that wait for a parked card, oldest first, each a plist with title, name, args, author and raw"
+  (or (and buf (buffer-exists? buf) (buffer-local-value 'permission-parked buf)) '()))
+
+(define (mcp-proxy--parked-note! slug text)
+  (let ((start (agent-render! slug (string-append text "\n") "agent-meta")))
+    (agent-block-push! (agent-buf slug) start (agent-mark slug) "meta" '())))
+
+(define (mcp-proxy--parked-wake! buf text)
+  (report-errors "wake the agent after a parked card"
+    (lambda () (agent-wake! buf "permission" text))))
+
+(define (mcp-proxy-answer-parked! slug answer)
+  "(mcp-proxy-answer-parked! SLUG ANSWER) — answer the oldest parked card of the chat SLUG. ANSWER allow or always runs the call and wakes the agent with its result; always also writes the rule. ANSWER deny wakes the agent with the refusal. Returns ANSWER, or #f when no card waits"
+  (let* ((buf (agent-buf slug))
+         (parked (mcp-proxy-parked buf)))
+    (if (null? parked)
+        #f
+        (let* ((p (car parked))
+               (title (plist-get p 'title))
+               (name (plist-get p 'name))
+               (args-json (plist-get p 'args))
+               (author (plist-get p 'author)))
+          (buffer-set-local! buf 'permission-parked (cdr parked))
+          (agent-block-drop-one! buf "parked" title)
+          (when (boundp 'questions-permission-changed!) (questions-permission-changed! buf))
+          (cond
+            ((equal? answer 'deny)
+             (mcp-proxy--parked-note! slug (string-append "permission denied: " title))
+             (mcp-proxy--parked-wake! buf
+               (string-append "The person denied a call that waited for permission: " title
+                              "\nDo not try another way to do the same act. Ask what to do instead.")))
+            (else
+             (when (equal? answer 'always)
+               (mcp-proxy--grant! slug name args-json (plist-get p 'raw)))
+             (mcp-proxy--parked-note! slug (string-append "permission given: " title))
+             ;; the call runs after the key that answered returns, on the
+             ;; Session, as the answer to a card that did not park runs
+             (task-run! (lambda () #t)
+               (lambda (_ok _v)
+                 (mcp-proxy--run-then name args-json author
+                   (lambda (out)
+                     (let* ((out (if (string? out) out (value->string out)))
+                            (n (string-length out))
+                            (cap permission-parked-result-chars))
+                       (mcp-proxy--parked-wake! buf
+                         (string-append "The person allowed a call that waited for permission: " title
+                                        "\nIt ran. Its result:\n"
+                                        (if (> n cap) (substring out 0 cap) out)
+                                        (if (> n cap)
+                                            (string-append "\n[" (number->string (- n cap)) " more characters not shown]")
+                                            ""))))))))))
+          answer))))
+
+(public! 'mcp-proxy-parked
+  "(mcp-proxy-parked BUF) — the calls of chat BUF that wait for a parked card, oldest first, each a plist with title, name, args, author and raw")
+(catalog-meta! 'function "mcp-proxy-parked" 'domain 'chat 'effects '(read))
+(public! 'mcp-proxy-answer-parked!
+  "(mcp-proxy-answer-parked! SLUG ANSWER) — answer the oldest parked card of the chat SLUG with allow, always or deny; an allow runs the call and wakes the agent with its result")
+(catalog-meta! 'function "mcp-proxy-answer-parked!" 'domain 'chat 'effects '(write execute))
 
 (define (mcp-proxy--code args-json)
   (let ((args (json-parse args-json)))

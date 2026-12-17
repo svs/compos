@@ -175,14 +175,17 @@
 (define *questions-permission* "permission:")
 
 (define (questions--pending-permission b)
-  "the permission request chat B's agent waits on, or #f"
+  "the permission request chat B's agent waits on, else the oldest parked card of chat B, or #f"
   (let ((slug (buffer-local-value 'agent-slug b)))
     (and slug (let ((info (ignore-errors (lambda () (agent-info slug)))))
-                (and (pair? info) (plist-get info 'permission))))))
+                (and (pair? info)
+                     (or (plist-get info 'permission)
+                         (let ((parked (buffer-local-value 'permission-parked b)))
+                           (and (pair? parked) (car parked)))))))))
 
 (define (questions--permission-pos b)
   "where chat B's newest permission card starts, or #f"
-  (let ((p (find (lambda (blk) (equal? (nth 2 blk) "permission")) (agent-blocks b))))
+  (let ((p (find (lambda (blk) (member (nth 2 blk) '("permission" "parked"))) (agent-blocks b))))
     (and p (car p))))
 
 (define (questions--permission-record b)

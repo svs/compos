@@ -1634,6 +1634,8 @@ the chat."
           ;; a LIVE runtime owns its waiting line, its queue, and its
           ;; pending prose tail; a dead one leaves stale chrome to sweep
           (unless (chat-live-runtime? buf)
+            ;; a parked card's call left with the runtime that held it
+            (agent-block-drop-kind! buf "parked")
             ;; the waiting line and its block leave together
             (agent-sweep-waiting! buf)
             ;; a queued message the dead runtime never read returns to
@@ -2214,7 +2216,9 @@ the chat."
     ;; turn summary generation, last error, notice guard and summary failure
     chat-summary-gen agent-turn-error chat-goal-noted chat-summary-error
     ;; auto-close and auto-continue turn guards
-    chat-auto-close-armed chat-auto-continue-armed chat-auto-continue-count chat-auto-continuing))
+    chat-auto-close-armed chat-auto-continue-armed chat-auto-continue-count chat-auto-continuing
+    ;; proxied calls whose card parked at its deadline (tools.scm)
+    permission-parked))
 
 (define (chat-clear-locals! buf keys)
   ;; One write for the set: each buffer-set-local! is a broadcast, a frame

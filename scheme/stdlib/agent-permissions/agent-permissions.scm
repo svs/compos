@@ -440,7 +440,7 @@
   'group 'chat 'type 'integer)
 
 (defcustom 'permission-ask-timeout-ms 30000
-  "Deny a permission card the editor raised itself, such as the shell gate's ask, when nobody answers it in this long."
+  "Park a permission card the editor raised itself, such as the shell gate's ask, when nobody answers it in this long. The agent hears pending and goes on; the card waits for the person, and the answer runs the call and wakes the agent."
   'group 'chat 'type 'integer)
 
 (define (agent-arm-permission-deadline! slug)
@@ -632,8 +632,18 @@
 (define (agent-answer-permission! slug exact prefix)
   (let ((info (agent-info slug)))
     (let ((perm (and info (plist-get info 'permission))))
-      (if (not perm)
-          (message "no pending permission")
+      (cond
+        ;; a card the agent waits on comes first; a parked card waits for
+        ;; the person while the agent goes on (mcp-proxy-answer-parked!)
+        ((and (not perm) info (boundp (quote mcp-proxy-answer-parked!))
+              (pair? (mcp-proxy-parked (agent-buf slug))))
+         (mcp-proxy-answer-parked! slug
+           (cond ((string-prefix? "reject" prefix) 'deny)
+                 ((equal? exact "allow_always") 'always)
+                 (else 'allow))))
+        ((not perm)
+          (message "no pending permission"))
+        (else
           (let ((opt (agent-perm-option (plist-get perm 'options) exact prefix)))
             (agent-permission-respond! slug (plist-get perm 'rpc-id)
               (if opt (car opt) #f))
@@ -645,7 +655,7 @@
                                             (plist-get perm 'title) "\n")
                              "agent-meta")))
                 (agent-block-push! (agent-buf slug) start
-                  (agent-mark slug) "meta" '()))))))))
+                  (agent-mark slug) "meta" '())))))))))
 
 ;;; A parent chat answers for a child it spawned. It may allow, once, only a
 ;;; call its own policy would run unasked, so a child is no way around the

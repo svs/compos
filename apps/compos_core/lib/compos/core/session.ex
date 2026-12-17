@@ -1569,7 +1569,7 @@ defmodule Compos.Core.Session do
       # process — never the Session, because the caller is a Task behind
       # eval-defer!.
       {"agent-ask-permission!",
-       "(agent-ask-permission! SLUG TITLE RAW [MS]) — raise a permission card in the chat and block until it is answered, or deny it after MS; return 'allow, 'always or 'deny."} =>
+       "(agent-ask-permission! SLUG TITLE RAW [MS]) — raise a permission card in the chat and block until it is answered; return 'allow, 'always or 'deny, or 'pending after MS, when the card stays for a later answer."} =>
         fn args ->
           [slug, title, raw | rest] = args
 
@@ -1584,6 +1584,7 @@ defmodule Compos.Core.Session do
           case Compos.Core.Agent.ask_permission(s(slug), request) do
             :always -> {:sym, "always"}
             :allow -> {:sym, "allow"}
+            :pending -> {:sym, "pending"}
             _ -> {:sym, "deny"}
           end
         end,

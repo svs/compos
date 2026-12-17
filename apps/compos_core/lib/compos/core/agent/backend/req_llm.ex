@@ -357,6 +357,9 @@ defmodule Compos.Core.Agent.Backend.ReqLLM do
   defp ask_permission(slug, name, raw) do
     case Compos.Core.Agent.ask_permission(slug, %{title: name, kind: "tool", raw: raw}) do
       :deny -> {:deny, "denied"}
+      # this lane sets no deadline, so a card never parks; if one does, the
+      # call does not run unasked
+      :pending -> {:deny, "nobody answered yet"}
       {:error, _} -> {:deny, "the thread went away before this was answered"}
       _ -> :allow
     end

@@ -383,6 +383,20 @@
                  (apply-verdict! (plist-get res 'verdict) (plist-get res 'reason))))
              (apply-verdict! verdict #f))))
 
+      ;; an editor card at its deadline: its call answered the agent
+      ;; "pending", and the card waits here for the person. The answer
+      ;; runs the call and wakes the agent (mcp-proxy-answer-parked!)
+      ((equal? type 'permission-parked)
+       (let ((title (or (plist-get e 'title) "a tool call")))
+         (agent-block-drop-one! buf "permission" title)
+         (let ((start (agent-render! slug
+                        (string-append "\n── waits for you: " title
+                                       " ── C-c C-y allow · C-c C-n deny\n"
+                                       "  the agent goes on; your answer runs the call and wakes it\n")
+                        "agent-permission")))
+           (agent-block-push! buf start (agent-mark slug) "parked" (list title)))
+         (when (boundp 'questions-permission-changed!) (questions-permission-changed! buf))))
+
       ;; nobody was watching and nobody answered — the transcript says so
       ((equal? type 'permission-timeout)
        (agent-block-drop-kind! buf "permission")

@@ -273,7 +273,7 @@
 ;; envelope, "[SOURCE] ", so queues, both connectors, replay and .chat files
 ;; keep it without side-channel state. A subagent's wake is "[subagent SLUG ...]".
 (define agent-wake-sources
-  '("agent" "event" "inbox" "orchestrator" "hook" "todo" "cron" "handover" "watcher" "callback"))
+  '("agent" "event" "inbox" "orchestrator" "hook" "todo" "cron" "handover" "watcher" "callback" "permission"))
 
 (define (agent-wake-source text)
   (and (string? text)
@@ -325,7 +325,7 @@
 (category! 'chat)
 
 (public! 'agent-wake!
-  "(agent-wake! CHAT SOURCE TEXT) — wake any chat buffer or live slug with a turn the system starts; SOURCE is one of agent-wake-sources (orchestrator, hook, event, todo, cron, handover, watcher, callback, agent). Revives a dead chat and wakes a sleeping one; the transcript folds it as a notice under its source, and M-p history skips it")
+  "(agent-wake! CHAT SOURCE TEXT) — wake any chat buffer or live slug with a turn the system starts; SOURCE is one of agent-wake-sources (orchestrator, hook, event, todo, cron, handover, watcher, callback, permission, agent). Revives a dead chat and wakes a sleeping one; the transcript folds it as a notice under its source, and M-p history skips it")
 (public! 'agent-wake-source
   "(agent-wake-source TEXT) — the source of a wake message as a string, or #f for text the user typed")
 (public! 'callback-error-report!

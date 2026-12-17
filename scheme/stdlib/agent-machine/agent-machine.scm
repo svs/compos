@@ -518,13 +518,29 @@
                   (list 'type 'question 'id id 'question question 'answers answers))
          (list 'defer id)))))
 
+;; An editor card at its deadline: the call that waits gets pending, not a
+;; deny, and the card leaves the slot. The chat keeps the card: the person
+;; still answers it, and the answer wakes the agent. A backend's card at
+;; its deadline is denied, as before.
+(define (am-park-permission s id)
+  (let ((s (am-fx s (list 'reply id 'pending)))
+        (p (am-get s 'permission)))
+    (if (and p (equal? (am-perm-id p) id))
+        (am-attention-resolved (am-next-permission s))
+        (am-set s 'waiting
+                (filter (lambda (w) (not (equal? (am-perm-id w) id))) (am-get s 'waiting))))))
+
 (define (am-permission-timeout s id)
   (let ((hit (filter (lambda (p) (equal? (am-perm-id p) id)) (am-permissions s))))
-    (if (null? hit)
-        s
-        (am-resolve-permission
-         (am-emit s (list 'type 'permission-timeout 'title (am-perm-title (car hit))))
-         id #f))))
+    (cond ((null? hit) s)
+          ((list-ref (car hit) 4)
+           (am-park-permission
+            (am-emit s (list 'type 'permission-parked 'rpc-id id 'title (am-perm-title (car hit))))
+            id))
+          (else
+           (am-resolve-permission
+            (am-emit s (list 'type 'permission-timeout 'title (am-perm-title (car hit))))
+            id #f)))))
 
 (define (am-context s epoch outcome a b)
   (cond ((not (equal? epoch (am-get s 'epoch))) s)

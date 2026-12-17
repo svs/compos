@@ -408,6 +408,79 @@ defmodule Compos.PermissionTest do
     end
   end
 
+  # A proxy card that nobody answers in time parks. The agent hears
+  # "pending" and goes on; the card stays, and the answer runs the call
+  # and wakes the agent.
+  describe "a card nobody answers" do
+    test "parks: the agent hears pending and goes on, and a later allow runs the call and wakes it" do
+      old_ms = eval!("permission-ask-timeout-ms")
+      old_mode = eval!("*permission-default-mode*")
+
+      # the proxy reads the default stance, as "a chat in ask mode" shows
+      eval!("""
+      (begin
+        (define *zz-parked-ran* #f)
+        (set! *permission-default-mode* 'ask)
+        (set! permission-ask-timeout-ms 300))
+      """)
+
+      on_exit(fn ->
+        Session.eval("(set! permission-ask-timeout-ms #{old_ms})")
+        Session.eval("(set! *permission-default-mode* '#{old_mode})")
+      end)
+
+      # the agent's turn waits on a card of its own while it makes the
+      # proxied call, as a real turn does
+      {:ok, _} =
+        Session.eval("""
+        (execute* "go" '(backend "stub" script
+          (((type permission rpc-id 3 title "Fetch zz" kind "fetch"
+                  options (("ok" "Allow" "allow_once") ("no" "Deny" "reject_once")))
+            (type chunk text "went on"))
+           ((type chunk text "woke with the result")))))
+        """)
+
+      buf = "*chat:a1*"
+      slug = slug_of(buf)
+      assert eventually(fn -> Buffer.text(buf) =~ "needs permission: Fetch zz" end)
+
+      args = Base.encode64(Jason.encode!(%{"code" => ~s{(begin (set! *zz-parked-ran* 42) "zz-ran")}}))
+
+      call =
+        Task.async(fn ->
+          Session.eval(~s{(mcp-proxy-call "eval-scheme" "#{args}" "agent:#{slug}")}, nil, 10_000)
+        end)
+
+      {:ok, printed} = Task.await(call, 10_000)
+      out = printed |> String.trim("\"") |> Base.decode64!()
+
+      # the agent hears pending, not a refusal, and the call did not run
+      assert out =~ "pending: nobody answered yet"
+      refute out =~ "refused"
+      assert eval!("*zz-parked-ran*") == "#f"
+      assert eventually(fn -> Buffer.text(buf) =~ "waits for you" end)
+      assert eval!(~s{(length (mcp-proxy-parked "#{buf}"))}) == "1"
+
+      # the card the turn waits on is answered first, and the turn ends
+      eval!(~s{(agent-answer-permission! "#{slug}" "allow_once" "allow")})
+      assert eventually(fn -> Buffer.text(buf) =~ "went on" end)
+      assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug)) end)
+      assert eval!("*zz-parked-ran*") == "#f"
+
+      # the person answers the parked card later, with the command that
+      # answers any card, through a key the test binds itself
+      focus(buf)
+      eval!(~s{(local-set-key* "#{buf}" "<f9> y" "agent-permission-allow")})
+      assert :ok = Compos.Core.KeyDispatch.handle_key("<f9>")
+      assert :ok = Compos.Core.KeyDispatch.handle_key("y")
+
+      assert eventually(fn -> eval!("*zz-parked-ran*") == "42" end)
+      assert eventually(fn -> Buffer.text(buf) =~ "woke with the result" end)
+      assert Buffer.text(buf) =~ "permission given"
+      assert eval!(~s{(length (mcp-proxy-parked "#{buf}"))}) == "0"
+    end
+  end
+
   # 5 s: the first test of a run shares the VM with the boot warmup
   defp eventually(fun, tries \\ 100) do
     cond do

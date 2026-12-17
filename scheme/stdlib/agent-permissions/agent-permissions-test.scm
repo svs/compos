@@ -700,3 +700,146 @@
           (check-contains! (base64-decode (mcp-proxy-call "eval-scheme" args)) "[secret-tripwire]"
                            "with no chat, nobody can answer, so it is refused"))
         (lambda () (buffer-kill! buf))))))
+
+;;; --- a parked card ------------------------------------------------------------
+;;; A proxy card that nobody answers before its deadline parks. The agent
+;;; hears "pending" and goes on; the person's answer runs the call and
+;;; wakes the agent with the result.
+
+(define (t--pm-park-stubs buf extra)
+  (append
+   (list (list 'agent-info (lambda (s) (and (equal? s "zz-park") '(status idle))))
+         (list 'agent-buf (lambda (s) (and (equal? s "zz-park") buf)))
+         (list 'agent-render! (lambda (&rest _a) 0))
+         (list 'agent-mark (lambda (&rest _a) 0))
+         (list 'task-run! (lambda (thunk k) (k #t (thunk)))))
+   extra))
+
+(define t--pm-parked-call
+  (list 'title "eval-scheme: (zz-park-call)" 'name "eval-scheme" 'args "{}"
+        'author "agent:zz-park" 'raw "raw text"))
+
+(deftest 'a-card-nobody-answers-parks-and-the-agent-hears-pending
+  "at its deadline a proxy card keeps the call for the person, and the agent gets pending, not a refusal"
+  (lambda ()
+    (let ((buf (t--pm-chat!)) (resolved #f))
+      (unwind-protect
+        (lambda ()
+          (with-stubs
+            (t--pm-park-stubs buf
+              (list (list 'mcp-proxy--ask-title (lambda (&rest _a) "eval-scheme: (zz-park-call)"))
+                    (list 'permission-ask-ms (lambda (&rest _a) 10))
+                    (list 'task-run! (lambda (thunk k) (k #t 'pending)))
+                    (list 'eval-resolve! (lambda (_tok out) (set! resolved (base64-decode out))))))
+            (lambda ()
+              (check-equal! (mcp-proxy--ask-with-token 'zz-tok "zz-park" "eval-scheme" "{}" "agent:zz-park" "raw text")
+                            'pending "the call waits")
+              (check-contains! resolved "pending: nobody answered yet" "the agent hears pending")
+              (check-contains! resolved "(zz-park-call)" "it names the card that waits")
+              (check-false! (string-contains? resolved "refused") "it is no refusal")
+              (let ((parked (mcp-proxy-parked buf)))
+                (check-equal! (length parked) 1 "the call waits in the chat")
+                (check-equal! (plist-get (car parked) 'author) "agent:zz-park" "with its author")))))
+        (lambda () (buffer-kill! buf))))))
+
+(deftest 'an-allow-runs-a-parked-call-and-wakes-the-agent-with-its-result
+  "the answer to a parked card runs its call and wakes the agent with the output; Always also writes the rule"
+  (lambda ()
+    (let ((buf (t--pm-chat!)) (wakes '()) (ran '()) (granted #f))
+      (unwind-protect
+        (lambda ()
+          (with-stubs
+            (t--pm-park-stubs buf
+              (list (list 'agent-wake! (lambda (_b source text) (set! wakes (cons (list source text) wakes))))
+                    (list 'mcp-proxy--run-then (lambda (name _args author k) (set! ran (cons author ran)) (k "zz-out 42")))
+                    (list 'mcp-proxy--grant! (lambda (&rest _a) (set! granted #t)))))
+            (lambda ()
+              (buffer-set-local! buf 'permission-parked (list t--pm-parked-call t--pm-parked-call))
+              (check-equal! (mcp-proxy-answer-parked! "zz-park" 'allow) 'allow "it answers")
+              (check-equal! ran '("agent:zz-park") "the call ran as the agent")
+              (check-false! granted "Allow writes no rule")
+              (check-equal! (caar wakes) "permission" "the agent wakes")
+              (check-contains! (cadr (car wakes)) "It ran. Its result:\nzz-out 42" "with the result")
+              (check-equal! (length (mcp-proxy-parked buf)) 1 "the other call still waits")
+              (mcp-proxy-answer-parked! "zz-park" 'always)
+              (check-true! granted "Always writes the rule")
+              (check-equal! (mcp-proxy-parked buf) '() "no call waits")
+              (check-false! (mcp-proxy-answer-parked! "zz-park" 'allow) "with none, nothing to answer"))))
+        (lambda () (buffer-kill! buf))))))
+
+(deftest 'a-deny-of-a-parked-card-wakes-the-agent-and-runs-nothing
+  "a denied parked call does not run, and the agent hears the refusal"
+  (lambda ()
+    (let ((buf (t--pm-chat!)) (wakes '()) (ran #f))
+      (unwind-protect
+        (lambda ()
+          (with-stubs
+            (t--pm-park-stubs buf
+              (list (list 'agent-wake! (lambda (_b source text) (set! wakes (cons (list source text) wakes))))
+                    (list 'mcp-proxy--run-then (lambda (&rest _a) (set! ran #t)))))
+            (lambda ()
+              (buffer-set-local! buf 'permission-parked (list t--pm-parked-call))
+              (mcp-proxy-answer-parked! "zz-park" 'deny)
+              (check-false! ran "the call did not run")
+              (check-equal! (caar wakes) "permission" "the agent wakes")
+              (check-contains! (cadr (car wakes)) "denied" "it hears the refusal")
+              (check-contains! (cadr (car wakes)) "(zz-park-call)" "of that call")
+              (check-equal! (mcp-proxy-parked buf) '() "the card is gone"))))
+        (lambda () (buffer-kill! buf))))))
+
+(deftest 'the-chat-answers-a-parked-card-when-no-card-blocks-the-agent
+  "the allow and deny commands answer a parked card when the agent waits on no card"
+  (lambda ()
+    (let ((buf (t--pm-chat!)) (answers '()))
+      (unwind-protect
+        (lambda ()
+          (with-stubs
+            (t--pm-park-stubs buf
+              (list (list 'mcp-proxy-answer-parked! (lambda (_s a) (set! answers (cons a answers))))))
+            (lambda ()
+              (buffer-set-local! buf 'permission-parked (list t--pm-parked-call))
+              (agent-answer-permission! "zz-park" "allow_once" "allow")
+              (agent-answer-permission! "zz-park" "allow_always" "allow")
+              (agent-answer-permission! "zz-park" "reject_once" "reject")
+              (check-equal! (reverse answers) '(allow always deny) "each answer reaches the parked card"))))
+        (lambda () (buffer-kill! buf))))))
+
+(deftest 'a-parked-call-is-runtime-state
+  "a restart or a reset clears the parked calls, and the desktop does not keep them"
+  (lambda ()
+    (check-true! (and (memq 'permission-parked chat-runtime-locals) #t) "a runtime local")
+    (check-contains! (decide-refusal 'pending "x") "Do not try another way" "the agent does not route around it")))
+
+(define (t--pm-machine-at-deadline backend?)
+  "the effects of a permission deadline on a card the editor raised, or on a backend's card when BACKEND?"
+  (let* ((s (agent-machine-new #f 0 #f))
+         (s (if backend?
+                (car (agent-step s (list 'backend-event
+                                         (list 'type 'permission 'rpc-id 5 'title "Run zz" 'kind "execute"
+                                               'options '(("ok" "Allow" "allow_once") ("no" "Deny" "reject_once"))))))
+                (car (agent-step s (list 'ask-permission "Run zz" "tool" "raw" 50)))))
+         (id (car (plist-get (agent-machine-info s) 'permission)))
+         (r (agent-step s (list 'permission-timeout id))))
+    (list (plist-get (agent-machine-info (car r)) 'permission) (caddr r) id)))
+
+(deftest 'the-machine-parks-an-editor-card-at-its-deadline
+  "an editor card at its deadline answers pending and leaves the slot; a backend card is still denied"
+  (lambda ()
+    (let* ((ours (t--pm-machine-at-deadline #f))
+           (fx (cadr ours)))
+      (check-false! (car ours) "the slot is free: the agent goes on")
+      (check-true! (and (member (list 'reply (caddr ours) 'pending) fx) #t) "the caller hears pending")
+      (check-true! (and (find (lambda (f) (and (equal? (car f) 'emit)
+                                               (equal? (plist-get (cadr f) 'type) 'permission-parked)))
+                              fx)
+                        #t)
+                   "the chat keeps the card"))
+    (let* ((theirs (t--pm-machine-at-deadline #t))
+           (fx (cadr theirs)))
+      (check-false! (car theirs) "the slot is free")
+      (check-true! (and (find (lambda (f) (equal? (car f) 'respond-permission)) fx) #t) "the backend gets an answer")
+      (check-true! (and (find (lambda (f) (and (equal? (car f) 'emit)
+                                               (equal? (plist-get (cadr f) 'type) 'permission-timeout)))
+                              fx)
+                        #t)
+                   "the chat says it timed out"))))

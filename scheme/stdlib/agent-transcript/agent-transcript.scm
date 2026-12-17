@@ -234,6 +234,19 @@
             ((equal? (car (cdr (cdr (car bs)))) kind) (loop (cdr bs) acc))
             (else (loop (cdr bs) (cons (car bs) acc)))))))
 
+(define (agent-block-drop-one! buf kind title)
+  "drop the oldest block of KIND in chat BUF whose title is TITLE; the other blocks stay"
+  (when (buffer-exists? buf)
+    (buffer-set-local! buf 'agent-blocks
+      (reverse
+       (let loop ((bs (reverse (agent-blocks buf))) (acc '()))
+         (cond ((null? bs) (reverse acc))
+               ((and (equal? (nth 2 (car bs)) kind)
+                     (> (length (car bs)) 3)
+                     (equal? (nth 3 (car bs)) title))
+                (append (reverse acc) (cdr bs)))
+               (else (loop (cdr bs) (cons (car bs) acc)))))))))
+
 (define (agent-block-question-answered? b)
   (and (equal? (nth 2 b) "question") (> (length b) 7) (string? (nth 7 b))))
 
@@ -1067,10 +1080,15 @@
       ((equal? kind "tool") (chat-view--tool buf b open-cards))
       ((equal? kind "plan")
        (list 'tag "c-plan" 'children (list (list 'tag "pre" 'class "ag-plan" 'range (list s e)))))
-      ((equal? kind "permission")
+      ;; a parked card is the same card: its call waits, and the agent goes on
+      ((member kind '("permission" "parked"))
        (list 'tag "c-permission" 'class "ag-perm" 'attrs '(("kind" "permission"))
              'children
-             (list (chat-view--text "c-text" "ag-perm-title" (string-append "needs permission — " (nth 3 b)))
+             (list (chat-view--text "c-text" "ag-perm-title"
+                                    (string-append (if (equal? kind "parked")
+                                                       "waits for you, the agent goes on — "
+                                                       "needs permission — ")
+                                                   (nth 3 b)))
                    (list 'tag "c-toolbar" 'class "ag-perm-actions"
                          'children
                          (append
@@ -1476,7 +1494,7 @@
 (define (chat-view--has-open-question? buf)
   (or (pair? (or (buffer-local-value 'chat-questions buf) '()))
       (and (find (lambda (blk)
-                   (or (equal? (nth 2 blk) "permission")
+                   (or (member (nth 2 blk) '("permission" "parked"))
                        (and (equal? (nth 2 blk) "question")
                             (not (agent-block-question-answered? blk)))
                        (and (equal? (nth 2 blk) "filed-question")

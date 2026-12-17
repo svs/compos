@@ -437,7 +437,7 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 (effects! '(read))
 
 (define (decide-refusal kind &optional detail)
-  "(decide-refusal KIND [DETAIL]) — the words of one refusal: edit, read, denied with DETAIL naming the kind of shell command the user denied, or policy with DETAIL naming what the policy matched"
+  "(decide-refusal KIND [DETAIL]) — the words of one refusal: edit, read, denied with DETAIL naming the kind of shell command the user denied, pending with DETAIL naming the card that waits, or policy with DETAIL naming what the policy matched"
   (cond ((equal? kind 'edit)
          (string-append
            "refused by the shell gate: a shell command may not write files. "
@@ -461,6 +461,13 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
            "refused by the shell gate: jj runs through jj.scm, never the shell. "
            "Every save already lands in your run's jj change."
            (decide-refusal-doors 'jj)))
+        ;; A card nobody answered in time waits in the chat; the agent goes on.
+        ((equal? kind 'pending)
+         (string-append
+           "pending: nobody answered yet. The call waits for the person as a card in the chat"
+           (if (string? detail) (string-append ": " detail) "")
+           ". Do not try another way to do the same act. Do other work, or end the turn. "
+           "The answer wakes you with the result."))
         ((equal? kind 'denied)
          "refused: denied in the chat. Do not retry it — ask what to do instead.")
         (else

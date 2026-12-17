@@ -290,13 +290,13 @@
                                                                               'sub (if (equal? (plist-get s 'source) "") "recorded here" (plist-get s 'source))))))))
       (if (null? jobs) '()
           (list (component 'ui/group (list 'title "Speaking now"
-                                           'body (map (lambda (j) (list 'tag "c-group" 'class "c-prose c-dim"
-                                                                        'text (string-append (cadr j) ": “" (tts-training--snippet (caddr j) 90) "”")))
+                                           'body (map (lambda (j) `(tag "c-group" class "c-prose c-dim"
+                                                                    text ,(string-append (cadr j) ": “" (tts-training--snippet (caddr j) 90) "”")))
                                                       jobs)))))
       (list (component 'ui/group
               (list 'title (string-append "Takes  ·  " (number->string (length takes)))
                     'body (if (null? takes)
-                              (list (list 'tag "c-group" 'class "c-prose c-dim" 'text "No takes yet. t speaks a line in this voice."))
+                              (list `(tag "c-group" class "c-prose c-dim" text "No takes yet. t speaks a line in this voice."))
                               (map (lambda (t)
                                      (component 'ui/audio
                                        (list 'path (plist-get t 'path)

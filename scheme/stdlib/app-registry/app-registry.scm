@@ -189,8 +189,8 @@
          (about (let ((n (line! "About")))
                   (stop (component 'ui/group
                           (list 'title "About"
-                                'body (list (list 'tag "c-group" 'class "c-prose c-lines"
-                                                  'text (if (equal? doc "") "No description." doc)))))
+                                'body (list `(tag "c-group" class "c-prose c-lines"
+                                              text ,(if (equal? doc "") "No description." doc)))))
                         "About" n n)))
          (details (let ((n (line! "Details")))
                     (stop (component 'ui/group

@@ -2383,7 +2383,7 @@
                         (list 'segs (list (list "" (string-append (todo--short-date (car ws)) " " (cadr ws)))
                                           '("c-sep" "  ·  ")
                                           (list "" (caddr ws)))))
-                      (list 'tag "c-text" 'text (string-join (list-tail ws 3) " "))))))))
+                      `(tag "c-text" text ,(string-join (list-tail ws 3) " "))))))))
 
 ;; what the task's agent waits for: the listeners agent-listen! made for
 ;; the task, or for its chat when they name no task
@@ -2411,7 +2411,7 @@
                                         (and at (list "" (string-append "since " (format-time at "%d %b %H:%M"))))
                                         (and (plist-get l 'keep) '("c-sep" "  ·  "))
                                         (and (plist-get l 'keep) (list "" "keeps listening"))))))
-                  (list 'tag "c-text" 'text (or (plist-get l 'note) "")))))))
+                  `(tag "c-text" text ,(or (plist-get l 'note) "")))))))
 
 (define (todo--detail-blocks t &optional tab view folded)
   ;; (TEXT BLOCKS CHILD-LINES): every part of the page is one line of TEXT and an
@@ -2466,20 +2466,20 @@
                           (if (todo--blank? s) '()
                               (let ((n (line! "Status")))
                                 (list (stop (component 'ui/group
-                                              (list 'title "Status" 'body (list (list 'tag "c-group" 'class "c-prose c-lines" 'text s))))
+                                              (list 'title "Status" 'body (list `(tag "c-group" class "c-prose c-lines" text ,s))))
                                             "Status" n n)))))))
          (goal-part (lambda ()
                       (let ((g (plist-get t 'goal)))
                         (if (todo--blank? g) '()
                             (let ((n (line! "Goal")))
                               (list (stop (component 'ui/group
-                                            (list 'title "Goal" 'body (list (list 'tag "c-group" 'class "c-prose c-lines" 'text g))))
+                                            (list 'title "Goal" 'body (list `(tag "c-group" class "c-prose c-lines" text ,g))))
                                           "Goal" n n)))))))
          (notes-part (lambda ()
                        (if (todo--blank? notes) '()
                            (let ((n (line! "Notes")))
                              (list (stop (component 'ui/group
-                                           (list 'title "Notes" 'body (list (list 'tag "c-group" 'class "c-prose c-lines" 'text notes))))
+                                           (list 'title "Notes" 'body (list `(tag "c-group" class "c-prose c-lines" text ,notes))))
                                          "Notes" n n))))))
          (details (lambda ()
                     (let ((n (line! "Details")))
@@ -2590,12 +2590,12 @@
   (let ((sorted (apply append
                   (map (lambda (s) (filter (lambda (k) (equal? (or (plist-get k 'state) "inbox") s)) kids))
                        '("done" "review" "doing" "blocked" "waiting" "todo" "inbox" "cancelled")))))
-    (list 'tag "c-text" 'class "todo-progress"
-          'segs (map (lambda (k)
-                       (let ((s (or (plist-get k 'state) "inbox")))
-                         (list (string-append "todo-progress-dot f-todo-dot-" s)
-                               (if (equal? s "cancelled") "○" "●"))))
-                     sorted))))
+    `(tag "c-text" class "todo-progress"
+      segs ,(map (lambda (k)
+                   (let ((s (or (plist-get k 'state) "inbox")))
+                     (list (string-append "todo-progress-dot f-todo-dot-" s)
+                           (if (equal? s "cancelled") "○" "●"))))
+                 sorted))))
 
 (define (todo--badge-tabs blk)
   ;; a tab label "NAME COUNT[ · MORE]" draws its count as a badge after the name

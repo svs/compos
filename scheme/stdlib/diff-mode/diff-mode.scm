@@ -434,35 +434,35 @@
   (let ((n (length (diff--conflict-cards layout))))
     (if (= n 0)
         '()
-        (list (list 'tag "div" 'class "diff-conflict-bar" 'click "diff-conflict-toggle"
-                    'segs (list (list "diff-conflict-icon" "⚠")
-                                (list "diff-conflict-label"
-                                      (string-append (number->string n) " merge conflict"
-                                                     (if (= n 1) "" "s")))
-                                (list "diff-conflict-hint"
-                                      (if (buffer-local-value 'diff-conflict-only buf)
-                                          "show all" "show conflicts only"))))))))
+        (list `(tag "div" class "diff-conflict-bar" click "diff-conflict-toggle"
+                segs (("diff-conflict-icon" "⚠")
+                      ("diff-conflict-label"
+                       ,(string-append (number->string n) " merge conflict"
+                                       (if (= n 1) "" "s")))
+                      ("diff-conflict-hint"
+                       ,(if (buffer-local-value 'diff-conflict-only buf)
+                            "show all" "show conflicts only"))))))))
 
 (define (diff--keymap-item key label)
-  (list 'tag "span" 'class "diff-keymap-item"
-        'children
-        (list (list 'tag "span" 'class "diff-key" 'text key)
-              (list 'tag "span" 'class "diff-key-label" 'text label))))
+  `(tag "span" class "diff-keymap-item"
+    children
+    ((tag "span" class "diff-key" text ,key)
+     (tag "span" class "diff-key-label" text ,label))))
 
 (define (diff--keymap-block)
-  (list 'tag "div" 'class "diff-keymap"
-        'children
-        (list (diff--keymap-item "n/p" "hunks/files")
-              (diff--keymap-item "N/P" "files")
-              (diff--keymap-item "TAB" "fold hunk")
-              (diff--keymap-item "f" "fold file")
-              (diff--keymap-item "F" "fold all")
-              (diff--keymap-item "s" "stage")
-              (diff--keymap-item "RET" "open")
-              (diff--keymap-item "g" "refresh")
-              (diff--keymap-item "w" "watch")
-              (diff--keymap-item "?" "explain")
-              (diff--keymap-item "ESC" "clear selection"))))
+  `(tag "div" class "diff-keymap"
+    children
+    (,(diff--keymap-item "n/p" "hunks/files")
+     ,(diff--keymap-item "N/P" "files")
+     ,(diff--keymap-item "TAB" "fold hunk")
+     ,(diff--keymap-item "f" "fold file")
+     ,(diff--keymap-item "F" "fold all")
+     ,(diff--keymap-item "s" "stage")
+     ,(diff--keymap-item "RET" "open")
+     ,(diff--keymap-item "g" "refresh")
+     ,(diff--keymap-item "w" "watch")
+     ,(diff--keymap-item "?" "explain")
+     ,(diff--keymap-item "ESC" "clear selection"))))
 
 (define (diff--active-tab buf visible commits)
   (or (buffer-local-value 'diff-tab buf)
@@ -483,8 +483,8 @@
         ;; ui/kv carries no class of its own, and this line needs one to
         ;; be styled and found. A tagged block with a class is what every
         ;; other line of this view uses.
-        (list (list 'tag "div" 'class "diff-head"
-                    'text (string-trim (string-append "Head:  " where "  " at)))))))) 
+        (list `(tag "div" class "diff-head"
+                text ,(string-trim (string-append "Head:  " where "  " at)))))))) 
 
 
 
@@ -503,7 +503,7 @@
                (append
                  (diff--conflict-bar buf layout)
                  (if (or only? (equal? msg "")) '()
-                     (list (list 'tag "pre" 'class "diff-message" 'text msg)))
+                     (list `(tag "pre" class "diff-message" text ,msg)))
                  (if (null? visible)
                      (list (component 'ui/empty '(text "no changes" class "diff-empty")))
                      (diff--section-blocks buf visible))))))
@@ -577,55 +577,55 @@
          (old (and a (not (equal? a "/dev/null"))
                    (not (equal? a (diff--get c 'file)))
                    a)))
-    (list 'tag "div" 'class "diff-card"
-          'anchor (string-append "card-" key)
-          'lines (list (diff--get c 'start) (diff--get c 'end)) 'mark (if (diff--get c 'selection-active) "current" #f)
-          'children
-          (cons
-            (list 'tag "div" 'class "diff-card-head" 'click key
-                  'lines (list (diff--get c 'start) (diff--get c 'start))
-                  'mark (if (diff--get c 'selection-active) "current" #f)
-                  'segs (append
-                          (list (list "diff-caret" (if open? "▾" "▸"))
-                                (list "diff-status" (diff--get c 'status))
-                                (list "diff-file" (diff--get c 'file)))
-                          (if old
-                              (list (list "diff-oldfile" (string-append "← " old)))
-                              '())))
-            (if open? (list (diff--hunks-block c closed)) '())))))
+    `(tag "div" class "diff-card"
+      anchor ,(string-append "card-" key)
+      lines (,(diff--get c 'start) ,(diff--get c 'end)) mark ,(if (diff--get c 'selection-active) "current" #f)
+      children
+      ,(cons
+         `(tag "div" class "diff-card-head" click ,key
+           lines (,(diff--get c 'start) ,(diff--get c 'start))
+           mark ,(if (diff--get c 'selection-active) "current" #f)
+           segs ,(append
+                   (list (list "diff-caret" (if open? "▾" "▸"))
+                         (list "diff-status" (diff--get c 'status))
+                         (list "diff-file" (diff--get c 'file)))
+                   (if old
+                       (list (list "diff-oldfile" (string-append "← " old)))
+                       '())))
+         (if open? (list (diff--hunks-block c closed)) '())))))
 
 (define (diff--hunks-block c closed)
-  (list 'tag "div" 'class "diff-hunks"
-        'children
-        (cond ((diff--get (diff--get c 'f) 'binary?)
-               (list (list 'tag "div" 'class "diff-binary" 'text "binary file")))
-              ((null? (diff--get c 'hunks))
-               (list (list 'tag "div" 'class "diff-binary" 'text "no diff content")))
-              (else (map (lambda (h) (diff--hunk-block c h closed))
-                         (diff--get c 'hunks))))))
+  `(tag "div" class "diff-hunks"
+    children
+    ,(cond ((diff--get (diff--get c 'f) 'binary?)
+            (list `(tag "div" class "diff-binary" text "binary file")))
+           ((null? (diff--get c 'hunks))
+            (list `(tag "div" class "diff-binary" text "no diff content")))
+           (else (map (lambda (h) (diff--hunk-block c h closed))
+                      (diff--get c 'hunks))))))
 
 (define (diff--hunk-block c h closed)
   (let* ((key (diff--get c 'key))
          (hkey (diff--hunk-key (diff--get c 'section) (diff--get c 'file)
                                (diff--get h 'n)))
          (open? (not (member hkey closed))))
-    (list 'tag "div" 'class "diff-hunk"
-          'anchor (string-append key "-" (number->string (diff--get h 'n)))
-          'lines (list (diff--get h 'line) (diff--get h 'end)) 'mark (if (diff--get c 'selection-active) "current" #f)
-          'children
-          (cons
-            (list 'tag "div" 'class "diff-hunk-head"
-                  'segs (list (list "diff-caret" (if open? "▾" "▸"))
-                              (list "" (diff--get h 'header))))
-            (if open?
-                (list (list 'tag "div" 'class "diff-grid"
-                            'children (diff--row-blocks
-                                        (diff--rows (diff--get h 'lines)
-                                                    (diff--get h 'old-start)
-                                                    (diff--get h 'new-start)
-                                                    (diff--get h 'line))
-                                        (diff--hunk-syntax (diff--get c 'file) h))))
-                '())))))
+    `(tag "div" class "diff-hunk"
+      anchor ,(string-append key "-" (number->string (diff--get h 'n)))
+      lines (,(diff--get h 'line) ,(diff--get h 'end)) mark ,(if (diff--get c 'selection-active) "current" #f)
+      children
+      ,(cons
+         `(tag "div" class "diff-hunk-head"
+           segs (("diff-caret" ,(if open? "▾" "▸"))
+                 ("" ,(diff--get h 'header))))
+         (if open?
+             (list `(tag "div" class "diff-grid"
+                     children ,(diff--row-blocks
+                                 (diff--rows (diff--get h 'lines)
+                                             (diff--get h 'old-start)
+                                             (diff--get h 'new-start)
+                                             (diff--get h 'line))
+                                 (diff--hunk-syntax (diff--get c 'file) h))))
+             '())))))
 
 ;;; --- syntax -------------------------------------------------------------------
 ;;; Each side of a hunk is code in the file's language. The file name names
@@ -668,10 +668,10 @@
         (let ((r (car rs)))
           (if (equal? (diff--get r 'kind) 'gap)
               (loop (cdr rs)
-                    (cons (list 'tag "div" 'class "diff-gap"
-                                'text (string-append "· · ·  "
-                                        (number->string (diff--get r 'count))
-                                        " unchanged lines"))
+                    (cons `(tag "div" class "diff-gap"
+                            text ,(string-append "· · ·  "
+                                    (number->string (diff--get r 'count))
+                                    " unchanged lines"))
                           acc))
               (loop (cdr rs)
                     (cons (diff--cell r "new" syntax)
@@ -685,17 +685,17 @@
          (words (diff--get r (if old? 'old-words 'new-words)))
          (runs (diff--line-runs syntax old? no))
          (bline (diff--get r (if old? 'old-line 'new-line))))
-    (list 'tag "div"
-          'class (string-append "diff-side " side " k-" kind)
-          'lines (and (number? bline) (list bline bline)) 'mark "at-point"
-          'children
-          (append
-            (list (list 'tag "span" 'class "diff-no"
-                        'text (if (number? no) (number->string no) "")))
-            (if (string? text)
-                (list (list 'tag "span" 'class "diff-text"
-                            'segs (diff--text-segs text words runs)))
-                '())))))
+    `(tag "div"
+      class ,(string-append "diff-side " side " k-" kind)
+      lines ,(and (number? bline) (list bline bline)) mark "at-point"
+      children
+      ,(append
+         (list `(tag "span" class "diff-no"
+                 text ,(if (number? no) (number->string no) "")))
+         (if (string? text)
+             (list `(tag "span" class "diff-text"
+                     segs ,(diff--text-segs text words runs)))
+             '())))))
 
 ;; The syntax runs and the word-diff emphasis as flat segs: a run wears
 ;; its f-ts-* face, and the changed words add "hl". Empty pieces are
@@ -737,18 +737,18 @@
 (define (diff--commit-blocks commits)
   (if (null? commits)
       '()
-      (list (list 'tag "div" 'class "diff-section" 'text "Recent commits")
-            (list 'tag "div" 'class "diff-log"
-                  'children (map diff--commit-row commits)))))
+      (list `(tag "div" class "diff-section" text "Recent commits")
+            `(tag "div" class "diff-log"
+              children ,(map diff--commit-row commits)))))
 
 (define (diff--commit-row c)
-  (list 'tag "div" 'class "diff-commit"
-        'anchor (string-append "commit-" (caddr c))
-        'lines (list (car c) (car c)) 'mark (if (diff--get c 'selection-active) "current" #f)
-        'segs (list (list "diff-sha" (caddr c))
-                    (list "diff-date" (list-ref c 3))
-                    (list "diff-author" (list-ref c 4))
-                    (list "diff-subject" (list-ref c 5)))))
+  `(tag "div" class "diff-commit"
+    anchor ,(string-append "commit-" (caddr c))
+    lines (,(car c) ,(car c)) mark ,(if (diff--get c 'selection-active) "current" #f)
+    segs (("diff-sha" ,(caddr c))
+          ("diff-date" ,(list-ref c 3))
+          ("diff-author" ,(list-ref c 4))
+          ("diff-subject" ,(list-ref c 5)))))
 
 ;;; --- render ------------------------------------------------------------------
 ;;; Recent commits always close the buffer, so a clean tree is never an empty

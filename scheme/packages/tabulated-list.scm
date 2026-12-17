@@ -2739,7 +2739,7 @@
                (end (+ at (string-byte-length text))))
           (loop (cdr rest) end (cons text texts)
             (if (= at end) ranges
-                (cons (list at end (list 'tag "span" 'class (cadr f))) ranges)))))))
+                (cons (list at end `(tag "span" class ,(cadr f))) ranges)))))))
 
 (define (list-text-template buf)
   (let ((prepare (list-opt buf 'prepare-template)))
@@ -2757,7 +2757,7 @@
                (base (+ start prefix)))
           (append
             (if (> prefix 0)
-                (list (list start base (list 'tag "span" 'class "list-mark"))) '())
+                (list (list start base `(tag "span" class "list-mark"))) '())
             (map (lambda (field)
                    (list (+ base (car field)) (+ base (cadr field)) (nth 2 field))) fields))))))
 
@@ -2813,26 +2813,26 @@
     (cond ((and (equal? kind "avatar") (not (equal? text "")))
            (if (or (string-prefix? "http://" text) (string-prefix? "https://" text)
                    (string-prefix? "/" text) (string-prefix? "data:" text))
-               (list 'tag "span" 'class class
-                     'children (list (list 'tag "img" 'class "lg-avatar"
-                                           'attrs (list (list "src" text) (list "alt" "") (list "referrerpolicy" "no-referrer")))))
-               (list 'tag "span" 'class class
-                     'children (list (list 'tag "span" 'class "lg-avatar lg-avatar-tile"
-                                           'text (list-item--initials text))))))
+               `(tag "span" class ,class
+                 children ((tag "img" class "lg-avatar"
+                            attrs (("src" ,text) ("alt" "") ("referrerpolicy" "no-referrer")))))
+               `(tag "span" class ,class
+                 children ((tag "span" class "lg-avatar lg-avatar-tile"
+                            text ,(list-item--initials text))))))
           ((and (equal? kind "icon") (not (equal? text "")))
            (if (or (string-prefix? "http://" text) (string-prefix? "https://" text)
                    (string-prefix? "/" text) (string-prefix? "data:" text))
-               (list 'tag "span" 'class class
-                     'children (list (list 'tag "img" 'class "lg-icon"
-                                           'attrs (list (list "src" text) (list "alt" "") (list "referrerpolicy" "no-referrer")))))
-               (list 'tag "span" 'class class 'text text)))
+               `(tag "span" class ,class
+                 children ((tag "img" class "lg-icon"
+                            attrs (("src" ,text) ("alt" "") ("referrerpolicy" "no-referrer")))))
+               `(tag "span" class ,class text ,text)))
           ((and (equal? kind "badge") (not (equal? text "")))
-           (list 'tag "span" 'class class
-                 'segs (list (list (string-join (cons "c-badge lg-pill" (map list-style-name (cdr names))) " ") text))))
+           `(tag "span" class ,class
+             segs ((,(string-join (cons "c-badge lg-pill" (map list-style-name (cdr names))) " ") ,text))))
           ((pair? face)
-           (list 'tag "span" 'class class 'segs (list-face-segs text face)))
+           `(tag "span" class ,class segs ,(list-face-segs text face)))
           (else
-           (list 'tag "span" 'class class 'text text)))))
+           `(tag "span" class ,class text ,text)))))
 
 (define (list-grid-template cols . flex)
   ;; the visible columns on their widths. FLEX, when given, holds one flag
@@ -2882,12 +2882,12 @@
                                 (cons (list (car ks) (car cs) (and (pair? fs) (car fs))) out)))))))
     ;; a grid has no mark column: the row says it is marked, and the page
     ;; tints the whole row ([marked=true] in composml.css)
-    (list 'tag "c-item" 'class "lg-row"
-          'attrs (append (list (list "style" (list-grid-template (map car shown) (map caddr shown))))
-                         (let ((m (list-mark-of buf row)))
-                           (if (equal? m " ") '()
-                               (list (list "marked" "true") (list "mark" m)))))
-          'children (map (lambda (p) (list-grid-cell buf (car p) (cadr p) row)) shown))))
+    `(tag "c-item" class "lg-row"
+      attrs ,(append (list (list "style" (list-grid-template (map car shown) (map caddr shown))))
+                     (let ((m (list-mark-of buf row)))
+                       (if (equal? m " ") '()
+                           (list (list "marked" "true") (list "mark" m)))))
+      children ,(map (lambda (p) (list-grid-cell buf (car p) (cadr p) row)) shown))))
 
 ;; TEXT cut at SPANS ((START LEN FACE) ...), byte offsets in order, into
 ;; segs ((CLASS TEXT) ...): a span draws in its face, the gaps plain. A
@@ -2910,7 +2910,7 @@
 ;; line too long for the window is cut.
 (define (list-grid-head buf head)
   (if (list-opt buf 'header)
-      (map (lambda (ln) (list 'tag "div" 'class "lg-head-line" 'text (car ln))) head)
+      (map (lambda (ln) `(tag "div" class "lg-head-line" text ,(car ln))) head)
       (let* ((all (car (list-column-lines buf)))
              (flex (let loop ((ks all) (fs (list-grid-flex buf)) (out '()))
                      (if (null? ks) (reverse out)
@@ -2921,19 +2921,19 @@
              (chip (list-chip buf))
              (meta-line (list-meta-line buf))
              (meta (car meta-line))
-             (line (lambda (cls text) (list 'tag "div" 'class cls 'text text))))
+             (line (lambda (cls text) `(tag "div" class ,cls text ,text))))
         (append
           (map (lambda (ln) (line "lg-head-line" (car ln))) (list-panel-lines buf))
           (if (equal? chip "") '()
-              (list (list 'tag "div" 'class "lg-head-title"
-                          'children (list (list 'tag "span" 'class "f-warn" 'text chip)))))
+              (list `(tag "div" class "lg-head-title"
+                      children ((tag "span" class "f-warn" text ,chip)))))
           (if (equal? meta "") '()
-              (list (list 'tag "div" 'class "lg-head-line f-dim"
-                          'segs (list-spans->segs meta (cadr meta-line)))))
+              (list `(tag "div" class "lg-head-line f-dim"
+                      segs ,(list-spans->segs meta (cadr meta-line)))))
           (if (or (list-opt buf 'hide-column-labels) (list-opt buf 'item)) '()
-              (list (list 'tag "div" 'class "lg-row lg-head"
-                          'attrs (list (list "style" (list-grid-template cols flex)))
-                          'children (map (lambda (c) (list 'tag "span" 'class "lg-cell" 'text (string-append (car c) (list-sort-mark buf c)))) cols))))))))
+              (list `(tag "div" class "lg-row lg-head"
+                      attrs (("style" ,(list-grid-template cols flex)))
+                      children ,(map (lambda (c) `(tag "span" class "lg-cell" text ,(string-append (car c) (list-sort-mark buf c)))) cols))))))))
 
 (define-style! 'list-grid "
 .lg-row { display: grid; column-gap: 1ch; align-items: center; padding: 3px 0; font-family: var(--font-sans); font-size: calc(var(--list-size, 12.5px) * var(--text-scale-factor, 1)); }
@@ -2971,10 +2971,10 @@
 ;; Semantic text records keep the existing text, faces and line geometry.
 (define (list-composml-text! buf rows &optional prepared destination)
   (let ((record (or (list-opt buf 'composml-record)
-                    (lambda (b row) (list 'tag "c-item"))))
+                    (lambda (b row) `(tag "c-item"))))
         (root (or (list-opt buf 'composml-root)
-                  (lambda (b) (list 'tag "c-list" 'attrs
-                    (list (list "mode" (list-mode-of b))))))))
+                  (lambda (b) `(tag "c-list" attrs
+                     (("mode" ,(list-mode-of b))))))))
     (unless (list-own-composml buf)
       (desktop-skip! (or destination buf) 'render-text-root)
       (desktop-skip! (or destination buf) 'render-records)
@@ -3035,40 +3035,40 @@
         (list-set-locals! (or destination buf)
           (list 'render-mode "blocks"
                 'render-root (let ((root (list-opt buf 'composml-root)))
-                               (if root (root buf) (list 'tag "c-buffer")))
+                               (if root (root buf) `(tag "c-buffer")))
                 'render-blocks
                 (list
-                  (list 'tag "c-headerline" 'class "semantic-list-header"
-                        ;; the head is text and its faces. A mode that wants
-                        ;; its own head -- tabs as tabs, a title as a title --
-                        ;; answers 'composml-head with blocks instead.
-                        'children (let ((f (list-opt buf 'composml-head)))
-                                    (cond (f (f buf head))
-                                          ((and (not (list-opt buf 'composml)) (list-grid? buf)) (list-grid-head buf head))
-                                          (else (map (lambda (ln) (list 'tag "pre" 'text (car ln))) head)))))
-                  (list 'tag collection 'class "semantic-list"
-                        'attrs '(("role" "list"))
-                        'children
-                        (let loop ((rest rows) (i 0) (out '()))
-                          (if (null? rest) (reverse out)
-                            (let* ((row (car rest))
-                                   ;; a mode with no 'key keys a row by the entry
-                                   ;; itself; the anchor and the click are text
-                                   (key (let ((k (list-key buf row))) (if (string? k) k (value->string k))))
-                                   (block (render buf row))
-                                   (start (+ first (* i per) 1)))
-                              (loop (cdr rest) (+ i 1)
-                                (cons
-                                  (append
-                                    (list 'class (string-append "semantic-item " (or (plist-get block 'class) ""))
-                                          'anchor (string-append "list:" (url-encode key))
-                                          'click (string-append "list:" key)
-                                          'lines (list start (+ start per -1))
-                                          'mark "selected"
-                                          'attrs (append (list (list "record-id" key) (list "role" "listitem"))
-                                                         (or (plist-get block 'attrs) '())))
-                                    block)
-                                  out)))))))))))))
+                  `(tag "c-headerline" class "semantic-list-header"
+                    ;; the head is text and its faces. A mode that wants
+                    ;; its own head -- tabs as tabs, a title as a title --
+                    ;; answers 'composml-head with blocks instead.
+                    children ,(let ((f (list-opt buf 'composml-head)))
+                                (cond (f (f buf head))
+                                      ((and (not (list-opt buf 'composml)) (list-grid? buf)) (list-grid-head buf head))
+                                      (else (map (lambda (ln) `(tag "pre" text ,(car ln))) head)))))
+                  `(tag ,collection class "semantic-list"
+                    attrs (("role" "list"))
+                    children
+                    ,(let loop ((rest rows) (i 0) (out '()))
+                       (if (null? rest) (reverse out)
+                         (let* ((row (car rest))
+                                ;; a mode with no 'key keys a row by the entry
+                                ;; itself; the anchor and the click are text
+                                (key (let ((k (list-key buf row))) (if (string? k) k (value->string k))))
+                                (block (render buf row))
+                                (start (+ first (* i per) 1)))
+                           (loop (cdr rest) (+ i 1)
+                             (cons
+                               (append
+                                 (list 'class (string-append "semantic-item " (or (plist-get block 'class) ""))
+                                       'anchor (string-append "list:" (url-encode key))
+                                       'click (string-append "list:" key)
+                                       'lines (list start (+ start per -1))
+                                       'mark "selected"
+                                       'attrs (append (list (list "record-id" key) (list "role" "listitem"))
+                                                      (or (plist-get block 'attrs) '())))
+                                 block)
+                               out)))))))))))))
 
 (define (list-zip-prepared rows prepared)
   (if (null? rows) '()
@@ -3297,16 +3297,16 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
                             tree)))
            (nav-data (and (pair? nav-rows) (list 'list-view nav-rows)))
            (head-row (and (pair? header)
-                          (list (list 'tag "c-grid-row"
-                                      'class "lg-row lg-head c-list-view-head"
-                                      'attrs (if columns (list (list "style" (string-append "grid-template-columns:" columns))) '())
-                                      'children (map (lambda (h)
-                                                       (let ((text (if (pair? h) (car h) h))
-                                                             (cls (if (and (pair? h) (pair? (cdr h))) (cadr h) "")))
-                                                         (list 'tag "c-label"
-                                                               'class (if (equal? cls "") "lg-cell c-dim" (string-append "lg-cell c-dim " cls))
-                                                               'text (or text ""))))
-                                                     header)))))
+                          (list `(tag "c-grid-row"
+                                  class "lg-row lg-head c-list-view-head"
+                                  attrs ,(if columns (list (list "style" (string-append "grid-template-columns:" columns))) '())
+                                  children ,(map (lambda (h)
+                                                   (let ((text (if (pair? h) (car h) h))
+                                                         (cls (if (and (pair? h) (pair? (cdr h))) (cadr h) "")))
+                                                     `(tag "c-label"
+                                                       class ,(if (equal? cls "") "lg-cell c-dim" (string-append "lg-cell c-dim " cls))
+                                                       text ,(or text ""))))
+                                                 header)))))
            (row-blocks
              (let loop ((cells tree) (idx 0) (out '()))
                (if (null? cells)
@@ -3329,24 +3329,24 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
                                                   item)))
                                    base)
                                  (append
-                                   (list 'tag "c-item"
-                                         'class (string-append "lg-row c-list-view-row"
-                                                               (if sel? " selected" "")
-                                                               (if rcls (string-append " " rcls) ""))
-                                         'attrs (append (list (list "role" "treeitem") (list "depth" (number->string depth)))
-                                                        (if sel? '(("aria-selected" "true")) '())
-                                                        (if columns (list (list "style" (string-append "grid-template-columns:" columns))) '()))
-                                         'children
-                                         (let cloop ((cs (or (plist-get r 'cells) '())) (i 0) (cout '()))
-                                           (if (null? cs) (reverse cout)
-                                               (let* ((c (car cs))
-                                                      (text (if (pair? c) (car c) c))
-                                                      (face (if (and (pair? c) (pair? (cdr c))) (cadr c) "")))
-                                                 (cloop (cdr cs) (+ i 1)
-                                                        (cons (list 'tag "c-grid-cell"
-                                                                    'class (if (equal? face "") "lg-cell" (string-append "lg-cell f-" face))
-                                                                    'text (if (= i nest) (string-append prefix (or text "")) (or text "")))
-                                                              cout))))))
+                                   `(tag "c-item"
+                                     class ,(string-append "lg-row c-list-view-row"
+                                                           (if sel? " selected" "")
+                                                           (if rcls (string-append " " rcls) ""))
+                                     attrs ,(append (list (list "role" "treeitem") (list "depth" (number->string depth)))
+                                                    (if sel? '(("aria-selected" "true")) '())
+                                                    (if columns (list (list "style" (string-append "grid-template-columns:" columns))) '()))
+                                     children
+                                     ,(let cloop ((cs (or (plist-get r 'cells) '())) (i 0) (cout '()))
+                                        (if (null? cs) (reverse cout)
+                                            (let* ((c (car cs))
+                                                   (text (if (pair? c) (car c) c))
+                                                   (face (if (and (pair? c) (pair? (cdr c))) (cadr c) "")))
+                                              (cloop (cdr cs) (+ i 1)
+                                                     (cons `(tag "c-grid-cell"
+                                                             class ,(if (equal? face "") "lg-cell" (string-append "lg-cell f-" face))
+                                                             text ,(if (= i nest) (string-append prefix (or text "")) (or text "")))
+                                                           cout))))))
                                    (if (plist-get r 'click) (list 'click (plist-get r 'click)) '())
                                    (if (plist-get r 'lines) (list 'lines (plist-get r 'lines)) '())
                                    (if (plist-get r 'anchor-name) (list 'anchor-name (plist-get r 'anchor-name)) '())
@@ -3355,10 +3355,10 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
                                        '())))
                              out)))))))
       (append
-        (list 'tag "c-list"
-              'class (string-append "c-list-view semantic-list " (component--get p 'class ""))
-              'attrs '(("role" "tree"))
-              'children (append (or head-row '()) row-blocks))
+        `(tag "c-list"
+          class ,(string-append "c-list-view semantic-list " (component--get p 'class ""))
+          attrs (("role" "tree"))
+          children ,(append (or head-row '()) row-blocks))
         (if nav-data (list 'anchor-keymap "list-view-map" 'anchor-data nav-data) '())))))
 
 (define (list-view--here)
@@ -3856,7 +3856,7 @@ in FOLDED, whose children are then left out. A cycle keeps its rows as roots."
 (define (list-source-text buf)
   "the buffer under the list's view: its text, each row wrapped in the record the rendered view draws"
   (let* ((text (buffer-text buf))
-         (root (or (buffer-local-value 'render-text-root buf) (list 'tag "c-list")))
+         (root (or (buffer-local-value 'render-text-root buf) `(tag "c-list")))
          (records (or (buffer-local-value 'render-records buf) '()))
          (tag (lambda (p) (or (plist-get p 'tag) "c-item"))))
     (if (and (null? records) (buffer-local-value 'render-blocks buf))

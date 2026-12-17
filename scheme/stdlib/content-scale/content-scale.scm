@@ -685,7 +685,7 @@
                  (else (loop (cdr rs))))))))
 
 (define (anchor-scale--gloss-block text)
-  (list 'tag "c-group" 'class "c-prose c-dim scale-gloss" 'text text))
+  `(tag "c-group" class "c-prose c-dim scale-gloss" text ,text))
 
 (define (anchor-scale--reduce-block buf blk a red)
   (if (eq? red 'elide)

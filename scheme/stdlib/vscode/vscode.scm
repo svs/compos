@@ -248,29 +248,29 @@
                        (list "s" "")
                        (list "o" ""))))
     (blocks->html
-     (list 'tag "div" 'class "vl-tabs"
-           'children
-           (append
-           (map (lambda (s)
-                  (let ((key (car s)))
-                    (list 'tag "div" 'class (if (equal? key section) "vl-tab vl-on" "vl-tab")
-                          'children
-                          (list (list 'tag "div" 'class "vl-top"
-                                      'children (list (list 'tag "c-action-key" 'class "transient-legend-key" 'text key)
-                                                      (list 'tag "span" 'class "vl-name"
-                                                            'text (substring (cadr s) 2 (string-length (cadr s))))))
-                                (list 'tag "div" 'class "vl-value" 'text (cadr (assoc key values)))))))
-                (vscode--llm-sections))
-           (list (list 'tag "span" 'class "vl-hint" 'text "SPC + letter"))
-           ;; not a tab: it leaves the quick change for the advanced view
-           (if *vscode-llm-advanced*
-               '()
-           (list (list 'tag "div" 'class "vl-tab vl-advanced"
-                       'children
-                       (list (list 'tag "div" 'class "vl-top"
-                                   'children (list (list 'tag "c-action-key" 'class "transient-legend-key" 'text "a")
-                                                   (list 'tag "span" 'class "vl-name" 'text "advanced")))
-                             (list 'tag "div" 'class "vl-value" 'text ""))))))))))
+     `(tag "div" class "vl-tabs"
+       children
+       ,(append
+        (map (lambda (s)
+               (let ((key (car s)))
+                 `(tag "div" class ,(if (equal? key section) "vl-tab vl-on" "vl-tab")
+                   children
+                   ((tag "div" class "vl-top"
+                     children ((tag "c-action-key" class "transient-legend-key" text ,key)
+                               (tag "span" class "vl-name"
+                                text ,(substring (cadr s) 2 (string-length (cadr s))))))
+                    (tag "div" class "vl-value" text ,(cadr (assoc key values)))))))
+             (vscode--llm-sections))
+        (list `(tag "span" class "vl-hint" text "SPC + letter"))
+        ;; not a tab: it leaves the quick change for the advanced view
+        (if *vscode-llm-advanced*
+            '()
+        (list `(tag "div" class "vl-tab vl-advanced"
+                children
+                ((tag "div" class "vl-top"
+                  children ((tag "c-action-key" class "transient-legend-key" text "a")
+                            (tag "span" class "vl-name" text "advanced")))
+                 (tag "div" class "vl-value" text ""))))))))))
 
 ;; Cmd-L: the LLM of this chat, one thing at a time. The setup is drawn on
 ;; top; SPC p, SPC t, SPC s, or Left and Right, choose what the

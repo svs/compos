@@ -74,31 +74,31 @@
   "The page as blocks: a title over a grid of TILES, SEL marked. A click
    on a tile is pov:INDEX."
   (list
-    (list 'tag "div" 'class "pane-overview"
-          'children
-          (list (list 'tag "div" 'class "pane-overview-title"
-                      'text (string-append (number->string (length tiles)) " windows in this pane"))
-                (list 'tag "div"
-                      'class (string-append "pane-overview-grid pane-overview-cols-"
-                                            (number->string (pane-overview--columns (length tiles))))
-                      'children
-                      (let loop ((ts tiles) (i 0) (acc '()))
-                        (if (null? ts)
-                            (reverse acc)
-                            (let ((t (car ts)))
-                              (loop (cdr ts) (+ i 1)
-                                    (cons (list 'tag "div"
-                                                'class (if (= i sel) "pane-overview-tile selected" "pane-overview-tile")
-                                                'click (string-append "pov:" (number->string i))
-                                                'children
-                                                (list (list 'tag "div" 'class "pane-overview-head"
-                                                            'children
-                                                            (list (list 'tag "span" 'class "pane-overview-n"
-                                                                        'text (if (< i 9) (number->string (+ i 1)) ""))
-                                                                  (list 'tag "span" 'class "pane-overview-name" 'text (cadr t))
-                                                                  (list 'tag "span" 'class "pane-overview-mode" 'text (caddr t))))
-                                                      (list 'tag "pre" 'class "pane-overview-text" 'text (list-ref t 4))))
-                                          acc))))))))))
+    `(tag "div" class "pane-overview"
+      children
+      ((tag "div" class "pane-overview-title"
+        text ,(string-append (number->string (length tiles)) " windows in this pane"))
+       (tag "div"
+        class ,(string-append "pane-overview-grid pane-overview-cols-"
+                              (number->string (pane-overview--columns (length tiles))))
+        children
+        ,(let loop ((ts tiles) (i 0) (acc '()))
+           (if (null? ts)
+               (reverse acc)
+               (let ((t (car ts)))
+                 (loop (cdr ts) (+ i 1)
+                       (cons `(tag "div"
+                               class ,(if (= i sel) "pane-overview-tile selected" "pane-overview-tile")
+                               click ,(string-append "pov:" (number->string i))
+                               children
+                               ((tag "div" class "pane-overview-head"
+                                 children
+                                 ((tag "span" class "pane-overview-n"
+                                   text ,(if (< i 9) (number->string (+ i 1)) ""))
+                                  (tag "span" class "pane-overview-name" text ,(cadr t))
+                                  (tag "span" class "pane-overview-mode" text ,(caddr t))))
+                                (tag "pre" class "pane-overview-text" text ,(list-ref t 4))))
+                             acc))))))))))
 
 (define (pane-overview--render! buf)
   "Writes BUF from its tiles: the blocks, and for a client that draws

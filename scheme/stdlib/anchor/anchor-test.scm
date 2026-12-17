@@ -124,9 +124,9 @@
       (buffer-set-text! buf "one\ntwo\nthree" #t)
       (buffer-set-locals! buf
         (list 'render-mode "blocks"
-              'render-blocks (list (list 'tag "div" 'class "a" 'lines '(1 1))
-                                   (list 'tag "div" 'class "b" 'lines '(2 3)
-                                         'children (list (list 'tag "div" 'class "c" 'lines '(2 3)))))))
+              'render-blocks (list `(tag "div" class "a" lines (1 1))
+                                   `(tag "div" class "b" lines (2 3)
+                                     children ((tag "div" class "c" lines (2 3)))))))
       (anchor-set! buf (list (list "b" 4 13)))
       (buffer-goto! buf 5)
       (anchor-sync! buf)

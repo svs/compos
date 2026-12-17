@@ -734,7 +734,7 @@
         (loop (cdr ps) (not bold?)
               (if (equal? (car ps) "")
                   out
-                  (cons (list 'tag "span" 'class (if bold? "tutorial-strong" "tutorial-text") 'text (car ps)) out))))))
+                  (cons `(tag "span" class ,(if bold? "tutorial-strong" "tutorial-text") text ,(car ps)) out))))))
 
 (define (tutorial--say text)
   ;; the slide's words: each key a keycap, the editor's c-action-key with a
@@ -753,14 +753,14 @@
                                       (map (lambda (t)
                                              (let ((cap (key-symbol t)))
                                                (if cap
-                                                   (list 'tag "c-action-key" 'class "tutorial-key" 'text cap)
-                                                   (list 'tag "span" 'class "tutorial-code" 'text t))))
+                                                   `(tag "c-action-key" class "tutorial-key" text ,cap)
+                                                   `(tag "span" class "tutorial-code" text ,t))))
                                            tokens))
                                     out)
-                            (cons (list 'tag "span" 'class "tutorial-code" 'text (car parts)) out)))))))))
+                            (cons `(tag "span" class "tutorial-code" text ,(car parts)) out)))))))))
 
 (define (tutorial--div class &rest more)
-  (append (list 'tag "div" 'class class) more))
+  (append `(tag "div" class ,class) more))
 
 (define (tutorial--done-text l i)
   (if (< (+ i 1) (tutorial--step-count l))
@@ -788,11 +788,11 @@
                       (tutorial--div "tutorial-dots"
                         'children
                         (map (lambda (k)
-                               (list 'tag "span" 'text ""
-                                     'class (string-append "tutorial-dot"
-                                                           (cond ((= k i) " tutorial-dot-here")
-                                                                 ((tutorial-step-done? slug k) " tutorial-dot-done")
-                                                                 (else "")))))
+                               `(tag "span" text ""
+                                 class ,(string-append "tutorial-dot"
+                                                       (cond ((= k i) " tutorial-dot-here")
+                                                             ((tutorial-step-done? slug k) " tutorial-dot-done")
+                                                             (else "")))))
                              (iota n))))
                 (if step
                     (filter pair? (list (let ((h (list-ref (plist-get l 'heads) (caddr step))))

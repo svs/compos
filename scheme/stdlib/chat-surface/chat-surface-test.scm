@@ -13,7 +13,7 @@
   (chat-surface-history-reset! t--surface-buf)
   (chat-surface! t--surface-buf
     (list 'mark 'zz-mark
-          'draw (lambda (buf) (list 'items (map (lambda (s) (list 'tag "div" 'text s)) (reverse t--surface-sent))
+          'draw (lambda (buf) (list 'items (map (lambda (s) `(tag "div" text ,s)) (reverse t--surface-sent))
                                     'prompt '(hint "say")))
           'send (lambda (buf text)
                   (chat-surface-clear-input! buf text)

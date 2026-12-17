@@ -64,41 +64,41 @@
          (image? (and (not (string-suffix? "/" entry)) (gallery-image? entry)))
          (media (gallery--media entry))
          (label (if (string-suffix? "/" entry) (substring entry 0 (- (string-length entry) 1)) entry)))
-    (list 'tag "file" 'class (string-append "gallery-tile" (if (or image? media) "" " gallery-other"))
-          'attrs (append (list (list "path" path) (list "name" entry))
-                         (if mark (list (list "marked" "true")) '()))
-          'children
-          (append
-            (if mark (list (list 'tag "span" 'class "gallery-mark" 'text (cadr mark))) '())
-            (list (cond
-                    ((equal? media 'video)
-                     (list 'tag "video" 'class "gallery-thumb gallery-video" 'file path
-                           'attrs (list (list "controls" "") (list "preload" "metadata") (list "playsinline" ""))))
-                    ((equal? media 'audio)
-                     (list 'tag "div" 'class "gallery-thumb gallery-kind gallery-sound"
-                           'children (list (list 'tag "span" 'class "gallery-icon" 'text (gallery--icon entry))
-                                           (list 'tag "span" 'class "gallery-kind-label" 'text (gallery--kind entry))
-                                           (list 'tag "audio" 'class "gallery-audio" 'file path
-                                                 'attrs (list (list "controls" "") (list "preload" "none"))))))
-                    (image?
-                      (list 'tag "img" 'class "gallery-thumb" 'file path
-                            'attrs (list (list "alt" entry) (list "loading" "lazy") (list "decoding" "async"))))
-                    (else
-                      (list 'tag "div" 'class (string-append "gallery-thumb gallery-kind"
-                                                         (if (or (equal? entry "..") (string-suffix? "/" entry)) " gallery-dir" ""))
-                            'children (list (list 'tag "span" 'class "gallery-icon" 'text (gallery--icon entry))
-                                            (list 'tag "span" 'class "gallery-kind-label" 'text (gallery--kind entry))))))
-                  (list 'tag "div" 'class "gallery-name" 'text label))))))
+    `(tag "file" class ,(string-append "gallery-tile" (if (or image? media) "" " gallery-other"))
+      attrs ,(append (list (list "path" path) (list "name" entry))
+                     (if mark (list (list "marked" "true")) '()))
+      children
+      ,(append
+         (if mark (list `(tag "span" class "gallery-mark" text ,(cadr mark))) '())
+         (list (cond
+                 ((equal? media 'video)
+                  `(tag "video" class "gallery-thumb gallery-video" file ,path
+                    attrs (("controls" "") ("preload" "metadata") ("playsinline" ""))))
+                 ((equal? media 'audio)
+                  `(tag "div" class "gallery-thumb gallery-kind gallery-sound"
+                    children ((tag "span" class "gallery-icon" text ,(gallery--icon entry))
+                              (tag "span" class "gallery-kind-label" text ,(gallery--kind entry))
+                              (tag "audio" class "gallery-audio" file ,path
+                               attrs (("controls" "") ("preload" "none"))))))
+                 (image?
+                   `(tag "img" class "gallery-thumb" file ,path
+                     attrs (("alt" ,entry) ("loading" "lazy") ("decoding" "async"))))
+                 (else
+                   `(tag "div" class ,(string-append "gallery-thumb gallery-kind"
+                                                 (if (or (equal? entry "..") (string-suffix? "/" entry)) " gallery-dir" ""))
+                     children ((tag "span" class "gallery-icon" text ,(gallery--icon entry))
+                               (tag "span" class "gallery-kind-label" text ,(gallery--kind entry))))))
+               `(tag "div" class "gallery-name" text ,label))))))
 
 (define (gallery--head buf head)
   "Dired's title and counts, without the column labels a grid has no use for"
-  (list (list 'tag "div" 'class "gallery-head"
-              'children (map (lambda (ln) (list 'tag "div" 'class "gallery-head-line" 'text (car ln)))
-                             (filter (lambda (ln) (let ((t (string-trim (car ln))))
-                                                    (and (not (equal? t ""))
-                                                         (not (string-prefix? "─" t))
-                                                         (not (string-prefix? "NAME" (string-upcase t))))))
-                                     (list-head head (min 2 (length head))))))))
+  (list `(tag "div" class "gallery-head"
+          children ,(map (lambda (ln) `(tag "div" class "gallery-head-line" text ,(car ln)))
+                         (filter (lambda (ln) (let ((t (string-trim (car ln))))
+                                                (and (not (equal? t ""))
+                                                     (not (string-prefix? "─" t))
+                                                     (not (string-prefix? "NAME" (string-upcase t))))))
+                                 (list-head head (min 2 (length head))))))))
 
 (define-style! 'gallery "
 .semantic-list:has(> .gallery-tile) { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .75rem; padding: .25rem .9rem 1rem; }

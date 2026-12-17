@@ -140,7 +140,7 @@
 (deftest 'ui-table-supports-block-cells-plist-rows-and-empty
   "ui/table renders block cells, plist rows with lines/click/mark, and an empty notice"
   (lambda ()
-    (let* ((meter (list 'tag "div" 'class "zz-meter"))
+    (let* ((meter `(tag "div" class "zz-meter"))
            (tbl (component 'ui/table
                   (list 'columns '(("name") ("bar"))
                         'rows (list (list 'cells (list "alpha" meter) 'click "zz:alpha" 'lines '(2 2) 'mark "current")))))
@@ -214,7 +214,7 @@
       "A test widget with a generic div root."
       '((label string required))
       '(label "hi")
-      (lambda (p) (list 'tag "div" 'class "zz-widget" 'text (component--get p 'label))))
+      (lambda (p) `(tag "div" class "zz-widget" text ,(component--get p 'label))))
     (let* ((w (component 'zz/widget '(label "hello")))
            (title (component 'ui/title '(text "Heading")))
            (badge (component 'ui/badge '(text "ok")))

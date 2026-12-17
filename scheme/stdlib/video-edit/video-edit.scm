@@ -2121,12 +2121,12 @@ A take said again after the pause is a retake: its first words match words just 
                                                   (list "video-edit-cut-forget" "Forget a spare take" "X" "bad")
                                                   (list "video-edit-cut-redraw" "Redraw" "g"))))
       (component 'ui/group (list 'title "Said in the video"
-                                 'body (list (list 'tag "c-group" 'class (if (equal? said "") "c-prose c-dim" "c-prose")
-                                                   'text (if (equal? said "") "No words here, or no transcript yet." said)))))
+                                 'body (list `(tag "c-group" class ,(if (equal? said "") "c-prose c-dim" "c-prose")
+                                               text ,(if (equal? said "") "No words here, or no transcript yet." said)))))
       (component 'ui/group
         (list 'title (string-append "Takes  ·  " (number->string (length takes)))
               'body (if (null? takes)
-                        (list (list 'tag "c-group" 'class "c-prose c-dim" 'text "No takes. c clones your voice saying these words; r on the timeline re-records them."))
+                        (list `(tag "c-group" class "c-prose c-dim" text "No takes. c clones your voice saying these words; r on the timeline re-records them."))
                         (let loop ((ts takes) (n 1) (acc '()))
                           (if (null? ts) (reverse acc)
                               (let* ((t (car ts)) (heard (video-edit--said (caddr t) 0 99999)))

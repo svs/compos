@@ -180,11 +180,11 @@
                             prompt-editor-verbs)))
       (component 'ui/group
         (list 'title "Source"
-              'body (list (list 'tag "c-group" 'class "c-prose" 'text (prompt-editor--source-line r)))))
+              'body (list `(tag "c-group" class "c-prose" text ,(prompt-editor--source-line r)))))
       (component 'ui/group
         (list 'title "Text"
               'body (list (component 'ui/quote (list 'text (plist-get r 'text))))))
-      (list 'tag "c-group" 'class "c-dim" 'text "end"))))
+      `(tag "c-group" class "c-dim" text "end"))))
 
 (effects! '(write))
 (define (prompt-editor--render-page! buf r)

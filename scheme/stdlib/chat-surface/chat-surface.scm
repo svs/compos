@@ -338,22 +338,22 @@ text the chat appended between the read and this delete stays."
 (define (chat-surface-transcript items &optional opts)
   "the transcript: ITEMS in a scroller that keeps to the newest one. OPTS: 'class, 'attrs, 'index-base (the index of the first item in the whole transcript), 'before (nodes ahead of the items, such as an earlier-row)"
   (let ((opts (or opts '())))
-    (list 'tag "c-transcript"
-          'class (string-append "ag-scroll" (let ((c (plist-get opts 'class))) (if c (string-append " " c) "")))
-          'isolate #t 'follow #t 'anchor "transcript"
-          'attrs (or (plist-get opts 'attrs) '())
-          'index-base (or (plist-get opts 'index-base) 0)
-          'children (append (or (plist-get opts 'before) '()) items))))
+    `(tag "c-transcript"
+      class ,(string-append "ag-scroll" (let ((c (plist-get opts 'class))) (if c (string-append " " c) "")))
+      isolate #t follow #t anchor "transcript"
+      attrs ,(or (plist-get opts 'attrs) '())
+      index-base ,(or (plist-get opts 'index-base) 0)
+      children ,(append (or (plist-get opts 'before) '()) items))))
 
 (define (chat-surface-prompt &optional opts)
   "the input row: the buffer's live input with its hint. OPTS: 'class, 'label (a node before it), 'hint, 'after (nodes after it, such as a send button)"
   (let ((opts (or opts '())))
-    (list 'tag "c-prompt"
-          'class (string-append "ag-inputrow" (let ((c (plist-get opts 'class))) (if c (string-append " " c) "")))
-          'children (append (let ((l (plist-get opts 'label))) (if l (list l) '()))
-                            (list (list 'tag "c-input" 'class (string-append "ag-input" (let ((c (plist-get opts 'input-class))) (if c (string-append " " c) "")))
-                                        'input #t 'hint (or (plist-get opts 'hint) "")))
-                            (or (plist-get opts 'after) '())))))
+    `(tag "c-prompt"
+      class ,(string-append "ag-inputrow" (let ((c (plist-get opts 'class))) (if c (string-append " " c) "")))
+      children ,(append (let ((l (plist-get opts 'label))) (if l (list l) '()))
+                        (list `(tag "c-input" class ,(string-append "ag-input" (let ((c (plist-get opts 'input-class))) (if c (string-append " " c) "")))
+                                input #t hint ,(or (plist-get opts 'hint) "")))
+                        (or (plist-get opts 'after) '())))))
 
 (effects! '(write display))
 
@@ -364,7 +364,7 @@ text the chat appended between the read and this delete stays."
       (let ((f (draw buf)))
         (buffer-set-locals! buf
           (list 'render-mode "blocks"
-                'render-root (list 'tag "c-buffer" 'class (string-append "agent-view" (let ((c (plist-get f 'class))) (if c (string-append " " c) ""))))
+                'render-root `(tag "c-buffer" class ,(string-append "agent-view" (let ((c (plist-get f 'class))) (if c (string-append " " c) ""))))
                 'render-input (symbol->string (chat-surface-mark-local buf))
                 'render-blocks (append (or (plist-get f 'head) '())
                                        (list (chat-surface-transcript (or (plist-get f 'items) '()) (plist-get f 'transcript)))

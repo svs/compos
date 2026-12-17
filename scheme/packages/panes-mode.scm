@@ -1341,23 +1341,23 @@
                     (make-list window-layout-columns 1)
                     shares))
         (col (lambda (share cls kids)
-               (list 'tag "div" 'class cls
-                     'attrs (list (list "style" (string-append "flex:" (number->string share))))
-                     'children kids))))
-    (list 'tag "div" 'class (if (null? shares) "lt-preview lt-free" "lt-preview")
-          'children
-          (if (null? shares)
-              (list (list 'tag "div" 'class "lt-col lt-plus" 'text "+"))
-              (let loop ((s shares) (out '()))
-                (if (null? s)
-                    (reverse out)
-                    (loop (cdr s)
-                          (cons (if (and chat? (null? (cdr s)))
-                                    (col (car s) "lt-col lt-chat"
-                                         (map (lambda (side) (list 'tag "div" 'class (string-append "lt-bubble " side)))
-                                              '("l" "r" "l")))
-                                    (col (car s) "lt-col" '()))
-                                out))))))))
+               `(tag "div" class ,cls
+                 attrs (("style" ,(string-append "flex:" (number->string share))))
+                 children ,kids))))
+    `(tag "div" class ,(if (null? shares) "lt-preview lt-free" "lt-preview")
+      children
+      ,(if (null? shares)
+           (list `(tag "div" class "lt-col lt-plus" text "+"))
+           (let loop ((s shares) (out '()))
+             (if (null? s)
+                 (reverse out)
+                 (loop (cdr s)
+                       (cons (if (and chat? (null? (cdr s)))
+                                 (col (car s) "lt-col lt-chat"
+                                      (map (lambda (side) `(tag "div" class ,(string-append "lt-bubble " side)))
+                                           '("l" "r" "l")))
+                                 (col (car s) "lt-col" '()))
+                             out))))))))
 
 (defcomponent 'panes/layouts
   "The layouts drawn small, one tile each with the key that picks it; the current one is marked. A tile's click is CLICK-PREFIX and the layout's name."
@@ -1369,18 +1369,18 @@
     (let ((current (component--get p 'current "free"))
           (prefix (component--get p 'click-prefix "cmd:window-layout-"))
           (kp (component--get p 'key-prefix "")))
-      (list 'tag "div" 'class "lt-grid"
-            'children
-            (map (lambda (t)
-                   (let ((name (symbol->string (cadr t))))
-                     (list 'tag "div"
-                           'class (if (equal? name current) "lt-tile lt-current" "lt-tile")
-                           'click (string-append prefix name)
-                           'attrs (list (list "title" (or (plist-get (panes-layout-spec (cadr t)) 'doc) name)))
-                           'children (list (panes--tile-preview (caddr t) (cadddr t))
-                                           (list 'tag "span" 'class "lt-name" 'text name)
-                                           (list 'tag "kbd" 'class "lt-cap" 'text (string-append kp (car t)))))))
-                 panes-layout-tiles)))))
+      `(tag "div" class "lt-grid"
+        children
+        ,(map (lambda (t)
+                (let ((name (symbol->string (cadr t))))
+                  `(tag "div"
+                    class ,(if (equal? name current) "lt-tile lt-current" "lt-tile")
+                    click ,(string-append prefix name)
+                    attrs (("title" ,(or (plist-get (panes-layout-spec (cadr t)) 'doc) name)))
+                    children (,(panes--tile-preview (caddr t) (cadddr t))
+                              (tag "span" class "lt-name" text ,name)
+                              (tag "kbd" class "lt-cap" text ,(string-append kp (car t)))))))
+              panes-layout-tiles)))))
 
 (define (panes-layout-command name)
   "The command that chooses the layout NAME, as window-layout-halves."
@@ -2008,26 +2008,25 @@
     (list-head steps (min 4 (length steps)))))
 
 (define (pane-home--section title children)
-  (list 'tag "div" 'class "ph-section"
-        'children (cons (list 'tag "div" 'class "ph-heading" 'text title) children)))
+  `(tag "div" class "ph-section"
+    children ,(cons `(tag "div" class "ph-heading" text ,title) children)))
 
 (define (pane-home--blocks . empty?)
   "The page as blocks; for the empty pane (EMPTY? #t) it is titled so and has no foot."
   (let ((current (pane-home--current-layout)) (empty? (and (pair? empty?) (car empty?))))
     (list
-      (list 'tag "div" 'class "ph"
-            'children
-            (list
-              (list 'tag "div" 'class "ph-title" 'text (if empty? "Empty pane" "This pane"))
-              (list 'tag "div" 'class "ph-sub" 'text "Pick what goes here, how the panes are laid out, or what to learn next.")
-              (component 'ui/actions
-                (list 'class "ph-actions"
-                      'actions (map (lambda (a) (append (list (string-append "cmd:" (caddr a)) (cadr a) (car a))
-                                                        (if (equal? (car a) "k") '("quiet") '())))
-                                    (pane-home--shown-actions))))
-              (pane-home--section "Layout"
-                (list (component 'panes/layouts (list 'current (symbol->string current)))))
-              (list 'tag "div" 'class "ph-foot" 'text (if empty? "" "q goes back to what this pane showed")))))))
+      `(tag "div" class "ph"
+        children
+        ((tag "div" class "ph-title" text ,(if empty? "Empty pane" "This pane"))
+         (tag "div" class "ph-sub" text "Pick what goes here, how the panes are laid out, or what to learn next.")
+         ,(component 'ui/actions
+            (list 'class "ph-actions"
+                  'actions (map (lambda (a) (append (list (string-append "cmd:" (caddr a)) (cadr a) (car a))
+                                                    (if (equal? (car a) "k") '("quiet") '())))
+                                (pane-home--shown-actions))))
+         ,(pane-home--section "Layout"
+            (list (component 'panes/layouts (list 'current (symbol->string current)))))
+         (tag "div" class "ph-foot" text ,(if empty? "" "q goes back to what this pane showed")))))))
 
 (define (pane-home--text)
   "The page as text, for a client that draws text."
@@ -2131,7 +2130,7 @@
 ;; the empty pane is the home page too: its layouts, next steps and lessons
 (define (pane-home--key k)
   "A keycap: lower-case letters stay so (they are what you press), RET is a return arrow."
-  (list 'tag "kbd" 'class "pc-cap" 'text (if (equal? k "RET") "↵" k)))
+  `(tag "kbd" class "pc-cap" text ,(if (equal? k "RET") "↵" k)))
 
 (define (pane-home--other-windows?)
   "#t when a window outside this pane could move into it."
@@ -2155,8 +2154,8 @@
       (run-command (substring click 4 (string-length click))))))
 
 (define (pane-home--tile key label cmd)
-  (list 'tag "div" 'class "pc-tile" 'click (string-append "cmd:" cmd)
-        'children (list (pane-home--key key) (list 'tag "span" 'class "pc-label" 'text label))))
+  `(tag "div" class "pc-tile" click ,(string-append "cmd:" cmd)
+    children (,(pane-home--key key) (tag "span" class "pc-label" text ,label))))
 
 (define-command "pane-switch-buffer" "Switch buffer in this pane, the C-x b prompt opened on this group's tab"
   (lambda ()
@@ -2172,10 +2171,10 @@
   (let* ((current (or (and (boundp 'pane-card--layout-tried) pane-card--layout-tried)
                       (pane-home--current-layout)))
          (row (lambda (key label cmd)
-                (list 'tag "div" 'class "pc-row" 'click (string-append "cmd:" cmd)
-                      'children (list (pane-home--key key)
-                                      (list 'tag "span" 'class "pc-label" 'text label)))))
-         (sep (list 'tag "div" 'class "pc-sep"))
+                `(tag "div" class "pc-row" click ,(string-append "cmd:" cmd)
+                  children (,(pane-home--key key)
+                            (tag "span" class "pc-label" text ,label)))))
+         (sep `(tag "div" class "pc-sep"))
          (groups
            (list
              (list (row "b" "Switch buffer" "pane-switch-buffer")
@@ -2191,17 +2190,17 @@
                      (if (pair? title) (list (row "x" "Clear pane" "pane-clear")) '())
                      (list (row "k" "Remove pane" "pane-remove"))))))
     (list
-      (list 'tag "div" 'class "pc"
-            'children
-            (append
-              (list (list 'tag "div" 'class "pc-title" 'text (if (pair? title) (car title) "Empty pane")))
-              (let loop ((gs groups) (out '()))
-                (if (null? gs)
-                    (reverse out)
-                    (loop (cdr gs) (append (reverse (car gs)) (if (null? out) out (cons sep out))))))
-              (list sep
-                    (component 'panes/layouts (list 'current (symbol->string current)))
-                    (list 'tag "div" 'class "pc-hint" 'text "← → try a layout · RET keeps · ESC goes back")))))))
+      `(tag "div" class "pc"
+        children
+        ,(append
+           (list `(tag "div" class "pc-title" text ,(if (pair? title) (car title) "Empty pane")))
+           (let loop ((gs groups) (out '()))
+             (if (null? gs)
+                 (reverse out)
+                 (loop (cdr gs) (append (reverse (car gs)) (if (null? out) out (cons sep out))))))
+           (list sep
+                 (component 'panes/layouts (list 'current (symbol->string current)))
+                 `(tag "div" class "pc-hint" text "← → try a layout · RET keeps · ESC goes back")))))))
 
 (define-style! 'pane-card "
 .pc { display: flex; flex-direction: column; align-items: stretch; gap: 2px;

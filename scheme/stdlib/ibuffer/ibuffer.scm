@@ -2812,17 +2812,17 @@
 ;; deep it sits with 'level -- a name the whitelist already carries --
 ;; and the style rules hang the spine and the indent off that.
 (define (ibuffer-composml-record buf entry)
-  (if (ibuffer-heading? entry) (list 'tag "c-headline" 'layout "columns" 'attrs '(("face" "fixed-pitch")))
-    (list 'tag (if (equal? (list-mode-of buf) "chat-list-mode") "chat-entry" "buffer") 'layout "columns"
-          'attrs (append (list (list "name" entry)
-                               (list "modified" (if (ibuffer-row-modified? entry) "true" "false"))
-                               (list "marked" (if (equal? (list-mark-of buf entry) " ") "false" "true")))
-            ;; only a row that sits under a heading says so, so the style
-            ;; rules can ask for the attribute itself and never a value
-            (if (ibuffer-row-in-section? buf entry) (list (list "level" "1")) '())
-            (if (buffer-exists? entry)
-              (list (list "mode" (or (buffer-local-value 'mode-name entry) ""))
-                    (list "bytes" (buffer-size entry))) '())))))
+  (if (ibuffer-heading? entry) `(tag "c-headline" layout "columns" attrs (("face" "fixed-pitch")))
+    `(tag ,(if (equal? (list-mode-of buf) "chat-list-mode") "chat-entry" "buffer") layout "columns"
+      attrs ,(append (list (list "name" entry)
+                           (list "modified" (if (ibuffer-row-modified? entry) "true" "false"))
+                           (list "marked" (if (equal? (list-mark-of buf entry) " ") "false" "true")))
+        ;; only a row that sits under a heading says so, so the style
+        ;; rules can ask for the attribute itself and never a value
+        (if (ibuffer-row-in-section? buf entry) (list (list "level" "1")) '())
+        (if (buffer-exists? entry)
+          (list (list "mode" (or (buffer-local-value 'mode-name entry) ""))
+                (list "bytes" (buffer-size entry))) '())))))
 
 (define (ibuffer-composml-fields buf entry)
   (let* ((chat? (equal? (list-mode-of buf) "chat-list-mode"))
@@ -2830,10 +2830,10 @@
          (all (cond ((equal? layout 'narrow) *ibuffer-narrow-fields*)
                     ((equal? layout 'compact) *ibuffer-compact-fields*)
                     (else *ibuffer-wide-fields*))))
-    (map (lambda (tag) (if (string? tag) (list 'tag tag) tag))
+    (map (lambda (tag) (if (string? tag) `(tag ,tag) tag))
       (append (list (if chat? "chat-state" "buffer-state") "buffer-icon"
                     (if (ibuffer-heading? entry)
-                        (list 'tag "c-label" 'class "f-bold")
+                        `(tag "c-label" class "f-bold")
                         (if chat? "chat-name" "buffer-name")))
         (map (lambda (f)
           (cond
@@ -2932,7 +2932,7 @@
 (define *ibuffer-opts*
   (list
     ;; no face of its own: the rows draw in the font every list grid uses
-    'composml-root (lambda (buf) (list 'tag "buffers"))
+    'composml-root (lambda (buf) `(tag "buffers"))
     'composml-record (lambda (buf entry) (ibuffer-composml-record buf entry))
     ;; no composml-fields: the rows draw as the grid todo draws, a title,
     ;; a column header and cells
@@ -3307,8 +3307,8 @@
   (car (list-format-template ((ibuffer-table-prepare-template buf) buf row) (ibuffer-pretty? buf))))
 
 (define (ibuffer-table-record buf row)
-  (list 'tag (if (ibuffer-heading? row) "c-headline" "buffer")
-        'attrs (if (and (ibuffer-heading? row) (ibuffer-pretty? buf)) '(("face" "header-line")) '())))
+  `(tag ,(if (ibuffer-heading? row) "c-headline" "buffer")
+    attrs ,(if (and (ibuffer-heading? row) (ibuffer-pretty? buf)) '(("face" "header-line")) '())))
 
 (define-style! 'ibuffer-picker "
 /* Colors, selection and typography come from the theme's existing faces. */
@@ -3393,8 +3393,8 @@ buffers[profile=pretty] .ibuffer-section-info { padding-right: 1ch; }
           ;; The formatter's switches may change without changing the query.
           'incremental-filter #f
           'overlays #f
-          'composml-root (lambda (buf) (list 'tag "buffers" 'attrs
-            (list (list "profile" (if (ibuffer-pretty? buf) "pretty" "plain")))))
+          'composml-root (lambda (buf) `(tag "buffers" attrs
+             (("profile" ,(if (ibuffer-pretty? buf) "pretty" "plain")))))
           'composml-record ibuffer-table-record
           'composml-fields #f)))
 

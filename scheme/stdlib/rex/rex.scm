@@ -591,7 +591,7 @@
     'buffer "*rex*"
     'transient #f
     ;; drawn as ibuffer draws: the grid in the list font, a heading per session
-    'composml-root (lambda (buf) (list 'tag "rex"))
+    'composml-root (lambda (buf) `(tag "rex"))
     ;; a tab per host: rex--host-tabs! puts the hosts in each listing's own options
     'tabs (list (list "all" (lambda (buf r) #t)))
     ;; the tabs and / filter the rows the list already holds: only a list

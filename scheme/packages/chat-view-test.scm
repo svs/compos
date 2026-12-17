@@ -418,11 +418,11 @@
 (deftest 'chat-view-attach-last-status-is-idempotent
   "re-running chat-view--attach-last-status never duplicates a status card, and #f strips it"
   (lambda ()
-    (let* ((s (list 'tag "c-summary" 'class "ag-status" 'attrs '(("kind" "status"))
-                    'children (list (list 'tag "c-label" 'text "SUMMARY"))))
-           (card (list 'tag "c-question" 'class "ag-question ag-status-card ag-status-tone-needs-you"
-                       'attrs '(("kind" "status") ("status" "needs-you"))
-                       'children (list (list 'tag "c-text" 'text "Answer?"))))
+    (let* ((s `(tag "c-summary" class "ag-status" attrs (("kind" "status"))
+                children ((tag "c-label" text "SUMMARY"))))
+           (card `(tag "c-question" class "ag-question ag-status-card ag-status-tone-needs-you"
+                   attrs (("kind" "status") ("status" "needs-you"))
+                   children ((tag "c-text" text "Answer?"))))
            (once (car (chat-view--attach-last-status (list s) card)))
            (twice (car (chat-view--attach-last-status once card)))
            (cleared (car (chat-view--attach-last-status twice #f))))

@@ -18,8 +18,8 @@
                                   (list 'id "job" 'label "job"))
                       'section '())
           ;; the page keeps the section of the tab that is not open
-          'sections (list (cons "job" (list (list 'tag "c-heading" 'text "Pay")
-                                            (list 'tag "c-field" 'text "A number"))))
+          'sections (list (cons "job" (list `(tag "c-heading" text "Pay")
+                                            `(tag "c-field" text "A number"))))
           'index-head '()
           'index-body (list (list 'imenu-name "Skills" 'lines (list 3 4))
                             (list 'imenu-name "Notes" 'lines (list 5 6)))

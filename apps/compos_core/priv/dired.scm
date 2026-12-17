@@ -238,15 +238,15 @@
          (info (and (not parent?) (dired-info buf entry)))
          (path (if parent? (dired-parent (dired-dir buf))
                    (string-append (dired-dir buf) "/" entry))))
-    (list 'tag "file" 'layout "columns"
-          'attrs (append
-            (list (list "path" path) (list "name" entry)
-                  (list "kind" (if parent? "directory" (or (and info (plist-get info 'type)) "unknown")))
-                  (list "mark" (or (cadr (or (assoc entry (list-marks buf)) (list entry ""))) "")))
-            (if info (list
-              (list "bytes" (or (plist-get info 'bytes) 0))
-              (list "mtime" (or (plist-get info 'mtime) 0))
-              (list "permissions" (or (plist-get info 'perms) ""))) '())))))
+    `(tag "file" layout "columns"
+      attrs ,(append
+        (list (list "path" path) (list "name" entry)
+              (list "kind" (if parent? "directory" (or (and info (plist-get info 'type)) "unknown")))
+              (list "mark" (or (cadr (or (assoc entry (list-marks buf)) (list entry ""))) "")))
+        (if info (list
+          (list "bytes" (or (plist-get info 'bytes) 0))
+          (list "mtime" (or (plist-get info 'mtime) 0))
+          (list "permissions" (or (plist-get info 'perms) ""))) '())))))
 
 (define (dired-composml-fields buf entry)
   (let ((info (and (not (equal? entry "..")) (dired-info buf entry))))
@@ -261,13 +261,13 @@
                           ((= i 0) "icon")
                           (else "size-bar"))))
           (loop (cdr cols) (+ i 1)
-            (cons (list 'tag tag 'attrs
-              (cond ((equal? name "size")
-                     (list (list "bytes" (or (and info (plist-get info 'bytes)) 0))))
-                    ((equal? name "modified")
-                     (list (list "mtime" (or (and info (plist-get info 'mtime)) 0))))
-                    ((equal? name "name") (list (list "name" entry)))
-                    (else '()))) out)))))))
+            (cons `(tag ,tag attrs
+               ,(cond ((equal? name "size")
+                       (list (list "bytes" (or (and info (plist-get info 'bytes)) 0))))
+                      ((equal? name "modified")
+                       (list (list "mtime" (or (and info (plist-get info 'mtime)) 0))))
+                      ((equal? name "name") (list (list "name" entry)))
+                      (else '()))) out)))))))
 
 ;;; --- narrow windows -----------------------------------------------------------
 ;;; The same row with fewer columns. Dired's furniture (bar, size, date,
@@ -533,7 +533,7 @@
 
 (define-list-mode! "Dired"
   (list
-    'composml-root (lambda (buf) (list 'tag "directory" 'attrs (list (list "path" (dired-dir buf)))))
+    'composml-root (lambda (buf) `(tag "directory" attrs (("path" ,(dired-dir buf)))))
     'composml-record (lambda (buf entry) (dired-composml-record buf entry))
     'composml-fields (lambda (buf entry) (dired-composml-fields buf entry))
     'doc (string-append

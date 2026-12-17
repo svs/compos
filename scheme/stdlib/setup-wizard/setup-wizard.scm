@@ -42,44 +42,44 @@
   '(title "claude-code" detail "Claude Code on this machine" badge "ready" tone "good"
     status "replied: hello" actions (("use" "Use this")))
   (lambda (p)
-    (list 'tag "div"
-          'class (string-append "wizard-choice"
-                                (if (component--get p 'selected? #f) " wizard-selected" ""))
-          'children
-          (append
-            (list (list 'tag "div" 'class "wizard-choice-title" 'text (component--get p 'title ""))
-                  (list 'tag "div" 'class "wizard-choice-detail" 'text (component--get p 'detail ""))
-                  (if (component--has? p 'badge)
-                      (component 'ui/badge
-                        (list 'text (component--get p 'badge "")
-                              'class (string-append "wizard-tone-" (component--get p 'tone "plain"))))
-                      (list 'tag "div" 'text ""))
-                  (component 'ui/actions
-                    (list 'actions (component--get p 'actions '()) 'class "wizard-buttons")))
-            (if (component--has? p 'status)
-                (list (list 'tag "div"
-                            'class (string-append "wizard-choice-status wizard-tone-" (component--get p 'tone "plain"))
-                            'text (component--get p 'status "")))
-                '())))))
+    `(tag "div"
+      class ,(string-append "wizard-choice"
+                            (if (component--get p 'selected? #f) " wizard-selected" ""))
+      children
+      ,(append
+         (list `(tag "div" class "wizard-choice-title" text ,(component--get p 'title ""))
+               `(tag "div" class "wizard-choice-detail" text ,(component--get p 'detail ""))
+               (if (component--has? p 'badge)
+                   (component 'ui/badge
+                     (list 'text (component--get p 'badge "")
+                           'class (string-append "wizard-tone-" (component--get p 'tone "plain"))))
+                   `(tag "div" text ""))
+               (component 'ui/actions
+                 (list 'actions (component--get p 'actions '()) 'class "wizard-buttons")))
+         (if (component--has? p 'status)
+             (list `(tag "div"
+                     class ,(string-append "wizard-choice-status wizard-tone-" (component--get p 'tone "plain"))
+                     text ,(component--get p 'status "")))
+             '())))))
 
 (defcomponent 'wizard/nav
   "The foot of a wizard step: a back button and a next button, each optional."
   '((back list optional) (next list optional))
   '(back ("back" "← Back") next ("next" "Next →"))
   (lambda (p)
-    (list 'tag "div" 'class "wizard-nav"
-          'children
-          (append
-            (if (component--has? p 'back)
-                (list (component 'ui/actions
-                        (list 'actions (list (component--get p 'back '()))
-                              'class "wizard-back")))
-                (list (list 'tag "div" 'class "wizard-spacer" 'text "")))
-            (if (component--has? p 'next)
-                (list (component 'ui/actions
-                        (list 'actions (list (component--get p 'next '()))
-                              'class "wizard-next")))
-                '())))))
+    `(tag "div" class "wizard-nav"
+      children
+      ,(append
+         (if (component--has? p 'back)
+             (list (component 'ui/actions
+                     (list 'actions (list (component--get p 'back '()))
+                           'class "wizard-back")))
+             (list `(tag "div" class "wizard-spacer" text "")))
+         (if (component--has? p 'next)
+             (list (component 'ui/actions
+                     (list 'actions (list (component--get p 'next '()))
+                           'class "wizard-next")))
+             '())))))
 
 ;;; --- the steps -----------------------------------------------------------------
 
@@ -152,13 +152,13 @@
   "The model cards of the setup wizard's first step, as blocks: one card for
    each connector this machine knows, with the button that uses, installs or
    adds a key for it. The tutorial's Set up slide shows the same cards."
-  (list (list 'tag "div" 'class "wizard-grid"
-              'children (map setup-wizard--card (setup-inference-scan)))))
+  (list `(tag "div" class "wizard-grid"
+          children ,(map setup-wizard--card (setup-inference-scan)))))
 
 (define (setup-wizard--model-blocks)
   (append
-    (list (list 'tag "div" 'class "wizard-lede"
-                'text "The model new chats use. You can change it in any chat.")
+    (list `(tag "div" class "wizard-lede"
+            text "The model new chats use. You can change it in any chat.")
           (component 'ui/actions
             (list 'actions '(("wizard:rescan" "Scan again" "g") ("wizard:connectors" "All connectors" "c"))
                   'class "wizard-tools")))
@@ -296,11 +296,11 @@
                                        (if ready? "Change the key" "Add a key")))))))))
 
 (define (setup-wizard--search-blocks)
-  (list         (list 'tag "div" 'class "wizard-lede"
-              'text (string-append
-                      "Lets apropos find commands by meaning. The first index costs less than one cent."))
-        (list 'tag "div" 'class "wizard-grid"
-              'children (map setup-wizard--embed-card (map car *apropos-embedding-backend-specs*)))
+  (list         `(tag "div" class "wizard-lede"
+               text ,(string-append
+                       "Lets apropos find commands by meaning. The first index costs less than one cent."))
+        `(tag "div" class "wizard-grid"
+          children ,(map setup-wizard--embed-card (map car *apropos-embedding-backend-specs*)))
         (component 'wizard/nav
           (list 'back (list "wizard:back" "← Back" "p")
                 'next (list "wizard:next" "Next →" "n")))))
@@ -349,16 +349,16 @@
             'actions (append test (list-ref spec 3))))))
 
 (define (setup-wizard--decide-blocks buf)
-  (list         (list 'tag "div" 'class "wizard-lede"
-              'text (string-append
-                      "Answers small questions, such as: is a mail urgent, which command fits."))
+  (list         `(tag "div" class "wizard-lede"
+               text ,(string-append
+                       "Answers small questions, such as: is a mail urgent, which command fits."))
         (component 'ui/actions
           (list 'actions '(("wizard:rescan" "Scan again" "g"))
                 'class "wizard-tools"))
-        (list 'tag "div" 'class "wizard-grid"
-              ;; a fixed order: Use this changes which one is in use, never
-              ;; where a card stands
-              'children (map setup-wizard--decide-card '(jev laya)))
+        `(tag "div" class "wizard-grid"
+          ;; a fixed order: Use this changes which one is in use, never
+          ;; where a card stands
+          children ,(map setup-wizard--decide-card '(jev laya)))
         (component 'wizard/nav
           (list 'back (list "wizard:back" "← Back" "p")
                 'next (list "wizard:next" "Next →" "n")))))
@@ -409,26 +409,26 @@
 ;; the browser extension: Compos in the user's own Chrome
 (define (setup-wizard--browser-blocks)
   (let ((on? (browser-connected?)))
-    (list (list 'tag "div" 'class "wizard-lede"
-                'text "Connects Compos to your Chrome tabs, with your logins.")
-          (list 'tag "div" 'class "wizard-grid"
-                'children (list (component 'wizard/choice
-                                  (list 'title "Chrome extension"
-                                        'detail "Compos in your own Chrome"
-                                        'status (if on? "connected to this editor" "install it with the steps below")
-                                        'badge (if on? "connected" "not connected")
-                                        'tone (if on? "good" "plain")
-                                        'selected? on?
-                                        'actions (if on? '() '(("wizard:rescan" "Check again")))))))
+    (list `(tag "div" class "wizard-lede"
+            text "Connects Compos to your Chrome tabs, with your logins.")
+          `(tag "div" class "wizard-grid"
+            children (,(component 'wizard/choice
+                         (list 'title "Chrome extension"
+                               'detail "Compos in your own Chrome"
+                               'status (if on? "connected to this editor" "install it with the steps below")
+                               'badge (if on? "connected" "not connected")
+                               'tone (if on? "good" "plain")
+                               'selected? on?
+                               'actions (if on? '() '(("wizard:rescan" "Check again")))))))
           ;; the install steps wrap: a choice row holds one line
-          (if on? (list 'tag "div" 'text "")
-              (list 'tag "ol" 'class "wizard-howto"
-                    'children (map (lambda (s) (list 'tag "li" 'text s))
-                                   (list "Open chrome://extensions in Chrome."
-                                         "Turn on Developer mode, at the top right."
-                                         (string-append "Click Load unpacked, and choose "
-                                                        (abbreviate-file-name (string-append (compos-home) "/chrome-extension"))
-                                                        ". Cmd-Shift-G takes a path; Cmd-Shift-. shows hidden folders.")))))
+          (if on? `(tag "div" text "")
+              `(tag "ol" class "wizard-howto"
+                children ,(map (lambda (s) `(tag "li" text ,s))
+                               (list "Open chrome://extensions in Chrome."
+                                     "Turn on Developer mode, at the top right."
+                                     (string-append "Click Load unpacked, and choose "
+                                                    (abbreviate-file-name (string-append (compos-home) "/chrome-extension"))
+                                                    ". Cmd-Shift-G takes a path; Cmd-Shift-. shows hidden folders.")))))
           (component 'wizard/nav
             (list 'back (list "wizard:back" "← Back" "p")
                   'next (list "wizard:learn" "Start the tutorial →" "l"))))))
@@ -445,12 +445,12 @@
 
 (define (setup-wizard-blocks buf)
   (let ((step (setup-wizard-step buf)))
-    (list (list 'tag "div" 'class "wizard"
-                'children
-                (cond ((equal? step "browser") (setup-wizard--browser-blocks))
-                      ((equal? step "decide") (setup-wizard--decide-blocks buf))
-                      ((equal? step "search") (setup-wizard--search-blocks))
-                      (else (setup-wizard--model-blocks)))))))
+    (list `(tag "div" class "wizard"
+            children
+            ,(cond ((equal? step "browser") (setup-wizard--browser-blocks))
+                   ((equal? step "decide") (setup-wizard--decide-blocks buf))
+                   ((equal? step "search") (setup-wizard--search-blocks))
+                   (else (setup-wizard--model-blocks)))))))
 
 (define (setup-wizard--put node key val)
   ;; NODE with KEY set to VAL

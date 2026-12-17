@@ -243,7 +243,7 @@
 
 ;; --- the pages -------------------------------------------------------
 
-(define (ai--prose text) (list 'tag "c-group" 'class "c-prose c-lines" 'text text))
+(define (ai--prose text) `(tag "c-group" class "c-prose c-lines" text ,text))
 (define (ai--group title body) (component 'ui/group (list 'title title 'body body)))
 (define (ai--kv pairs)
   (component 'ui/kv (list 'pairs (filter (lambda (p) (and (pair? p) (string? (cadr p)) (not (equal? (cadr p) "")))) pairs))))

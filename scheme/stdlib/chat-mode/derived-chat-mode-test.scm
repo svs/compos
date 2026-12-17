@@ -63,12 +63,12 @@
       "Test ATS candidate card."
       '((name string required))
       '(name "Ada")
-      (lambda (p) (list 'tag "div" 'text (component--get p 'name))))
+      (lambda (p) `(tag "div" text ,(component--get p 'name))))
     (defcomponent 'zz/ats-senior-note
       "Test senior-only note."
       '((note string required))
       '(note "L6")
-      (lambda (p) (list 'tag "div" 'text (component--get p 'note))))
+      (lambda (p) `(tag "div" text ,(component--get p 'note))))
     (mode-chat-components! "zz-ats-chat-mode" '(zz/ats-card))
     (component-chat! 'zz/ats-senior-note "zz-ats-senior-chat-mode")
     (let ((b-plain "*zz-dcm-c-plain*")

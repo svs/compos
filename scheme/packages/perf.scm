@@ -67,10 +67,10 @@
         '() items))
 
 (define (perf--div class &rest children)
-  (list 'tag "div" 'class class 'children (perf--kids children)))
+  `(tag "div" class ,class children ,(perf--kids children)))
 
 (define (perf--txt class text)
-  (list 'tag "span" 'class class 'text text))
+  `(tag "span" class ,class text ,text))
 
 ;; the face a wait wears: red past a quarter second, amber past 50 ms
 (define (perf--wait-class ms)
@@ -302,8 +302,8 @@
 
 (define (perf--meter pct class)
   (perf--div "perf-meter"
-    (list 'tag "div" 'class (string-append "perf-meter-fill " class)
-          'attrs (list (list "style" (string-append "width:" (number->string pct) "%"))))))
+    `(tag "div" class ,(string-append "perf-meter-fill " class)
+      attrs (("style" ,(string-append "width:" (number->string pct) "%"))))))
 
 (define (perf--app-cells r total-kib)
   (let ((pct (perf--pct (cadr r) total-kib)))

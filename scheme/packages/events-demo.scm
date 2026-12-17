@@ -751,14 +751,14 @@
 
 
 (define (demo-panel-block head)
-  (list 'tag "div" 'class "events-demo-panel" 'lines (list 1 (max 1 (- head 1)))
-        'children (list (list 'tag "div" 'class "events-demo-title" 'text "Event bus scene")
-                        (component 'ui/stats (list 'stats (or (demo-snap 'tiles) '())))
-                        (component 'ui/table
-                          (list 'columns '(("workflow") ("at" right) ("behind" right) ("state") ("runs" right)
-                                           ("p50 ms" right) ("p95 ms" right) ("fails" right) ("parked" right)
-                                           ("last error"))
-                                'rows (or (demo-snap 'workflows) '()))))))
+  `(tag "div" class "events-demo-panel" lines (1 ,(max 1 (- head 1)))
+    children ((tag "div" class "events-demo-title" text "Event bus scene")
+              ,(component 'ui/stats (list 'stats (or (demo-snap 'tiles) '())))
+              ,(component 'ui/table
+                 (list 'columns '(("workflow") ("at" right) ("behind" right) ("state") ("runs" right)
+                                  ("p50 ms" right) ("p95 ms" right) ("fails" right) ("parked" right)
+                                  ("last error"))
+                       'rows (or (demo-snap 'workflows) '()))))))
 
 (define (events-demo--blocks buf)
   (let* ((head (list-header-lines buf))

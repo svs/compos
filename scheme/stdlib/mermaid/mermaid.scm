@@ -110,8 +110,8 @@
   (let ((st (mermaid-state src)))
     (cond
       ((equal? (car st) 'ready)
-       (list 'tag "img" 'class "mermaid-diagram" 'file (cadr st)
-             'attrs (list (list "alt" "diagram") (list "style" "max-width:100%;height:auto;display:block;margin:12px 0"))))
+       `(tag "img" class "mermaid-diagram" file ,(cadr st)
+         attrs (("alt" "diagram") ("style" "max-width:100%;height:auto;display:block;margin:12px 0"))))
       ((equal? (car st) 'failed)
        (component 'ui/group
          (list 'title (string-append "diagram not drawn: " (cadr st))

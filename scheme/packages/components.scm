@@ -270,32 +270,32 @@
   '((text string required) (class string optional))
   '(text "ready" class "success")
   (lambda (p)
-    (list 'tag "c-status"
-          'class (string-append "c-badge " (component--get p 'class ""))
-          'text (component--get p 'text ""))))
+    `(tag "c-status"
+      class ,(string-append "c-badge " (component--get p 'class ""))
+      text ,(component--get p 'text ""))))
 
 (defcomponent 'ui/empty
   "A quiet notice for a view with no rows or content."
   '((text string optional) (class string optional))
   '(text "nothing to show")
   (lambda (p)
-    (list 'tag "c-empty" 'class (string-append "c-empty " (component--get p 'class ""))
-          'text (component--get p 'text "nothing to show"))))
+    `(tag "c-empty" class ,(string-append "c-empty " (component--get p 'class ""))
+      text ,(component--get p 'text "nothing to show"))))
 
 (defcomponent 'ui/section
   "A section heading with an optional count."
   '((title string required) (count number optional) (level number optional) (class string optional))
   '(title "Changes" count 3)
   (lambda (p)
-    (list 'tag "c-headline" 'class (string-append "c-section " (component--get p 'class ""))
-          'attrs (list (list "role" "heading")
-                       (list "aria-level" (component--get p 'level 2))
-                       (list "level" (component--get p 'level 2)))
-          'text (string-append
-                  (component--get p 'title "")
-                  (if (component--has? p 'count)
-                      (string-append " (" (number->string (component--get p 'count 0)) ")")
-                      "")))))
+    `(tag "c-headline" class ,(string-append "c-section " (component--get p 'class ""))
+      attrs (("role" "heading")
+             ("aria-level" ,(component--get p 'level 2))
+             ("level" ,(component--get p 'level 2)))
+      text ,(string-append
+              (component--get p 'title "")
+              (if (component--has? p 'count)
+                  (string-append " (" (number->string (component--get p 'count 0)) ")")
+                  "")))))
 
 (define (list-item--initials s)
   (let* ((words (filter (lambda (w) (> (string-length w) 0))
@@ -327,51 +327,51 @@
            (cls (component--get p 'class ""))
            (media
              (cond ((and (string? avatar) (not (equal? avatar "")))
-                    (list (list 'tag "img" 'class "c-item-avatar"
-                                'attrs (list (list "src" avatar) (list "alt" "") (list "referrerpolicy" "no-referrer")))))
+                    (list `(tag "img" class "c-item-avatar"
+                            attrs (("src" ,avatar) ("alt" "") ("referrerpolicy" "no-referrer")))))
                    ((and (string? icon) (not (equal? icon "")))
-                    (list (list 'tag "img" 'class "c-item-icon"
-                                'attrs (list (list "src" icon) (list "alt" "") (list "referrerpolicy" "no-referrer")))))
+                    (list `(tag "img" class "c-item-icon"
+                            attrs (("src" ,icon) ("alt" "") ("referrerpolicy" "no-referrer")))))
                    ((eq? letter #t)
-                    (list (list 'tag "span" 'class (if (equal? tone "") "c-item-letter" (string-append "c-item-letter " tone))
-                                'text (list-item--initials title))))
+                    (list `(tag "span" class ,(if (equal? tone "") "c-item-letter" (string-append "c-item-letter " tone))
+                            text ,(list-item--initials title))))
                    ((and (string? letter) (not (equal? letter "")))
-                    (list (list 'tag "span" 'class (if (equal? tone "") "c-item-letter" (string-append "c-item-letter " tone))
-                                'text letter)))
+                    (list `(tag "span" class ,(if (equal? tone "") "c-item-letter" (string-append "c-item-letter " tone))
+                            text ,letter)))
                    (else '())))
            (top-line
-             (list 'tag "div" 'class "c-item-top"
-                   'children
-                   (append
-                     (list (list 'tag "span" 'class "c-item-title" 'text title))
-                     (if (and (string? badge) (not (equal? badge "")))
-                         (list (component 'ui/badge (list 'text badge 'class (if (equal? tone "") "c-item-badge" (string-append "c-item-badge " tone)))))
-                         '()))))
+             `(tag "div" class "c-item-top"
+               children
+               ,(append
+                  (list `(tag "span" class "c-item-title" text ,title))
+                  (if (and (string? badge) (not (equal? badge "")))
+                      (list (component 'ui/badge (list 'text badge 'class (if (equal? tone "") "c-item-badge" (string-append "c-item-badge " tone)))))
+                      '()))))
            (sub-parts
              (append
                (if (and (string? sub) (not (equal? sub "")))
-                   (list (list 'tag "span" 'class "c-item-sub" 'text sub))
+                   (list `(tag "span" class "c-item-sub" text ,sub))
                    '())
-               (map (lambda (t) (list 'tag "span" 'class "c-item-tag" 'text t))
+               (map (lambda (t) `(tag "span" class "c-item-tag" text ,t))
                     (if (list? tags) tags '()))))
            (body
-             (list 'tag "div" 'class "c-item-body"
-                   'children
-                   (if (pair? sub-parts)
-                       (list top-line (list 'tag "div" 'class "c-item-bottom" 'children sub-parts))
-                       (list top-line)))))
+             `(tag "div" class "c-item-body"
+               children
+               ,(if (pair? sub-parts)
+                    (list top-line `(tag "div" class "c-item-bottom" children ,sub-parts))
+                    (list top-line)))))
       (append
-        (list 'tag "div"
-              'class (string-append "c-list-item" (if unread? " c-item-unread" "")
-                                    (if (equal? cls "") "" (string-append " " cls)))
-              'children
-              (append
-                (if unread? (list (list 'tag "span" 'class "c-item-dot" 'text "")) '())
-                media
-                (list body)
-                (if (and (string? meta) (not (equal? meta "")))
-                    (list (list 'tag "span" 'class "c-item-meta" 'text meta))
-                    '())))
+        `(tag "div"
+          class ,(string-append "c-list-item" (if unread? " c-item-unread" "")
+                                (if (equal? cls "") "" (string-append " " cls)))
+          children
+          ,(append
+             (if unread? (list `(tag "span" class "c-item-dot" text "")) '())
+             media
+             (list body)
+             (if (and (string? meta) (not (equal? meta "")))
+                 (list `(tag "span" class "c-item-meta" text ,meta))
+                 '())))
         (if (component--has? p 'click) (list 'click (component--get p 'click)) '())
         (if (component--has? p 'lines) (list 'lines (component--get p 'lines)) '())
         (if (component--has? p 'anchor-name) (list 'anchor-name (component--get p 'anchor-name)) '())))))
@@ -382,8 +382,8 @@
     (class string optional) (lines list optional) (mark string optional))
   '(segs (("" "name") ("c-dim" "  detail")))
   (lambda (p)
-    (append (list 'tag (component--get p 'tag "c-row")
-                  'class (string-append "c-row " (component--get p 'class "")))
+    (append `(tag ,(component--get p 'tag "c-row")
+              class ,(string-append "c-row " (component--get p 'class "")))
             (if (component--has? p 'segs) (list 'segs (component--get p 'segs))
                 (list 'text (component--get p 'text "")))
             (if (component--has? p 'click) (list 'click (component--get p 'click)) '())
@@ -395,20 +395,20 @@
   '((tag string optional) (actions list required) (class string optional))
   '(actions (("refresh" "Refresh" "g") ("add" "Add" "+") ("delete" "Delete" "d" "bad")))
   (lambda (p)
-    (list 'tag (component--get p 'tag "c-toolbar")
-          'class (string-append "c-actions " (component--get p 'class ""))
-          'children
-          (map (lambda (action)
-                 (list 'tag "c-action"
-                       'class (if (and (> (length action) 3) (nth 3 action)) (string-append "c-action " (nth 3 action)) "c-action")
-                       'click (car action)
-                       'segs
-                       (append
-                         (if (> (length action) 2)
-                             (list (list "c-action-key" (key-symbols (nth 2 action))))
-                             '())
-                         (list (list "c-action-label" (cadr action))))))
-               (component--get p 'actions '())))))
+    `(tag ,(component--get p 'tag "c-toolbar")
+      class ,(string-append "c-actions " (component--get p 'class ""))
+      children
+      ,(map (lambda (action)
+              `(tag "c-action"
+                class ,(if (and (> (length action) 3) (nth 3 action)) (string-append "c-action " (nth 3 action)) "c-action")
+                click ,(car action)
+                segs
+                ,(append
+                   (if (> (length action) 2)
+                       (list (list "c-action-key" (key-symbols (nth 2 action))))
+                       '())
+                   (list (list "c-action-label" (cadr action))))))
+            (component--get p 'actions '())))))
 
 (define (tabs--led-segs label key)
   ;; a led tab's name in lowercase with its key letter drawn as a key inside
@@ -465,38 +465,38 @@
            (prev (or (component--get p 'prev #f) (and arrows "tabs-prev")))
            (next (or (component--get p 'next #f) (and arrows "tabs-next")))
            (multi? (> (length tabs) 1)))
-    (list 'tag "c-tabs"
-          'class (string-append "c-tabs " (if leader "c-tabs-led " "") (component--get p 'class ""))
-          'children
-          (append
-           (if (and multi? (string? prev))
-               (list (list 'tag "c-action-key" 'class "c-tabs-arrow" 'text "←" 'click prev
-                           'attrs '(("title" "previous tab"))))
-               '())
-           (if (and leader (find (lambda (t) (and (> (length t) 3) (nth 3 t))) tabs))
-               (list (list 'tag "c-action-key" 'class "c-tabs-leader" 'text leader))
-               '())
-           (map (lambda (tab)
-                  (let ((id (car tab))
-                        (label (cadr tab))
-                        (current? (and (> (length tab) 2) (nth 2 tab)))
-                        (key (and (> (length tab) 3) (nth 3 tab))))
-                    (list 'tag "c-tab"
-                          'class (if current? "c-tab c-tab-on" "c-tab")
-                          'click id
-                          'attrs (list (list "current" (if current? "true" "false")))
-                          'segs (if leader
-                                    (tabs--led-segs label key)
-                                    (append (if key (list (list "c-tab-key c-action-key" (key-symbols key))) '())
-                                            (list (list "c-tab-label c-action-label" label)))))))
-                tabs)
-           (if (and multi? (string? next))
-               (list (list 'tag "c-action-key" 'class "c-tabs-arrow" 'text "→" 'click next
-                           'attrs '(("title" "next tab"))))
-               '()))
-          ;; in force once the row, or a part that holds it, is named
-          'anchor-keymap "tabs-map"
-          'anchor-data (list 'tabs tabs)))))
+    `(tag "c-tabs"
+      class ,(string-append "c-tabs " (if leader "c-tabs-led " "") (component--get p 'class ""))
+      children
+      ,(append
+        (if (and multi? (string? prev))
+            (list `(tag "c-action-key" class "c-tabs-arrow" text "←" click ,prev
+                    attrs (("title" "previous tab"))))
+            '())
+        (if (and leader (find (lambda (t) (and (> (length t) 3) (nth 3 t))) tabs))
+            (list `(tag "c-action-key" class "c-tabs-leader" text ,leader))
+            '())
+        (map (lambda (tab)
+               (let ((id (car tab))
+                     (label (cadr tab))
+                     (current? (and (> (length tab) 2) (nth 2 tab)))
+                     (key (and (> (length tab) 3) (nth 3 tab))))
+                 `(tag "c-tab"
+                   class ,(if current? "c-tab c-tab-on" "c-tab")
+                   click ,id
+                   attrs (("current" ,(if current? "true" "false")))
+                   segs ,(if leader
+                             (tabs--led-segs label key)
+                             (append (if key (list (list "c-tab-key c-action-key" (key-symbols key))) '())
+                                     (list (list "c-tab-label c-action-label" label)))))))
+             tabs)
+        (if (and multi? (string? next))
+            (list `(tag "c-action-key" class "c-tabs-arrow" text "→" click ,next
+                    attrs (("title" "next tab"))))
+            '()))
+      ;; in force once the row, or a part that holds it, is named
+      anchor-keymap "tabs-map"
+      anchor-data (tabs ,tabs)))))
 
 ;; The keys of a tabs row: the anchor at point names its tabs, and a key
 ;; clicks one the way the mouse does
@@ -745,26 +745,26 @@
           (rich? (or (component--has? p 'icon) (component--has? p 'letter) (component--has? p 'tags)
                      (component--has? p 'badge-class))))
       (append
-        (list 'tag "c-headline" 'class "c-fold-head"
-              'attrs (list (list "folded" (if (component--get p 'open? #f) "false" "true"))))
+        `(tag "c-headline" class "c-fold-head"
+          attrs (("folded" ,(if (component--get p 'open? #f) "false" "true"))))
         (if rich?
             ;; a face of its own: drawn as parts, since a seg is text and a logo is not
             (list 'children
                   (append
-                    (list (list 'tag "c-caret" 'class "c-caret" 'text caret))
+                    (list `(tag "c-caret" class "c-caret" text ,caret))
                     (cond ((component--has? p 'icon)
-                           (list (list 'tag "img" 'class "c-fold-icon"
-                                       'attrs (list (list "src" (component--get p 'icon)) (list "alt" "")
-                                                    (list "referrerpolicy" "no-referrer")))))
+                           (list `(tag "img" class "c-fold-icon"
+                                   attrs (("src" ,(component--get p 'icon)) ("alt" "")
+                                          ("referrerpolicy" "no-referrer")))))
                           ((component--has? p 'letter)
-                           (list (list 'tag "c-fold-letter" 'class "c-fold-letter" 'text (component--get p 'letter))))
+                           (list `(tag "c-fold-letter" class "c-fold-letter" text ,(component--get p 'letter))))
                           (else '()))
-                    (list (list 'tag "c-fold-title" 'class "c-fold-title" 'text (component--get p 'title "")))
+                    (list `(tag "c-fold-title" class "c-fold-title" text ,(component--get p 'title "")))
                     (if (component--has? p 'badge)
-                        (list (list 'tag "c-badge" 'class (string-append "c-badge c-fold-grade " (component--get p 'badge-class ""))
-                                    'text (component--get p 'badge)))
+                        (list `(tag "c-badge" class ,(string-append "c-badge c-fold-grade " (component--get p 'badge-class ""))
+                                text ,(component--get p 'badge)))
                         '())
-                    (map (lambda (t) (list 'tag "c-tag" 'class "c-fold-tag" 'text t))
+                    (map (lambda (t) `(tag "c-tag" class "c-fold-tag" text ,t))
                          (component--get p 'tags '()))))
             (list 'segs (append
                           (list (list "c-caret" caret)
@@ -784,22 +784,22 @@
   '(title "A card" open? #t body ((tag "div" text "hello")))
   (lambda (p)
     (append
-      (list 'tag (component--get p 'tag "c-card")
-            'class (string-append "c-card " (component--get p 'class ""))
-            'children
-            (append
-              (if (component--has? p 'title)
-                  (list (component 'ui/fold-head
-                          (append (list 'title (component--get p 'title)
-                                        'open? (component--get p 'open? #t))
-                                  (if (component--has? p 'click)
-                                      (list 'click (component--get p 'click)) '())
-                                  ;; the head's face: badge, logo or letter, tags
-                                  (apply append
-                                         (map (lambda (k) (if (component--has? p k) (list k (component--get p k)) '()))
-                                              '(badge badge-class icon letter tags))))))
-                  '())
-              (if (component--get p 'open? #t) (component--get p 'body '()) '())))
+      `(tag ,(component--get p 'tag "c-card")
+        class ,(string-append "c-card " (component--get p 'class ""))
+        children
+        ,(append
+           (if (component--has? p 'title)
+               (list (component 'ui/fold-head
+                       (append (list 'title (component--get p 'title)
+                                     'open? (component--get p 'open? #t))
+                               (if (component--has? p 'click)
+                                   (list 'click (component--get p 'click)) '())
+                               ;; the head's face: badge, logo or letter, tags
+                               (apply append
+                                      (map (lambda (k) (if (component--has? p k) (list k (component--get p k)) '()))
+                                           '(badge badge-class icon letter tags))))))
+               '())
+           (if (component--get p 'open? #t) (component--get p 'body '()) '())))
       (if (component--has? p 'lines) (list 'lines (component--get p 'lines)) '())
       (if (component--has? p 'mark) (list 'mark (component--get p 'mark)) '())
       ;; the fold is the card's own: f on it folds and unfolds by its title
@@ -813,15 +813,14 @@
   '((pairs list required))
   '(pairs (("package" "components") ("effect" "pure")))
   (lambda (p)
-    (list 'tag "c-properties" 'class "c-kv"
-          'children
-          (map (lambda (pair)
-                 (list 'tag "c-field" 'class "c-kv-row"
-                       'attrs (list (list "name" (car pair)))
-                       'children (list
-                         (list 'tag "c-label" 'class "c-kv-key" 'text (car pair))
-                         (list 'tag "c-value" 'class "c-kv-value" 'text (cadr pair)))))
-               (component--get p 'pairs '())))))
+    `(tag "c-properties" class "c-kv"
+      children
+      ,(map (lambda (pair)
+              `(tag "c-field" class "c-kv-row"
+                attrs (("name" ,(car pair)))
+                children ((tag "c-label" class "c-kv-key" text ,(car pair))
+                          (tag "c-value" class "c-kv-value" text ,(cadr pair)))))
+            (component--get p 'pairs '())))))
 
 ;;; --- living gallery ----------------------------------------------------------
 
@@ -836,14 +835,14 @@
            (align (lambda (col) (if (member 'right col) " c-num" "")))
            (cell (lambda (col c)
                    (if (and (pair? c) (eq? (car c) 'tag))
-                       (list 'tag "c-td" 'class (string-append "c-td" (align col)) 'children (list c))
+                       `(tag "c-td" class ,(string-append "c-td" (align col)) children (,c))
                        (let ((text (if (pair? c) (car c) c))
                              (class (if (and (pair? c) (pair? (cdr c))) (string-append " " (cadr c)) "")))
-                         (list 'tag "c-td" 'class (string-append "c-td" (align col) class) 'text (or text ""))))))
-           (head (list 'tag "c-tr" 'class "c-tr c-thead"
-                       'children (map (lambda (col) (list 'tag "c-th" 'class (string-append "c-th" (align col))
-                                                          'text (car col)))
-                                      cols)))
+                         `(tag "c-td" class ,(string-append "c-td" (align col) class) text ,(or text ""))))))
+           (head `(tag "c-tr" class "c-tr c-thead"
+                   children ,(map (lambda (col) `(tag "c-th" class ,(string-append "c-th" (align col))
+                                                  text ,(car col)))
+                                  cols)))
            (body (if (and (null? rows) (string? empty))
                      (list (component 'ui/empty (list 'text empty)))
                      (map (lambda (row)
@@ -854,36 +853,36 @@
                                    (lines (if plist? (plist-get row 'lines) #f))
                                    (mark (if plist? (plist-get row 'mark) #f)))
                               (append
-                                (list 'tag "c-tr" 'class (if rcls (string-append "c-tr " rcls) "c-tr")
-                                      'children (let loop ((cs cols) (xs cells) (out '()))
-                                                  (if (or (null? cs) (null? xs)) (reverse out)
-                                                      (loop (cdr cs) (cdr xs) (cons (cell (car cs) (car xs)) out)))))
+                                `(tag "c-tr" class ,(if rcls (string-append "c-tr " rcls) "c-tr")
+                                  children ,(let loop ((cs cols) (xs cells) (out '()))
+                                              (if (or (null? cs) (null? xs)) (reverse out)
+                                                  (loop (cdr cs) (cdr xs) (cons (cell (car cs) (car xs)) out)))))
                                 (if click (list 'click click) '())
                                 (if lines (list 'lines lines) '())
                                 (if mark (list 'mark mark) '()))))
                           rows))))
-      (list 'tag "c-table" 'class (string-append "c-table " (component--get p 'class ""))
-            'children (cons head body)))))
+      `(tag "c-table" class ,(string-append "c-table " (component--get p 'class ""))
+        children ,(cons head body)))))
 
 (defcomponent 'ui/stat
   "One number with its label and a line under it. CLASS good, warn or bad colours the number."
   '((label string required) (value string required) (sub string optional) (class string optional))
   '(label "model p50" value "154ms" sub "p95 256ms" class "good")
   (lambda (p)
-    (list 'tag "c-stat" 'class (string-append "c-stat " (component--get p 'class ""))
-          'children (append (list (list 'tag "c-label" 'class "c-stat-label" 'text (component--get p 'label ""))
-                                  (list 'tag "c-value" 'class "c-stat-value" 'text (component--get p 'value "")))
-                            (if (component--has? p 'sub)
-                                (list (list 'tag "c-text" 'class "c-stat-sub" 'text (component--get p 'sub)))
-                                '())))))
+    `(tag "c-stat" class ,(string-append "c-stat " (component--get p 'class ""))
+      children ,(append (list `(tag "c-label" class "c-stat-label" text ,(component--get p 'label ""))
+                              `(tag "c-value" class "c-stat-value" text ,(component--get p 'value "")))
+                        (if (component--has? p 'sub)
+                            (list `(tag "c-text" class "c-stat-sub" text ,(component--get p 'sub)))
+                            '())))))
 
 (defcomponent 'ui/stats
   "A row of ui/stat tiles that wraps on a narrow window. STATS is a list of ui/stat props."
   '((stats list required) (class string optional))
   '(stats ((label "calls" value "398") (label "p50" value "154ms" class "good")))
   (lambda (p)
-    (list 'tag "c-stats" 'class (string-append "c-stats " (component--get p 'class ""))
-          'children (map (lambda (s) (component 'ui/stat s)) (component--get p 'stats '())))))
+    `(tag "c-stats" class ,(string-append "c-stats " (component--get p 'class ""))
+      children ,(map (lambda (s) (component 'ui/stat s)) (component--get p 'stats '())))))
 
 (defcomponent 'ui/keys-bar
   "The keymap a list-mode buffer carries: folded, `? more` and the main keys on at most two lines; expanded, a card with the main keys, then the view keys on a line of their own, and `? all N`; with all, the whole map as a grid per keymap after them, and `? fewer`."
@@ -898,72 +897,72 @@
            (view (component--get p 'view '()))
            (keys (lambda (ks) (component 'ui/keymap (list 'keys ks 'tag "c-key-hints" 'class "keys-main"))))
            (word (cond (all "fewer") (expanded "all") (else "more")))
-           (more (list 'tag "c-keys-more" 'class "keys-more"
-                       'click "list-keys-toggle"
-                       'attrs (list (list "title" (cond (all "fewer keys") (expanded "every key") (else "more keys"))))
-                       'segs (list (list "c-keymap-key c-action-key" "?" "c-action-key")
-                                   (list "keys-more-word" word))))
-           (line (lambda (cls kids) (list 'tag "c-keys-line" 'class cls 'children kids)))
+           (more `(tag "c-keys-more" class "keys-more"
+                   click "list-keys-toggle"
+                   attrs (("title" ,(cond (all "fewer keys") (expanded "every key") (else "more keys"))))
+                   segs (("c-keymap-key c-action-key" "?" "c-action-key")
+                         ("keys-more-word" ,word))))
+           (line (lambda (cls kids) `(tag "c-keys-line" class ,cls children ,kids)))
            (grid (lambda (g)
-                   (list 'tag "c-keys" 'class "c-keys"
-                         'children
-                         (cons (list 'tag "c-keys-head" 'class "c-keys-head"
-                                     'segs (list (list "name" (car g))
-                                                 (list "count" (number->string (length (cadr g))))))
-                               (map (lambda (r)
-                                      (list 'tag "c-binding" 'class "c-binding"
-                                            'segs (list (list "c-keymap-key c-action-key" (key-symbols (car r)) "c-action-key")
-                                                        (list "do" (cadr r)))))
-                                    (cadr g)))))))
-      (list 'tag "c-keys-bar"
-            'class (string-append "c-keys-bar" (cond (all " expanded all") (expanded " expanded") (else " compact")))
-            'children
-            (append
-              (cond
-                ;; folded: ? first, so the clamp to two lines never hides it
-                ((not expanded) (list (line "keys-line" (list more (keys main)))))
-                ((null? view) (list (line "keys-line" (list (keys main) more))))
-                (else (list (line "keys-line" (list (keys main)))
-                            (line "keys-line keys-view" (list (keys view) more)))))
-              ;; the whole map: not what to do now, but all that can be done
-              (map grid grids))))))
+                   `(tag "c-keys" class "c-keys"
+                     children
+                     ,(cons `(tag "c-keys-head" class "c-keys-head"
+                              segs (("name" ,(car g))
+                                    ("count" ,(number->string (length (cadr g))))))
+                            (map (lambda (r)
+                                   `(tag "c-binding" class "c-binding"
+                                     segs (("c-keymap-key c-action-key" ,(key-symbols (car r)) "c-action-key")
+                                           ("do" ,(cadr r)))))
+                                 (cadr g)))))))
+      `(tag "c-keys-bar"
+        class ,(string-append "c-keys-bar" (cond (all " expanded all") (expanded " expanded") (else " compact")))
+        children
+        ,(append
+           (cond
+             ;; folded: ? first, so the clamp to two lines never hides it
+             ((not expanded) (list (line "keys-line" (list more (keys main)))))
+             ((null? view) (list (line "keys-line" (list (keys main) more))))
+             (else (list (line "keys-line" (list (keys main)))
+                         (line "keys-line keys-view" (list (keys view) more)))))
+           ;; the whole map: not what to do now, but all that can be done
+           (map grid grids))))))
 
 (defcomponent 'ui/keymap
   "The keys in force and what each one does."
   '((keys list required) (tag string optional) (class string optional))
   '(keys (("g" "revert-buffer") ("q" "quit-window" "Close the window")))
   (lambda (p)
-    (list 'tag (component--get p 'tag "c-key-hints")
-          'class (string-append "c-keymap " (component--get p 'class ""))
-          'children
-          (map (lambda (k)
-                 (list 'tag "c-row" 'class "c-keymap-row"
-                       'segs
-                       (append
-                         (list (list "c-keymap-key c-action-key" (key-symbols (car k)) "c-action-key")
-                               (list "c-keymap-cmd" (cadr k)))
-                         (if (> (length k) 2)
-                             (list (list "c-keymap-doc" (nth 2 k)))
-                             '()))))
-               (component--get p 'keys '())))))
+    `(tag ,(component--get p 'tag "c-key-hints")
+      class ,(string-append "c-keymap " (component--get p 'class ""))
+      children
+      ,(map (lambda (k)
+              `(tag "c-row" class "c-keymap-row"
+                segs
+                ,(append
+                   (list (list "c-keymap-key c-action-key" (key-symbols (car k)) "c-action-key")
+                         (list "c-keymap-cmd" (cadr k)))
+                   (if (> (length k) 2)
+                       (list (list "c-keymap-doc" (nth 2 k)))
+                       '()))))
+            (component--get p 'keys '())))))
 
 (defcomponent 'ui/group
   "A labelled grouping of related blocks."
   '((title string optional) (body blocks optional) (tag string optional) (class string optional))
   '(title "Motion" body ((tag "c-text" text "n and p move by one row.")))
   (lambda (p)
-    (list 'tag (component--get p 'tag "c-group")
-          'class (string-append "c-group " (component--get p 'class ""))
-          'attrs (if (component--has? p 'title)
-                     (list (list "label" (component--get p 'title "")))
-                     '())
-          'children
-          (append
-            (if (component--has? p 'title)
-                (list (component 'ui/section
-                        (list 'title (component--get p 'title "") 'level 3)))
-                '())
-            (component--get p 'body '())))))
+    `(tag ,(component--get p 'tag "c-group")
+      class ,(string-append "c-group " (component--get p 'class ""))
+      attrs ,(if (component--has? p 'title)
+                 (list (list "label" (component--get p 'title "")))
+                 '())
+      children
+      ,(append
+         (if (component--has? p 'title)
+             (list (component 'ui/section
+                     (list 'title (component--get p 'title "") 'level 3)))
+             '())
+         (component--get p 'body '())))))
 
 ;; Reading views: a page of prose, not rows. Each takes TEXT or SEGS, where a
 ;; seg's class may be c-strong, c-dim, c-sep or a tone: c-good, c-warn,
@@ -979,7 +978,7 @@
   "A page of reading: its blocks in a padded column of comfortable width."
   '((body blocks optional))
   '(body ((tag "c-prose" class "c-prose" text "A paragraph.")))
-  (lambda (p) (list 'tag "c-page" 'class "c-page" 'children (component--get p 'body '()))))
+  (lambda (p) `(tag "c-page" class "c-page" children ,(component--get p 'body '()))))
 
 (defcomponent 'ui/title
   "A page title in large serif type, with an optional status badge beside it. LEVEL 2 is a smaller one."
@@ -988,13 +987,13 @@
   '(text "Backend Engineer at Thine" badge "new" tone "info")
   (lambda (p)
     (append
-      (list 'tag "c-title"
-            'class (string-append "c-title c-title-" (number->string (component--get p 'level 1)))
-            'children (append (list (append (list 'tag "c-headline" 'class "c-title-text") (component--content p)))
-                              (if (component--has? p 'badge)
-                                  (list (component 'ui/badge (list 'text (component--get p 'badge)
-                                                                   'class (component--get p 'tone ""))))
-                                  '())))
+      `(tag "c-title"
+        class ,(string-append "c-title c-title-" (number->string (component--get p 'level 1)))
+        children ,(append (list (append `(tag "c-headline" class "c-title-text") (component--content p)))
+                          (if (component--has? p 'badge)
+                              (list (component 'ui/badge (list 'text (component--get p 'badge)
+                                                               'class (component--get p 'tone ""))))
+                              '())))
       (component--click p))))
 
 (defcomponent 'ui/person-head
@@ -1014,49 +1013,49 @@
                                                                 (component--get p 'after '())))
                                               (if (component--has? p 'click) (list 'click (component--get p 'click)) '()))))
            (below (if (null? (component--get p 'below '())) '() (list (component 'ui/meta (list 'segs (component--get p 'below))))))
-           (lines (list 'tag "c-person-lines" 'class "c-person-lines" 'children (append top (list name) below))))
+           (lines `(tag "c-person-lines" class "c-person-lines" children ,(append top (list name) below))))
       (if (equal? src "")
-          (list 'tag "c-person-head" 'class "c-person-head" 'children (list lines))
-          (list 'tag "c-person-head" 'class "c-person-head"
-                'children (list (list 'tag "img" 'class "c-person-avatar"
-                                      'attrs (list (list "src" src) (list "alt" "") (list "referrerpolicy" "no-referrer")))
-                                lines))))))
+          `(tag "c-person-head" class "c-person-head" children (,lines))
+          `(tag "c-person-head" class "c-person-head"
+            children ((tag "img" class "c-person-avatar"
+                       attrs (("src" ,src) ("alt" "") ("referrerpolicy" "no-referrer")))
+                      ,lines))))))
 
 (defcomponent 'ui/meta
   "A quiet line of facts under a title: dim, small, its items apart by dots."
   '((segs list required))
   '(segs (("" "applied") ("c-sep" " · ") ("c-warn" "potential") ("c-sep" " · ") ("" "2 days ago")))
-  (lambda (p) (list 'tag "c-meta" 'class "c-meta" 'segs (component--get p 'segs))))
+  (lambda (p) `(tag "c-meta" class "c-meta" segs ,(component--get p 'segs))))
 
 (defcomponent 'ui/prose
   "A paragraph of reading text."
   '((text string optional) (segs list optional) (click any optional))
   '(segs (("c-strong" "Verdict ") ("" "clears the bar.")))
-  (lambda (p) (append (list 'tag "c-prose" 'class "c-prose") (component--content p) (component--click p))))
+  (lambda (p) (append `(tag "c-prose" class "c-prose") (component--content p) (component--click p))))
 
 (defcomponent 'ui/bullet
   "One bulleted line of reading text; the bullet hangs, the text wraps under itself."
   '((text string optional) (segs list optional) (click any optional))
   '(text "No Kubernetes evidence on the CV")
-  (lambda (p) (append (list 'tag "c-bullet" 'class "c-bullet") (component--content p) (component--click p))))
+  (lambda (p) (append `(tag "c-bullet" class "c-bullet") (component--content p) (component--click p))))
 
 (defcomponent 'ui/callout
   "A box set apart from the page, with a small label: TONE note for an aside, paper for a letter."
   '((label string optional) (tone string optional) (body blocks optional) (tag string optional))
   '(label "Internal note" tone "note" body ((tag "c-prose" class "c-prose" text "Not sent.")))
   (lambda (p)
-    (list 'tag (component--get p 'tag "c-callout")
-          'class (string-append "c-callout c-callout-" (component--get p 'tone "note"))
-          'children (append (if (component--has? p 'label)
-                                (list (list 'tag "c-label" 'class "c-callout-label" 'text (component--get p 'label)))
-                                '())
-                            (component--get p 'body '())))))
+    `(tag ,(component--get p 'tag "c-callout")
+      class ,(string-append "c-callout c-callout-" (component--get p 'tone "note"))
+      children ,(append (if (component--has? p 'label)
+                            (list `(tag "c-label" class "c-callout-label" text ,(component--get p 'label)))
+                            '())
+                        (component--get p 'body '())))))
 
 (defcomponent 'ui/quote
   "Quoted text that keeps its own line breaks."
   '((text string required))
   '(text "first line\nsecond line")
-  (lambda (p) (list 'tag "c-quote" 'class "c-quote" 'text (component--get p 'text))))
+  (lambda (p) `(tag "c-quote" class "c-quote" text ,(component--get p 'text))))
 
 (defcomponent 'ui/audio
   "A sound file to play: its title over a player. PATH is the file on disk."
@@ -1064,14 +1063,14 @@
   '(path "/tmp/take.wav" title "Take 2" sub "48 kHz · EQ")
   (lambda (p)
     (let ((path (component--get p 'path)))
-      (list 'tag "c-audio" 'class "c-audio"
-            'children (append
-                        (list (list 'tag "c-prose" 'class "c-prose" 'text (component--get p 'title (file-name-nondirectory path))))
-                        (if (component--has? p 'sub)
-                            (list (list 'tag "c-meta" 'class "c-meta" 'segs (list (list "" (component--get p 'sub)))))
-                            '())
-                        (list (list 'tag "audio" 'class "c-audio-player" 'file path
-                                    'attrs (list (list "controls" "") (list "preload" "metadata")))))))))
+      `(tag "c-audio" class "c-audio"
+        children ,(append
+                    (list `(tag "c-prose" class "c-prose" text ,(component--get p 'title (file-name-nondirectory path))))
+                    (if (component--has? p 'sub)
+                        (list `(tag "c-meta" class "c-meta" segs (("" ,(component--get p 'sub)))))
+                        '())
+                    (list `(tag "audio" class "c-audio-player" file ,path
+                            attrs (("controls" "") ("preload" "metadata")))))))))
 
 (defcomponent 'ui/video
   "A short video or looping animation: its title over a player. PATH is the file on disk."
@@ -1091,25 +1090,25 @@
                         (list (list "autoplay" "") (list "loop" "") (list "muted" ""))
                         '())
                     (list (list "playsinline" "") (list "preload" "metadata")))))
-      (list 'tag "c-video" 'class "c-video"
-            'children (append
-                        (list (list 'tag "c-header" 'class "c-video-head"
-                                    'children (append
-                                                (list (list 'tag "c-headline" 'class "c-video-title"
-                                                            'text (component--get p 'title (file-name-nondirectory path))))
-                                                (if (component--has? p 'sub)
-                                                    (list (list 'tag "c-hint" 'class "c-video-sub"
-                                                                'text (component--get p 'sub)))
-                                                    '()))))
-                        (list (list 'tag "video" 'class "c-video-player" 'file path 'attrs attrs)))))))
+      `(tag "c-video" class "c-video"
+        children ,(append
+                    (list `(tag "c-header" class "c-video-head"
+                            children ,(append
+                                        (list `(tag "c-headline" class "c-video-title"
+                                                text ,(component--get p 'title (file-name-nondirectory path))))
+                                        (if (component--has? p 'sub)
+                                            (list `(tag "c-hint" class "c-video-sub"
+                                                    text ,(component--get p 'sub)))
+                                            '()))))
+                    (list `(tag "video" class "c-video-player" file ,path attrs ,attrs)))))))
 
 (defcomponent 'ui/chips
   "A wrapping row of short tags."
   '((items list required))
   '(items ("backend" "fullstack" "startup"))
   (lambda (p)
-    (list 'tag "c-chips" 'class "c-chips"
-          'children (map (lambda (t) (component 'ui/badge (list 'text t))) (component--get p 'items)))))
+    `(tag "c-chips" class "c-chips"
+      children ,(map (lambda (t) (component 'ui/badge (list 'text t))) (component--get p 'items)))))
 
 (defcomponent 'ui/chart
   "A line, area, bar or scatter chart of up to eight series, drawn in the theme's colours."

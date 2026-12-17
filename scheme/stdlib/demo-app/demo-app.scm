@@ -219,17 +219,17 @@
                             demo-app-verbs)))
       (component 'ui/group
         (list 'title "Water"
-              'body (list (list 'tag "c-group" 'class "c-prose"
-                                'text (string-append "Wants water every " (number->string (plist-get p 'thirst))
-                                                     " days. Last watered " (number->string (plist-get p 'since))
-                                                     " days ago. t waters it now.")))))
+              'body (list `(tag "c-group" class "c-prose"
+                            text ,(string-append "Wants water every " (number->string (plist-get p 'thirst))
+                                                 " days. Last watered " (number->string (plist-get p 'since))
+                                                 " days ago. t waters it now.")))))
       (component 'ui/group
         (list 'title (string-append "Log  ·  " (number->string (length log)))
               'body (if (null? log)
-                        (list (list 'tag "c-group" 'class "c-prose c-dim" 'text "Nothing yet. t waters the plant."))
+                        (list `(tag "c-group" class "c-prose c-dim" text "Nothing yet. t waters the plant."))
                         (map (lambda (e) (component 'ui/row (list 'segs (list (list "c-dim" (car e)) (list "" (string-append "  " (cadr e)))))))
                              log))))
-      (list 'tag "c-group" 'class "c-dim" 'text "end"))))
+      `(tag "c-group" class "c-dim" text "end"))))
 
 (effects! '(write))
 (define (demo-app--render-page! buf p)

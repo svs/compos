@@ -263,43 +263,42 @@
 ")
 
 (define (dash--row k v &optional cls)
-  (list 'tag "div" 'class "dash-row"
-        'segs (list (list "dash-k" k) (list "dash-sp" "")
-                    (list (string-append "dash-v" (if cls (string-append " " cls) "")) v))))
+  `(tag "div" class "dash-row"
+    segs (("dash-k" ,k) ("dash-sp" "")
+          (,(string-append "dash-v" (if cls (string-append " " cls) "")) ,v))))
 
-(define (dash--chip m) (list 'tag "span" 'class "dash-chip" 'text m))
+(define (dash--chip m) `(tag "span" class "dash-chip" text ,m))
 
 (define (dash--pill text cls)
-  (list 'tag "span" 'class (string-append "dash-pill" (if cls (string-append " " cls) ""))
-        'text text))
+  `(tag "span" class ,(string-append "dash-pill" (if cls (string-append " " cls) ""))
+    text ,text))
 
 (define (dash--section title children)
-  (list 'tag "div" 'class "dash-cell"
-        'children (cons (list 'tag "div" 'class "dash-title" 'text title) children)))
+  `(tag "div" class "dash-cell"
+    children ,(cons `(tag "div" class "dash-title" text ,title) children)))
 
 (define (dash--head buf)
-  (list 'tag "div" 'class "dash-head"
-        'children
-        (list
-          (list 'tag "div" 'class "dash-headmain"
-                'children
-                (append
-                  (list (list 'tag "div" 'class "dash-name" 'text (buffer-short-label buf)))
-                  (let ((p (buffer-path buf)))
-                    (if p (list (list 'tag "div" 'class "dash-file" 'text p)) '()))))
-          (list 'tag "span" 'class "dash-sp" 'text "")
-          (list 'tag "div" 'class "dash-pills"
-                'children
-                (append
-                  (list (dash--pill (if (buffer-modified? buf) "modified" "saved")
-                                    (if (buffer-modified? buf) "warn" "good")))
-                  (if (buffer-read-only? buf) (list (dash--pill "read-only" #f)) '())
-                  (list (dash--pill
-                          (string-append (number->string (buffer-size buf)) " B") #f)))))))
+  `(tag "div" class "dash-head"
+    children
+    ((tag "div" class "dash-headmain"
+      children
+      ,(append
+         (list `(tag "div" class "dash-name" text ,(buffer-short-label buf)))
+         (let ((p (buffer-path buf)))
+           (if p (list `(tag "div" class "dash-file" text ,p)) '()))))
+     (tag "span" class "dash-sp" text "")
+     (tag "div" class "dash-pills"
+      children
+      ,(append
+         (list (dash--pill (if (buffer-modified? buf) "modified" "saved")
+                           (if (buffer-modified? buf) "warn" "good")))
+         (if (buffer-read-only? buf) (list (dash--pill "read-only" #f)) '())
+         (list (dash--pill
+                 (string-append (number->string (buffer-size buf)) " B") #f)))))))
 
 (define (dash--chip-row key chips)
-  (list 'tag "div" 'class "dash-chiprow"
-        'children (cons (list 'tag "div" 'class "dash-chipkey" 'text key) chips)))
+  `(tag "div" class "dash-chiprow"
+    children ,(cons `(tag "div" class "dash-chipkey" text ,key) chips)))
 
 ;; A keymap is read as the mode of the same name: "cua-mode-map" is
 ;; cua-mode. The buffer's own map wears the buffer's name, and the global
@@ -314,19 +313,19 @@
 ;; it -- two cards, one subject. The card is built here now, and the name
 ;; carries the toggle the second card had.
 (define (dash--mode-toggle name class)
-  (list 'tag "c-action" 'class class
-        'text (dashboard--mode-name name)
-        'click (string-append "dash-mode:" name)
-        'attrs (list (list "title" (string-append "toggle " name)))))
+  `(tag "c-action" class ,class
+    text ,(dashboard--mode-name name)
+    click ,(string-append "dash-mode:" name)
+    attrs (("title" ,(string-append "toggle " name)))))
 
 ;; Every value in the card that can change is its own switch, so C-x ? is
 ;; the one place to manage HERE: a click on the value acts, and a `+` asks
 ;; for the one to add.
 (define (dash--action text id &optional class title)
-  (list 'tag "c-action" 'class (or class "dash-chip dash-toggle")
-        'text text
-        'click id
-        'attrs (list (list "title" (or title text)))))
+  `(tag "c-action" class ,(or class "dash-chip dash-toggle")
+    text ,text
+    click ,id
+    attrs (("title" ,(or title text)))))
 
 ;; the panel is derived state: an action that changed HERE redraws it
 (define (dash--refresh! buf)
@@ -382,8 +381,8 @@
                     (map (lambda (m)
                            (if (equal? (mode-get m 'kind) 'minor)
                                (dash--mode-toggle m "dash-chip dim")
-                               (list 'tag "span" 'class "dash-chip dim"
-                                     'text (dashboard--mode-name m))))
+                               `(tag "span" class "dash-chip dim"
+                                 text ,(dashboard--mode-name m))))
                          hidden)))
             '())
         (list (dash--chip-row "add"
@@ -404,8 +403,8 @@
           (append
             ;; C-x ? is the unabridged counterpart to the compact modeline:
             ;; the buffer's one group, named
-            (list (list 'tag "div" 'class "dash-chips"
-                        'children (list (dash--chip (group-label id)))))
+            (list `(tag "div" class "dash-chips"
+                    children (,(dash--chip (group-label id)))))
             ;; the members are the group list's work (M-x group-members),
             ;; not this panel's: the panel says where HERE stands
             (list (dash--row "members"
@@ -533,14 +532,14 @@
 ;; the ledger off the panel
 (define (dash--tool-chips names)
   (let ((n (length names)))
-    (list 'tag "div" 'class "dash-chips"
-          'children
-          (append
-            (map dash--chip (if (> n 20) (take names 20) names))
-            (if (> n 20)
-                (list (dash--chip (string-append "+" (number->string (- n 20))
-                                                 " more")))
-                '())))))
+    `(tag "div" class "dash-chips"
+      children
+      ,(append
+         (map dash--chip (if (> n 20) (take names 20) names))
+         (if (> n 20)
+             (list (dash--chip (string-append "+" (number->string (- n 20))
+                                              " more")))
+             '())))))
 
 (define (dash--tools buf)
   (let ((chat (dash--here-chat buf)))
@@ -555,9 +554,9 @@
                (ps (dash--presets buf)))
           (dash--section "tools"
             (append
-              (list (list 'tag "div" 'class "dash-big"
-                          'text (string-append (number->string n)
-                                               (if (= n 1) " tool" " tools")))
+              (list `(tag "div" class "dash-big"
+                      text ,(string-append (number->string n)
+                                           (if (= n 1) " tool" " tools")))
                     (dash--chip-row "presets"
                       (append
                         (map (lambda (p)
@@ -727,20 +726,20 @@
 ;;; machine state goes right, and a hairline rule separates them.
 
 (define (dash--seg key segs align &optional extra-class)
-  (list 'tag "c-field"
-        'class (string-append
-                (if (equal? align 'right) "dseg dseg-r" "dseg")
-                (if extra-class (string-append " " extra-class) ""))
-        'attrs (if key (list (list "name" key)) '())
-        'children
-        (append
-          (if key
-              (list (list 'tag "c-label" 'class "dseg-k" 'text key))
-              '())
-          (list (list 'tag "c-value" 'class "dseg-v" 'segs segs)))))
+  `(tag "c-field"
+    class ,(string-append
+            (if (equal? align 'right) "dseg dseg-r" "dseg")
+            (if extra-class (string-append " " extra-class) ""))
+    attrs ,(if key (list (list "name" key)) '())
+    children
+    ,(append
+       (if key
+           (list `(tag "c-label" class "dseg-k" text ,key))
+           '())
+       (list `(tag "c-value" class "dseg-v" segs ,segs)))))
 
 (define (dash--seg-rule)
-  (list 'tag "span" 'class "dseg-rule"))
+  `(tag "span" class "dseg-rule"))
 
 ;; The header names the major mode. The expanded modes card lists minors.
 (define (dash--mode-segs buf)
@@ -771,9 +770,9 @@
 (define (dash--group-badge buf)
   (let ((segs (dash--group-segs buf)))
     (and (pair? segs)
-         (list 'tag "div" 'class "dseg-group-badge"
-               'children
-               (list (dash--seg "group" segs 'left "dseg-inline"))))))
+         `(tag "div" class "dseg-group-badge"
+           children
+           (,(dash--seg "group" segs 'left "dseg-inline"))))))
 
 ;; "openrouter:sonnet" reads as one word until the provider steps back
 (define (dash--model-segs buf)
@@ -823,10 +822,10 @@
   (let* ((st (dash--state buf))
          (key (and (equal? st "editing") (focus-key buf))))
     (append
-     (list 'tag "c-tag"
-           'class (string-append "dash-state-mark dash-state-" st)
-           ;; in the editing state the tag is the focus key: the one way back
-           'text (or key "focus"))
+     `(tag "c-tag"
+       class ,(string-append "dash-state-mark dash-state-" st)
+       ;; in the editing state the tag is the focus key: the one way back
+       text ,(or key "focus"))
      (if key
          (list 'attrs (list (list "data-focus-key" key)
                             (list "title" (string-append key " returns to focus"))))
@@ -837,10 +836,10 @@
 ;; the panel's switch is the mode line's dot (mode-line-format "dot");
 ;; the header line keeps the title and no second way to the same panel
 (define (dash--switcher buf)
-  (list 'tag "c-action" 'class "dseg-action" 'text "i"
-        'click "modeline-expand"
-        'attrs (list (list "target" "modeline-expand")
-                     (list "title" "about this buffer (C-x ?)"))))
+  `(tag "c-action" class "dseg-action" text "i"
+    click "modeline-expand"
+    attrs (("target" "modeline-expand")
+           ("title" "about this buffer (C-x ?)"))))
 
 ;; The window's mode line carries the state: the mode, the model and the
 ;; lane, each a key and a value, ranked so a narrow window sheds the lane
@@ -1111,24 +1110,24 @@
   ;; a narrow window shows each level by its initial: s, i, l
   (and (chat-rich-view? buf)
        (let ((now (or (buffer-local-value 'agent-verbosity buf) "info")))
-         (list 'tag "div" 'class "dseg-verbosity"
-               'children
-               (map (lambda (level)
-                      (list 'tag "div"
-                            'class (string-append "dseg-verb" (if (equal? level now) " on" ""))
-                            'text (if narrow? (substring level 0 1) level)
-                            'click (string-append "agent-verbosity-" level)
-                            'attrs (list (list "title" (string-append "show " level)))))
-                    '("summary" "info" "log"))))))
+         `(tag "div" class "dseg-verbosity"
+           children
+           ,(map (lambda (level)
+                   `(tag "div"
+                     class ,(string-append "dseg-verb" (if (equal? level now) " on" ""))
+                     text ,(if narrow? (substring level 0 1) level)
+                     click ,(string-append "agent-verbosity-" level)
+                     attrs (("title" ,(string-append "show " level)))))
+                 '("summary" "info" "log"))))))
 
 ;; what the buffer asks its header line to carry: a list's tabs. They sit
 ;; at the tail, where a chat keeps its verbosity switch.
 (define (dash--header-blocks buf)
   (let ((blocks (buffer-local-value 'header-line-blocks buf)))
-    (and (pair? blocks) (list 'tag "div" 'class "dseg-tabs" 'children blocks))))
+    (and (pair? blocks) `(tag "div" class "dseg-tabs" children ,blocks))))
 
 ;; the hairline that carries the eye from the title to the tail
-(define (dash--fill) (list 'tag "div" 'class "dseg-fill"))
+(define (dash--fill) `(tag "div" class "dseg-fill"))
 
 (define (dash--assemble-headline top meta narrow? buf)
   (let ((tail (filter (lambda (b) b)
@@ -1138,7 +1137,7 @@
         (append
           (dash--ruled (map cadr top))
           (if (pair? meta)
-              (list (list 'tag "div" 'class "dseg-meta" 'children (map cadr meta)))
+              (list `(tag "div" class "dseg-meta" children ,(map cadr meta)))
               '())
           tail)
         (append
@@ -1151,24 +1150,24 @@
                                    (if title-class (string-append " " title-class) ""))))
          ;; a file's directory sits under its name, small and muted
          (children (if dir
-                       (list (list 'tag "c-group" 'class "dseg-title-stack"
-                                   'children (append (plist-get base 'children)
-                                                     (list (list 'tag "c-text" 'class "dseg-path"
-                                                                 'text dir)))))
+                       (list `(tag "c-group" class "dseg-title-stack"
+                               children ,(append (plist-get base 'children)
+                                                 (list `(tag "c-text" class "dseg-path"
+                                                         text ,dir)))))
                        (plist-get base 'children))))
     ;; the title lists this window's buffers of its mode, the ones Cmd-[
     ;; and Cmd-] walk; any other wide segment opens the summary log
     (let ((cmd (if title-class "switch-window-mode-buffer" "summary-log")))
-      (list 'tag "c-action"
-            'class (plist-get base 'class)
-            'children children
-            'click cmd
-            'attrs (append (if key (list (list "name" key)) '())
-                           (if glyph (list (list "glyph" glyph)) '())
-                           (list (list "target" cmd)
-                                 (list "title" (if title-class
-                                                   "other buffers of this mode (⌘[ ⌘])"
-                                                   "open the summary log"))))))))
+      `(tag "c-action"
+        class ,(plist-get base 'class)
+        children ,children
+        click ,cmd
+        attrs ,(append (if key (list (list "name" key)) '())
+                       (if glyph (list (list "glyph" glyph)) '())
+                       (list (list "target" cmd)
+                             (list "title" (if title-class
+                                               "other buffers of this mode (⌘[ ⌘])"
+                                               "open the summary log"))))))))
 
 ;; the file or directory a buffer shows, as (NAME DIR): the last segment of
 ;; its path, and the path above it with the home directory written as ~.

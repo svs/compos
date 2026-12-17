@@ -769,9 +769,9 @@
   (and (number? (buffer-local-value 'agent-saved-mark buf))
        (equal? (buffer-local-value 'render-mode buf) "blocks")))
 
-(define (chat-view--label text) (list 'tag "c-label" 'class "ag-label" 'text text))
+(define (chat-view--label text) `(tag "c-label" class "ag-label" text ,text))
 
-(define (chat-view--text tag class text) (list 'tag tag 'class class 'text text))
+(define (chat-view--text tag class text) `(tag ,tag class ,class text ,text))
 
 ;; the bytes S..E of BUF, clamped to the buffer
 (define (chat-view--slice buf s e)
@@ -801,10 +801,10 @@
           (else (string-append "~" (chat-view--tenths (quotient (+ tokens 50) 100)) "k tok")))))
 
 (define (chat-view--user kind class text)
-  (list 'tag "c-user" 'class class
-        'attrs (list (list "author" "user") (list "kind" kind))
-        'children (list (chat-view--label "YOU")
-                        (list 'tag "c-message-body" 'class "ag-user-text" 'text text))))
+  `(tag "c-user" class ,class
+    attrs (("author" "user") ("kind" ,kind))
+    children (,(chat-view--label "YOU")
+              (tag "c-message-body" class "ag-user-text" text ,text))))
 
 ;; a child's turn-end notice folds like a thought: its header line is the
 ;; summary, and the reply it carries opens on demand
@@ -813,11 +813,11 @@
 
 (define (chat-view--subagent-notice text)
   (let ((lines (string-split text "\n")))
-    (list 'tag "details" 'class "ag-thought ag-subagent"
-          'attrs '(("author" "user") ("kind" "subagent"))
-          'children (list (list 'tag "summary" 'text (car lines))
-                          (list 'tag "c-message-body" 'class "ag-user-text"
-                                'text (string-join (cdr lines) "\n"))))))
+    `(tag "details" class "ag-thought ag-subagent"
+      attrs (("author" "user") ("kind" "subagent"))
+      children ((tag "summary" text ,(car lines))
+                (tag "c-message-body" class "ag-user-text"
+                 text ,(string-join (cdr lines) "\n"))))))
 
 ;; Programmatic continuations carry their author before they enter the
 ;; common prompt lane. The envelope survives queues and transcript replay.
@@ -828,14 +828,14 @@
   (let* ((source (agent-wake-source text))
          (body (substring-bytes text (+ 3 (string-byte-length source)) (string-byte-length text)))
          (head (car (string-split body "\n"))))
-    (list 'tag "details" 'class "ag-thought ag-event"
-          'attrs (list (list "author" "agent") (list "kind" "event") (list "source" source))
-          'children
-          (list (list 'tag "summary" 'text
-                      (string-append (string-upcase (substring source 0 1))
-                                     (substring source 1 (string-length source))
-                                     " · " (agent-clip head 120)))
-                (list 'tag "c-message-body" 'class "ag-user-text" 'text body)))))
+    `(tag "details" class "ag-thought ag-event"
+      attrs (("author" "agent") ("kind" "event") ("source" ,source))
+      children
+      ((tag "summary" text
+        ,(string-append (string-upcase (substring source 0 1))
+                        (substring source 1 (string-length source))
+                        " · " (agent-clip head 120)))
+       (tag "c-message-body" class "ag-user-text" text ,body)))))
 
 ;; A listener wake has its own summary and remains an event on replay.
 (define (chat-view--event-notice? text)
@@ -866,10 +866,10 @@
                        ""))))
 
 (define (chat-view--event-notice text)
-  (list 'tag "details" 'class "ag-thought ag-event"
-        'attrs '(("author" "agent") ("kind" "event"))
-        'children (list (list 'tag "summary" 'text (chat-view--event-summary text))
-                        (list 'tag "c-message-body" 'class "ag-user-text" 'text text))))
+  `(tag "details" class "ag-thought ag-event"
+    attrs (("author" "agent") ("kind" "event"))
+    children ((tag "summary" text ,(chat-view--event-summary text))
+              (tag "c-message-body" class "ag-user-text" text ,text))))
 
 (define (chat-view--user-text buf b)
   (if (and (> (length b) 3) (string? (nth 3 b)))
@@ -878,7 +878,7 @@
         (if (string-prefix? ">>> you: " t) (substring-bytes t 9 (string-byte-length t)) t))))
 
 (define (chat-view--button class click label)
-  (list 'tag "button" 'class class 'click click 'text label))
+  `(tag "button" class ,class click ,click text ,label))
 
 ;; --- tool results -------------------------------------------------------------
 ;; A card shows its result readable; the transcript keeps the bytes. An MCP
@@ -946,10 +946,10 @@
   (let* ((cap (or chat-tool-body-max-bytes 0))
          (size (string-byte-length shown)))
     (if (or (<= cap 0) (<= size cap) (member (string-append "full:" id) open-cards))
-        (list (append (list 'tag "pre" 'class "ag-body" 'range (list bs e))
+        (list (append `(tag "pre" class "ag-body" range (,bs ,e))
                       (chat-view--tool-body shown)))
-        (list (list 'tag "pre" 'class "ag-body" 'range (list bs e)
-                    'content (substring shown 0 (min (string-length shown) cap)) 'format "raw")
+        (list `(tag "pre" class "ag-body" range (,bs ,e)
+                content ,(substring shown 0 (min (string-length shown) cap)) format "raw")
               (chat-view--button "ag-btn earlier" (string-append "chat-card-full:" id)
                                  (string-append "Show all (" (number->string (quotient size 1024)) " KB)"))))))
 
@@ -966,53 +966,52 @@
          (shown (lambda () (chat-view-tool-display-body (re-replace-all "\\s+\\z" raw ""))))
          (tokens (chat-view-token-label (+ (string-byte-length title) (string-byte-length body))))
          (verb-shown (and (string? verb) (not (member verb '("" "tool" "mcp" "other"))))))
-    (list 'tag "c-toolcall"
-          'attrs (list (list "call" id) (list "name" name) (list "state" status))
-          'children
-          (list
-            (list 'tag "details" 'class (string-append "ag-tool " status) 'open open
-                  'children
-                  (append
-                    (list
-                      (list 'tag "summary" 'click (string-append "chat-card:" id)
-                            'attrs (list (list "aria-label"
-                                               (string-append (if (string? verb) verb "") " " title
-                                                              ", " status ". Toggle call details")))
-                            'children
-                            (append
-                              (list (list 'tag "c-text" 'class "ag-chevron"
-                                          'attrs '(("aria-hidden" "true")) 'text "›")
-                                    (list 'tag "c-text" 'class (string-append "ag-dot " status)))
-                              (if verb-shown (list (chat-view--text "c-text" "ag-verb ag-kind" verb)) '())
-                              (list (list 'tag "c-text" 'class "ag-summary-copy"
-                                          'children
-                                          (append
-                                            (list (list 'tag "c-text" 'class "ag-title"
-                                                        'attrs (list (list "title" title))
-                                                        'children
-                                                        (append
-                                                          (list (chat-view--text "c-text" "ag-tool-name" name))
-                                                          (if (equal? arg "") '()
-                                                              (list (chat-view--text "c-arguments" "ag-arg" arg))))))
-                                            (if open '()
-                                                (list (list 'tag "c-text" 'class "ag-preview"
-                                                            'range (list bs e) 'format "raw"
-                                                            'content (chat-view-tool-preview (shown))))))))
-                              (if (equal? status "done") '()
-                                  (list (list 'tag "c-status" 'class (string-append "ag-tstatus " status)
-                                              'attrs (list (list "state" status)) 'text status)))
-                              (if duration (list (chat-view--text "c-text" "ag-duration" duration)) '())
-                              (if tokens (list (chat-view--text "c-text" "ag-duration ag-tokens" tokens)) '()))))
-                    ;; a closed card draws no body: a closed details
-                    ;; still holds its body in the page, and one 1.28 MB
-                    ;; tool result was 116k nodes behind a one-line summary
-                    (if (or (not open) (equal? body "")) '()
-                        (list (list 'tag "c-result"
-                                    'children (chat-view--tool-result id bs e (shown) open-cards))))))))))
+    `(tag "c-toolcall"
+      attrs (("call" ,id) ("name" ,name) ("state" ,status))
+      children
+      ((tag "details" class ,(string-append "ag-tool " status) open ,open
+        children
+        ,(append
+           (list
+             `(tag "summary" click ,(string-append "chat-card:" id)
+               attrs (("aria-label"
+                       ,(string-append (if (string? verb) verb "") " " title
+                                       ", " status ". Toggle call details")))
+               children
+               ,(append
+                  (list `(tag "c-text" class "ag-chevron"
+                          attrs (("aria-hidden" "true")) text "›")
+                        `(tag "c-text" class ,(string-append "ag-dot " status)))
+                  (if verb-shown (list (chat-view--text "c-text" "ag-verb ag-kind" verb)) '())
+                  (list `(tag "c-text" class "ag-summary-copy"
+                          children
+                          ,(append
+                             (list `(tag "c-text" class "ag-title"
+                                     attrs (("title" ,title))
+                                     children
+                                     ,(append
+                                        (list (chat-view--text "c-text" "ag-tool-name" name))
+                                        (if (equal? arg "") '()
+                                            (list (chat-view--text "c-arguments" "ag-arg" arg))))))
+                             (if open '()
+                                 (list `(tag "c-text" class "ag-preview"
+                                         range (,bs ,e) format "raw"
+                                         content ,(chat-view-tool-preview (shown))))))))
+                  (if (equal? status "done") '()
+                      (list `(tag "c-status" class ,(string-append "ag-tstatus " status)
+                              attrs (("state" ,status)) text ,status)))
+                  (if duration (list (chat-view--text "c-text" "ag-duration" duration)) '())
+                  (if tokens (list (chat-view--text "c-text" "ag-duration ag-tokens" tokens)) '()))))
+           ;; a closed card draws no body: a closed details
+           ;; still holds its body in the page, and one 1.28 MB
+           ;; tool result was 116k nodes behind a one-line summary
+           (if (or (not open) (equal? body "")) '()
+               (list `(tag "c-result"
+                       children ,(chat-view--tool-result id bs e (shown) open-cards))))))))))
 
 ;; a card waits for the window to shape it: a long chat holds more cards
 ;; than it draws, and shaping parses each result's JSON
-(define (chat-view--tool buf b open-cards) (list 'tag "c-toolcall" 'lazy b))
+(define (chat-view--tool buf b open-cards) `(tag "c-toolcall" lazy ,b))
 
 (define (chat-view--drawn buf v open-cards)
   (let ((b (and (pair? v) (plist-get v 'lazy))))
@@ -1025,9 +1024,9 @@
 (define (chat-view--with-topic buf s view)
   (let ((t (and view (assoc s (or (buffer-local-value 'chat-topics buf) '())))))
     (if t
-        (list 'tag "c-group" 'class "ag-topic-group"
-              'children (list (list 'tag "h2" 'class "ag-topic" 'attrs '(("kind" "topic")) 'text (cadr t))
-                              view))
+        `(tag "c-group" class "ag-topic-group"
+          children ((tag "h2" class "ag-topic" attrs (("kind" "topic")) text ,(cadr t))
+                    ,view))
         view)))
 
 ;; draw BUF's rich view again from nothing: for a change no block shows,
@@ -1058,36 +1057,36 @@
        #f)
       ((equal? kind "prose") (chat-view--prose buf s e))
       ((equal? kind "thought")
-       (list 'tag "details" 'class "ag-thought"
-             'children (list (list 'tag "summary" 'text "thought")
-                             (list 'tag "c-group" 'class "ag-thought-text" 'range (list s e)))))
+       `(tag "details" class "ag-thought"
+         children ((tag "summary" text "thought")
+                   (tag "c-group" class "ag-thought-text" range (,s ,e)))))
       ;; a cancelled call ran nowhere: one quiet line, not a card
       ((and (equal? kind "tool") (> (length b) 6) (equal? (nth 6 b) "cancelled"))
-       (list 'tag "c-info" 'class "ag-meta" 'attrs '(("kind" "meta")) 'text "cancelled"))
+       `(tag "c-info" class "ag-meta" attrs (("kind" "meta")) text "cancelled"))
       ((equal? kind "tool") (chat-view--tool buf b open-cards))
       ((equal? kind "plan")
-       (list 'tag "c-plan" 'children (list (list 'tag "pre" 'class "ag-plan" 'range (list s e)))))
+       `(tag "c-plan" children ((tag "pre" class "ag-plan" range (,s ,e)))))
       ((equal? kind "permission")
-       (list 'tag "c-permission" 'class "ag-perm" 'attrs '(("kind" "permission"))
-             'children
-             (list (chat-view--text "c-text" "ag-perm-title" (string-append "needs permission — " (nth 3 b)))
-                   (list 'tag "c-toolbar" 'class "ag-perm-actions"
-                         'children
-                         (append
-                          ;; Allow is this call only; each other allow writes a rule
-                          ;; (permission-rules.scm) at the scope it names, and
-                          ;; answers with the backend's own Always option
-                          (list (chat-view--button "ag-btn allow" "chat-cmd:agent-permission-allow" "Allow once")
-                                (chat-view--button "ag-btn session" "chat-cmd:agent-permission-turn" "This turn")
-                                (chat-view--button "ag-btn session" "chat-cmd:agent-permission-3-turns" "3 turns")
-                                (chat-view--button "ag-btn session" "chat-cmd:agent-permission-chat" "This chat"))
-                          ;; only a chat that works an open task can grant for it
-                          (if (and (boundp (quote mcp-proxy--chat-task)) (mcp-proxy--chat-task buf))
-                              (list (chat-view--button "ag-btn session" "chat-cmd:agent-permission-for-task" "This task"))
-                              '())
-                          (list (chat-view--button "ag-btn session" "chat-cmd:agent-permission-always" "This group")
-                                (chat-view--button "ag-btn session" "chat-cmd:agent-permission-everywhere" "Everywhere")
-                                (chat-view--button "ag-btn deny" "chat-cmd:agent-permission-deny" "Deny")))))))
+       `(tag "c-permission" class "ag-perm" attrs (("kind" "permission"))
+         children
+         (,(chat-view--text "c-text" "ag-perm-title" (string-append "needs permission — " (nth 3 b)))
+          (tag "c-toolbar" class "ag-perm-actions"
+           children
+           ,(append
+             ;; Allow is this call only; each other allow writes a rule
+             ;; (permission-rules.scm) at the scope it names, and
+             ;; answers with the backend's own Always option
+             (list (chat-view--button "ag-btn allow" "chat-cmd:agent-permission-allow" "Allow once")
+                   (chat-view--button "ag-btn session" "chat-cmd:agent-permission-turn" "This turn")
+                   (chat-view--button "ag-btn session" "chat-cmd:agent-permission-3-turns" "3 turns")
+                   (chat-view--button "ag-btn session" "chat-cmd:agent-permission-chat" "This chat"))
+             ;; only a chat that works an open task can grant for it
+             (if (and (boundp (quote mcp-proxy--chat-task)) (mcp-proxy--chat-task buf))
+                 (list (chat-view--button "ag-btn session" "chat-cmd:agent-permission-for-task" "This task"))
+                 '())
+             (list (chat-view--button "ag-btn session" "chat-cmd:agent-permission-always" "This group")
+                   (chat-view--button "ag-btn session" "chat-cmd:agent-permission-everywhere" "Everywhere")
+                   (chat-view--button "ag-btn deny" "chat-cmd:agent-permission-deny" "Deny")))))))
       ((equal? kind "question")
        (let ((qid (value->string (nth 3 b)))
              (answers (or (nth 6 b) '()))
@@ -1097,26 +1096,26 @@
            (string-append "chat-answer:other:" qid))))
       ((equal? kind "filed-question") (chat-view--filed-question b))
       ((equal? kind "status")
-       (list 'tag "c-summary" 'class "ag-status" 'attrs '(("kind" "status"))
-             'children (list (chat-view--label "SUMMARY")
-                             (list 'tag "c-group" 'class "ag-status-text" 'range (list s e))
-                             ;; the chat stays at the bottom: the way back is this link
-                             (chat-view--button "ag-status-prev"
-                                                (string-append "chat-summary-prev:" (number->string s))
-                                                "‹ previous"))))
+       `(tag "c-summary" class "ag-status" attrs (("kind" "status"))
+         children (,(chat-view--label "SUMMARY")
+                   (tag "c-group" class "ag-status-text" range (,s ,e))
+                   ;; the chat stays at the bottom: the way back is this link
+                   ,(chat-view--button "ag-status-prev"
+                                       (string-append "chat-summary-prev:" (number->string s))
+                                       "‹ previous"))))
       ((equal? kind "image")
        (let ((path (nth 3 b)))
-         (list 'tag "c-user" 'class "ag-user ag-image"
-               'attrs '(("author" "user") ("kind" "image"))
-               'children (list (chat-view--label "YOU")
-                               (list 'tag "img" 'class "ag-image-img" 'file path
-                                     'attrs (list (list "alt" (file-name-nondirectory path))
-                                                  (list "title" (file-name-nondirectory path))))))))
+         `(tag "c-user" class "ag-user ag-image"
+           attrs (("author" "user") ("kind" "image"))
+           children (,(chat-view--label "YOU")
+                     (tag "img" class "ag-image-img" file ,path
+                      attrs (("alt" ,(file-name-nondirectory path))
+                             ("title" ,(file-name-nondirectory path))))))))
       ((equal? kind "eval")
-       (list 'tag "c-eval" 'class "ag-eval" 'attrs '(("kind" "eval"))
-             'children (list (list 'tag "pre" 'class "ag-eval-text" 'range (list s e)))))
+       `(tag "c-eval" class "ag-eval" attrs (("kind" "eval"))
+         children ((tag "pre" class "ag-eval-text" range (,s ,e)))))
       ((equal? kind "meta")
-       (list 'tag "c-info" 'class "ag-meta" 'attrs '(("kind" "meta")) 'range (list s e)))
+       `(tag "c-info" class "ag-meta" attrs (("kind" "meta")) range (,s ,e)))
       (else #f))))
 
 ;; The memo per buffer: (RAW OPEN VIEWS SIG). RAW is 'agent-blocks as last
@@ -1213,18 +1212,18 @@
          (problems (chat-component--problems name props buf))
          (drawn (and (null? problems) (ignore-errors (lambda () (component name props))))))
     (if (and (pair? drawn) (not (equal? (car drawn) 'error)))
-        (list 'tag "c-group" 'class "ag-component"
-              'attrs (list (list "kind" "component") (list "component" name))
-              'children (cons drawn (chat-component--actions-row name at)))
-        (list 'tag "c-group" 'class "ag-component ag-component-error"
-              'children
-              (list (component 'ui/callout
-                      (list 'label (string-append name " did not draw") 'tone "note"
-                            'body (append (map (lambda (p) (component 'ui/bullet (list 'text p)))
-                                               (if (null? problems)
-                                                   (list "its renderer failed on these props")
-                                                   problems))
-                                          (list (component 'ui/quote (list 'text body)))))))))))
+        `(tag "c-group" class "ag-component"
+          attrs (("kind" "component") ("component" ,name))
+          children ,(cons drawn (chat-component--actions-row name at)))
+        `(tag "c-group" class "ag-component ag-component-error"
+          children
+          (,(component 'ui/callout
+              (list 'label (string-append name " did not draw") 'tone "note"
+                    'body (append (map (lambda (p) (component 'ui/bullet (list 'text p)))
+                                       (if (null? problems)
+                                           (list "its renderer failed on these props")
+                                           problems))
+                                  (list (component 'ui/quote (list 'text body)))))))))))
 
 ;; a reply's prose: one markdown range, or, when it holds component
 ;; fences, its prose ranges with the components between them
@@ -1232,8 +1231,8 @@
   (let* ((text (chat-view--slice buf s e))
          (parts (and (or (string-contains? text "```component ") (string-contains? text "```mermaid"))
                      (chat-component--parts text s)))
-         (head (list 'tag "c-agent" 'class "ag-prose"
-                     'attrs '(("author" "assistant") ("kind" "prose")))))
+         (head `(tag "c-agent" class "ag-prose"
+                 attrs (("author" "assistant") ("kind" "prose")))))
     (if (not (and parts (find (lambda (p) (member (car p) '(component diagram))) parts)))
         (append head (list 'range (list s e) 'format "markdown"))
         (append head
@@ -1241,12 +1240,12 @@
                       (map (lambda (p)
                              (cond
                                ((equal? (car p) 'prose)
-                                (list 'tag "c-group" 'class "ag-prose-part"
-                                      'range (list (nth 1 p) (nth 2 p)) 'format "markdown"))
+                                `(tag "c-group" class "ag-prose-part"
+                                  range (,(nth 1 p) ,(nth 2 p)) format "markdown"))
                                ((equal? (car p) 'diagram)
-                                (list 'tag "c-group" 'class "ag-component"
-                                      'attrs '(("kind" "diagram"))
-                                      'children (list (mermaid-node (nth 4 p)))))
+                                `(tag "c-group" class "ag-component"
+                                  attrs (("kind" "diagram"))
+                                  children (,(mermaid-node (nth 4 p)))))
                                (else (chat-component--view p buf))))
                            parts))))))
 
@@ -1396,10 +1395,10 @@
                 (length (filter (lambda (v) v) (list-tail views (min n (length views))))))))))
 
 (define (chat-view--earlier n)
-  (list 'tag "c-group" 'class "ag-earlier"
-        'children (list (chat-view--button "ag-btn earlier" "chat-earlier"
-                                           (string-append "Show earlier blocks ("
-                                                          (number->string n) " hidden)")))))
+  `(tag "c-group" class "ag-earlier"
+    children (,(chat-view--button "ag-btn earlier" "chat-earlier"
+                                  (string-append "Show earlier blocks ("
+                                                 (number->string n) " hidden)")))))
 
 ;; the views of RAW, newest first. The common events push a block or change
 ;; the newest one; both reuse every older view without a walk.
@@ -1526,18 +1525,18 @@
                              '() "Next: tell this chat what to work on below."))))
               (tone (nth 0 spec)) (badge (nth 1 spec)) (headline (nth 2 spec))
               (buttons (nth 3 spec)) (hint (nth 4 spec)))
-         (list 'tag "c-question"
-               'class (string-append "ag-question ag-status-card ag-status-tone-" tone)
-               'attrs (list (list "kind" "status") (list "status" tone))
-               'children
-               (append
-                 (list (list 'tag "c-headline" 'class "ag-status-card-head"
-                             'children (list (chat-view--text "c-badge" "ag-status-badge" badge)
-                                             (chat-view--text "c-text" "ag-question-title" headline))))
-                 (if (pair? buttons)
-                     (list (list 'tag "c-answers" 'class "ag-question-answers" 'children buttons))
-                     '())
-                 (list (chat-view--text "c-hint" "ag-question-hint" hint)))))))))
+         `(tag "c-question"
+           class ,(string-append "ag-question ag-status-card ag-status-tone-" tone)
+           attrs (("kind" "status") ("status" ,tone))
+           children
+           ,(append
+              (list `(tag "c-headline" class "ag-status-card-head"
+                      children (,(chat-view--text "c-badge" "ag-status-badge" badge)
+                                ,(chat-view--text "c-text" "ag-question-title" headline))))
+              (if (pair? buttons)
+                  (list `(tag "c-answers" class "ag-question-answers" children ,buttons))
+                  '())
+              (list (chat-view--text "c-hint" "ag-question-hint" hint)))))))))
 
 (define (chat-view--status-card-node? v)
   (and (pair? v)
@@ -1584,18 +1583,18 @@
 
 (define (chat-view--question-card kind title labels answer option-click other-click)
   "one shared question card for both live ask questions and filed questions"
-  (list 'tag "c-question" 'class "ag-question" 'attrs (list (list "kind" kind))
-        'children
-        (list (chat-view--text "c-headline" "ag-question-title" title)
-              (if (string? answer)
-                  (chat-view--text "c-hint" "ag-question-hint" (string-append "Answered: " answer))
-                  (list 'tag "c-answers" 'class "ag-question-answers"
-                        'children
-                        (append
-                          (map (lambda (i)
-                                 (chat-view--button "ag-btn answer" (option-click i) (nth i labels)))
-                               (iota (length labels)))
-                          (list (chat-view--button "ag-btn answer" other-click "Other…"))))))))
+  `(tag "c-question" class "ag-question" attrs (("kind" ,kind))
+    children
+    (,(chat-view--text "c-headline" "ag-question-title" title)
+     ,(if (string? answer)
+          (chat-view--text "c-hint" "ag-question-hint" (string-append "Answered: " answer))
+          `(tag "c-answers" class "ag-question-answers"
+            children
+            ,(append
+               (map (lambda (i)
+                      (chat-view--button "ag-btn answer" (option-click i) (nth i labels)))
+                    (iota (length labels)))
+               (list (chat-view--button "ag-btn answer" other-click "Other…"))))))))
 
 (define (chat-view--filed-question b)
   "a question this chat filed with questions-ask!, B being (S E \"filed-question\" ID QUESTION LABELS ANSWER):
@@ -1619,11 +1618,11 @@ open, one button per option and Other…; answered, the answer under it"
                   'index-base (max 0 (- hidden 1))
                   'before (if (> hidden 0) (list (chat-view--earlier hidden)) '()))))
     (map (lambda (q)
-           (list 'tag "c-user" 'class "ag-user ag-queued ag-queued-row"
-                 'attrs '(("state" "queued"))
-                 'children (list (chat-view--label "YOU")
-                                 (chat-view--button "ag-queued-now" (string-append "chat-queued-now:" q) "Send now")
-                                 (list 'tag "c-group" 'class "ag-user-text" 'text q))))
+           `(tag "c-user" class "ag-user ag-queued ag-queued-row"
+             attrs (("state" "queued"))
+             children (,(chat-view--label "YOU")
+                       ,(chat-view--button "ag-queued-now" (string-append "chat-queued-now:" q) "Send now")
+                       (tag "c-group" class "ag-user-text" text ,q))))
          queued)
     ;; when the transcript has a last summary block, the status block sits
     ;; inside it; otherwise fall back to showing it above the input
@@ -1632,27 +1631,27 @@ open, one button per option and Other…; answered, the answer under it"
     ;; call and comes back for thinking, and a row that comes and goes
     ;; moves the input up and down under the reader
     (let ((shown (and (string? activity) (not (equal? activity "disconnected")))))
-      (list (list 'tag "c-activity" 'class (if shown "ag-wait ag-activity" "ag-wait ag-activity ag-idle")
-                  'children (list (chat-view--text "c-text" "ag-activity-text"
-                                                   (if shown (string-append "⋯ " activity) ""))))))
+      (list `(tag "c-activity" class ,(if shown "ag-wait ag-activity" "ag-wait ag-activity ag-idle")
+              children (,(chat-view--text "c-text" "ag-activity-text"
+                                          (if shown (string-append "⋯ " activity) ""))))))
     ;; the images pasted since the last send, above the input they ride
     ;; with; each one's x drops it before the send
     (let ((pending (or (buffer-local-value 'chat-pending-images buf) '())))
       (if (null? pending)
           '()
-          (list (list 'tag "c-group" 'class "ag-pending"
-                      'children
-                      (map (lambda (i)
-                             (let* ((im (list-ref pending i))
-                                    (name (file-name-nondirectory (cadr im))))
-                               (list 'tag "c-group" 'class "ag-pending-item"
-                                     'children
-                                     (list (list 'tag "img" 'class "ag-pending-img" 'file (cadr im)
-                                                 'attrs (list (list "alt" name) (list "title" name)))
-                                           (chat-view--button "ag-pending-drop"
-                                             (string-append "chat-image-drop:" (number->string i))
-                                             "×")))))
-                           (iota (length pending)))))))
+          (list `(tag "c-group" class "ag-pending"
+                  children
+                  ,(map (lambda (i)
+                          (let* ((im (list-ref pending i))
+                                 (name (file-name-nondirectory (cadr im))))
+                            `(tag "c-group" class "ag-pending-item"
+                              children
+                              ((tag "img" class "ag-pending-img" file ,(cadr im)
+                                attrs (("alt" ,name) ("title" ,name)))
+                               ,(chat-view--button "ag-pending-drop"
+                                  (string-append "chat-image-drop:" (number->string i))
+                                  "×")))))
+                        (iota (length pending)))))))
     (list (chat-surface-prompt
             (list 'label (chat-view--label "YOU")
                   ;; the keys live on M-x chat-help, behind a small ?

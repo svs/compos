@@ -334,7 +334,7 @@
          (title (let find ((bs real)) (cond ((null? bs) name) ((plist-get (car bs) 'imenu-name) (plist-get (car bs) 'imenu-name)) (else (find (cdr bs)))))))
     (if (null? real)
         blocks
-        (cons (site-app-claim (component 'ui/group (list 'tag "c-header" 'body (site-app-unanchored head) 'imenu-name title))
+        (cons (site-app-claim (component 'ui/group `(tag "c-header" body ,(site-app-unanchored head) imenu-name ,title))
                               (apply min (map (lambda (x) (car (plist-get x 'lines))) real))
                               (apply max (map (lambda (x) (cadr (plist-get x 'lines))) real))
                               name)
@@ -1318,11 +1318,11 @@
                                         (or (site-app-get buf 'card-more) '())))
                     (got (and hit (caddr hit))))
                (unless hit (site-app-card-fetch! buf title detail))
-               (cons (list 'tag "c-heading" 'text (car detail))
+               (cons `(tag "c-heading" text ,(car detail))
                      (cond ((pair? got) got)
-                           ((equal? got 'failed) (list (list 'tag "c-field" 'text "The site did not answer. g reads the page again.")))
-                           ((equal? got 'none) (list (list 'tag "c-field" 'text "Nothing here.")))
-                           (else (list (list 'tag "c-field" 'text "Loading…")))))))
+                           ((equal? got 'failed) (list `(tag "c-field" text "The site did not answer. g reads the page again.")))
+                           ((equal? got 'none) (list `(tag "c-field" text "Nothing here.")))
+                           (else (list `(tag "c-field" text "Loading…")))))))
            (site-app-card-details node)))))
 
 ;; A spec's 'detail-moves puts a section of a tab before another: the

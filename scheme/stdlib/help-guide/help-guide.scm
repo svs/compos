@@ -589,21 +589,21 @@ A spec is (CMD DOC) for a live global lookup, or (KEY CMD DOC) for a fixed/mode 
             (let ((k (help-guide--global-key sym (global-keys))))
               (list (component 'ui/callout
                       (list 'label (string-append "At point: command " sym) 'tone "note"
-                            'body (list (list 'tag "c-group" 'class "c-prose"
-                                              'text (string-append (or (command-doc sym) "") "  (" k ")"))
+                            'body (list `(tag "c-group" class "c-prose"
+                                          text ,(string-append (or (command-doc sym) "") "  (" k ")"))
                                         (component 'ui/actions
                                           (list 'actions (list (list (string-append "help-guide:source:cmd:" sym) "Open source" "M-."))))))))))
           (fn
             (list (component 'ui/callout
                     (list 'label (string-append "At point: function " (car fn)) 'tone "note"
-                          'body (list (list 'tag "c-group" 'class "c-prose"
-                                            'text (string-append (nth 2 fn) " — " (nth 1 fn)))
+                          'body (list `(tag "c-group" class "c-prose"
+                                        text ,(string-append (nth 2 fn) " — " (nth 1 fn)))
                                       (component 'ui/actions
                                         (list 'actions (list (list (string-append "help-guide:source:def:" (car fn)) "Open source" "M-.")))))))))
           (md
             (list (component 'ui/callout
                     (list 'label (string-append "At point: mode " sym) 'tone "note"
-                          'body (list (list 'tag "c-group" 'class "c-prose" 'text md))))))
+                          'body (list `(tag "c-group" class "c-prose" text ,md))))))
           (else '())))))
 
 (define (help-guide--routed-block routed global)
@@ -621,29 +621,29 @@ A spec is (CMD DOC) for a live global lookup, or (KEY CMD DOC) for a fixed/mode 
               (list (component 'ui/callout
                       (list 'label (string-append "Pending prefix: " pfx) 'tone "note"
                             'body (append
-                                    (list (list 'tag "c-group" 'class "c-prose"
-                                                'text (string-append "You pressed " pfx " then M-?. Here are the bindings under " pfx " (C-g cancels any prefix):")))
+                                    (list `(tag "c-group" class "c-prose"
+                                            text ,(string-append "You pressed " pfx " then M-?. Here are the bindings under " pfx " (C-g cancels any prefix):")))
                                     (if (pair? sub)
                                         (list (component 'ui/keymap (list 'keys (take sub (min 24 (length sub))))))
-                                        (list (list 'tag "c-group" 'class "c-prose c-dim" 'text "No bindings under this prefix.")))))))))
+                                        (list `(tag "c-group" class "c-prose c-dim" text "No bindings under this prefix.")))))))))
           ((equal? surf 'minibuffer)
             (list (component 'ui/callout
                     (list 'label "Active prompt" 'tone "note"
-                          'body (list (list 'tag "c-group" 'class "c-prose"
-                                            'text (string-append "You pressed M-? inside prompt: " (or prompt "minibuffer")
-                                                                 (if (and (string? input) (not (equal? input "")))
-                                                                     (string-append " (typed: \"" input "\")") "")
-                                                                 ". Type to filter, Up/Down or C-n/C-p to pick, RET to accept, C-g to cancel.")))))))
+                          'body (list `(tag "c-group" class "c-prose"
+                                        text ,(string-append "You pressed M-? inside prompt: " (or prompt "minibuffer")
+                                                             (if (and (string? input) (not (equal? input "")))
+                                                                 (string-append " (typed: \"" input "\")") "")
+                                                             ". Type to filter, Up/Down or C-n/C-p to pick, RET to accept, C-g to cancel.")))))))
           ((equal? surf 'transient)
             (list (component 'ui/callout
                     (list 'label (string-append "Transient menu" (if tr (string-append ": " (format "~a" tr)) "")) 'tone "note"
-                          'body (list (list 'tag "c-group" 'class "c-prose"
-                                            'text "You pressed M-? inside a transient menu. Press any highlighted key to toggle or run an option, or C-g / ESC to close."))))))
+                          'body (list `(tag "c-group" class "c-prose"
+                                        text "You pressed M-? inside a transient menu. Press any highlighted key to toggle or run an option, or C-g / ESC to close."))))))
           ((equal? surf 'completion)
             (list (component 'ui/callout
                     (list 'label "Completion popup" 'tone "note"
-                          'body (list (list 'tag "c-group" 'class "c-prose"
-                                            'text "You pressed M-? while completing at point. Use Up/Down to choose, RET or TAB to insert, or C-g to dismiss."))))))
+                          'body (list `(tag "c-group" class "c-prose"
+                                        text "You pressed M-? while completing at point. Use Up/Down to choose, RET or TAB to insert, or C-g to dismiss."))))))
           (else '())))))
 
 (define (help-guide--here-blocks global)
@@ -689,14 +689,14 @@ A spec is (CMD DOC) for a live global lookup, or (KEY CMD DOC) for a fixed/mode 
       (if (and (string? mdoc) (not (equal? mdoc "")))
           (list (component 'ui/group
                   (list 'title (string-append "About " mode)
-                        'body (list (list 'tag "c-group" 'class "c-prose" 'text mdoc)))))
+                        'body (list `(tag "c-group" class "c-prose" text ,mdoc)))))
           '())
       (if sug
           (list (component 'ui/callout
                   (list 'label "Recommended guide for where you are" 'tone "note"
                         'body (append
-                                (list (list 'tag "c-group" 'class "c-prose"
-                                            'text (string-append (plist-get sug 'name) " — " (plist-get sug 'summary))))
+                                (list `(tag "c-group" class "c-prose"
+                                        text ,(string-append (plist-get sug 'name) " — " (plist-get sug 'summary))))
                                 (list (component 'ui/actions
                                         (list 'actions (list (list (string-append "help-guide:topic:" sug-id)
                                                                    (string-append "Open " (plist-get sug 'name))
@@ -714,12 +714,12 @@ A spec is (CMD DOC) for a live global lookup, or (KEY CMD DOC) for a fixed/mode 
           (list 'title (string-append "Keys in " buf " (" (number->string (length lkeys)) ")")
                 'body (if (pair? local-rows)
                           (list (component 'ui/keymap (list 'keys local-rows)))
-                          (list (list 'tag "c-group" 'class "c-prose c-dim"
-                                      'text "This buffer adds no mode-specific keys of its own; global keys below apply.")))))
+                          (list `(tag "c-group" class "c-prose c-dim"
+                                  text "This buffer adds no mode-specific keys of its own; global keys below apply.")))))
         (component 'ui/group
           (list 'title "Essential keys everywhere"
                 'body (list (component 'ui/keymap (list 'keys essentials)))))
-        (list 'tag "c-group" 'class "c-dim" 'text "Press a to ask compos help about this buffer · q closes")))))
+        `(tag "c-group" class "c-dim" text "Press a to ask compos help about this buffer · q closes")))))
 
 (define (help-guide--topic-blocks t global)
   (let* ((vslug (plist-get t 'video))
@@ -752,7 +752,7 @@ A spec is (CMD DOC) for a live global lookup, or (KEY CMD DOC) for a fixed/mode 
       (map (lambda (sec)
              (component 'ui/group
                (list 'title (car sec)
-                     'body (list (list 'tag "c-group" 'class "c-prose" 'text (cadr sec))))))
+                     'body (list `(tag "c-group" class "c-prose" text ,(cadr sec))))))
            sections)
       (if (pair? keys)
           (list (component 'ui/group
@@ -762,9 +762,9 @@ A spec is (CMD DOC) for a live global lookup, or (KEY CMD DOC) for a fixed/mode 
       (if (pair? tips)
           (list (component 'ui/callout
                   (list 'label "Try it" 'tone "note"
-                        'body (map (lambda (tip) (list 'tag "c-group" 'class "c-bullet" 'text tip)) tips))))
+                        'body (map (lambda (tip) `(tag "c-group" class "c-bullet" text ,tip)) tips))))
           '())
-      (list (list 'tag "c-group" 'class "c-dim" 'text "Press a to ask compos help · d opens full doc · C-` walks pages · q closes")))))
+      (list `(tag "c-group" class "c-dim" text "Press a to ask compos help · d opens full doc · C-` walks pages · q closes")))))
 
 (define (help-guide--page-blocks t)
   (let ((global (global-keys)))

@@ -370,9 +370,10 @@
                       (report-errors "ask the parent chat"
                         (lambda () (permission-ask-parent! slug e)))
                       (message (string-append "agent " slug " needs permission: " title)))))))
-         ;; a call the editor serves is judged where it runs, by the proxy
+         ;; a call the editor serves is judged where it runs, by the proxy;
+         ;; a call the person allowed by name no model reads (permission-final?)
          (if (and check
-                  (not (equal? (plist-get check 'step) 'served))
+                  (not (permission-final? check))
                   (boundp (quote security-gate-should-judge?))
                   (security-gate-should-judge? buf title kind raw verdict))
              (security-gate-judge-async! buf slug title kind raw

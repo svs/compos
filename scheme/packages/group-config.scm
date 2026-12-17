@@ -4,7 +4,9 @@
 ;;;
 ;;;     (group-defaults!
 ;;;       'cwd "~/docs/Recruiting-Business"
-;;;       'llm "RECRUITING")              ; a preset's name, or a bundle plist
+;;;       'llm "RECRUITING"               ; a preset's name, or a bundle plist
+;;;       'allow '("git" "github")         ; what its agents run without a card
+;;;       'ask '("git push"))              ; what always asks (permission-rules.scm)
 ;;;
 ;;;     (group-on-chat                    ; once on each chat that joins
 ;;;       (lambda (buf) (chat-presets-set! buf '(ats))))
@@ -28,7 +30,7 @@
 
 ;; the keys the file owns even when it does not name them: without the
 ;; file, each of them is #f, its default
-(define *group-config-keys* '(cwd llm skills-dir))
+(define *group-config-keys* '(cwd llm skills-dir allow judge ask deny))
 
 ;; (ID MTIME KEYS HOOKS) per group: what its file said when it last loaded
 (define *group-configs* (if (boundp '*group-configs*) *group-configs* '()))

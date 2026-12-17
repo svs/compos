@@ -2401,7 +2401,7 @@ a command's stamp is the stamp of the procedure it binds"
                               (else (dedupe (cdr ns) (cons (car ns) out)))))))
           ;; only a shell command carries text: a pattern rule reads shell commands
           (append (map (lambda (n) (permission-call-action n #f)) names)
-                  (map (lambda (c) (permission-shell-action c kind)) cmds)))
+                  (apply append (map (lambda (c) (permission-shell-actions c kind)) cmds))))
         (list (permission-tool-action "eval-scheme" #f)))))
 
 (define (mcp-proxy--actions slug name args-json raw)
@@ -2458,7 +2458,10 @@ a command's stamp is the stamp of the procedure it binds"
           (run cmd dir resolve)
           (run cmd resolve)))))
 
-(define (mcp-proxy--run name args-json author)
+(define (mcp-proxy--run name args-json author &optional approved)
+  ;; APPROVED: the person allowed this call by name (permission-final?),
+  ;; so the shell gate of the run lets its payload through, as it does
+  ;; for a card the person answered.
   ;; The async lane. An eval-scheme payload whose whole program is
   ;; one shell command must not hold the Session for its runtime —
   ;; this is the exact payload behind every logged Session timeout.
@@ -2490,6 +2493,10 @@ a command's stamp is the stamp of the procedure it binds"
              (eval-resolve! token
                (base64-encode (string-append "error: " (value->string value)))))))
        'pending)
+      (approved
+        (let ((out #f))
+          (mcp-proxy--run-then name args-json author (lambda (o) (set! out o)))
+          (base64-encode out)))
       (else
         (base64-encode (mcp-proxy--sync name args-json author))))))
 
@@ -2836,13 +2843,14 @@ a command's stamp is the stamp of the procedure it binds"
        (when (boundp (quote security-gate--log!))
          (security-gate--log! buf 'deny 'secret 0 (string-append name ": " (mcp-proxy--clip payload 120)) reason))
        (base64-encode (security-gate-refusal reason)))
-      ;; a tool of a server the chat holds: no model reads it
-      ((and buf (not (equal? step 'held)) (boundp (quote security-gate-should-judge?))
+      ;; a call the person allowed by name, or a tool of a server the chat
+      ;; holds: no model reads it (permission-final?)
+      ((and buf (not (permission-final? check)) (boundp (quote security-gate-should-judge?))
             (security-gate-should-judge? buf name "tool" payload verdict))
        (mcp-proxy--security-judge slug name args-json author raw))
       ((member verdict '(allow allow-always))
        (when buf (permission-allowed! buf))
-       (mcp-proxy--run name args-json author))
+       (mcp-proxy--run name args-json author (permission-final? check)))
       ((and (equal? verdict 'ask) slug (agent-info slug))
        (mcp-proxy--ask slug name args-json author raw))
       ;; a rule or the shell policy refused it: one row in the chat says

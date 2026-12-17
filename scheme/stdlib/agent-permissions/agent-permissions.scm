@@ -295,12 +295,20 @@
              (and (boundp (quote tool-servers)) (member (string->symbol (car call)) (tool-servers)) #t))
          call)))
 
+(define (permission-group-servers buf)
+  "the MCP servers the group of the chat BUF gives its agents, by name: its 'mcp-servers in group.scm"
+  (let* ((g (and (string? buf) (buffer-exists? buf) (buffer-group buf)))
+         (v (and g (boundp (quote group-setting)) (group-setting g 'mcp-servers))))
+    (map (lambda (x) (if (symbol? x) (symbol->string x) x))
+         (cond ((string? v) (list v)) ((pair? v) v) (else '())))))
+
 (define (permission-mcp-held? buf server)
-  "#t when the chat BUF holds the MCP server SERVER through one of its presets"
+  "#t when the chat BUF holds the MCP server SERVER: through one of its presets, or because its group gives the server in 'mcp-servers"
   (let ((s (if (symbol? server) server (string->symbol server))))
-    (and (string? buf) (buffer-exists? buf) (boundp (quote chat-active-servers))
+    (and (string? buf) (buffer-exists? buf)
          (not (equal? s 'compos))
-         (member s (chat-active-servers buf))
+         (or (and (boundp (quote chat-active-servers)) (member s (chat-active-servers buf)))
+             (member (symbol->string s) (permission-group-servers buf)))
          #t)))
 
 (define (permission-mcp-held-call buf title raw)
@@ -314,9 +322,9 @@
         'package server 'domain "mcp" 'effects '("external") 'text #f))
 
 (define (permission--names-call? r)
-  "#t when the rule R names a call outright, by function or by package"
+  "#t when the rule R names a call outright, by function, by package or by a word"
   (let ((sel (or (plist-get r 'selector) '())))
-    (and (or (plist-get sel 'function) (plist-get sel 'package)) #t)))
+    (and (or (plist-get sel 'function) (plist-get sel 'package) (plist-get sel 'word)) #t)))
 
 (define (permission-mcp-decision buf call &optional look)
   "(VERDICT REASON RULE) for the call (SERVER TOOL) of a server the chat BUF holds: a rule that names the tool or the server decides; else ask in the ask stance and allow-always in the others. LOOK: a notify rule writes no line"
@@ -494,6 +502,87 @@
                    (permission-mcp-held-call buf (plist-get req 'title) (plist-get req 'raw)))))
     (and call (permission-mcp-decision buf call (plist-get req 'look)))))
 
+;; The person's words decide first: a rule that names the call settles it
+;; (a word of group.scm or agent-allow, an Always answer, a rule of M-x
+;; permissions). A request settles only when each of its actions does;
+;; an action that only computes or reads needs no word. A deny or an ask
+;; of such a rule decides at once. An allow so settled is final: no step
+;; after this one and no judge reads the call (permission-final?).
+(define (permission-named-rule? r)
+  "#t when the rule R names what it allows: a word, a function, a package, a pattern or a folder, not a whole kind, domain or effect"
+  (let ((sel (or (plist-get r 'selector) '())))
+    (and (or (plist-get sel 'word) (plist-get sel 'function) (plist-get sel 'package)
+             (plist-get sel 'text) (plist-get sel 'path))
+         #t)))
+
+(define *permission-shell-primitives* '(shell-command->string start-process!))
+
+(define (permission--shell-literal? x)
+  "#t when every shell call in the read payload X names its command as a literal string, so the request's shell actions are all of them"
+  (cond ((symbol? x) (not (member x *permission-shell-primitives*)))
+        ((not (pair? x)) #t)
+        ((member (car x) *permission-shell-primitives*)
+         (and (pair? (cdr x)) (string? (cadr x)) (permission--shell-literal? (cddr x))))
+        (else (and (permission--shell-literal? (car x)) (permission--shell-literal? (cdr x))))))
+
+(define (permission--needs-no-word? a literal)
+  "#t when the action A needs no word to run: a call that only computes or reads, or a shell call whose command is an action of its own (LITERAL)"
+  (let ((fx (or (plist-get a 'effects) '())))
+    (and (equal? (permission--str (plist-get a 'kind)) "call")
+         (or (and literal (member (string->symbol (permission--str (plist-get a 'function))) *permission-shell-primitives*))
+             (and (pair? fx) (null? (filter (lambda (e) (not (member e '("pure" "read")))) fx))))
+         #t)))
+
+(define (permission--grant-actions req)
+  "the actions of the request REQ as the person's words read them; a backend's call of an MCP tool is a tool of its server"
+  (let ((given (plist-get req 'actions))
+        (call (permission-mcp-call (plist-get req 'title) (plist-get req 'raw))))
+    (cond (call (list (permission-mcp-action (car call) (cadr call))))
+          ((or (pair? given) (null? given)) given)
+          (else (permission-request-actions (plist-get req 'title) (plist-get req 'kind) (plist-get req 'raw))))))
+
+(define (permission-step-grants req)
+  (let* ((buf (plist-get req 'buf))
+         (ctx (permission-context buf))
+         (code (permission--eval-code req))
+         (forms (and code (ignore-errors (lambda () (scheme-read code)))))
+         (literal (or (not code) (and forms (permission--shell-literal? forms))))
+         (open #f)
+         (best #f))
+    (for-each
+      (lambda (a)
+        (let ((r (permission-decide a ctx)))
+          (cond ((and r (permission-named-rule? r))
+                 (when (or (not best) (> (permission--strictness (plist-get r 'gives))
+                                         (permission--strictness (plist-get (car best) 'gives))))
+                   (set! best (list r a))))
+                ;; a shell command that substitutes or redirects is more than
+                ;; its words: an allow of its words does not settle it
+                ((permission--needs-no-word? a literal) #f)
+                (else (set! open #t)))
+          (when (and r (plist-get a 'opaque) (member (plist-get r 'gives) '(allow notify judge)))
+            (set! open #t))))
+      (permission--grant-actions req))
+    (and best
+         (let* ((rule (car best))
+                (gives (plist-get rule 'gives))
+                (why (string-append "rule: " (permission-describe-rule rule))))
+           (cond ((equal? gives 'deny) (list 'reject why rule))
+                 ((equal? gives 'ask) (list 'ask why rule))
+                 (open #f)
+                 ((equal? (chat-permission-mode buf) 'ask)
+                  (list 'ask (string-append why "; the ask stance asks for every call") rule))
+                 (else (when (and (equal? gives 'notify) (not (plist-get req 'look)))
+                         (permission-notify! buf rule (cadr best)))
+                       (list 'allow-always why rule)))))))
+
+(define (permission-final? check)
+  "#t when the person settled CHECK, so no model reads the call: an allow of a word or a rule that names the call, a server the chat holds, or a call the editor serves (the proxy reads it). A judge rule is not final"
+  (and (member (plist-get check 'verdict) '(allow allow-always))
+       (member (plist-get check 'step) '(served grants held))
+       (not (equal? (plist-get (plist-get check 'rule) 'gives) 'judge))
+       #t))
+
 ;; The shell policy (decide-shell-policy in decide.scm) gives each kind of
 ;; shell command in an eval-scheme payload allow, ask or refuse. A refuse
 ;; holds whatever a rule allows; an ask yields to a rule that allows.
@@ -576,6 +665,7 @@
 (define *permission-steps*
   (list (list 'served (lambda (r) (permission-step-served r)))
         (list 'profile (lambda (r) (permission-step-profile r)))
+        (list 'grants (lambda (r) (permission-step-grants r)))
         (list 'shell-refuse (lambda (r) (permission-step-shell-refuse r)))
         (list 'held (lambda (r) (permission-step-held r)))
         (list 'secret (lambda (r) (permission-step-secret r)))
@@ -1029,16 +1119,40 @@
 
 (define (permission--tool-request-actions title kind raw)
   (if (equal? kind "execute")
-      ;; the verb names the rule a card writes; the pattern rules read the whole line
-      (let ((cmd (permission-command-text title raw)))
-        (list (plist-put (permission-shell-action cmd #f) 'text
-                         (or (permission-shell-text title kind raw) cmd))))
+      ;; one action per command of the line: the verb names the rule a
+      ;; card writes, and a word or a pattern reads each command. With no
+      ;; JSON input, the title and the raw text are the line
+      (permission-shell-actions (if (permission--raw-json raw)
+                                    (permission-command-text title raw)
+                                    (string-trim (string-append (or title "") " " (or raw ""))))
+                                #f)
       (let ((shell (permission-shell-text title kind raw)))
         (cons (permission-tool-action title #f)
-              (if shell (list (permission-shell-action shell #f)) '())))))
+              (if shell (permission-shell-actions shell #f) '())))))
+
+(define (permission--word-of sel)
+  "the entry a person writes in group.scm for the selector SEL: its word, a function it names alone, else SEL itself"
+  (let ((f (plist-get sel 'function)))
+    (cond ((plist-get sel 'word) (plist-get sel 'word))
+          ((and (string? f) (not (string-suffix? "*" f))
+                (null? (filter (lambda (k) (not (member k '(kind function)))) (permission--facets sel))))
+           f)
+          (else sel))))
+
+(define (permission-group-allow! g entry)
+  "move ENTRY into the 'allow of the group G's group.scm, and out of its 'ask and 'judge; answers #t when the file holds it"
+  (for-each (lambda (key)
+              (let ((xs (permission--entries (group-setting g key))))
+                (when (member entry xs)
+                  (let ((left (filter (lambda (x) (not (equal? x entry))) xs)))
+                    (group-config-set! g key (if (null? left) #f left))))))
+            '(ask judge))
+  (let ((xs (permission--entries (group-setting g 'allow))))
+    (or (and (member entry xs) #t)
+        (and (group-config-set! g 'allow (append xs (list entry))) #t))))
 
 (define (permission-grant-for! buf actions scope)
-  "write the rule a card's Always answer gives ACTIONS in chat BUF at SCOPE; answers its id or #f. SCOPE (turns N) is a pass: this chat, for N turns, this one included"
+  "write the rule a card's Always answer gives ACTIONS in chat BUF at SCOPE; answers its id, or \"group.scm\" for a group, or #f. A group's rule goes into its group.scm as a word. SCOPE (turns N) is a pass: this chat, for N turns, this one included"
   (when (and (or (equal? scope 'chat) (pair? scope)) (not (buffer-local-value 'chat-id buf)) (boundp (quote chat-stable-id!)))
     (chat-stable-id! buf))
   (let* ((ctx (permission-context buf))
@@ -1051,11 +1165,18 @@
                   (plist-get (cadr hit) 'selector)
                   (and (pair? actions) (null? (cdr actions))
                        (permission-grant-selector (car actions) 'function))))
-         (id (and sc sel (ignore-errors
-                           (lambda () (permission-rule-add! sel sc 'allow "card"
-                                                            (if pass "a pass given on a card" "answered Always on a card")
-                                                            #f pass))))))
-    (message (cond (id (string-append "rule added: " (permission-describe-rule (permission-rule id))))
+         (group (and sc sel (equal? scope 'group) (boundp (quote group-config-set!)) (plist-get ctx 'group)))
+         (entry (and group (permission--word-of sel)))
+         (id (cond (group (and (permission-group-allow! group entry) "group.scm"))
+                   ((and sc sel) (ignore-errors
+                                   (lambda () (permission-rule-add! sel sc 'allow "card"
+                                                                    (if pass "a pass given on a card" "answered Always on a card")
+                                                                    #f pass))))
+                   (else #f))))
+    (message (cond ((and group id) (string-append "group.scm of " (group-name group) " allows "
+                                                  (if (string? entry) entry (value->string entry))))
+                   (group "group.scm did not take it: allowed once")
+                   (id (string-append "rule added: " (permission-describe-rule (permission-rule id))))
                    ((not sc) "no such scope here: allowed once")
                    (else "that rule is locked: allowed once; M-x permissions changes it")))
     id))

@@ -11,20 +11,34 @@
 ;;;   (id ID selector SEL scope SCOPE gives allow|notify|ask|deny lock BOOL by WHO why TEXT)
 ;;; SEL is a plist of facets, and every facet it names must match:
 ;;;   kind, effect, domain, package, function (a trailing * matches a
-;;;   prefix), text (a regex on the request text), path (a folder).
+;;;   prefix), text (a regex on the request text), path (a folder), word
+;;;   (a name as a person says it: see "words" below).
 ;;; SCOPE is everywhere, (group G), (chat ID) or (task ID). A task rule
 ;;; holds while its task is open. A locked rule only the user changes, in
 ;;; M-x permissions; a card or an agent never writes over it.
 ;;;
 ;;; The most specific matching rule wins; the first difference decides:
-;;;   1. the selector's top facet: path > function = text > package >
-;;;      domain > effect > kind > none
-;;;   2. more facets
-;;;   3. a longer path
-;;;   4. the narrower scope: task > chat > group > everywhere
-;;;   5. the strictest answer: deny > ask > notify > allow
-;;; notify runs the call and tells the user it ran.
+;;;   1. the selector's top facet: path > function = text = word >
+;;;      package > domain > effect > kind > none. A word that names a
+;;;      whole server or package counts as a package.
+;;;   2. the reach: how many words of a shell command the rule names, so
+;;;      "git push" beats "git"
+;;;   3. more facets
+;;;   4. a longer path
+;;;   5. the narrower scope: task > chat > group > everywhere
+;;;   6. the strictest answer: deny > ask > judge > notify > allow
+;;; notify runs the call and tells the user it ran. judge runs the call
+;;; when the judge finds it in the normal course of the work, else asks.
 ;;; A request with several actions gets the strictest answer of its actions.
+;;;
+;;; Words. A person writes what agents may do as words, in group.scm
+;;;   (group-defaults! 'allow '("git" "github") 'ask '("git push"))
+;;; and for every group in init.scm: (setq! agent-allow '("rg")). A word
+;;; names a tool, a Scheme function, an MCP server or package (every tool
+;;; of it), a server's tool (github.create_issue), or the first words of a
+;;; shell command. An entry that is a list is a selector as it stands:
+;;; '(text "git[-_ ]+push"). These rules live in the config, not in the
+;;; rules file, so the config file is the one place that says them.
 
 (domain! 'permissions)
 (effects! '(read))
@@ -56,7 +70,71 @@
 
 (define (permission-rule id)
   (permission-rules--ensure!)
-  (registry-lookup 'permission-rule id #f))
+  (or (registry-lookup 'permission-rule id #f)
+      (find (lambda (r) (equal? (plist-get r 'id) id)) (permission-config-rules #f))))
+
+;;; --- the person's words -------------------------------------------------
+;;; Each entry of these lists, and of a group's 'allow, 'judge, 'ask and
+;;; 'deny in its group.scm, is one rule. The group's rules hold in its
+;;; chats; these hold in every chat.
+
+(defcustom 'agent-allow '("cd" "pwd")
+  "Words an agent runs without a card in every group: a tool, a Scheme function, an MCP server or package, a server's tool (github.create_issue), or the first words of a shell command (git status). An allow is final: no stance, effect, shell policy or judge stops it. A group's 'allow in group.scm adds to these. The default names the shell commands that change nothing, so cd x && git status is settled by an allow of git."
+  'group 'agent)
+
+(defcustom 'agent-judge '()
+  "Words an agent runs in every group when the judge finds the call in the normal course of the work, else a card asks. A group's 'judge in group.scm adds to these."
+  'group 'agent)
+
+(defcustom 'agent-ask '()
+  "Words that show a card in every group before an agent runs them. A group's 'ask in group.scm adds to these."
+  'group 'agent)
+
+(defcustom 'agent-deny '()
+  "Words an agent never runs in any group. A group's 'deny in group.scm adds to these."
+  'group 'agent)
+
+(define (permission--entries v)
+  (cond ((string? v) (list v)) ((pair? v) v) (else '())))
+
+(define (permission--entry-selector entry)
+  "the selector of one entry: a word, or a selector plist as it stands"
+  (cond ((string? entry) (and (not (equal? (string-trim entry) "")) (list 'word (string-trim entry))))
+        ((symbol? entry) (list 'word (symbol->string entry)))
+        ((and (pair? entry) (symbol? (car entry))) entry)
+        (else #f)))
+
+(define (permission--entry-text entry)
+  (if (string? entry) entry (value->string entry)))
+
+(define (permission--config-rules-of entries gives scope from)
+  (filter pair?
+    (map (lambda (e)
+           (let ((sel (permission--entry-selector e)))
+             (and sel
+                  (list 'id (string-append "w-" (substring (content-hash (value->string (list sel scope gives))) 0 10))
+                        'selector sel 'scope scope 'gives gives 'lock #f 'by from
+                        'why (string-append from " says " (symbol->string gives) " " (permission--entry-text e))
+                        'expires #f 'config #t))))
+         entries)))
+
+(define (permission-config-rules ctx)
+  "the rules of the person's words in CTX: agent-allow, agent-judge, agent-ask and agent-deny everywhere, and the 'allow, 'judge, 'ask and 'deny of the group's group.scm"
+  (let ((g (and ctx (plist-get ctx 'group)))
+        (table (list (list 'allow agent-allow) (list 'judge agent-judge)
+                     (list 'ask agent-ask) (list 'deny agent-deny))))
+    (apply append
+      (map (lambda (row)
+             (append (permission--config-rules-of (permission--entries (cadr row)) (car row) 'everywhere "init.scm")
+                     (if (and g (boundp (quote group-setting)))
+                         (permission--config-rules-of (permission--entries (group-setting g (car row)))
+                                                      (car row) (list 'group g) "group.scm")
+                         '())))
+           table))))
+
+(define (permission-rules-for ctx)
+  "every rule that can hold in CTX: the rules file and the person's words"
+  (append (permission-rules) (permission-config-rules ctx)))
 
 (define (permission-rules-version) (registry-lookup 'permission-meta 'version 0))
 
@@ -71,6 +149,44 @@
   (string-append "r-" (substring (content-hash (value->string (list sel scope))) 0 10)))
 
 ;;; --- matching -----------------------------------------------------------
+
+(define (permission--words s)
+  (filter (lambda (w) (not (equal? w ""))) (string-split (string-trim (permission--str s)) " ")))
+
+(define (permission--command-words text)
+  "the words of the shell command TEXT, past its VAR=value assignments"
+  (let loop ((ws (permission--words text)))
+    (if (and (pair? ws) (re-match? "^[A-Za-z_][A-Za-z0-9_]*=" (car ws))) (loop (cdr ws)) ws)))
+
+(define (permission--prefix? xs ys)
+  (cond ((null? xs) #t)
+        ((null? ys) #f)
+        ((equal? (car xs) (car ys)) (permission--prefix? (cdr xs) (cdr ys)))
+        (else #f)))
+
+(define (permission--mcp-parts name)
+  "(SERVER TOOL) of the name mcp__SERVER__TOOL, else #f"
+  (and (string-prefix? "mcp__" name)
+       (let ((parts (string-split (substring name 5 (string-length name)) "__")))
+         (and (pair? parts) (pair? (cdr parts)) (not (equal? (car parts) ""))
+              (list (car parts) (string-join (cdr parts) "__"))))))
+
+(define (permission--word-reach want action)
+  "how the word WANT names ACTION: (function N) when it names the call or the first N words of its shell command, (package 1) when it names its whole server or package, else #f"
+  (let ((ws (permission--words want)))
+    (and (pair? ws)
+         (if (equal? (permission--str (plist-get action 'kind)) "shell")
+             (and (permission--prefix? ws (permission--command-words (plist-get action 'text)))
+                  (list 'function (length ws)))
+             (and (null? (cdr ws))
+                  (let* ((w (car ws))
+                         (f (permission--str (plist-get action 'function)))
+                         (mcp (permission--mcp-parts f)))
+                    (cond ((equal? w f) (list 'function 1))
+                          ((and mcp (equal? w (string-append (car mcp) "." (cadr mcp)))) (list 'function 1))
+                          ((and mcp (equal? w (car mcp))) (list 'package 1))
+                          ((equal? w (permission--str (plist-get action 'package))) (list 'package 1))
+                          (else #f))))))))
 
 (define (permission--str x) (cond ((string? x) x) ((symbol? x) (symbol->string x)) (else "")))
 
@@ -97,6 +213,7 @@
                 (not (and (boundp (quote permission-pattern-suspended?)) (permission-pattern-suspended? p)))
                 (re-match? p (string-downcase t)))))
         ((equal? key 'path) (permission--under? want (plist-get action 'path)))
+        ((equal? key 'word) (and (permission--word-reach want action) #t))
         (else #f)))
 
 (define (permission--selector-match? sel action)
@@ -120,28 +237,57 @@
 
 ;;; --- precedence ---------------------------------------------------------
 
-(define *permission-facet-ranks* '((path 6) (function 5) (text 5) (package 4) (domain 3) (effect 2) (kind 1)))
+(define *permission-facet-ranks* '((path 6) (function 5) (text 5) (word 5) (package 4) (domain 3) (effect 2) (kind 1)))
 
 (define (permission--facets sel)
   (if (or (null? sel) (null? (cdr sel))) '() (cons (car sel) (permission--facets (cddr sel)))))
 
-(define (permission-rule-rank rule)
-  "the rule's precedence as a list of numbers; the greater list wins"
+(define (permission--pattern-reach p)
+  "how many words the regex P names, as a person counts them: git[-_ ]+push names two, and an alternation is one word"
+  (let* ((s (permission--str p))
+         (s (re-replace-all "\\(\\?<[!=][^)]*\\)" s ""))
+         (s (re-replace-all "\\[-_ \\][*+]?" s " "))
+         (s (re-replace-all "\\[[^\\]]*\\]" s "x"))
+         (s (re-replace-all "\\([^()]*\\)" s "x"))
+         (s (re-replace-all "\\\\b" s "")))
+    (length (filter (lambda (w) (re-match? "[A-Za-z0-9]" w)) (string-split s " ")))))
+
+(define (permission--reach sel action)
+  "(TOP REACH): the top facet rank of SEL and how many words it names; a word reads ACTION to say what it names"
+  (let* ((fs (permission--facets sel))
+         (top (apply max (cons 0 (map (lambda (f) (let ((r (assq f *permission-facet-ranks*))) (if r (cadr r) 0)))
+                                      (filter (lambda (f) (not (equal? f 'word))) fs)))))
+         (w (plist-get sel 'word))
+         (named (and w action (permission--word-reach w action)))
+         (wtop (cond ((not w) 0)
+                     ((and named (equal? (car named) 'package)) 4)
+                     (else 5)))
+         (f (plist-get sel 'function))
+         (reach (cond (named (cadr named))
+                      (w (length (permission--words w)))
+                      ((plist-get sel 'text) (permission--pattern-reach (plist-get sel 'text)))
+                      (f (length (permission--words (re-replace-all "\\*$" (permission--str f) ""))))
+                      (else 0))))
+    (list (max top wtop) reach)))
+
+(define (permission-rule-rank rule &optional action)
+  "the rule's precedence as a list of numbers; the greater list wins. ACTION, when given, says what a word of the rule names"
   (let* ((sel (or (plist-get rule 'selector) '()))
          (fs (permission--facets sel))
-         (top (apply max (cons 0 (map (lambda (f) (let ((r (assq f *permission-facet-ranks*))) (if r (cadr r) 0))) fs))))
+         (tr (permission--reach sel action))
          (scope (plist-get rule 'scope))
          (srank (cond ((not (pair? scope)) 0)
                       ((equal? (car scope) 'group) 1)
                       ((equal? (car scope) 'chat) 2)
                       ((equal? (car scope) 'task) 3)
                       (else 0))))
-    (list top (length fs) (string-length (permission--str (plist-get sel 'path))) srank
+    (list (car tr) (cadr tr) (length fs) (string-length (permission--str (plist-get sel 'path))) srank
           (permission--strictness (plist-get rule 'gives)))))
 
-;; notify lets the call run and tells the user it ran: a relaxed rule that stays alert
+;; notify lets the call run and tells the user it ran: a relaxed rule that
+;; stays alert. judge lets it run when the judge agrees, else asks.
 (define (permission--strictness g)
-  (cond ((equal? g 'deny) 3) ((equal? g 'ask) 2) ((equal? g 'notify) 1) (else 0)))
+  (cond ((equal? g 'deny) 4) ((equal? g 'ask) 3) ((equal? g 'judge) 2) ((equal? g 'notify) 1) (else 0)))
 
 (define (permission--rank>? a b)
   (cond ((null? a) #f)
@@ -149,25 +295,27 @@
         ((< (car a) (car b)) #f)
         (else (permission--rank>? (cdr a) (cdr b)))))
 
-(define (permission--by-rank rules)
-  "RULES, the winner first"
-  (let insert ((rs rules) (out '()))
-    (if (null? rs)
-        out
-        (insert (cdr rs)
-                (let place ((xs out))
-                  (cond ((null? xs) (list (car rs)))
-                        ((permission--rank>? (permission-rule-rank (car rs)) (permission-rule-rank (car xs)))
-                         (cons (car rs) xs))
-                        (else (cons (car xs) (place (cdr xs))))))))))
+(define (permission--by-rank rules &optional action)
+  "RULES, the winner first; ACTION says what a word names"
+  (let ((ranked (map (lambda (r) (cons (permission-rule-rank r action) r)) rules)))
+    (map cdr
+         (let insert ((rs ranked) (out '()))
+           (if (null? rs)
+               out
+               (insert (cdr rs)
+                       (let place ((xs out))
+                         (cond ((null? xs) (list (car rs)))
+                               ((permission--rank>? (car (car rs)) (car (car xs))) (cons (car rs) xs))
+                               (else (cons (car xs) (place (cdr xs))))))))))))
 
 (define (permission-explain action ctx)
-  "every rule that matches ACTION in CTX, the winner first"
+  "every rule that matches ACTION in CTX, the winner first: the rules file and the person's words (permission-config-rules)"
   (permission--by-rank
     (filter (lambda (r) (and (not (permission--expired? r))
                              (permission--scope-match? (plist-get r 'scope) ctx)
                              (permission--selector-match? (or (plist-get r 'selector) '()) action)))
-            (permission-rules))))
+            (permission-rules-for ctx))
+    action))
 
 (define (permission-decide action ctx)
   "the winning rule for ACTION in CTX, or #f when no rule matches"
@@ -216,7 +364,51 @@
     (list 'kind 'shell 'function (permission-verb cmd) 'package "shell"
           'domain (and kind (symbol->string kind))
           'effects (if fx (cadr fx) '("execute" "unknown"))
-          'text cmd)))
+          'text cmd
+          'opaque (permission-shell-opaque? cmd))))
+
+;; A shell line is several commands: a && b ; c | d. Each is one action,
+;; so a rule or a word judges each command, and the line gets the
+;; strictest answer of its commands.
+(define (permission--keep-part s out)
+  (let ((t (string-trim s))) (if (equal? t "") out (cons t out))))
+
+(define (permission-shell-parts cmd)
+  "the simple commands of the shell line CMD: it splits at && || ; | & and newlines outside quotes"
+  (let ((n (string-length cmd)))
+    (let loop ((i 0) (start 0) (q #f) (out '()))
+      (if (>= i n)
+          (reverse (permission--keep-part (substring cmd start n) out))
+          (let ((c (substring cmd i (+ i 1)))
+                (c2 (and (< (+ i 1) n) (substring cmd i (+ i 2))))
+                (prev (and (> i 0) (substring cmd (- i 1) i))))
+            (cond
+              ((and q (equal? c q)) (loop (+ i 1) start #f out))
+              ((and (equal? c "\\") (not (equal? q "'"))) (loop (+ i 2) start q out))
+              (q (loop (+ i 1) start q out))
+              ((member c '("'" "\"")) (loop (+ i 1) start c out))
+              ((member c2 '("&&" "||"))
+               (loop (+ i 2) (+ i 2) #f (permission--keep-part (substring cmd start i) out)))
+              ;; >& and &> redirect; they separate nothing
+              ((and (equal? c "&") (or (member prev '(">" "<")) (equal? c2 "&>")))
+               (loop (+ i 1) start q out))
+              ((member c '(";" "|" "&" "\n"))
+               (loop (+ i 1) (+ i 1) #f (permission--keep-part (substring cmd start i) out)))
+              (else (loop (+ i 1) start q out))))))))
+
+(define (permission-shell-opaque? part)
+  "#t when the shell command PART can do more than its words say: it substitutes a command, or redirects into a file"
+  (let* ((bare (re-replace-all "'[^']*'" (or part "") "''"))
+         (plain (re-replace-all "\"(\\\\.|[^\"\\\\])*\"" bare "\"\"")))
+    (or (re-match? "`|\\$\\(|<\\(|>\\(" bare)
+        (re-match? "(^|[^0-9&>])>>?(?!\\s*(&|/dev/null))" plain))))
+
+(define (permission-shell-actions cmd kind)
+  "one action per simple command of the shell line CMD (permission-shell-action)"
+  (let ((parts (permission-shell-parts (or cmd ""))))
+    (if (null? parts)
+        (list (permission-shell-action (or cmd "") kind))
+        (map (lambda (p) (permission-shell-action p kind)) parts))))
 
 (define (permission-tool-action title text)
   "the action of a backend tool call TITLE"
@@ -373,8 +565,8 @@
                                          (not (permission--expired? r))
                                          (permission--call-rule? r)
                                          (permission--scope-match? (plist-get r 'scope) ctx)))
-                        (permission-rules)))
-         (key (list (permission-rules-version) (catalog-generation)
+                        (permission-rules-for ctx)))
+         (key (list (permission-rules-version) (content-hash (value->string (permission-config-rules ctx))) (catalog-generation)
                     (plist-get ctx 'group) (plist-get ctx 'chat) (plist-get ctx 'task)))
          (hit (registry-lookup 'permission-gate-cache (value->string (cdr (cdr key))) #f)))
     (cond ((null? rules) '())
@@ -402,7 +594,7 @@
                                 (not (permission--expired? r))
                                 (permission--scope-match? (plist-get r 'scope) ctx))
                            (list f) '())))
-         (permission-rules))))
+         (permission-rules-for ctx))))
 
 ;;; --- passes -------------------------------------------------------------
 ;;; A pass is a chat rule that ends after some turns of its chat: 'expires
@@ -512,6 +704,11 @@
 (public! 'permission-call-action "(permission-call-action NAME TEXT) — the action of calling NAME, from its stamps")
 (public! 'permission-shell-action "(permission-shell-action CMD KIND) — the action of a shell command of decide kind KIND")
 (public! 'permission-tool-action "(permission-tool-action TITLE TEXT) — the action of a backend tool call")
+(public! 'permission-shell-actions "(permission-shell-actions CMD KIND) — one action per simple command of the shell line CMD")
+(public! 'permission-shell-parts "(permission-shell-parts CMD) — the simple commands of a shell line, split outside quotes")
+(public! 'permission-shell-opaque? "(permission-shell-opaque? CMD) — #t when a shell command substitutes a command or redirects into a file")
+(public! 'permission-config-rules "(permission-config-rules CTX) — the rules of the person's words: agent-allow and its kin, and the group's group.scm")
+(public! 'permission-rules-for "(permission-rules-for CTX) — every rule that can hold in CTX: the rules file and the person's words")
 (public! 'permission-context "(permission-context CHAT) — (group G chat ID task T) of a chat")
 (public! 'permission-classified "(permission-classified NAME) — the effects the model gave an unstamped NAME, or #f")
 (public! 'permission-describe-rule "(permission-describe-rule RULE) — the rule in one line")

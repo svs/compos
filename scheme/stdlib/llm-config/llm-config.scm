@@ -656,8 +656,35 @@
   (let ((buf (and scope (llm-config--session scope))))
     (and buf (buffer-exists? buf) (buffer-group buf))))
 
+(define (llm-config--group-rule-ids g pat)
+  "the ids of the rules file's rules that allow the pattern PAT in the group G"
+  (if (and g (boundp (quote permission-rules)))
+      (map (lambda (r) (plist-get r 'id))
+           (filter (lambda (r) (and (equal? (plist-get r 'selector) (list 'text pat))
+                                    (equal? (plist-get r 'scope) (list 'group g))
+                                    (equal? (plist-get r 'gives) 'allow)))
+                   (permission-rules)))
+      '()))
+
 (define (llm-config--allowed-verbs g)
-  (or (and g (group-setting g 'always-verbs)) '()))
+  "the always-ask patterns the group G allows: a (text PATTERN) entry of 'allow in its group.scm, or a rule of the rules file"
+  (if (not g)
+      '()
+      (let ((pats (if (boundp (quote *permission-deny-patterns*)) *permission-deny-patterns* '()))
+            (entries (let ((v (group-setting g 'allow))) (if (pair? v) v '()))))
+        (append (apply append (map (lambda (e) (if (and (pair? e) (equal? (car e) 'text)) (list (cadr e)) '())) entries))
+                (filter (lambda (p) (pair? (llm-config--group-rule-ids g p))) pats)))))
+
+(define (llm-config--allow-verb! g pat on)
+  "allow the pattern PAT in the group G's group.scm when ON, else take every allow of it back"
+  (if on
+      (permission-group-allow! g (list 'text pat))
+      (begin
+        (let ((v (group-setting g 'allow)))
+          (when (and (pair? v) (member (list 'text pat) v))
+            (let ((left (filter (lambda (e) (not (equal? e (list 'text pat)))) v)))
+              (group-config-set! g 'allow (if (null? left) #f left)))))
+        (for-each (lambda (id) (permission-rule-remove! id "user")) (llm-config--group-rule-ids g pat)))))
 
 (define (llm-config--verb-label pat)
   "PAT as words: send[-_ ]*mail reads send mail"
@@ -695,13 +722,10 @@
               (let ((r (assoc choice rows)))
                 (when r
                   (let ((k (caddr r)))
-                    (group-setting-set! g 'always-verbs
-                      (if (member k allowed)
-                          (filter (lambda (v) (not (equal? v k))) allowed)
-                          (cons k allowed)))))
+                    (llm-config--allow-verb! g k (not (member k allowed)))))
                 (llm-config--refresh!)))
             (lambda () #f)
-            "Allowed in this group: every chat of the group runs it without a card.")))))
+            "Allowed in this group: group.scm says so, and every chat of the group runs it without a card.")))))
 
 (define-command "llm-config-permission-report"
   "Show everything this session's permission policy does"

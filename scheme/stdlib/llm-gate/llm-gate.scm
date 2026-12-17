@@ -64,15 +64,21 @@
                   (llm-gate--warn slug name raw check)
                   (llm-gate--note-shell-ask! slug name input)
                   (list 'ask-permission))
-                 (else (llm-gate--allowed slug) 'allow))))))
+                 (else (llm-gate--allowed slug)
+                       ;; a call the person allowed by name runs through the
+                       ;; shell gate's ask, as an allowed card does
+                       (when (and check (boundp 'permission-final?) (permission-final? check))
+                         (llm-gate--note-shell-ask! slug name input))
+                       'allow))))))
 
 (define (llm-gate--code name input)
   (and (equal? name "eval-scheme") (list? input)
        (let ((code (plist-get input 'code))) (and (string? code) code))))
 
-;; One card covers the whole call. The person's allow reaches the tool
-;; dispatch of this chat, which runs the payload through the shell gate's
-;; ask (decide-shell-take-asked!), so the shell gate does not ask again.
+;; One card covers the whole call. The person's allow, on a card or by a
+;; word that names the call, reaches the tool dispatch of this chat, which
+;; runs the payload through the shell gate's ask (decide-shell-take-asked!),
+;; so the shell gate does not ask again.
 (define (llm-gate--note-shell-ask! slug name input)
   (let ((code (llm-gate--code name input)))
     (when (and code (boundp 'decide-shell-asked!))

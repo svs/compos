@@ -616,8 +616,8 @@
        (member verdict '(allow allow-always))
        ;; Respect explicit per-chat ask stance
        (not (and (boundp 'chat-permission-mode) (eq? (chat-permission-mode buf) 'ask)))
-       ;; A tool of an MCP server the chat holds: the person allowed the server
-       (not (and (boundp 'permission-mcp-held-call) (permission-mcp-held-call buf title payload)))
+       ;; a tool of a server the chat holds, or a call a word allows, never
+       ;; reaches this: the lanes skip the judge for it (permission-final?)
        (not (security-gate-held-mcp-only? buf title kind payload))
        ;; In tainted-only mode, only judge after untrusted data entered the chat
        (or (eq? security-gate-mode 'all-sinks)

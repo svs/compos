@@ -118,7 +118,7 @@ defmodule Compos.PermissionTest do
       assert Buffer.text(buf) =~ "▸ tool · +: 1 1"
     end
 
-    test "a deny-listed tool call banners on the direct lane and answers through the same keys" do
+    test "a deny-listed tool call parks on the direct lane and answers through the same commands" do
       Application.put_env(:compos_core, :llm_chat_fun, fn req ->
         if Enum.any?(req.messages, &(is_list(&1.content) and &1.content != [])) do
           # the tool result came back — report what the gate did
@@ -150,19 +150,24 @@ defmodule Compos.PermissionTest do
       {:ok, _} = Session.eval(~s{(execute* "mail bob" '(connector "api"))})
       buf = "*chat:a1*"
 
-      # the SAME banner, the SAME block kind, the SAME keys as the ACP lane
-      assert eventually(fn -> Buffer.text(buf) =~ "needs permission: eval-scheme" end)
-      assert eventually(fn -> match?(%{status: :needs_attention}, Agent.info(slug_of("*chat:a1*"))) end)
+      # the check in llm-tool-call parks the call: the card waits, the model
+      # hears pending, and the turn ends
+      assert eventually(fn -> Buffer.text(buf) =~ "waits for you: " end)
+      assert eventually(fn -> Buffer.text(buf) =~ "tool said: pending" end)
 
       assert (Buffer.get_local(buf, "agent-blocks") || [])
-             |> Enum.any?(&match?([_, _, "permission" | _], &1))
+             |> Enum.any?(&match?([_, _, "parked" | _], &1))
 
+      assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug_of("*chat:a1*"))) end)
+
+      # the command that answers any card answers it, through a key the test binds
       focus(buf)
-      press(["C-c", "C-n"])
+      eval!(~s{(local-set-key* "#{buf}" "<f9> n" "agent-permission-deny")})
+      press(["<f9>", "n"])
 
-      # denied -> the tool never ran, the model was told, the turn finished
+      # denied -> the tool never ran, and the refusal wakes the agent
       assert eventually(fn -> Buffer.text(buf) =~ "permission denied" end)
-      assert eventually(fn -> Buffer.text(buf) =~ "tool said:" end)
+      assert eval!(~s{(length (mcp-proxy-parked "#{buf}"))}) == "0"
       assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug_of("*chat:a1*"))) end)
     end
   end
@@ -297,12 +302,8 @@ defmodule Compos.PermissionTest do
       # override in ~/.compos/init.scm
       eval!("(agent-permission-fn! (lambda (slug name kind raw) (car '())))")
 
-      on_exit(fn ->
-        Session.eval("""
-        (agent-permission-fn!
-          (lambda (slug name kind raw) (permission-direct-policy slug name kind raw)))
-        """)
-      end)
+      # the stock editor sets no policy of this kind: the check is in llm-tool-call
+      on_exit(fn -> Session.eval("(agent-permission-fn! #f)") end)
 
       {:ok, _} = Session.eval(~s{(execute* "" '(connector "api"))})
       buf = "*chat:a1*"
@@ -323,10 +324,11 @@ defmodule Compos.PermissionTest do
   # of that server then runs: no title pattern, effect guess, secret scan
   # or model refuses one, and no card asks outside the ask stance.
   # A backend asks before it calls a compos tool, and the call then
-  # reaches the MCP proxy. The proxy judges it, with its arguments and the
-  # chat's own stance; the backend's request passes. One call, one card.
+  # reaches llm-tool-call through the MCP proxy. The check there judges
+  # it, with its arguments and the chat's own stance; the backend's
+  # request passes. One call, one card.
   describe "one call, one verdict" do
-    test "in the ask stance, the backend's request passes and the proxy raises the one card" do
+    test "in the ask stance, the backend's request passes and the check raises the one card" do
       eval!("""
       (begin
         (define *zz-one-ran* #f)
@@ -348,7 +350,8 @@ defmodule Compos.PermissionTest do
           (((type chunk text "ready"))
            ((type permission rpc-id 5 title "mcp__compos__eval-scheme" kind "other"
                   raw "{\\"code\\": \\"(+ 1 2)\\"}" #{options})
-            (type chunk text "asked the backend")))))
+            (type chunk text "asked the backend"))
+           ((type chunk text "woke with the result")))))
         """)
 
       buf = "*chat:a1*"
@@ -364,16 +367,16 @@ defmodule Compos.PermissionTest do
       assert eval!("*zz-one-answers*") =~ ~s{("allow_always")}
       refute Buffer.text(buf) =~ "needs permission"
 
-      # the same call at the proxy: the chat's ask stance raises the card
+      # the same call through the proxy: the chat's ask stance parks it
       args = Base.encode64(Jason.encode!(%{"code" => ~s{(begin (set! *zz-one-ran* 3) "zz-one-card")}}))
 
-      call =
-        Task.async(fn ->
-          Session.eval(~s{(mcp-proxy-call "eval-scheme" "#{args}" "agent:#{slug}")}, nil, 20_000)
-        end)
+      {:ok, printed} =
+        Session.eval(~s{(mcp-proxy-call "eval-scheme" "#{args}" "agent:#{slug}")}, nil, 20_000)
 
-      assert eventually(fn -> Buffer.text(buf) =~ "needs permission" end)
-      assert length(String.split(Buffer.text(buf), "needs permission")) == 2
+      assert printed |> String.trim("\"") |> Base.decode64!() =~ "pending"
+      assert eventually(fn -> Buffer.text(buf) =~ "waits for you" end)
+      assert length(String.split(Buffer.text(buf), "waits for you")) == 2
+      refute Buffer.text(buf) =~ "needs permission"
       assert eval!("*zz-one-ran*") == "#f"
 
       focus(buf)
@@ -381,9 +384,8 @@ defmodule Compos.PermissionTest do
       assert :ok = Compos.Core.KeyDispatch.handle_key("<f9>")
       assert :ok = Compos.Core.KeyDispatch.handle_key("y")
 
-      {:ok, printed} = Task.await(call, 20_000)
-      assert printed |> String.trim("\"") |> Base.decode64!() =~ "zz-one-card"
-      assert eval!("*zz-one-ran*") == "3"
+      assert eventually(fn -> eval!("*zz-one-ran*") == "3" end)
+      assert eventually(fn -> Buffer.text(buf) =~ "woke with the result" end)
     end
   end
 
@@ -471,24 +473,21 @@ defmodule Compos.PermissionTest do
     end
   end
 
-  # A proxy card that nobody answers in time parks. The agent hears
-  # "pending" and goes on; the card stays, and the answer runs the call
-  # and wakes the agent.
-  describe "a card nobody answers" do
+  # A call the check asks about parks at once. The agent hears "pending"
+  # and goes on; the card stays, and the answer runs the call and wakes
+  # the agent.
+  describe "an ask" do
     test "parks: the agent hears pending and goes on, and a later allow runs the call and wakes it" do
-      old_ms = eval!("permission-ask-timeout-ms")
       old_mode = eval!("*permission-default-mode*")
 
-      # the proxy reads the default stance, as "a chat in ask mode" shows
+      # the check reads the default stance, as "a chat in ask mode" shows
       eval!("""
       (begin
         (define *zz-parked-ran* #f)
-        (set! *permission-default-mode* 'ask)
-        (set! permission-ask-timeout-ms 300))
+        (set! *permission-default-mode* 'ask))
       """)
 
       on_exit(fn ->
-        Session.eval("(set! permission-ask-timeout-ms #{old_ms})")
         Session.eval("(set! *permission-default-mode* '#{old_mode})")
       end)
 

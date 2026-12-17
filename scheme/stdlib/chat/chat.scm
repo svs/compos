@@ -703,19 +703,11 @@
                           (author (string-append "agent:" slug))
                           ;; the tool call IS this author's burst, so its end
                           ;; is where what it wrote reaches disk, and jj
-                          (run (lambda ()
-                                 (if (boundp (quote jj-with-burst))
-                                     (jj-with-burst author
-                                       (lambda () (llm-tool-call name args)))
-                                     (llm-tool-call name args))))
-                          ;; a payload the person allowed on a card the gate
-                          ;; raised for its shell command runs through that ask
-                          (code (and (equal? name "eval-scheme") (list? args)
-                                     (let ((c (plist-get args 'code))) (and (string? c) c))))
-                          (call (if (and code (boundp (quote decide-shell-take-asked!))
-                                         (decide-shell-take-asked! slug code))
-                                    (lambda () (decide-with-shell-approval code run))
-                                    run)))
+                          (call (lambda ()
+                                  (if (boundp (quote jj-with-burst))
+                                      (jj-with-burst author
+                                        (lambda () (llm-tool-call name args)))
+                                      (llm-tool-call name args)))))
                      ;; this lane sends tool results as text, and a long
                      ;; one as a reference to the file that holds it
                      (tool-result-store buf name (tool-result-text

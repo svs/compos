@@ -105,6 +105,19 @@
                     (+ tool-ms (let ((d (and (> (length b) 8) (nth 8 b)))) (if (number? d) d 0))))
               (loop (cdr bs) n tool-ms))))))
 
+;; A parked card: the call waits for the person while the agent goes on.
+;; The answer runs the call and wakes the agent (mcp-proxy-answer-parked!).
+(define (agent-show-parked! buf title)
+  (let* ((slug (agent-slug-of buf))
+         (start (agent-render! slug
+                  (string-append "\n── waits for you: " title
+                                 " ── C-c C-y allow · C-c C-n deny\n"
+                                 "  the agent goes on; your answer runs the call and wakes it\n")
+                  "agent-permission")))
+    (agent-block-push! buf start (agent-mark slug) "parked" (list title))
+    (chat-activity! buf "needs permission")
+    (when (boundp 'questions-permission-changed!) (questions-permission-changed! buf))))
+
 (define (agent-handle-event slug e)
   (let* ((buf (agent-buf slug))
          (type (plist-get e 'type)))
@@ -382,18 +395,11 @@
              (apply-verdict! verdict #f))))
 
       ;; an editor card at its deadline: its call answered the agent
-      ;; "pending", and the card waits here for the person. The answer
-      ;; runs the call and wakes the agent (mcp-proxy-answer-parked!)
+      ;; "pending", and the card waits here for the person
       ((equal? type 'permission-parked)
        (let ((title (or (plist-get e 'title) "a tool call")))
          (agent-block-drop-one! buf "permission" title)
-         (let ((start (agent-render! slug
-                        (string-append "\n── waits for you: " title
-                                       " ── C-c C-y allow · C-c C-n deny\n"
-                                       "  the agent goes on; your answer runs the call and wakes it\n")
-                        "agent-permission")))
-           (agent-block-push! buf start (agent-mark slug) "parked" (list title)))
-         (when (boundp 'questions-permission-changed!) (questions-permission-changed! buf))))
+         (agent-show-parked! buf title)))
 
       ;; nobody was watching and nobody answered — the transcript says so
       ((equal? type 'permission-timeout)
@@ -685,6 +691,8 @@
 (effects! '(write))
 (public! 'agent-answer-question!
   "(agent-answer-question! SLUG ID ANSWER) — answer the agent's pending branching question")
+(public! 'agent-show-parked!
+  "(agent-show-parked! BUF TITLE) — show the card of a parked call in the chat BUF; the agent goes on, and the answer runs the call")
 
 ;; Session and fleet APIs depend on the event coordinator above.
 (load "agent-session.scm")

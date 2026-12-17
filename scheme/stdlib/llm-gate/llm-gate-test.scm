@@ -1,8 +1,9 @@
 ;;; llm-gate-test.scm --- the direct lane's gate, concurrency, retry and request rules.
 ;;;
-;;; The gate is a security boundary: each refusal the Elixir gate made has a
-;;; check here. Elixir adds one more: no verdict at all is a denial
-;;; (permission_test.exs, tool_gate_contract_test.exs).
+;;; The gate holds a permission function of the user's own: each refusal
+;;; the Elixir gate makes has a check here. Elixir adds one more: no
+;;; verdict at all is a denial (tool_gate_contract_test.exs). The stock
+;;; check of a tool call is permission-run (agent-permissions-test.scm).
 
 (domain! 'testing)
 (effects! '(read))
@@ -156,32 +157,3 @@
       (check-false! (llm-retry-delay 3 '(503 #f) 500) "the third failure stands")
       (check-false! (llm-retry-delay 1 '(400 #f) 500) "a refusal is not retried")
       (check-equal! (llm-retry-delay 1 '(503 #f) 0) 1 "a zero base still waits one millisecond"))))
-
-;; the direct lane's stock policy, for a chat the test does not make
-(define (llm-gate-test--stock slug name kind raw)
-  (permission-check (permission-request 'direct #f name kind raw)))
-
-(deftest 'llm-gate-asks-when-the-shell-policy-asks
-  "a payload whose shell kind asks raises a card on the direct lane; the person's allow lets that payload through, once"
-  (lambda ()
-    (let ((code "(if #f (shell-command->string \"zz-edit\") 'ran)"))
-      (with-stubs
-        (list (list 'decide--shell-seen (list (list code 'edit)))
-              (list 'decide-shell-policy '((edit ask)))
-              (list 'decide-shell-gate #t)
-              (list 'decide--shell-asked '())
-              (list 'decide--shell-approved #f))
-        (lambda ()
-          ;; the stock policy: permission-check gives the shell policy's ask
-          (check-equal! (llm-tool-gate llm-gate-test--stock "zz-shell" "eval-scheme"
-                                       (json-encode (list 'code code)) (list 'code code))
-                        '(ask-permission) "the card asks")
-          (check-equal! (decide-shell-verdict code) (decide-refusal 'edit) "unapproved, the run is refused")
-          (check-true! (decide-shell-take-asked! "zz-shell" code) "the gate kept its ask for the run")
-          (check-false! (decide-shell-take-asked! "zz-shell" code) "for one run")
-          (check-false! (decide-with-shell-approval code (lambda () (decide-shell-verdict code)))
-                        "approved, the run passes")
-          (check-equal! (decide-shell-verdict code) (decide-refusal 'edit) "after it, the gate holds again")
-          (check-equal! (llm-tool-gate llm-gate-test--stock "zz-shell" "eval-scheme"
-                                       (json-encode (list 'code "(+ 1 2)")) '(code "(+ 1 2)"))
-                        'allow "no shell command, no card"))))))

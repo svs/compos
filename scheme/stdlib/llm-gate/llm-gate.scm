@@ -3,9 +3,9 @@
 ;;; The tool loop in llm.ex runs the rounds, the HTTP call and the waits.
 ;;; Every decision it makes on the way is here:
 ;;;
-;;;   llm-tool-gate        may this tool call run? It is the permission
-;;;                        chokepoint of the direct lane, and it answers the
-;;;                        intrinsic ask tool.
+;;;   llm-tool-gate        the intrinsic ask tool, and a permission
+;;;                        function of the user's own. The stock check is
+;;;                        in llm-tool-call, where every tool runs.
 ;;;   llm-read-only-tools  which tools of a turn may run side by side.
 ;;;   llm-loop-plan        the rules of one turn's tool loop: those tools, how
 ;;;                        many run at once and for how long, the round cap.
@@ -45,77 +45,24 @@
         (list 'ask-user q (llm-gate--answers (plist-get input 'answers)))
         (list 'error "ask requires a question and an answers array"))))
 
-;; POLICY is the chat's permission function (slug name kind raw), or #f for
-;; a loop that has none. The stock policy answers the whole result of
-;; permission-check, so the gate has its reason; a policy of the user's own
-;; may answer a bare symbol. Only ask and reject stop a call: any other
-;; answer allows it, as it always has. RAW is the text the policy matches
-;; its patterns against; Elixir writes it, so it stays the text the ACP
-;; lane and the always-rules have always seen.
+;; POLICY is a permission function of the user's own (slug name kind raw),
+;; set with agent-permission-fn!, or #f. The stock editor sets none: the
+;; check of every tool call is in llm-tool-call (permission-run), where the
+;; tool runs. A policy may answer a symbol or a plist with a verdict and a
+;; reason. Only ask and reject stop a call: any other answer allows it.
+;; RAW is the JSON text of the call that Elixir writes.
 (define (llm-tool-gate policy slug name raw input)
   (cond ((equal? name "ask") (llm-gate--ask-user input))
         ((not policy) 'allow)
         (else
          (let* ((r (policy slug name "tool" raw))
-                (check (and (pair? r) r))
-                (v (if check (plist-get check 'verdict) r)))
-           (cond ((eq? v 'reject) (list 'deny (llm-gate--refused slug name raw check)))
-                 ((eq? v 'ask)
-                  (llm-gate--warn slug name raw check)
-                  (llm-gate--note-shell-ask! slug name input)
-                  (list 'ask-permission))
-                 (else (llm-gate--allowed slug)
-                       ;; a call the person allowed by name runs through the
-                       ;; shell gate's ask, as an allowed card does
-                       (when (and check (boundp 'permission-final?) (permission-final? check))
-                         (llm-gate--note-shell-ask! slug name input))
-                       'allow))))))
-
-(define (llm-gate--code name input)
-  (and (equal? name "eval-scheme") (list? input)
-       (let ((code (plist-get input 'code))) (and (string? code) code))))
-
-;; One card covers the whole call. The person's allow, on a card or by a
-;; word that names the call, reaches the tool dispatch of this chat, which
-;; runs the payload through the shell gate's ask (decide-shell-take-asked!),
-;; so the shell gate does not ask again.
-(define (llm-gate--note-shell-ask! slug name input)
-  (let ((code (llm-gate--code name input)))
-    (when (and code (boundp 'decide-shell-asked!))
-      (decide-shell-asked! slug code))))
-
-;; A refusal writes its row in the chat, and the model reads the same
-;; reason, or the step's own words (the shell policy says what to use
-;; instead). Refusals that repeat stop the turn (permission-refused!).
-(define (llm-gate--refused slug name raw check)
-  (let* ((buf (and (boundp 'agent-buf) (agent-buf slug)))
-         (why (or (and check (plist-get check 'reason))
-                  (and buf (boundp 'permission-refusal-why)
-                       (report-errors "permission-refusal-why"
-                         (lambda () (permission-refusal-why buf name "tool" raw))))
-                  "the permission policy"))
-         (reply (and check (plist-get check 'reply))))
-    (when (and buf (boundp 'permission-refused!))
-      (permission-refused! buf name why))
-    (if (string? reply)
-        reply
-        (string-append "denied by policy: " why
-                       ". Do not try another way to do the same act. Ask the user what to do instead."))))
-
-(define (llm-gate--allowed slug)
-  (when (boundp 'permission-allowed!)
-    (let ((buf (and (boundp 'agent-buf) (agent-buf slug))))
-      (when buf (permission-allowed! buf)))))
-
-;; The card of this lane is the editor's own, so the lane writes the reason
-;; above it: a secret in the call is the reason the policy asks.
-(define (llm-gate--warn slug name raw check)
-  (let* ((buf (and (boundp 'agent-buf) (agent-buf slug)))
-         (why (if check
-                  (and (equal? (plist-get check 'step) 'secret) (plist-get check 'reason))
-                  (and buf (boundp 'security-gate-secret-hit) (security-gate-secret-hit name "tool" raw buf)))))
-    (when (and buf why (boundp 'permission-warn!))
-      (permission-warn! buf (string-append "security gate: " why)))))
+                (v (if (pair? r) (plist-get r 'verdict) r)))
+           (cond ((eq? v 'reject)
+                  (list 'deny (string-append "denied by policy: "
+                                             (or (and (pair? r) (plist-get r 'reason)) "the permission policy")
+                                             ". Do not try another way to do the same act. Ask the user what to do instead.")))
+                 ((eq? v 'ask) (list 'ask-permission))
+                 (else 'allow))))))
 
 ;; --- concurrency -------------------------------------------------------------
 

@@ -484,7 +484,7 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 
 (defcustom 'decide-shell-policy
   '((edit ask) (read ask) (build allow) (git allow) (jj refuse) (other allow))
-  "What each kind of shell command gets: allow, ask or refuse. Ask raises a permission card in the chat, on the MCP proxy and on the direct lane. A proxy card that nobody answers in permission-ask-timeout-ms parks, and the agent goes on. A call with no chat to ask is refused. The kinds: edit writes files, read reads or searches them, build runs the project's own build, test or format tool, git runs version control, jj is refused because jj.scm owns it, other touches no file."
+  "What each kind of shell command gets: allow, ask or refuse. Ask parks the call with a card in the chat, and the agent goes on; the answer runs the call and wakes the agent. The kinds: edit writes files, read reads or searches them, build runs the project's own build, test or format tool, git runs version control, jj is refused because jj.scm owns it, other touches no file."
   'group 'decide)
 
 (define decide--shell-primitives "shell-command->string|start-process!")
@@ -612,27 +612,6 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 (define (decide-shell-approve! code)
   "(decide-shell-approve! CODE) — let CODE through the gate's ask, in this Task"
   (set! decide--shell-approved code))
-
-;; The direct lane's approvals. Its gate asks the person before a payload
-;; whose shell command the policy asks for, and the tool loop runs the call
-;; later, on its own lane. The gate keeps (SLUG CODE) here when it asks.
-;; Only an allowed card lets the call reach the chat's tool dispatch, which
-;; takes the entry and runs that one payload through the ask.
-(define decide--shell-asked '())
-
-(define (decide-shell-asked! slug code)
-  "(decide-shell-asked! SLUG CODE) — the direct lane's gate asks the person about the payload CODE of the chat SLUG"
-  (let ((e (list slug code)))
-    (set! decide--shell-asked
-          (take (cons e (filter (lambda (x) (not (equal? x e))) decide--shell-asked)) 20))))
-
-(define (decide-shell-take-asked! slug code)
-  "(decide-shell-take-asked! SLUG CODE) — #t, once, when the gate asked the person about CODE of the chat SLUG; the entry goes"
-  (let ((e (list slug code)))
-    (and (member e decide--shell-asked)
-         (begin
-           (set! decide--shell-asked (filter (lambda (x) (not (equal? x e))) decide--shell-asked))
-           #t))))
 
 (define (decide-with-shell-approval code thunk)
   "(decide-with-shell-approval CODE THUNK) — run THUNK with the payload CODE let through the gate's ask, then put the gate back"
@@ -834,17 +813,18 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
                 (string-append ";; the shell gate ran this read as " (car plan)
                                " -- call that directly next time\n" text))))))
 
-;; tool-call-hook: #f lets the call through, a string aborts it and becomes
-;; the result the agent reads instead
+;; tool-call-hook: #f lets the call through, a string answers in its
+;; place. A read the policy refuses and the translator can say in Scheme
+;; runs as Scheme: it is an answer, not a verdict. The check of the call
+;; is permission-run's (the shell-refuse and shell-ask steps).
 (define (decide-shell-gate-hook name args)
-  "(decide-shell-gate-hook NAME ARGS) — tool-call-hook: refuse an eval-scheme payload whose shell commands decide-shell-policy refuses"
+  "(decide-shell-gate-hook NAME ARGS) — tool-call-hook: answer an eval-scheme payload that is one shell read the policy refuses with the same read in Scheme"
   (and decide-shell-gate
        (equal? name "eval-scheme")
        (let ((code (plist-get args 'code)))
          (and (string? code)
               (decide-shell-calls? code)
-              (or (decide-shell-read-answer code)
-                  (decide-shell-verdict code))))))
+              (decide-shell-read-answer code)))))
 
 ;; The text scan above reads the payload before it runs; a command the
 ;; payload builds at run time (string-append, eval, a loaded file) never

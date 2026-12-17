@@ -464,7 +464,7 @@
 ;;; PERMISSIONS.md)
 
 (define (permission-request lane buf title kind raw &optional actions)
-  "(permission-request LANE BUF TITLE KIND RAW [ACTIONS]) -- the request record that permission-check reads. LANE is acp (a backend asks before it calls a tool), proxy (mcp-proxy-call), direct (the direct lane's gate), inline (an M-o session) or any. ACTIONS, when given, are the actions the rules judge in place of the request's own"
+  "(permission-request LANE BUF TITLE KIND RAW [ACTIONS]) -- the request record that permission-check reads. LANE is tool (llm-tool-call runs the tool), acp (a backend asks before it calls a tool of its own), inline (an M-o session) or any. ACTIONS, when given, are the actions the rules judge in place of the request's own"
   (list 'lane lane 'buf buf 'title (or title "") 'kind (or kind "") 'raw (or raw "") 'actions actions))
 
 (define (permission-look req)
@@ -481,9 +481,8 @@
          (pattern (profile-denies? profile (permission--request-text req))))
     (and pattern (list 'reject (string-append "the chat's profile denies " pattern)))))
 
-;; a tool of an MCP server the chat holds: no step after this one reads it
 ;; A backend asks before it calls a tool that the editor serves, and then
-;; the call reaches mcp-proxy-call, which judges it with its arguments.
+;; the call reaches llm-tool-call, which checks it with its arguments.
 ;; The request passes, so one call gets one verdict and at most one card.
 (define (permission-step-served req)
   (and (equal? (plist-get req 'lane) 'acp)
@@ -491,13 +490,13 @@
          (and call
               (list 'allow-always
                     (string-append "the editor serves " (car call) " " (cadr call)
-                                   ", and the proxy judges the call with its arguments"))))))
+                                   ", and llm-tool-call checks the call with its arguments"))))))
 
 ;; a tool of an MCP server the chat holds: no step after this one reads it.
-;; The proxy names a tool of a server of tool-server! by its own name.
+;; llm-tool-call names a tool of a server of tool-server! by its own name.
 (define (permission-step-held req)
   (let* ((buf (plist-get req 'buf))
-         (call (if (and (equal? (plist-get req 'lane) 'proxy) (boundp (quote mcp-proxy--held-call)))
+         (call (if (and (equal? (plist-get req 'lane) 'tool) (boundp (quote mcp-proxy--held-call)))
                    (mcp-proxy--held-call buf (plist-get req 'title))
                    (permission-mcp-held-call buf (plist-get req 'title) (plist-get req 'raw)))))
     (and call (permission-mcp-decision buf call (plist-get req 'look)))))
@@ -533,10 +532,18 @@
              (and (pair? fx) (null? (filter (lambda (e) (not (member e '("pure" "read")))) fx))))
          #t)))
 
+(define (permission--served-call req)
+  "(SERVER TOOL) when the request REQ of the tool lane calls a tool of a server of tool-server!, else #f"
+  (and (equal? (plist-get req 'lane) 'tool) (boundp (quote tool-server))
+       (let ((server (tool-server (string->symbol (plist-get req 'title)))))
+         (and (not (equal? server 'compos))
+              (list (symbol->string server) (plist-get req 'title))))))
+
 (define (permission--grant-actions req)
-  "the actions of the request REQ as the person's words read them; a backend's call of an MCP tool is a tool of its server"
+  "the actions of the request REQ as the person's words read them; a call of a tool of an MCP server is a tool of its server"
   (let ((given (plist-get req 'actions))
-        (call (permission-mcp-call (plist-get req 'title) (plist-get req 'raw))))
+        (call (or (permission-mcp-call (plist-get req 'title) (plist-get req 'raw))
+                  (permission--served-call req))))
     (cond (call (list (permission-mcp-action (car call) (cadr call))))
           ((or (pair? given) (null? given)) given)
           (else (permission-request-actions (plist-get req 'title) (plist-get req 'kind) (plist-get req 'raw))))))
@@ -577,7 +584,7 @@
                        (list 'allow-always why rule)))))))
 
 (define (permission-final? check)
-  "#t when the person settled CHECK, so no model reads the call: an allow of a word or a rule that names the call, a server the chat holds, or a call the editor serves (the proxy reads it). A judge rule is not final"
+  "#t when the person settled CHECK, so no model reads the call: an allow of a word or a rule that names the call, a server the chat holds, or a call the editor serves (llm-tool-call checks it). A judge rule is not final"
   (and (member (plist-get check 'verdict) '(allow allow-always))
        (member (plist-get check 'step) '(served grants held))
        (not (equal? (plist-get (plist-get check 'rule) 'gives) 'judge))
@@ -707,8 +714,6 @@
   "(permission-request LANE BUF TITLE KIND RAW [ACTIONS]) -- the request record that permission-check reads")
 (public! 'permission-look
   "(permission-look REQUEST) -- permission-check for a caller that only looks: a notify rule writes no line")
-(public! 'permission-direct-policy
-  "(permission-direct-policy SLUG NAME KIND RAW) -- the stock policy of the direct lane: permission-check of one tool call")
 (public! 'permission-served-call
   "(permission-served-call TITLE RAW) -- (SERVER TOOL) when a backend request calls a tool that the editor serves, else #f")
 (catalog-meta! 'function "permission-served-call" 'effects '(read))
@@ -766,22 +771,164 @@
 
 (catalog-meta! 'function "allow-command-when!" 'domain 'permissions 'effects '(write))
 
-;; The direct lane's policy answers the whole result of permission-check,
-;; so the gate (llm-tool-gate) has the reason for its row and its card. The
-;; wrapper reads the policy by name, so a reload of it reaches the lane.
-(define (permission-direct-policy slug name kind raw)
-  "(permission-direct-policy SLUG NAME KIND RAW) -- the stock policy of the direct lane: permission-check of one tool call of the chat SLUG"
-  (permission-check (permission-request 'direct (agent-buf slug) name kind raw)))
+;;; --- the one check, where the tool runs ----------------------------------
+;;; llm-tool-call runs every compos tool on every lane: the MCP proxy of an
+;;; ACP agent, the tool loop of the direct lane, and the internal model. It
+;;; runs permission-run around the tool. A call with no agent behind it is
+;;; the person's own, and runs. The check reads an agent's call once:
+;;;   reject  the chat shows a row, and the agent reads why.
+;;;   ask     the call parks at once. The chat shows a card, the agent
+;;;           reads "pending" and goes on, and the person's answer runs
+;;;           the call and wakes the agent with its result.
+;;;   allow   the call runs. An allow that is not final can go to the
+;;;           judge first (security-gate.scm). The judge answers allow or
+;;;           ask, never deny.
+;;; A tool call inside an agent's eval goes through llm-tool-call too, so
+;;; the check reads it as a call of its own. A backend's own tools (its
+;;; shell, its file edits) do not reach llm-tool-call: the backend asks
+;;; for them, and agent.scm answers with the same permission-check.
 
-(llm-session-permission-fn!
-  (lambda (slug name kind raw) (permission-direct-policy slug name kind raw)))
+(define (permission--clip s n)
+  (if (> (string-length s) n) (string-append (substring s 0 n) " ...") s))
+
+(define (permission--call-raw name args)
+  "the text the check reads for the call NAME with ARGS: the code of an eval-scheme call, else the arguments as JSON"
+  (let ((code (and (equal? name "eval-scheme") (pair? args) (plist-get args 'code))))
+    (if (string? code) code (json-encode (or args '())))))
+
+(define (permission-tool-request buf name args)
+  "(permission-tool-request BUF NAME ARGS) -- the request of one call of the tool NAME with the plist ARGS, made by the agent of the chat BUF"
+  (permission-request 'tool buf name "tool" (permission--call-raw name args)))
+
+;; The calls the person allowed on a card, while they run: (AUTHOR NAME
+;; ARGS). permission-approved-run adds one, and takes it out when the call
+;; ends.
+(define *permission-approved* '())
+
+(define (permission--drop-one x xs)
+  (cond ((null? xs) '())
+        ((equal? (car xs) x) (cdr xs))
+        (else (cons (car xs) (permission--drop-one x (cdr xs))))))
+
+;; The shell gate of decide.scm reads the final shell commands again as
+;; they run. It lets through the payload that the person allowed.
+(define (permission--shell-approved args thunk)
+  (let ((code (and (pair? args) (plist-get args 'code))))
+    (if (and (string? code) (boundp (quote decide-with-shell-approval)))
+        (decide-with-shell-approval code thunk)
+        (thunk))))
+
+(define (permission-approved-run author name args-json thunk)
+  "(permission-approved-run AUTHOR NAME ARGS-JSON THUNK) -- run THUNK, the call NAME with ARGS-JSON of AUTHOR that the person allowed: the check and the shell gate let this one call through"
+  (let* ((args (json-parse args-json))
+         (e (list author name args)))
+    (set! *permission-approved* (cons e *permission-approved*))
+    (unwind-protect
+      (lambda () (permission--shell-approved args thunk))
+      (lambda () (set! *permission-approved* (permission--drop-one e *permission-approved*))))))
+
+;; what a card names: the act a rule asks about, and the rule. The tool's
+;; name alone is not enough for an answer
+(define (permission--card-title buf name raw)
+  (let ((hit (permission-decide-all (permission-request-actions name "tool" raw) (permission-context buf))))
+    (if (and hit (member (car hit) '(ask deny)))
+        (let ((a (caddr hit)))
+          (string-append (if (equal? (plist-get a 'kind) 'shell)
+                             (string-append "shell: " (permission--clip (or (plist-get a 'text) "") 200))
+                             (permission--str (plist-get a 'function)))
+                         "  (" (permission-describe-rule (cadr hit)) ")"))
+        (string-append name ": " (permission--clip (first-line raw) 200)))))
+
+;; A parked card has an id that a parent chat can answer by. A Task keeps
+;; its own copy of a global, so the time makes the id unique there too.
+(define permission--park-seq 0)
+
+(define (permission--park-id)
+  (set! permission--park-seq (+ permission--park-seq 1))
+  (string-append "p" (number->string (monotonic-ms)) "-" (number->string permission--park-seq)))
+
+(define (permission--park! buf name args check)
+  "park the call NAME with ARGS of the chat BUF: a card for the person, and pending for the agent"
+  (let* ((slug (agent-slug-of buf))
+         (raw (permission--call-raw name args))
+         (args-json (json-encode (or args '())))
+         (title (permission--card-title buf name raw))
+         (id (permission--park-id)))
+    ;; a secret in the call is the reason for the card: it goes above it
+    (when (equal? (plist-get check 'step) 'secret)
+      (when (boundp (quote security-gate--log!))
+        (security-gate--log! buf 'ask 'secret 0 (string-append name ": " (permission--clip raw 120))
+                             (plist-get check 'reason)))
+      (permission-warn! buf (string-append "security gate: " (plist-get check 'reason))))
+    (mcp-proxy--park! buf (list 'id id 'title title 'name name 'args args-json
+                                'author (current-edit-author) 'raw raw))
+    (agent-show-parked! buf title)
+    (message (string-append "agent " (or slug buf) " waits for permission: " title))
+    (when slug
+      (report-errors "ask the parent chat"
+        (lambda ()
+          (permission-ask-parent! slug (list 'rpc-id id 'title title 'kind "tool" 'raw raw
+                                             'editor #t 'parked #t 'call (list name args-json))))))
+    (decide-refusal 'pending title)))
+
+(define (permission--agent-author? author)
+  (and (string? author) (string-prefix? "agent:" author)))
+
+(define (permission-run name args run)
+  "(permission-run NAME ARGS RUN) -- the check of one tool call, where the tool runs: the result of RUN when the call may run, else what the agent reads, a refusal or pending. A call with no agent behind it runs"
+  (let ((author (current-edit-author))
+        (buf (llm-tool-buffer)))
+    (if (or (not (permission--agent-author? author))
+            (member (list author name args) *permission-approved*))
+        (run)
+        (let* ((_ (when (and buf (boundp (quote security-gate-note-read!)))
+                    (security-gate-note-read! buf name (json-encode (or args '())))))
+               (req (permission-tool-request buf name args))
+               (raw (plist-get req 'raw))
+               (check (permission-check req))
+               (verdict (plist-get check 'verdict))
+               (allowed (lambda () (when buf (permission-allowed! buf)))))
+          (cond
+            ;; one row in the chat says why; refusals that repeat stop the turn
+            ((equal? verdict 'reject)
+             (when buf
+               (permission-refused! buf (string-append name ": " (permission--clip (first-line raw) 120))
+                                    (plist-get check 'reason)))
+             (or (plist-get check 'reply)
+                 (string-append "refused: " (plist-get check 'reason)
+                                ". Do not try another way to do the same act. Ask the user what to do instead.")))
+            ((and (equal? verdict 'ask) buf) (permission--park! buf name args check))
+            ;; an agent with no chat, such as an MCP client of its own: an
+            ;; ask has nobody to answer it, and the honest answer is no
+            ((equal? verdict 'ask)
+             (string-append "refused: " (plist-get check 'reason)
+                            ". No chat shows this call, so nobody can allow it. Ask the user to run it."))
+            ;; the person settled it: no model reads it
+            ((permission-final? check)
+             (allowed)
+             (permission--shell-approved args run))
+            ((and buf (boundp (quote security-gate-should-judge?))
+                  (security-gate-should-judge? buf name "tool" raw verdict))
+             (let ((res (security-gate-judge buf name "tool" raw)))
+               (if (equal? (plist-get res 'verdict) 'allow)
+                   (begin (allowed) (run))
+                   ;; a model never refuses: its doubt becomes a card with its reason
+                   (begin (permission-warn! buf (string-append "security gate: " (or (plist-get res 'reason) "")))
+                          (permission--park! buf name args check)))))
+            (else (allowed) (run)))))))
+
+(public! 'permission-run
+  "(permission-run NAME ARGS RUN) -- the check of one tool call where the tool runs: run it, park it for the person, or refuse it")
+(public! 'permission-tool-request
+  "(permission-tool-request BUF NAME ARGS) -- the request of one tool call of the agent of the chat BUF, for permission-check")
+(catalog-meta! 'function "permission-tool-request" 'effects '(pure))
+(public! 'permission-approved-run
+  "(permission-approved-run AUTHOR NAME ARGS-JSON THUNK) -- run THUNK, a call the person allowed on a card, through the check")
+(catalog-meta! 'function "permission-run" 'effects '(write execute))
+(catalog-meta! 'function "permission-approved-run" 'effects '(write execute))
 
 (defcustom 'permission-timeout-ms 120000
   "Auto-deny an unanswered permission after this long, in chats no window shows."
-  'group 'chat 'type 'integer)
-
-(defcustom 'permission-ask-timeout-ms 30000
-  "Park a permission card the editor raised itself, such as the shell gate's ask, when nobody answers it in this long. The agent hears pending and goes on; the card waits for the person, and the answer runs the call and wakes the agent."
   'group 'chat 'type 'integer)
 
 (define (agent-arm-permission-deadline! slug)
@@ -1029,24 +1176,15 @@
                     (not (and (pair? rule) (equal? (plist-get rule 'gives) 'notify)))
                     #t))))))
 
-(define (permission-ask-ms slug name args-json)
-  "how long an editor card in the chat SLUG waits: longer when its parent can answer, which takes a turn"
-  (if (ignore-errors
-        (lambda () (permission-parent-allows? slug (list 'editor #t 'call (list name args-json)))))
-      (max permission-ask-timeout-ms permission-timeout-ms)
-      permission-ask-timeout-ms))
-
 (define (permission-ask-parent! slug e)
   "keep the request E of the chat SLUG, and wake the parent that may answer it"
   (let* ((buf (agent-buf slug))
          (rpc (plist-get e 'rpc-id))
          (raw (or (plist-get e 'raw) ""))
-         ;; two waiting calls with one text cannot be told apart: the user answers
-         (calls (filter (lambda (c) (equal? (car c) raw))
-                        (or (buffer-local-value 'permission-proxy-calls buf) '())))
+         ;; a parked call carries its tool and arguments (permission-run)
          (ask (list 'rpc-id rpc 'title (plist-get e 'title) 'kind (or (plist-get e 'kind) "")
                     'raw raw 'editor (and (plist-get e 'editor) #t)
-                    'call (and (pair? calls) (null? (cdr calls)) (cdr (car calls)))))
+                    'parked (and (plist-get e 'parked) #t) 'call (plist-get e 'call)))
          (old (or (buffer-local-value 'permission-asks buf) '())))
     (desktop-skip! buf 'permission-asks)
     (buffer-set-local! buf 'permission-asks
@@ -1074,17 +1212,23 @@
            (error "child-permission-answer!: the answer is 'allow or 'deny"))
           ((not (and caller (equal? (subagent-parent slug) caller)))
            (error "child-permission-answer!: only the chat that spawned this one answers for it"))
-          ((not (and perm ask (equal? (plist-get perm 'rpc-id) rpc)))
+          ((not (and ask (if (plist-get ask 'parked)
+                             (find (lambda (p) (equal? (plist-get p 'id) rpc)) (mcp-proxy-parked (agent-buf slug)))
+                             (and perm (equal? (plist-get perm 'rpc-id) rpc)))))
            (error "child-permission-answer!: that request does not wait now"))
           ((and allow? (not (permission-parent-allows? slug ask)))
            (error "child-permission-answer!: you would have to ask for this call yourself, so the user answers it")))
     (let* ((want (if allow? "allow_once" "reject_once"))
-           (opt (find (lambda (o) (equal? (nth 2 o) want)) (plist-get perm 'options)))
+           (opt (and perm (find (lambda (o) (equal? (nth 2 o) want)) (plist-get perm 'options))))
            (buf (agent-buf slug)))
-      ;; no once option: allowing would grant more than one call
-      (when (and allow? (not opt))
-        (error "child-permission-answer!: this request cannot be allowed once, so the user answers it"))
-      (agent-permission-respond! slug rpc (if opt (car opt) #f))
+      (if (plist-get ask 'parked)
+          ;; a parked call runs once, and its result wakes the child
+          (mcp-proxy-answer-parked! slug answer rpc)
+          (begin
+            ;; no once option: allowing would grant more than one call
+            (when (and allow? (not opt))
+              (error "child-permission-answer!: this request cannot be allowed once, so the user answers it"))
+            (agent-permission-respond! slug rpc (if opt (car opt) #f))))
       (let ((start (agent-render! slug
                      (string-append (if allow? "allowed once" "denied") " by the parent chat: "
                                     (plist-get ask 'title) "\n")

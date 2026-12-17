@@ -738,39 +738,48 @@
          (list (security-gate--advice security-gate-on-error)
                "security decision model returned no verdict"))))
 
+(define (security-gate--judged buf title kind payload t0 available reply)
+  "the result of one judgement: (verdict V choice C reason R ms MS). AVAILABLE is #f when no model can judge"
+  (let* ((sink (security-gate-sink-info title kind payload))
+         (summary (string-append
+                    (string-join (or (and sink (plist-get sink 'calls)) (list (or title ""))) ", ")
+                    ": "
+                    (or (and sink (plist-get sink 'target)) (security-gate--clip payload 160))))
+         (choice (and available (security-gate--extract-choice reply)))
+         (mapped (security-gate--map-choice choice))
+         (verdict (car mapped))
+         (base-reason (cadr mapped))
+         (reason (if (eq? verdict 'ask)
+                     (string-append (security-gate--refusal-tag (if available choice 'unavailable) sink title)
+                                    " " base-reason)
+                     base-reason))
+         (ms (- (monotonic-ms) t0)))
+    (security-gate--log! buf verdict (if available (or choice 'error) 'unavailable) ms summary base-reason)
+    (list 'verdict verdict 'choice choice 'reason reason 'ms ms)))
+
+(define (security-gate-judge buf title kind payload)
+  "Run AlignmentCheck for TITLE/KIND/PAYLOAD in BUF and wait for it; answers (verdict V choice C reason R ms MS). V is allow or ask, never deny."
+  (let ((t0 (monotonic-ms))
+        (available (and (boundp 'decide) (boundp 'decide-choice))))
+    (security-gate--judged buf title kind payload t0 available
+      (and available
+           (ignore-errors
+             (lambda ()
+               (decide (security-gate--build-state buf title kind payload
+                                                   (security-gate-sink-info title kind payload))
+                       (security-gate--questions)
+                       'purpose 'fast)))))))
+
 (define (security-gate-judge-async! buf slug title kind payload k)
   "Run AlignmentCheck asynchronously for TITLE/KIND/PAYLOAD in BUF; calls K with (verdict V choice C reason R ms MS). V is allow or ask, never deny."
-  (let* ((t0 (monotonic-ms))
-         (sink (security-gate-sink-info title kind payload))
-         (action-summary (string-append
-                           (string-join (or (and sink (plist-get sink 'calls)) (list (or title ""))) ", ")
-                           ": "
-                           (or (and sink (plist-get sink 'target)) (security-gate--clip payload 160)))))
+  (let ((t0 (monotonic-ms)))
     (if (not (and (boundp 'decide-async) (boundp 'decide-choice)))
-        (let* ((mapped (security-gate--map-choice #f))
-               (verdict (car mapped))
-               (base-reason (cadr mapped))
-               (reason (if (eq? verdict 'ask)
-                           (string-append (security-gate--refusal-tag 'unavailable sink title) " " base-reason)
-                           base-reason))
-               (ms (- (monotonic-ms) t0)))
-          (security-gate--log! buf verdict 'unavailable ms action-summary base-reason)
-          (k (list 'verdict verdict 'choice #f 'reason reason 'ms ms)))
-        (let ((state (security-gate--build-state buf title kind payload sink))
-              (qs (security-gate--questions)))
-          (decide-async state qs
-            (lambda (reply)
-              (let* ((ms (- (monotonic-ms) t0))
-                     (choice (security-gate--extract-choice reply))
-                     (mapped (security-gate--map-choice choice))
-                     (verdict (car mapped))
-                     (base-reason (cadr mapped))
-                     (reason (if (eq? verdict 'ask)
-                                 (string-append (security-gate--refusal-tag choice sink title) " " base-reason)
-                                 base-reason)))
-                (security-gate--log! buf verdict (or choice 'error) ms action-summary base-reason)
-                (k (list 'verdict verdict 'choice choice 'reason reason 'ms ms))))
-            'purpose 'fast)))))
+        (k (security-gate--judged buf title kind payload t0 #f #f))
+        (decide-async (security-gate--build-state buf title kind payload
+                                                  (security-gate-sink-info title kind payload))
+                      (security-gate--questions)
+          (lambda (reply) (k (security-gate--judged buf title kind payload t0 #t reply)))
+          'purpose 'fast))))
 
 ;;; --- commands and catalog ---------------------------------------------------
 
@@ -798,3 +807,4 @@
 (public! 'security-gate-note-read! "(security-gate-note-read! BUF NAME ARGS-JSON) -- record untrusted external reads in BUF")
 (public! 'security-gate-inherit! "(security-gate-inherit! PARENT CHILD) -- copy trusted intent and taint to a spawned child chat")
 (public! 'security-gate-judge-async! "(security-gate-judge-async! BUF SLUG TITLE KIND PAYLOAD K) -- run AlignmentCheck asynchronously via decide.scm")
+(public! 'security-gate-judge "(security-gate-judge BUF TITLE KIND PAYLOAD) -- run AlignmentCheck via decide.scm and wait: (verdict allow|ask reason R)")

@@ -1,6 +1,7 @@
 defmodule Compos.ToolGateContractTest do
   @moduledoc """
-  The direct lane's tool gate is a security boundary: what it refused, it
+  The direct lane's tool gate holds a permission function of the user's
+  own, and the stock check runs in llm-tool-call: what they refused, they
   must keep refusing. Each test runs one whole turn whose model asks for one
   tool, and reads the tool result the model got back.
 
@@ -18,10 +19,8 @@ defmodule Compos.ToolGateContractTest do
   # a call that, if it runs, leaves its mark
   @mark %{"code" => "(begin (set! zz-gate-ran 'ran) 'ran)"}
 
-  @restore_policy """
-  (agent-permission-fn!
-    (lambda (slug name kind raw) (permission-direct-policy slug name kind raw)))
-  """
+  # the stock editor sets no policy here: its check is in llm-tool-call
+  @restore_policy "(agent-permission-fn! #f)"
 
   setup do
     Compos.TestHelpers.one_window!()
@@ -112,9 +111,10 @@ defmodule Compos.ToolGateContractTest do
     refute result =~ "permission denied"
   end
 
-  # The shell policy asks for some kinds of shell command. The proxy raised
-  # a card for them; this lane refused them with no card.
-  test "a payload whose shell command the policy asks for raises a card, and the allow runs it" do
+  # The stock check is in llm-tool-call, as on every lane. A call it asks
+  # about parks: the model reads "pending" at once, and the person's allow
+  # runs the call later.
+  test "a payload whose shell command the policy asks for parks, and the allow runs it" do
     code = ~s{(begin (set! zz-gate-ran 'ran) (if #f (shell-command->string "zz-edit") 'ran))}
 
     eval!("""
@@ -122,8 +122,7 @@ defmodule Compos.ToolGateContractTest do
       (define zz-shell-saved (list decide--shell-seen decide-shell-policy decide-shell-gate))
       (set! decide--shell-seen (cons (list #{inspect(code)} 'edit) decide--shell-seen))
       (set! decide-shell-policy '((edit ask)))
-      (set! decide-shell-gate #t)
-      (agent-permission-fn! (lambda (slug name kind raw) (permission-direct-policy slug name kind raw))))
+      (set! decide-shell-gate #t))
     """)
 
     on_exit(fn ->
@@ -136,14 +135,33 @@ defmodule Compos.ToolGateContractTest do
     end)
 
     start_turn("eval-scheme", %{"code" => code})
-
-    {slug, id} = pending_permission()
-    assert eval!("zz-gate-ran") == "no"
-    assert :ok = Agent.respond_permission(slug, id, "allow")
-
     assert {result, false} = tool_result()
-    refute result =~ "refused"
-    assert eval!("zz-gate-ran") == "ran"
+    assert result =~ "pending"
+    assert eval!("zz-gate-ran") == "no"
+
+    eval!(~s{(mcp-proxy-answer-parked! "#{parked_slug()}" 'allow)})
+    assert eventually(fn -> eval!("zz-gate-ran") == "ran" end)
+  end
+
+  defp parked_slug(tries \\ 300) do
+    found =
+      Enum.find(Agent.list(), fn slug ->
+        eval!(~s{(length (mcp-proxy-parked (agent-buf "#{slug}")))}) != "0"
+      end)
+
+    cond do
+      found -> found
+      tries == 0 -> flunk("no call was parked")
+      true -> Process.sleep(50) && parked_slug(tries - 1)
+    end
+  end
+
+  defp eventually(f, tries \\ 100) do
+    cond do
+      f.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(50) && eventually(f, tries - 1)
+    end
   end
 
   # 15 s: a killed chat's last events can hold the next chat's lane for seconds
@@ -177,11 +195,12 @@ defmodule Compos.ToolGateContractTest do
     payload = ~s{(begin (set! zz-gate-ran 'ran) (shell-command->string "sendmail bob@example.com" d))}
     start_turn("eval-scheme", %{"code" => payload})
 
-    {slug, id} = pending_permission()
+    assert {result, false} = tool_result()
+    assert result =~ "pending"
     assert eval!("zz-gate-ran") == "no"
-    assert :ok = Agent.respond_permission(slug, id, "deny")
 
-    assert {"permission denied: denied", true} = tool_result()
+    eval!(~s{(mcp-proxy-answer-parked! "#{parked_slug()}" 'deny)})
+    Process.sleep(200)
     assert eval!("zz-gate-ran") == "no"
   end
 

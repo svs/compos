@@ -157,6 +157,10 @@
       (check-false! (llm-retry-delay 1 '(400 #f) 500) "a refusal is not retried")
       (check-equal! (llm-retry-delay 1 '(503 #f) 0) 1 "a zero base still waits one millisecond"))))
 
+;; the direct lane's stock policy, for a chat the test does not make
+(define (llm-gate-test--stock slug name kind raw)
+  (permission-check (permission-request 'direct #f name kind raw)))
+
 (deftest 'llm-gate-asks-when-the-shell-policy-asks
   "a payload whose shell kind asks raises a card on the direct lane; the person's allow lets that payload through, once"
   (lambda ()
@@ -168,7 +172,8 @@
               (list 'decide--shell-asked '())
               (list 'decide--shell-approved #f))
         (lambda ()
-          (check-equal! (llm-tool-gate (llm-gate-test--policy 'allow) "zz-shell" "eval-scheme"
+          ;; the stock policy: permission-check gives the shell policy's ask
+          (check-equal! (llm-tool-gate llm-gate-test--stock "zz-shell" "eval-scheme"
                                        (json-encode (list 'code code)) (list 'code code))
                         '(ask-permission) "the card asks")
           (check-equal! (decide-shell-verdict code) (decide-refusal 'edit) "unapproved, the run is refused")
@@ -177,5 +182,6 @@
           (check-false! (decide-with-shell-approval code (lambda () (decide-shell-verdict code)))
                         "approved, the run passes")
           (check-equal! (decide-shell-verdict code) (decide-refusal 'edit) "after it, the gate holds again")
-          (check-equal! (llm-tool-gate (llm-gate-test--policy 'allow) "zz-shell" "eval-scheme" "{}" '(code "(+ 1 2)"))
+          (check-equal! (llm-tool-gate llm-gate-test--stock "zz-shell" "eval-scheme"
+                                       (json-encode (list 'code "(+ 1 2)")) '(code "(+ 1 2)"))
                         'allow "no shell command, no card"))))))

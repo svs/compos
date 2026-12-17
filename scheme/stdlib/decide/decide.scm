@@ -328,11 +328,12 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 ;;
 ;; - The permission verbs. A tool call, a command or a shell line whose
 ;;   text names an act that cannot be taken back stops to ask, whatever
-;;   the chat's stance. permit? in agent-permissions.scm asks
-;;   permission-denied-verb?.
+;;   the chat's stance. permission-check in agent-permissions.scm
+;;   asks permission-denied-verb?.
 ;; - The shell gate. The shell commands inside an eval-scheme payload.
 ;;   decide recognises what they are for, and decide-shell-policy says
-;;   what each kind gets. No list of literal commands: a build is a build
+;;   what each kind gets. permission-check reads it in two steps:
+;;   shell-refuse and shell-ask. No list of literal commands: a build is a build
 ;;   however it is spelled.
 ;; - The words of every refusal, (decide-refusal KIND [DETAIL]), so the
 ;;   agent reads one voice and is told what to do next.

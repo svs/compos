@@ -20,9 +20,7 @@ defmodule Compos.ToolGateContractTest do
 
   @restore_policy """
   (agent-permission-fn!
-    (lambda (slug name kind raw)
-      (let* ((buf (agent-buf slug)) (v (permit? buf name kind raw)))
-        (cond ((equal? v 'reject) 'reject) ((equal? v 'ask) 'ask) (else 'allow)))))
+    (lambda (slug name kind raw) (permission-direct-policy slug name kind raw)))
   """
 
   setup do
@@ -125,7 +123,7 @@ defmodule Compos.ToolGateContractTest do
       (set! decide--shell-seen (cons (list #{inspect(code)} 'edit) decide--shell-seen))
       (set! decide-shell-policy '((edit ask)))
       (set! decide-shell-gate #t)
-      (agent-permission-fn! (lambda (slug name kind raw) 'allow)))
+      (agent-permission-fn! (lambda (slug name kind raw) (permission-direct-policy slug name kind raw))))
     """)
 
     on_exit(fn ->

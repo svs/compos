@@ -501,29 +501,28 @@
           (else (loop (cdr os))))))
 
 ;; One transport, one decision: an M-o session answers a permission the
-;; way a chat does, through permit? under the document's stance. The
-;; document has no pane for a card, so an ask is a y-or-n question in the
-;; minibuffer, and a refusal says why in the echo area.
+;; way a chat does, through permission-check under the document's stance.
+;; The document has no pane for a card, so an ask is a y-or-n question in
+;; the minibuffer, and a refusal says why in the echo area.
+(define (llm-inline-permission-check buf event)
+  (permission-check (permission-request 'inline buf
+                                        (or (plist-get event 'title) "")
+                                        (or (plist-get event 'kind) "")
+                                        (or (plist-get event 'raw) ""))))
+
 (define (llm-inline-permission-verdict buf event)
-  (permit? buf
-           (or (plist-get event 'title) "")
-           (or (plist-get event 'kind) "")
-           (or (plist-get event 'raw) "")))
+  (plist-get (llm-inline-permission-check buf event) 'verdict))
 
 (define (llm-inline-permission! id event)
   (let* ((buf (llm-inline--doc id))
          (rpc (plist-get event 'rpc-id))
-         (verdict (llm-inline-permission-verdict buf event)))
+         (check (llm-inline-permission-check buf event))
+         (verdict (plist-get check 'verdict)))
     (when rpc
       (cond ((equal? verdict 'reject)
              (agent-permission-respond! id rpc (llm-inline--option event "reject"))
-             (message (string-append "refused: " (or (plist-get event 'title) "a tool call") " ("
-                                     (or (report-errors "permission-refusal-why"
-                                           (lambda () (permission-refusal-why buf (or (plist-get event 'title) "")
-                                                                              (or (plist-get event 'kind) "")
-                                                                              (or (plist-get event 'raw) ""))))
-                                         "the permission policy")
-                                     ")")))
+             (message (string-append "refused: " (or (plist-get event 'title) "a tool call")
+                                     " (" (or (plist-get check 'reason) "the permission policy") ")")))
             ((equal? verdict 'ask)
              (y-or-n (string-append "Allow " (or (plist-get event 'title) "this") "?")
                (lambda () (agent-permission-respond! id rpc (llm-inline--allow-option event)))

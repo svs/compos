@@ -525,7 +525,7 @@ defmodule Compos.AgentTest do
     assert_receive {:backend_event, permission}, 1_000
     assert Backend.event_type(permission) == "permission"
     assert Backend.plist_get(permission, "rpc-id") == 93
-    assert Backend.plist_get(permission, "title") == "eval-scheme"
+    assert Backend.plist_get(permission, "title") == "mcp__compos__eval-scheme"
     assert Backend.plist_get(permission, "kind") == "tool"
     assert Backend.plist_get(permission, "raw") =~ "(buffer-list)"
 

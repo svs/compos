@@ -299,7 +299,7 @@
              (agent-block-drop-open-questions! buf)
              (agent-block-answer-question! buf qid ans))))
 
-      ;; the policy decides, not the backend: approvals are invisible
+      ;; permission-check decides, not the backend: approvals are invisible
       ;; (the tool just runs), denials and asks are recorded
       ((equal? type 'permission)
        (let* ((title (plist-get e 'title))
@@ -309,11 +309,10 @@
               ;; by its policy, which said ask: only the user answers it.
               ;; A policy that fails asks the user: the backend sends a
               ;; request once, and an unanswered one hangs the turn
-              (verdict (if (plist-get e 'editor)
-                           'ask
-                           (or (report-errors (string-append "permit? " title)
-                                 (lambda () (permit? buf title kind raw)))
-                               'ask)))
+              (check (and (not (plist-get e 'editor))
+                          (report-errors (string-append "permission-check " title)
+                            (lambda () (permission-check (permission-request 'acp buf title kind raw))))))
+              (verdict (if check (plist-get check 'verdict) 'ask))
               (apply-verdict!
                 (lambda (v reason)
                   (cond
@@ -328,11 +327,10 @@
                     ((member v '(reject deny))
                      (agent-answer-permission! slug "reject_once" "reject" #t)
                      (permission-refused! buf title
-                       (if (and (string? reason) (not (equal? reason "")))
-                           (string-append "security gate: " reason)
-                           (or (report-errors "permission-refusal-why"
-                                 (lambda () (permission-refusal-why buf title kind raw)))
-                               "the permission policy"))))
+                       (cond ((and (string? reason) (not (equal? reason "")))
+                              (string-append "security gate: " reason))
+                             (check (plist-get check 'reason))
+                             (else "the permission policy"))))
                     ;; a hidden chat has no pane for a card: its document's frame
                     ;; gets the question in the minibuffer, and the answer is the
                     ;; same answer C-c C-y or C-c C-n would give
@@ -347,9 +345,8 @@
                       ;; lane writes its own reason
                       (when (boundp (quote permission-warn!))
                         (let ((why (cond ((string? reason) reason)
-                                         ((plist-get e 'editor) #f)
-                                         ((boundp (quote security-gate-secret-hit))
-                                          (security-gate-secret-hit title kind raw buf))
+                                         ((and check (equal? (plist-get check 'step) 'secret))
+                                          (plist-get check 'reason))
                                          (else #f))))
                           (when why (permission-warn! buf (string-append "security gate: " why)))))
                       ;; what was asked, kept for the answer: the backend's pending
@@ -373,7 +370,9 @@
                       (report-errors "ask the parent chat"
                         (lambda () (permission-ask-parent! slug e)))
                       (message (string-append "agent " slug " needs permission: " title)))))))
-         (if (and (not (plist-get e 'editor))
+         ;; a call the editor serves is judged where it runs, by the proxy
+         (if (and check
+                  (not (equal? (plist-get check 'step) 'served))
                   (boundp (quote security-gate-should-judge?))
                   (security-gate-should-judge? buf title kind raw verdict))
              (security-gate-judge-async! buf slug title kind raw

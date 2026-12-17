@@ -29,7 +29,7 @@
 ;; EFFECTS is the tool's side-effect declaration for the permission
 ;; policy: a list with one level (pure, read, write, destroy) plus
 ;; modifiers (external, execute, spend, display). The catalog entry carries it,
-;; and permit? reads it from there.
+;; and permission-check reads it from there.
 (define (define-tool! name description params handler &optional effects)
   (set! *llm-tools* (alist-put *llm-tools* name (list 'description description 'params params 'handler handler
                            'effects (or effects '(unknown)))))
@@ -2389,22 +2389,24 @@ a command's stamp is the stamp of the procedure it binds"
       (buffer-set-local! chat 'permission-grant-scope #f)
       (permission-grant-for! chat (mcp-proxy--actions slug name args-json raw) scope))))
 
+(define (mcp-proxy--code-actions code)
+  "the actions the rule engine judges for the eval-scheme payload CODE: each Scheme call and each shell command; the payload whole when it does not read"
+  (let ((forms (and (string? code) (ignore-errors (lambda () (scheme-read code))))))
+    (if (pair? forms)
+        (let* ((cmds (mcp-proxy--shell-commands forms))
+               (kind (and (pair? cmds) (decide--shell-kind-seen code)))
+               (names (let dedupe ((ns (mcp-proxy--refs forms)) (out '()))
+                        (cond ((null? ns) (reverse out))
+                              ((member (car ns) out) (dedupe (cdr ns) out))
+                              (else (dedupe (cdr ns) (cons (car ns) out)))))))
+          ;; only a shell command carries text: a pattern rule reads shell commands
+          (append (map (lambda (n) (permission-call-action n #f)) names)
+                  (map (lambda (c) (permission-shell-action c kind)) cmds)))
+        (list (permission-tool-action "eval-scheme" #f)))))
+
 (define (mcp-proxy--actions slug name args-json raw)
-  "the actions the rule engine judges for one proxied call: each Scheme call and shell command of an eval-scheme payload, else the tool itself; none for a read-only eval"
-  (let* ((code (and (equal? name "eval-scheme") (mcp-proxy--code args-json)))
-         (forms (and code (ignore-errors (lambda () (scheme-read code))))))
-    (cond ((equal? name "eval-scheme-read") '())
-          ((pair? forms)
-           (let* ((cmds (mcp-proxy--shell-commands forms))
-                  (kind (and (pair? cmds) (decide--shell-kind-seen code)))
-                  (names (let dedupe ((ns (mcp-proxy--refs forms)) (out '()))
-                           (cond ((null? ns) (reverse out))
-                                 ((member (car ns) out) (dedupe (cdr ns) out))
-                                 (else (dedupe (cdr ns) (cons (car ns) out)))))))
-             ;; only a shell command carries text: a pattern rule reads shell commands
-             (append (map (lambda (n) (permission-call-action n #f)) names)
-                     (map (lambda (c) (permission-shell-action c kind)) cmds))))
-          (else (list (permission-tool-action name #f))))))
+  "the actions the rule engine judges for one proxied call: the actions of permission-request-actions for the call"
+  (permission-request-actions name "tool" (or (and (equal? name "eval-scheme") (mcp-proxy--code args-json)) raw)))
 
 (define (mcp-proxy--refs x)
   "every global name the read payload X mentions outside quoted data: the heads of calls, and the names passed as values, so (map buffer-kill! xs) names buffer-kill!"
@@ -2433,16 +2435,6 @@ a command's stamp is the stamp of the procedure it binds"
           (with-call-gate (filter (lambda (g) (not (member (car g) named))) gate)
                           (append (map car judged) (permission-call-trust ctx))
                           thunk)))))
-
-(define (mcp-proxy--engine-verdict slug name args-json raw)
-  "deny, ask or allow-always from the rule engine, or #f when no rule speaks; a notify rule allows and tells the chat"
-  (let* ((buf (and slug (agent-info slug) (agent-buf slug)))
-         (hit (permission-decide-all (mcp-proxy--actions slug name args-json raw) (permission-context buf))))
-    (and hit
-         (cond ((equal? (car hit) 'deny) 'deny)
-               ((equal? (car hit) 'ask) 'ask)
-               (else (when (equal? (car hit) 'notify) (permission-notify! buf (cadr hit) (caddr hit)))
-                     'allow-always)))))
 
 (define (mcp-proxy--refused raw verdict)
   (base64-encode
@@ -2745,39 +2737,14 @@ a command's stamp is the stamp of the procedure it binds"
          (let ((code (plist-get args 'code)))
            (and (string? code) code)))))
 
-;; The shell gate's ask. A payload permit? lets through still stops here
-;; when decide-shell-policy asks for its kind of shell command; a refusal
-;; from permit? stays a refusal.
-(define (mcp-proxy--shell-ask name args-json verdict)
-  (if (and (member verdict '(allow allow-always))
-           (equal? name "eval-scheme")
-           (boundp (quote decide-shell-asks?))
-           (decide-shell-asks? (mcp-proxy--code args-json)))
-      'ask
-      verdict))
-
-;; The shell gate's refusal. A kind the policy refuses stays refused
-;; whatever the permission mode or an Always granted: the ask above only
-;; turns an allow into an ask, so without this a refuse let the call run.
+;; The kind of shell command a denied card names: the refusal then says
+;; what to use instead (decide-refusal).
 (define (mcp-proxy--shell-kind name args-json)
   "(mcp-proxy--shell-kind NAME ARGS-JSON) — the kind of shell command (read, edit, ...) an eval-scheme call runs, or #f"
   (and (equal? name "eval-scheme")
        (boundp (quote decide-shell-verdict))
        (let ((code (mcp-proxy--code args-json)))
          (and code (decide-shell-calls? code) (decide--shell-kind-seen code)))))
-
-(define (mcp-proxy--shell-refusal name args-json &optional slug)
-  (and (equal? name "eval-scheme")
-       (boundp (quote decide-shell-verdict))
-       decide-shell-gate
-       (let ((code (mcp-proxy--code args-json)))
-         (and code
-              (decide-shell-calls? code)
-              (let* ((kind (decide--shell-kind-seen code))
-                     (chat (and slug (agent-info slug) (agent-buf slug)))
-                     (rule (and kind (decide--shell-rule kind (permission-context chat)))))
-                (and rule (equal? (cadr rule) 'refuse)
-                     (decide-refusal kind)))))))
 
 (define (mcp-proxy--security-judge slug name args-json author raw)
   (let* ((token (eval-defer!))
@@ -2797,30 +2764,25 @@ a command's stamp is the stamp of the procedure it binds"
              (mcp-proxy--ask-with-token token slug name args-json author raw))))))
     'pending))
 
+(define (mcp-proxy--check slug name args-json &optional look)
+  "the permission-check of one proxied call of the chat SLUG, under that chat's own stance and profile. LOOK: a notify rule writes no line"
+  (let* ((buf (and slug (agent-info slug) (agent-buf slug)))
+         (payload (or (and (equal? name "eval-scheme") (mcp-proxy--code args-json))
+                      (mcp-proxy--call-text name args-json)))
+         (req (permission-request 'proxy buf name "tool" payload)))
+    (if look (permission-look req) (permission-check req))))
+
 (define (mcp-proxy--verdict slug name args-json raw)
-  "allow, allow-always, ask or a refusal for one proxied call of the chat SLUG"
-  (cond
-    ;; the rule engine: every rule, at every scope
-    ((mcp-proxy--engine-verdict slug name args-json raw))
-    (else (mcp-proxy--shell-ask name args-json
-            (permit? #f name "tool"
-                     (or (and (equal? name "eval-scheme")
-                              (mcp-proxy--code args-json))
-                         raw))))))
+  "allow-always, ask or reject for one proxied call of the chat SLUG"
+  (plist-get (mcp-proxy--check slug name args-json) 'verdict))
 
 (define (mcp-proxy-would-run? slug name args-json)
   "#t when the chat SLUG could make this call unasked. A notify rule answers #f: it tells the user, and this only looks"
-  (let* ((raw (mcp-proxy--call-text name args-json))
-         (buf (agent-buf slug))
-         (held (mcp-proxy--held-call buf name))
-         (hit (permission-decide-all (mcp-proxy--actions slug name args-json raw)
-                                     (permission-context buf))))
-    (if held
-        (and (equal? (permission-mcp-verdict buf held) 'allow-always) #t)
-        (and (not (and hit (equal? (car hit) 'notify)))
-             (not (mcp-proxy--shell-refusal name args-json slug))
-             (member (mcp-proxy--verdict slug name args-json raw) '(allow allow-always))
-             #t))))
+  (let* ((c (mcp-proxy--check slug name args-json #t))
+         (rule (plist-get c 'rule)))
+    (and (member (plist-get c 'verdict) '(allow allow-always))
+         (not (and (pair? rule) (equal? (plist-get rule 'gives) 'notify)))
+         #t)))
 
 (define (mcp-proxy--held-call buf name)
   "(SERVER TOOL) when NAME is a tool of a server the editor serves besides compos and the chat BUF holds that server, else #f"
@@ -2830,6 +2792,17 @@ a command's stamp is the stamp of the procedure it binds"
          (permission-mcp-held? buf server)
          (list (symbol->string server) name))))
 
+;; what the agent reads for a refusal: the step's own words when it has
+;; them (the shell policy says what to use instead), else the policy's
+(define (mcp-proxy--refusal check raw)
+  (let ((reply (plist-get check 'reply)))
+    (if (string? reply)
+        (base64-encode reply)
+        (mcp-proxy--refused raw (plist-get check 'verdict)))))
+
+;; One proxied call: permission-check gives the verdict, and this lane
+;; carries it out. A read the shell gate refuses and can say in Scheme
+;; runs as Scheme first; it is an answer, not a verdict.
 (define (mcp-proxy-call name args-b64 &optional author)
   (let* ((args-json (base64-decode args-b64))
          (raw (mcp-proxy--call-text name args-json))
@@ -2840,37 +2813,31 @@ a command's stamp is the stamp of the procedure it binds"
                    (agent-slug-of (current-buffer))))
          (buf (and slug (agent-info slug) (agent-buf slug)))
          (payload (or (and (equal? name "eval-scheme") (mcp-proxy--code args-json)) raw))
-         ;; a tool of a server the chat holds: only a rule that names it reads it
-         (held (mcp-proxy--held-call buf name))
          ;; track untrusted read surfaces on the chat
          (_ (when (and buf (boundp (quote security-gate-note-read!)))
               (security-gate-note-read! buf name args-json)))
-         ;; a read the gate refuses and can say in Scheme runs as Scheme
          (answer (and (equal? name "eval-scheme")
                       (boundp (quote decide-shell-read-answer))
                       (decide-shell-read-answer (mcp-proxy--code args-json))))
-         (refusal (and (not answer) (mcp-proxy--shell-refusal name args-json slug)))
-         (secret-hit (and (not answer) (not refusal) (not held)
-                          (boundp (quote security-gate-secret-hit))
-                          (security-gate-secret-hit name "tool" payload buf)))
-         (verdict (cond (held (permission-mcp-verdict buf held))
-                        ((or answer refusal secret-hit) 'deny)
-                        (else (mcp-proxy--verdict slug name args-json raw)))))
+         (check (and (not answer) (mcp-proxy--check slug name args-json)))
+         (verdict (and check (plist-get check 'verdict)))
+         (step (and check (plist-get check 'step)))
+         (reason (and check (plist-get check 'reason))))
     (cond
       (answer (base64-encode answer))
-      (refusal (base64-encode refusal))
       ;; a secret in the call asks the person, with the reason above the card;
       ;; with no chat to ask, it is refused
-      ((and secret-hit slug (agent-info slug))
+      ((and (equal? step 'secret) slug (agent-info slug))
        (when (boundp (quote security-gate--log!))
-         (security-gate--log! buf 'ask 'secret 0 (string-append name ": " (mcp-proxy--clip payload 120)) secret-hit))
-       (permission-warn! buf (string-append "security gate: " secret-hit))
+         (security-gate--log! buf 'ask 'secret 0 (string-append name ": " (mcp-proxy--clip payload 120)) reason))
+       (permission-warn! buf (string-append "security gate: " reason))
        (mcp-proxy--ask slug name args-json author raw))
-      (secret-hit
+      ((equal? step 'secret)
        (when (boundp (quote security-gate--log!))
-         (security-gate--log! buf 'deny 'secret 0 (string-append name ": " (mcp-proxy--clip payload 120)) secret-hit))
-       (base64-encode (security-gate-refusal secret-hit)))
-      ((and buf (not held) (boundp (quote security-gate-should-judge?))
+         (security-gate--log! buf 'deny 'secret 0 (string-append name ": " (mcp-proxy--clip payload 120)) reason))
+       (base64-encode (security-gate-refusal reason)))
+      ;; a tool of a server the chat holds: no model reads it
+      ((and buf (not (equal? step 'held)) (boundp (quote security-gate-should-judge?))
             (security-gate-should-judge? buf name "tool" payload verdict))
        (mcp-proxy--security-judge slug name args-json author raw))
       ((member verdict '(allow allow-always))
@@ -2878,26 +2845,14 @@ a command's stamp is the stamp of the procedure it binds"
        (mcp-proxy--run name args-json author))
       ((and (equal? verdict 'ask) slug (agent-info slug))
        (mcp-proxy--ask slug name args-json author raw))
-      ;; a rule refused it: one row in the chat says why, and repeated
-      ;; refusals stop the turn (permission-refused!)
-      ((and buf (member verdict '(deny reject)))
-       (permission-refused! buf (string-append name ": " (mcp-proxy--clip (first-line payload) 120))
-         (or (report-errors "mcp-proxy--refusal-why"
-               (lambda () (mcp-proxy--refusal-why buf slug name args-json raw held)))
-             "the permission policy"))
-       (mcp-proxy--refused raw verdict))
+      ;; a rule or the shell policy refused it: one row in the chat says
+      ;; why, and repeated refusals stop the turn (permission-refused!)
+      ((and buf (equal? verdict 'reject))
+       (permission-refused! buf (string-append name ": " (mcp-proxy--clip (first-line payload) 120)) reason)
+       (mcp-proxy--refusal check raw))
       ;; no chat to ask in means nobody can answer, and the honest
       ;; answer to an unanswerable ask is still no
-      (else
-        (mcp-proxy--refused raw verdict)))))
-
-(define (mcp-proxy--refusal-why buf slug name args-json raw held)
-  "why the rules refuse one proxied call of the chat BUF, in words for the person"
-  (let ((hit (permission-decide-all (mcp-proxy--actions slug name args-json raw) (permission-context buf))))
-    (cond (held (permission-refusal-why buf (string-append "mcp__" (car held) "__" (cadr held)) "tool" raw))
-          ((and hit (equal? (car hit) 'deny)) (string-append "rule: " (permission-describe-rule (cadr hit))))
-          ((permission-denied-verb? raw) (string-append "the deny-list names " (permission-denied-verb? raw)))
-          (else "the permission policy"))))
+      (else (mcp-proxy--refusal check raw)))))
 
 ;; the inline path, with the agent's edits attributed to its thread
 

@@ -644,7 +644,10 @@ defmodule Compos.Core.Agent.Backend.CodexAppServer do
     )
   end
 
-  defp mcp_tool_title(server, tool) when is_binary(server) and server not in ["", "compos"],
+  # mcp__SERVER__TOOL for every server, compos included: the permission
+  # check tells a tool the editor serves (judged by the MCP proxy) from a
+  # backend tool of the same name by this prefix
+  defp mcp_tool_title(server, tool) when is_binary(server) and server != "",
     do: "mcp__#{server}__#{tool}"
 
   defp mcp_tool_title(_server, tool), do: tool

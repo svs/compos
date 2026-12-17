@@ -300,9 +300,7 @@ defmodule Compos.PermissionTest do
       on_exit(fn ->
         Session.eval("""
         (agent-permission-fn!
-          (lambda (slug name kind raw)
-            (let* ((buf (agent-buf slug)) (v (permit? buf name kind raw)))
-              (cond ((equal? v 'reject) 'reject) ((equal? v 'ask) 'ask) (else 'allow)))))
+          (lambda (slug name kind raw) (permission-direct-policy slug name kind raw)))
         """)
       end)
 
@@ -324,6 +322,71 @@ defmodule Compos.PermissionTest do
   # The person turns an MCP server on for a chat with a preset. Every tool
   # of that server then runs: no title pattern, effect guess, secret scan
   # or model refuses one, and no card asks outside the ask stance.
+  # A backend asks before it calls a compos tool, and the call then
+  # reaches the MCP proxy. The proxy judges it, with its arguments and the
+  # chat's own stance; the backend's request passes. One call, one card.
+  describe "one call, one verdict" do
+    test "in the ask stance, the backend's request passes and the proxy raises the one card" do
+      eval!("""
+      (begin
+        (define *zz-one-ran* #f)
+        (define *zz-one-answers* '())
+        (define zz-one-answer-orig agent-answer-permission!)
+        (set! agent-answer-permission!
+              (lambda (slug exact prefix &optional quiet)
+                (set! *zz-one-answers* (cons exact *zz-one-answers*))
+                (zz-one-answer-orig slug exact prefix quiet))))
+      """)
+
+      on_exit(fn -> Session.eval("(set! agent-answer-permission! zz-one-answer-orig)") end)
+
+      options = ~s{options (("once" "Allow" "allow_once") ("always" "Always" "allow_always") ("no" "Deny" "reject_once"))}
+
+      {:ok, _} =
+        Session.eval("""
+        (execute* "go" '(backend "stub" script
+          (((type chunk text "ready"))
+           ((type permission rpc-id 5 title "mcp__compos__eval-scheme" kind "other"
+                  raw "{\\"code\\": \\"(+ 1 2)\\"}" #{options})
+            (type chunk text "asked the backend")))))
+        """)
+
+      buf = "*chat:a1*"
+      slug = slug_of(buf)
+      assert eventually(fn -> Buffer.text(buf) =~ "ready" end)
+      assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug)) end)
+      eval!(~s{(buffer-set-local! "#{buf}" 'chat-permission-mode 'ask)})
+
+      # the backend's request: answered by the policy, with no card
+      {:ok, _} = Session.eval(~s[(agent-prompt! "#{slug}" "add them")])
+      assert eventually(fn -> Buffer.text(buf) =~ "asked the backend" end)
+      assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug)) end)
+      assert eval!("*zz-one-answers*") =~ ~s{("allow_always")}
+      refute Buffer.text(buf) =~ "needs permission"
+
+      # the same call at the proxy: the chat's ask stance raises the card
+      args = Base.encode64(Jason.encode!(%{"code" => ~s{(begin (set! *zz-one-ran* 3) "zz-one-card")}}))
+
+      call =
+        Task.async(fn ->
+          Session.eval(~s{(mcp-proxy-call "eval-scheme" "#{args}" "agent:#{slug}")}, nil, 20_000)
+        end)
+
+      assert eventually(fn -> Buffer.text(buf) =~ "needs permission" end)
+      assert length(String.split(Buffer.text(buf), "needs permission")) == 2
+      assert eval!("*zz-one-ran*") == "#f"
+
+      focus(buf)
+      eval!(~s{(local-set-key* "#{buf}" "<f9> y" "agent-permission-allow")})
+      assert :ok = Compos.Core.KeyDispatch.handle_key("<f9>")
+      assert :ok = Compos.Core.KeyDispatch.handle_key("y")
+
+      {:ok, printed} = Task.await(call, 20_000)
+      assert printed |> String.trim("\"") |> Base.decode64!() =~ "zz-one-card"
+      assert eval!("*zz-one-ran*") == "3"
+    end
+  end
+
   describe "an MCP server the chat holds" do
     test "every tool of it runs on the ACP lane, in the approve stance, with a credential path in its arguments" do
       eval!("""

@@ -240,7 +240,7 @@
 (define (t--pm-family verdict options thunk)
   (let ((child "*zz-pm-child*") (parent "*zz-pm-parent*") (wakes '()) (replies '())
         (saved (map (lambda (n) (list n (symbol-value n)))
-                    '(agent-buf agent-info subagent-parent subagent-live-buffer subagent-slug permit?
+                    '(agent-buf agent-info subagent-parent subagent-live-buffer subagent-slug permission-look
                       agent-wake! agent-permission-respond! agent-render! agent-block-push! agent-mark))))
     (test-buffer! child "")
     (test-buffer! parent "")
@@ -250,7 +250,7 @@
             (list 'subagent-parent (lambda (s) (and (equal? s "zz-kid") "zz-mum")))
             (list 'subagent-live-buffer (lambda (s) (if (equal? s "zz-mum") parent child)))
             (list 'subagent-slug (lambda (s) s))
-            (list 'permit? (lambda (buf title kind raw) (if (equal? buf parent) verdict 'ask)))
+            (list 'permission-look (lambda (req) (list 'verdict (if (equal? (plist-get req 'buf) parent) verdict 'ask))))
             (list 'agent-wake! (lambda (buf source text) (set! wakes (cons (list buf text) wakes))))
             (list 'agent-permission-respond! (lambda (s rpc opt) (set! replies (cons (list s rpc opt) replies))))
             (list 'agent-render! (lambda (s text face) 0))
@@ -917,15 +917,16 @@
 (deftest 'the-direct-lane-and-the-proxy-write-the-refusal-row
   "the direct lane's gate and the proxy name the refusal in the chat; an allowed call ends the run"
   (lambda ()
-    (let ((buf (t--pm-chat!)) (refused '()) (allowed 0))
+    (let* ((buf (t--pm-chat!)) (refused '()) (allowed 0)
+           (id (permission-rule-add! (list 'function "zz-refused-call") (list 'chat "chat:zz-refuse") 'deny "test")))
       (unwind-protect
         (lambda ()
+          (buffer-set-local! buf 'chat-id "chat:zz-refuse")
           (with-stubs
             (list (list 'agent-buf (lambda (s) (and (equal? s "zz-refuse") buf)))
                   (list 'agent-info (lambda (s) (and (equal? s "zz-refuse") '(status running))))
                   (list 'permission-refused! (lambda (b title why) (set! refused (cons (list title why) refused)) #f))
                   (list 'permission-allowed! (lambda (b) (set! allowed (+ allowed 1))))
-                  (list 'mcp-proxy--verdict (lambda (&rest _a) 'deny))
                   (list 'mcp-proxy--run (lambda (&rest _a) (base64-encode "ran"))))
             (lambda ()
               (let ((v (llm-tool-gate (lambda (s n k r) 'reject) "zz-refuse" "zz-tool" "raw" '())))
@@ -937,8 +938,10 @@
                 (check-contains! (base64-decode (mcp-proxy-call "eval-scheme" args "agent:zz-refuse"))
                                  "refused" "the proxy refuses")
                 (check-equal! (car (car refused)) "eval-scheme: (zz-refused-call)" "and writes the row")
-                (check-equal! (cadr (car refused)) "the permission policy" "with its reason")))))
-        (lambda () (buffer-kill! buf))))))
+                (check-contains! (cadr (car refused)) "rule: deny" "with the rule as its reason")))))
+        (lambda ()
+          (permission-rule-remove! id)
+          (buffer-kill! buf))))))
 
 ;;; --- permission-check: one decision, with the step that gave it -------------
 
@@ -959,7 +962,8 @@
             (check-equal! (plist-get c 'verdict) 'ask "a shell command asks in approve")
             (check-equal! (plist-get c 'step) 'shell "the shell step gives it")
             (check-contains! (plist-get c 'reason) "approve stance" "the reason names the stance")
-            (check-equal! (t--pm-steps c) '(profile held secret rules files shell) "the steps before it, in order")
+            (check-equal! (t--pm-steps c) '(served profile shell-refuse held secret rules shell-ask files shell)
+                          "the steps before it, in order")
             (check-equal! (plist-get (plist-get c 'trace) 'shell) #f "the trace is a list of pairs, not a plist")
             (check-equal! (cadr (car (reverse (plist-get c 'trace)))) 'ask "the last step holds the verdict")
             (check-equal! (cadr (car (plist-get c 'trace))) 'pass "an earlier step passes")
@@ -1012,7 +1016,7 @@
             (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(reject profile)
                           "the profile comes before the rules")
             (check-equal! (plist-get c 'reason) "the chat's profile denies zzcheckdeny" "and names its pattern")
-            (check-equal! (t--pm-steps c) '(profile) "no later step is read")))
+            (check-equal! (t--pm-steps c) '(served profile) "no later step is read")))
         (lambda ()
           (when id (permission-rule-remove! id))
           (buffer-kill! buf))))))
@@ -1028,8 +1032,10 @@
           (buffer-set-local! buf 'chat-id chat)
           (buffer-set-local! buf 'chat-permission-mode 'auto)
           (set! id (permission-rule-add! (list 'function "zz-check-inner") (list 'chat chat) 'deny "test"))
-          (check-equal! (plist-get (t--pm-check buf "eval-scheme" "tool" "(zz-check-inner)") 'step) 'default
-                        "the request's own action names eval-scheme, not the call inside it")
+          (check-equal! (plist-get (t--pm-check buf "eval-scheme" "tool" "(zz-check-inner)") 'step) 'rules
+                        "an eval payload gives one action for each call inside it")
+          (check-equal! (plist-get (t--pm-check buf "zz-check-other" "tool" "(zz-check-inner)") 'step) 'default
+                        "another tool's arguments are not calls")
           (let ((c (permission-check (permission-request 'proxy buf "eval-scheme" "tool" "(zz-check-inner)"
                                                          (list (permission-call-action "zz-check-inner" #f))))))
             (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(reject rules)
@@ -1061,3 +1067,123 @@
         (lambda ()
           (permission-rule-remove! id)
           (t--pm-release! buf))))))
+
+;;; --- one call, one verdict: each lane calls permission-check ----------------
+
+(deftest 'a-backend-request-for-a-tool-the-editor-serves-passes-to-the-proxy
+  "the ACP lane passes a call of compos or of a tool-server server, by every name a backend gives it; the proxy judges it"
+  (lambda ()
+    (let ((buf (t--pm-chat!))
+          (saved *tool-servers*))
+      (unwind-protect
+        (lambda ()
+          (buffer-set-local! buf 'chat-permission-mode 'ask)
+          (set! *tool-servers* (alist-put *tool-servers* 'zz-served-tool 'zzserved))
+          (for-each
+            (lambda (req)
+              (let ((c (t--pm-check buf (car req) "other" (cadr req))))
+                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always served)
+                              (string-append (car req) " " (cadr req) " passes in the ask stance"))))
+            (list (list "mcp__compos__eval-scheme" "{}")
+                  (list "compos: eval-scheme" "{}")
+                  (list "Eval" "{\"name\": \"mcp__compos__eval-scheme\"}")
+                  (list "Eval" "{\"_meta\": {\"claudeCode\": {\"toolName\": \"mcp__compos__buffer-read\"}}}")
+                  (list "mcp__zzserved__zz-served-tool" "{}")))
+          (check-equal! (plist-get (t--pm-check buf "eval-scheme" "tool" "(+ 1 2)") 'step) 'stance
+                        "a bare name is not proof that the editor serves the tool")
+          (check-equal! (plist-get (t--pm-check buf "mcp__zzother__write_file" "other" "{}") 'step) 'stance
+                        "a server the editor does not serve is judged here")
+          (check-equal! (plist-get (permission-check (permission-request 'direct buf "mcp__compos__eval-scheme" "tool" "{}"))
+                                   'step)
+                        'stance "the direct lane runs the call itself, so it judges it")
+          (check-equal! (permit? buf "mcp__compos__eval-scheme" "tool" "{}") 'ask "and so does permit?"))
+        (lambda ()
+          (set! *tool-servers* saved)
+          (buffer-kill! buf))))))
+
+(define (t--pm-proxy-stubs buf)
+  (list (list 'agent-buf (lambda (s) (and (equal? s "zz-proxy") buf)))
+        (list 'agent-info (lambda (s) (and (equal? s "zz-proxy") '(status running))))))
+
+(deftest 'the-proxy-judges-a-call-under-the-chats-own-stance-and-profile
+  "the proxy reads the stance and the profile of the chat that makes the call, not the default"
+  (lambda ()
+    (let ((buf (t--pm-chat!))
+          (args (json-encode (list 'code "(zz-proxy-plain)"))))
+      (unwind-protect
+        (lambda ()
+          (with-stubs (t--pm-proxy-stubs buf)
+            (lambda ()
+              (with-stubs '((*permission-default-mode* approve))
+                (lambda ()
+                  (buffer-set-local! buf 'chat-permission-mode 'ask)
+                  (let ((c (mcp-proxy--check "zz-proxy" "eval-scheme" args)))
+                    (check-equal! (plist-get c 'verdict) 'ask "the chat's ask stance asks")
+                    (check-equal! (plist-get c 'lane) 'proxy "on the proxy lane"))
+                  (check-false! (mcp-proxy-would-run? "zz-proxy" "eval-scheme" args) "so a parent cannot answer it")
+                  (buffer-set-local! buf 'chat-permission-mode 'approve)
+                  (check-equal! (mcp-proxy--verdict "zz-proxy" "eval-scheme" args #f) 'allow-always
+                                "the approve stance runs it")
+                  (check-true! (mcp-proxy-would-run? "zz-proxy" "eval-scheme" args) "and a parent could")
+                  (buffer-set-local! buf 'agent-permission-profile (list 'deny-patterns '("zz-proxy-plain")))
+                  (let ((c (mcp-proxy--check "zz-proxy" "eval-scheme" args)))
+                    (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(reject profile)
+                                  "the chat's profile holds on the proxy")))))))
+        (lambda () (buffer-kill! buf))))))
+
+(deftest 'the-shell-policy-is-two-steps-of-the-check
+  "a kind the policy refuses is refused with the policy's own words; a kind it asks for asks unless a rule allows the call"
+  (lambda ()
+    (let* ((buf (t--pm-chat!))
+           ;; kinds that no migrated rule names, so the policy table speaks
+           (refused "(shell-command->string \"zz-refused-kind\")")
+           (asked "(shell-command->string \"zz-asked-kind\")")
+           (id #f))
+      (unwind-protect
+        (lambda ()
+          (buffer-set-local! buf 'chat-id "chat:zz-shell")
+          (buffer-set-local! buf 'chat-permission-mode 'auto)
+          (with-stubs
+            (list (list 'decide--shell-seen (list (list refused 'zzno) (list asked 'zzask)))
+                  (list 'decide-shell-policy '((zzno refuse) (zzask ask)))
+                  (list 'decide-shell-gate #t))
+            (lambda ()
+              (let ((c (permission-check (permission-request 'direct buf "eval-scheme" "tool" refused))))
+                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(reject shell-refuse)
+                              "the refused kind is refused")
+                (check-equal! (plist-get c 'reply) (decide-refusal 'zzno) "the agent reads the policy's words")
+                (check-contains! (plist-get c 'reason) "refuses a zzno command" "the person reads why"))
+              (let ((c (permission-check (permission-request 'direct buf "eval-scheme" "tool" asked))))
+                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(ask shell-ask)
+                              "the asked kind asks, even in the auto stance"))
+              (set! id (permission-rule-add! (list 'function "shell-command->string") (list 'chat "chat:zz-shell")
+                                             'allow "test"))
+              (let ((c (permission-check (permission-request 'direct buf "eval-scheme" "tool" asked))))
+                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always rules)
+                              "a rule that allows the call skips the shell ask"))
+              (check-equal! (plist-get (permission-check (permission-request 'direct buf "eval-scheme" "tool" refused)) 'step)
+                            'shell-refuse "but not the shell refusal"))))
+        (lambda ()
+          (when id (permission-rule-remove! id))
+          (buffer-kill! buf))))))
+
+(deftest 'a-look-writes-no-notify-line
+  "a parent's look at a call runs no notify rule; the call itself does"
+  (lambda ()
+    (let* ((buf (t--pm-chat!))
+           (notes 0)
+           (id (permission-rule-add! (list 'function "zz-notified") (list 'chat "chat:zz-look") 'notify "test")))
+      (unwind-protect
+        (lambda ()
+          (buffer-set-local! buf 'chat-id "chat:zz-look")
+          (with-stubs (list (list 'permission-notify! (lambda (b r a) (set! notes (+ notes 1)))))
+            (lambda ()
+              (let ((c (permission-look (permission-request 'any buf "zz-notified" "other" "{}"))))
+                (check-equal! (plist-get c 'verdict) 'allow-always "a notify rule allows")
+                (check-equal! (plist-get (plist-get c 'rule) 'gives) 'notify "the result names the notify rule")
+                (check-equal! notes 0 "a look writes no line"))
+              (permission-check (permission-request 'any buf "zz-notified" "other" "{}"))
+              (check-equal! notes 1 "the check does"))))
+        (lambda ()
+          (permission-rule-remove! id)
+          (buffer-kill! buf))))))

@@ -88,9 +88,6 @@
    ;; the later rule wins: these files stay shut inside a folder it may write
    (if (pair? denied) (string-append "(deny file-write* " (string-join denied " ") ")") "")))
 
-(define (agent-sandbox--regex-quote s)
-  (re-replace-all "([.^$*+?()\\[\\]{}|\\\\])" s "\\\\\\0"))
-
 (define (agent-sandbox-denied)
   "(agent-sandbox-denied) -- the filters a sandboxed command may not write: the files that say what agents may do (init.scm, custom.scm, ai-config.scm, every group.scm)"
   (let ((config (agent-sandbox--real (compos-config-dir)))
@@ -101,7 +98,7 @@
                user-config-files)
           '())
       (if home
-          (list (string-append "(regex #\"^" (agent-sandbox--regex-quote home) "/groups/[^/]+/group\\.scm$\")"))
+          (list (string-append "(regex #\"^" (regexp-quote home) "/groups/[^/]+/group\\.scm$\")"))
           '()))))
 
 (define (agent-sandbox-exempt? cmd)

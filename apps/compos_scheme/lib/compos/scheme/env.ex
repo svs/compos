@@ -90,6 +90,53 @@ defmodule Compos.Scheme.Env do
 
   defp check_fixed(_root?, _name, _val), do: :ok
 
+  # The names that say what agents may do. While an agent's call runs
+  # (Eval.principal/0), a define, set!, interpose or unbind of one in a root
+  # frame is refused: the agent's code would decide its own permission. The
+  # person, the boot and the config change them. Names only join the set.
+  @protected {__MODULE__, :protected}
+
+  @doc "Protect NAMES from an agent's define, set!, interpose and unbind in a root frame; answers how many are protected."
+  def protect_names(names) do
+    set = :persistent_term.get(@protected, %{})
+    new = Enum.reduce(names, set, fn n, acc -> Map.put(acc, name_string(n), true) end)
+    if map_size(new) != map_size(set), do: :persistent_term.put(@protected, new)
+    map_size(new)
+  end
+
+  @doc "True when an agent's call may not change the global NAME."
+  def protected_name?(name), do: is_map_key(:persistent_term.get(@protected, %{}), name_string(name))
+
+  defp same_value?(_store, _ref, _name, :unbound), do: false
+
+  defp same_value?(store, ref, name, val) do
+    lookup(store, ref, name) == val
+  rescue
+    _ -> false
+  end
+
+  defp name_string({:sym, n}), do: n
+  defp name_string(n), do: to_string(n)
+
+  # A write that keeps the value passes: kernel code that spends a permit
+  # or reloads a setting during an agent's call changes nothing.
+  defp check_protected(store, ref, name, val) do
+    case :erlang.get(:compos_principal) do
+      :undefined ->
+        :ok
+
+      p ->
+        if is_map_key(:persistent_term.get(@protected, %{}), name) and root?(store, ref) and
+             not same_value?(store, ref, name, val),
+           do:
+            raise(Compos.Scheme.Eval.Error,
+              message: "#{name} says what agents may do: #{p} cannot change it. Ask the person to change it."
+            )
+
+        :ok
+    end
+  end
+
   @doc "True when REF is a root frame, one without a parent."
   def root?(%__MODULE__{tid: tid, local: local}, ref) do
     case local do
@@ -287,6 +334,8 @@ defmodule Compos.Scheme.Env do
   end
 
   defp preserve_interposer(value, value), do: value
+  # an agent's closure keeps its mark; a new value does not inherit it
+  defp preserve_interposer({:interposed, _, {:principal, _}}, value), do: value
 
   defp preserve_interposer({:interposed, _, wrapper}, value),
     do: {:interposed, value, wrapper}
@@ -299,6 +348,8 @@ defmodule Compos.Scheme.Env do
 
     original =
       case current do
+        # an agent's closure is the original itself: advice keeps its mark
+        {:interposed, _, {:principal, _}} -> current
         {:interposed, original, _} -> original
         value -> value
       end
@@ -337,6 +388,7 @@ defmodule Compos.Scheme.Env do
 
   defp put_binding(%__MODULE__{tid: tid, local: local} = store, ref, name, val) do
     check_fixed(fn -> root?(store, ref) end, name, val)
+    check_protected(store, ref, name, val)
 
     case local do
       %{^ref => {vars, parent}} ->
@@ -395,6 +447,7 @@ defmodule Compos.Scheme.Env do
   @doc "Remove one binding from a frame (the inverse of define)."
   def unbind(%__MODULE__{tid: tid, local: local} = store, ref, name) do
     check_fixed(fn -> root?(store, ref) end, name, :unbound)
+    check_protected(store, ref, name, :unbound)
 
     case local do
       %{^ref => {vars, parent}} ->

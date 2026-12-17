@@ -342,7 +342,9 @@
 
 (define (security-gate--push-intent! buf line)
   (let ((clean (security-gate--clip line *security-gate-intent-clip*)))
-    (when (and (string? buf) (buffer-exists? buf)
+    ;; an agent's words are not the person's intent
+    (when (and (not (current-principal))
+               (string? buf) (buffer-exists? buf)
                (not (equal? clean ""))
                (not (equal? clean "Continue.")))
       ;; Keep human/cron/todo prompts separate from [listener] notes so listener wakes

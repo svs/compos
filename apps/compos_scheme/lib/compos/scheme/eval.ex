@@ -48,6 +48,7 @@ defmodule Compos.Scheme.Eval do
   @applies :compos_scheme_applies
   @call_gate :compos_scheme_call_gate
   @call_trust :compos_scheme_call_trust
+  @principal :compos_principal
 
   @doc """
   The nesting a Scheme program may reach before `Error` stops it.
@@ -164,14 +165,15 @@ defmodule Compos.Scheme.Eval do
   defp comp([{:sym, "define"}, [{:sym, name} | params] | body], sc),
     do: {:define, name, compile([{:sym, "lambda"}, params | body], sc)}
 
+  # A lambda that compiles while an agent's call runs is the agent's code:
+  # its closure runs as the agent wherever it is called later, from a hook,
+  # a command, a timer or a task (see with_principal/2).
   defp comp([{:sym, "lambda"}, params | body], sc) do
     params = param_names!(params)
 
-    case code(params, body, sc) do
-      # a lambda in a lexical body names the locals it reads: see captured/2
-      {:lcode, _, _, _} = code when is_map(sc) -> {:lambda, params, code, captured(code, sc)}
-      {:lcode, _, _, _} = code -> native(params, code, {:lambda, params, code}, :lambda)
-      code -> {:lambda, params, code}
+    case :erlang.get(@principal) do
+      :undefined -> lambda_node(params, code(params, body, sc), sc, true)
+      p -> {:plambda, p, lambda_node(params, code(params, body, sc), sc, false)}
     end
   end
 
@@ -232,6 +234,15 @@ defmodule Compos.Scheme.Eval do
   defp comp([{:sym, "unless"}, test | body], sc), do: {:unless, compile(test, sc), seq(body, sc)}
   defp comp([op | args], sc), do: {:call, compile(op, sc), seq(args, sc), call_name(op)}
   defp comp(other, _sc), do: raise(Error, message: "cannot evaluate: #{inspect(other)}")
+
+  defp lambda_node(params, code, sc, native?) do
+    case code do
+      # a lambda in a lexical body names the locals it reads: see captured/2
+      {:lcode, _, _, _} when is_map(sc) -> {:lambda, params, code, captured(code, sc)}
+      {:lcode, _, _, _} when native? -> native(params, code, {:lambda, params, code}, :lambda)
+      _ -> {:lambda, params, code}
+    end
+  end
 
   defp clause([{:sym, "else"} | body], sc), do: {:else, seq(body, sc)}
   defp clause([test | body], sc), do: {compile(test, sc), seq(body, sc)}
@@ -436,6 +447,11 @@ defmodule Compos.Scheme.Eval do
   defp run({:quote, form}, _env, store), do: {form, store}
   defp run({:lambda, params, code}, env, store), do: {{:closure, params, code, env}, store}
 
+  defp run({:plambda, p, node}, env, store) do
+    {f, store} = run(node, env, store)
+    {{:interposed, f, {:principal, p}}, store}
+  end
+
   # KEEP is the locals the body reads (see captured/2): the closure takes those
   defp run({:lambda, params, code, keep}, {:lex, vars, ref}, store),
     do: {{:closure, params, code, {:lex, Map.take(vars, keep), ref}}, store}
@@ -583,6 +599,38 @@ defmodule Compos.Scheme.Eval do
   @doc "The call gate armed in this process, or nil."
   def current_call_gate, do: Process.get(@call_gate)
 
+  # --- the principal -----------------------------------------------------------
+  #
+  # Who a call runs for: "agent:SLUG" while an agent's call runs, else nil
+  # (the person, the boot, the config). Elixir keeps it in the process; no
+  # Scheme form clears it. Protected names, locals and paths refuse a change
+  # from an agent (Env, the primitives).
+
+  @doc "The principal of this process: \"agent:SLUG\" while an agent's call runs, else nil."
+  def principal do
+    case :erlang.get(@principal) do
+      :undefined -> nil
+      p -> p
+    end
+  end
+
+  @doc "Run FUN as P. A call may take an agent's mark; no call takes it off."
+  def with_principal(p, fun) do
+    case :erlang.get(@principal) do
+      :undefined ->
+        :erlang.put(@principal, p)
+
+        try do
+          fun.()
+        after
+          :erlang.erase(@principal)
+        end
+
+      _ ->
+        fun.()
+    end
+  end
+
   @doc false
   # a free name, read by native code
   def gvar(store, ref, name), do: gated(Env.lookup(store, ref, name), name)
@@ -615,6 +663,9 @@ defmodule Compos.Scheme.Eval do
   end
 
   @doc "Apply a Scheme callable to already-evaluated args."
+  def apply_fn({:interposed, original, {:principal, p}}, args, store),
+    do: with_principal(p, fn -> apply_fn(original, args, store) end)
+
   def apply_fn({:interposed, original, wrapper}, args, store) do
     apply_fn(wrapper, [original, args], store)
   end

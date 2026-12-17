@@ -37,6 +37,7 @@ defmodule Compos.Core.SchemeAPI do
     |> Map.merge(discovery_primitives())
     |> Map.merge(http_primitives())
     |> Map.merge(Compos.Core.Cron.primitives())
+    |> Compos.Core.Principal.guard()
     |> Compos.Core.SchemeRawNames.add()
   end
 
@@ -3816,7 +3817,8 @@ defmodule Compos.Core.SchemeAPI do
   # points at another link resolves through @realpath_hops rounds and then
   # stops, so a link that points at itself cannot spin here.
   @realpath_hops 8
-  defp realpath(path) do
+  @doc false
+  def realpath(path) do
     path
     |> Path.split()
     |> Enum.reduce("/", fn seg, acc -> resolve_link(Path.join(acc, seg), @realpath_hops) end)

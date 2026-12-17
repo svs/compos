@@ -531,12 +531,8 @@
 (define *permission-group-keys* '(allow judge ask deny mandate mcp-servers writable sandbox))
 
 (define (permission-agent-changing?)
-  "#t when an agent's call runs now and the person did not allow that call on a card"
-  (let ((a (current-edit-author)))
-    (and (string? a) (string-prefix? "agent:" a)
-         (not (and (boundp (quote *permission-approved*))
-                   (find (lambda (e) (equal? (car e) a)) *permission-approved*)))
-         #t)))
+  "#t when an agent's call runs now; a call the person allowed on a card runs without the agent's mark"
+  (and (current-principal) #t))
 
 (define (permission-refuse-change! what)
   "raise a refusal when an agent changes WHAT, which says what agents may do, in a call that the person did not allow"

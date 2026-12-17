@@ -92,6 +92,5 @@
       (check-true! (and (string? (find (lambda (d) (string-contains? d "/groups/[^/]+/group\\.scm$")) denied)) #t)
                    "every group.scm is denied")
       (check-true! (and allow-at deny-at (> deny-at allow-at)) "the deny comes after the allow")
-      (check-equal! (agent-sandbox--regex-quote "/a.b+c(d)") "/a\\.b\\+c\\(d\\)" "a path is quoted for the regex")
       (check-equal! (agent-sandbox-profile '("/zz") '()) (agent-sandbox-profile '("/zz"))
                     "with nothing denied the profile is as before"))))

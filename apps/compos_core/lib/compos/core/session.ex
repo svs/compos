@@ -1868,6 +1868,37 @@ defmodule Compos.Core.Session do
        "(current-edit-author) — the caller process's edit author string, or #f"} => fn [] ->
         Process.get(:compos_edit_author) || false
       end,
+      # The principal is who a call runs for, apart from the edit author,
+      # which only labels edits. A call may take an agent's mark; no call
+      # takes it off, and a lambda the agent's code makes keeps it
+      # (Compos.Scheme.Eval.principal/0).
+      {"with-agent-principal",
+       "(with-agent-principal AUTHOR THUNK) — run THUNK as the agent AUTHOR, \"agent:SLUG\"; an agent's mark already there stays."} =>
+        fn [author, thunk], store ->
+          unless is_binary(author) and String.starts_with?(author, "agent:"),
+            do: raise(Compos.Scheme.Eval.Error, message: "with-agent-principal: AUTHOR is \"agent:SLUG\", not #{inspect(author)}")
+
+          Compos.Scheme.Eval.with_principal(author, fn -> Compos.Scheme.Eval.apply_fn(thunk, [], store) end)
+        end,
+      {"current-principal",
+       "(current-principal) — \"agent:SLUG\" while an agent's call runs, else #f"} => fn [] ->
+        Compos.Scheme.Eval.principal() || false
+      end,
+      {"protect-names!",
+       "(protect-names! NAMES) — an agent's call may not define, set! or advise these globals; answers how many are protected"} =>
+        fn [names] -> Compos.Scheme.Env.protect_names(names) end,
+      {"protect-locals!",
+       "(protect-locals! NAMES) — an agent's call may not set these buffer locals; answers how many are protected"} =>
+        fn [names] -> Compos.Core.Principal.protect_locals(names) end,
+      {"protect-local!",
+       "(protect-local! NAME RULE) — an agent's call may set the buffer local NAME only when (RULE BUF OLD NEW) answers true"} =>
+        fn [name, rule] -> Compos.Core.Principal.protect_local(name, rule) end,
+      {"protect-paths!",
+       "(protect-paths! REGEXES) — an agent's call may not write a file whose real path matches one; answers how many hold"} =>
+        fn [patterns] -> Compos.Core.Principal.protect_paths(patterns) end,
+      {"protected-name?",
+       "(protected-name? NAME) — #t when an agent's call may not change the global NAME"} =>
+        fn [name] -> Compos.Scheme.Env.protected_name?(name) end,
       # Emacs' logical current-buffer binding, deliberately separate from
       # window display. Tool evaluation uses this so visit/switch operations
       # can establish the buffer commands act on without hijacking the user's

@@ -728,6 +728,106 @@
 
 (after-init 'permission-guard-settings!)
 
+;;; --- what an agent's call may not change -----------------------------------
+;;; permission-run runs an agent's call under the agent's mark
+;;; (with-agent-principal). Under it the interpreter refuses a define, set!
+;;; or advice of a protected name, the primitives refuse a protected buffer
+;;; local or path, and every lambda the call makes keeps the mark. The
+;;; person, the boot and the config change them.
+
+;; the files whose every definition decides what agents may do
+(defcustom 'permission-protected-files
+  '("permission-rules" "agent-permissions" "security-gate" "decide" "agent-sandbox" "tools")
+  "The libraries whose definitions an agent's call may not change: the permission engine and the runner of tool calls."
+  'group 'agent)
+
+(define *permission-protected-names*
+  '(write-file! append-file! write-private-file! buffer-save! write-check! write-refusal
+    defwrite-rule! allow-one-write! write-refuse! *write-rules* *write-permit*
+    customize-set! set-symbol-value! advice-add! advice-remove! advice--dispatch
+    mcp-refuse-agent! mcp-refuse-agent-change! mcp--agent-eval? chat-presets-set! chat-preset-on!
+    permission-protected-files))
+
+(define *permission-protected-locals*
+  '(chat-permission-mode chat-presets permission-chat-rules permission-chat-passes
+    agent-permission-profile permission-judge-answers permission-parked
+    security-trusted-intent security-tainted-sources untrusted?))
+
+;; the caches and counters of the protected files: an agent's call writes
+;; them, and they say nothing about what agents may do
+(define *permission-bookkeeping-names*
+  '(*tool--scratch-globals* permission--park-seq
+    *apropos--store* *apropos--warming* *apropos--warm-again* *apropos--sources-gen*
+    *apropos--rows-gen* *apropos--prepared-gen* *apropos--index-gen*
+    *apropos--embedding-sync-pending* *apropos--embedding-synced-gen*
+    *apropos--embedding-sync-told* *apropos--embedding-sync-running*))
+
+(define (permission-definitions forms)
+  "the global names that the top-level FORMS define"
+  (apply append
+    (map (lambda (f)
+           (cond ((not (pair? f)) '())
+                 ((and (equal? (car f) 'define) (pair? (cdr f)))
+                  (let ((head (cadr f))) (cond ((symbol? head) (list head)) ((pair? head) (list (car head))) (else '()))))
+                 ((and (member (car f) '(defcustom defvar)) (pair? (cdr f)) (pair? (cadr f)) (equal? (car (cadr f)) 'quote))
+                  (list (cadr (cadr f))))
+                 (else '())))
+         forms)))
+
+;; The rule of a protected local: (RULE BUF OLD NEW) answers #t when an
+;; agent's call may write NEW over OLD. An agent may give less: a narrower
+;; stance, fewer presets, less intent, one more taint. A chat that holds no
+;; value, such as a new child chat, may get at most what the agent's own
+;; chat holds.
+(define (permission--own-chat)
+  (let ((p (current-principal)))
+    (and p (boundp 'agent-buf)
+         (let ((b (agent-buf (substring p 6 (string-length p)))))
+           (and (string? b) (buffer-exists? b) b)))))
+
+(define (permission--bound old own-value)
+  (or old (let ((own (permission--own-chat))) (and own (own-value own)))))
+
+(define (permission--within? new pool)
+  (and (list? new) (null? (remove (lambda (x) (member x pool)) new))))
+
+(define (permission--stance-rule buf old new)
+  (and (member new *permission-stances*)
+       (not (permission--wider-stance? new (or (permission--bound old chat-permission-mode)
+                                               *permission-default-mode*)))))
+
+(define (permission--presets-rule buf old new)
+  (permission--within? new (or (permission--bound old chat-presets-of) '())))
+
+(define (permission--intent-rule buf old new)
+  (permission--within? new (or (permission--bound old security-gate-intent) '())))
+
+;; the taint keeps its count and every source but the oldest, which the cap drops
+(define (permission--taint-rule buf old new)
+  (let ((old (or old '())))
+    (and (list? new) (>= (length new) (length old))
+         (permission--within? (if (pair? old) (list-head old (- (length old) 1)) '()) new))))
+
+(define (permission-protect!)
+  "protect what says what agents may do from an agent's call: the definitions of permission-protected-files, the doors, the permission locals and the files that hold permissions"
+  (for-each (lambda (lib)
+              (let ((path (locate-library lib)))
+                (when path
+                  (protect-names! (remove (lambda (n) (memq n *permission-bookkeeping-names*))
+                                          (permission-definitions (scheme-read (read-file path))))))))
+            permission-protected-files)
+  (protect-names! *permission-protected-names*)
+  (protect-locals! *permission-protected-locals*)
+  (protect-local! 'chat-permission-mode permission--stance-rule)
+  (protect-local! 'chat-presets permission--presets-rule)
+  (protect-local! 'security-trusted-intent permission--intent-rule)
+  (protect-local! 'security-tainted-sources permission--taint-rule)
+  (protect-paths!
+    (append (map (lambda (f) (string-append "^" (regexp-quote (file-realpath f)) "$")) (permission-config-files))
+            (list (string-append "^" (regexp-quote (file-realpath (compos-home))) "/groups/[^/]+/group\\.scm$")))))
+
+(after-init 'permission-protect!)
+
 ;;; --- the one check, where the tool runs ----------------------------------
 ;;; llm-tool-call runs every compos tool on every lane: the MCP proxy of an
 ;;; ACP agent, the tool loop of the direct lane, and the internal model. It
@@ -864,12 +964,12 @@
             ;; the person settled it: no model reads it
             ((permission-final? check)
              (allowed)
-             (permission--shell-approved args run))
+             (with-agent-principal author (lambda () (permission--shell-approved args run))))
             (else
              (let* ((res (and (permission-judge-runs? check buf name "tool" raw)
                               (security-gate-judge buf name "tool" raw)))
                     (out (permission-judge-verdict check res)))
-               (cond ((not (equal? (car out) 'ask)) (allowed) (run))
+               (cond ((not (equal? (car out) 'ask)) (allowed) (with-agent-principal author run))
                      ;; a model never refuses: its doubt becomes a card with its reason
                      (buf (permission-warn! buf (string-append "security gate: " (cadr out)))
                           (permission--park! buf name args check))

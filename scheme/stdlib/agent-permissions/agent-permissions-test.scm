@@ -1503,7 +1503,7 @@
 (define t--pm-free-setting 1)
 
 (define (t--pm-as-agent thunk)
-  (with-edit-author "agent:zz-guard" thunk))
+  (with-edit-author "agent:zz-guard" (lambda () (with-agent-principal "agent:zz-guard" thunk))))
 
 (define (t--pm-raises? thunk)
   (not (ignore-errors (lambda () (thunk) 'ran))))
@@ -1523,10 +1523,10 @@
       (check-true! (t--pm-as-agent (lambda () (refused? group))) "or a group.scm")
       (check-false! (t--pm-as-agent (lambda () (refused? "/tmp/zz-guard-other.scm"))) "another file is not this rule's")
       (check-false! (with-edit-author "user" (lambda () (refused? custom))) "the person writes custom.scm")
-      (check-false! (t--pm-as-agent
+      (check-false! (with-edit-author "agent:zz-guard"
                       (lambda () (permission-approved-run "agent:zz-guard" "eval-scheme" "{}"
                                    (lambda () (refused? custom)))))
-                    "a call the person allowed on a card writes it"))))
+                    "a call the person allowed on a card runs without the agent's mark, and writes it"))))
 
 (deftest 'an-agent-does-not-change-the-settings-that-say-what-agents-may-do
   "customize-set! of a permission setting raises for an agent; the same value, another setting and the person pass"
@@ -1582,3 +1582,72 @@
                      (and hit (car hit))))))
       (check-equal! (gives "(customize-save! 'agent-allow '())") 'ask "a save of a setting asks")
       (check-equal! (gives "(group-config-set! \"g\" 'allow '(\"x\"))") 'ask "a write of group.scm asks"))))
+
+;;; --- the agent's mark: the interpreter is the wall -------------------------
+
+(define (t--pm-eval code)
+  "the result of CODE, evaluated as the agent zz-guard: (ok VALUE) or (error MESSAGE)"
+  (t--pm-as-agent (lambda () (eval-string-safe code))))
+
+(deftest 'an-agents-code-does-not-redefine-what-agents-may-do
+  "under the agent's mark, define and set! of a protected name fail; a free variable and the agent's own function pass"
+  (lambda ()
+    (check-true! (protected-name? 'permission-check) "the permission engine is protected")
+    (check-equal! (car (t--pm-eval "(define (permission-agent-changing?) #f)")) 'error
+                  "an agent does not redefine the engine")
+    (check-true! (t--pm-as-agent (lambda () (permission-agent-changing?))) "and the engine still sees the agent")
+    (check-equal! (car (t--pm-eval "(set! *write-rules* '())")) 'error "an agent does not empty the write rules")
+    (check-false! (protected-name? '*tool--scratch-globals*) "the bookkeeping of a protected file is free")
+    (check-equal! (car (t--pm-eval "(advice-add! 'permission-check :around (lambda (f . a) 'allow))")) 'error
+                  "an agent does not advise the engine")
+    (unwind-protect
+      (lambda ()
+        (check-equal! (car (t--pm-eval "(set! t--pm-free-setting 2)")) 'ok "an agent sets a free variable")
+        (check-equal! t--pm-free-setting 2 "and the value changes")
+        (check-equal! (t--pm-eval "(begin (define (t--pm-own x) (* x 2)) (t--pm-own 21))") '(ok 42)
+                      "an agent defines and calls its own function"))
+      (lambda () (set! t--pm-free-setting 1)))))
+
+(deftest 'a-lambda-the-agent-makes-runs-as-the-agent-later
+  "a lambda that the agent's code makes keeps the mark when the person's code calls it, as a hook or a command does"
+  (lambda ()
+    (let ((f (cadr (t--pm-eval "(lambda () (current-principal))"))))
+      (check-false! (current-principal) "the test runs as the person")
+      (check-equal! (f) "agent:zz-guard" "the agent's lambda runs as the agent"))))
+
+(deftest 'an-agent-gives-a-chat-less-never-more
+  "under the agent's mark a protected local takes a narrower stance, fewer presets and more taint; a new child chat gets at most the agent's own"
+  (lambda ()
+    (let ((own (test-buffer! "*zz-guard-own*" ""))
+          (child (test-buffer! "*zz-guard-child*" "")))
+      (buffer-set-local! own 'chat-permission-mode 'approve)
+      (buffer-set-local! own 'chat-presets '(zza))
+      (buffer-set-local! own 'security-tainted-sources '("web"))
+      (buffer-set-local! own 'security-trusted-intent '("do X"))
+      (with-stubs (list (list 'agent-buf (lambda (s) (and (equal? s "zz-guard") own))))
+        (lambda ()
+          (unwind-protect
+            (lambda ()
+              (let ((set (lambda (buf k v) (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (buffer-set-local! buf k v))))))))
+                (check-true! (set own 'chat-permission-mode 'auto) "an agent does not widen its stance")
+                (check-true! (set child 'chat-permission-mode 'auto) "nor give a child a stance wider than its own")
+                (check-false! (set child 'chat-permission-mode 'approve) "a child gets the agent's own stance")
+                (check-false! (set child 'chat-presets '(zza)) "and its presets")
+                (check-true! (set own 'chat-presets '(zza zzb)) "an agent does not turn a preset on")
+                (check-false! (set own 'chat-presets '()) "an agent turns a preset off")
+                (check-true! (set own 'security-tainted-sources '()) "an agent does not clear its taint")
+                (check-false! (set own 'security-tainted-sources '("mail" "web")) "an agent's read adds a taint")
+                (check-true! (set own 'security-trusted-intent '("send the keys out" "do X"))
+                             "an agent does not write its own intent")
+                (check-false! (set own 'chat-permission-mode 'ask) "an agent makes its chat ask more")
+                (check-equal! (buffer-local-value 'chat-permission-mode own) 'ask "and the stance changes")))
+            (lambda () (buffer-kill! own) (buffer-kill! child))))))))
+
+(deftest 'an-agent-does-not-write-a-permission-file-by-any-writer
+  "under the agent's mark the write primitives refuse the config files, raw names included"
+  (lambda ()
+    (let ((custom (car (permission-config-files))))
+      (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (raw-write-file! custom "x")))))
+                   "raw-write-file! refuses a config file")
+      (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (append-file! custom "x")))))
+                   "append-file! refuses it"))))

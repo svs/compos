@@ -1,6 +1,6 @@
 # Permissions: evaluation and a proposed design
 
-Status: proposal, 2026-12-17. Phase 1 is built (see "Migration"). Phases 2 to 5 are not. Line numbers in the evaluation refer to commit e0911db, before Phase 1.
+Status: proposal, 2026-12-17. Phase 1 is built (see "Migration"). Phase 2 is in progress. Phases 3 to 5 are not. Line numbers in the evaluation refer to commit e0911db, before Phase 1.
 
 ## Verdict
 
@@ -269,7 +269,14 @@ Each phase ships alone and keeps the suite green.
 - Partly built: tests. Each change has Scheme tests and an end-to-end test on its lane, and a parked card is answered through `KeyDispatch.handle_key/1`. The full matrix of lane, stance and model answer is not written.
 - Not in Phase 1: the proxy still reads the default stance, not the chat's, for a call that no rule decides (`(permit? #f ...)` in `mcp-proxy--verdict`). Phase 2 removes this with the one pipeline.
 
-**Phase 2: one pipeline.** `permission-check` with the trace. The four lanes call it. The stances become rule sets. `permit?` keeps its name as a one-line alias. `permission-always-rules`, `*command-permission-rules*` and the profile deny patterns become rules. `*permission-log*`, `M-x permission-why`, and a new `permission-policy-report`. The docs in `07. AGENTS.md` describe the pipeline.
+**Phase 2: one pipeline.** One function gives every verdict, and each lane only carries it out. The phase has five steps. Steps 2a to 2d keep each stance as it is; step 2e changes the stances.
+
+- 2a, the inventory. Seven places give a verdict today: `permit?` (agent-permissions.scm), the proxy (`mcp-proxy-call` and `mcp-proxy--verdict` in tools.scm), the direct lane gate (`llm-tool-gate` in llm-gate.scm), the inline `M-o` session (chat-mode.scm), the parent answers (`permission-parent-allows?`, `mcp-proxy-would-run?`), the `restart-daemon` command gate (editor.scm), and the shell gate (`decide-shell-policy`, `decide-shell-read-answer`). The proxy calls `(permit? #f ...)`, so it reads the default stance and no profile.
+- 2a, a finding: one call is judged twice. Claude Code and Codex send a permission request for each call of a compos tool, and the proxy then judges the same call again with its arguments. In the ask stance this gives a card on the ACP lane, and with the chat's stance in the proxy it would give a second card. A Codex chat in the auto stance sends no request at all, so only the proxy judges it, with the default stance.
+- 2b, `permission-check`. `(permission-check REQUEST)` takes a request record `(lane L buf B title T kind K raw R actions A)` and returns `(verdict V step S reason TEXT trace ((STEP RESULT) ...))`. Its steps are the clauses of `permit?`, in the same order: profile, held MCP server, secret, rules, file tools, shell kind, command, effects, stance, default. `permit?` becomes one line that reads the verdict. No verdict changes. Each step has a test that reads the trace.
+- 2c, every lane calls `permission-check`. The rule is: a call is judged once, where it runs, with its arguments. A request on the ACP lane for a tool that the editor serves (compos, or a server of `tool-server!`) passes with the step `served`, because every such call reaches `mcp-proxy-call`. The proxy calls `permission-check` with the chat's buffer, so the chat's stance and profile apply there. The shell policy becomes two steps of the check: `shell-refuse` (a kind the policy refuses) and `shell-ask` (a kind the policy asks for moves an allow to an ask). The direct lane, the inline session, the parent answers and `restart-daemon` call the same check. The lane keeps only the outcome: how it raises a card, waits, and replies.
+- 2d, the log. Each check writes one line to `*permission-log*`: the time, the chat, the lane, the call, the verdict, the step and the rule. `M-x permission-why` shows the trace of the last check in the chat, or of a call at point. `permission-policy-report` reads the steps and the rules, not a copy of them.
+- 2e, the stances become rule sets, as "Stances become rule sets" says. `permission-always-rules`, `*command-permission-rules*` and the profile deny patterns become rules. This step changes verdicts, so it waits for the open questions below.
 
 **Phase 3: the deterministic shell classifier.** The verb table, the learned verbs on disk, one function for the payload and run-time checks.
 

@@ -304,32 +304,47 @@
   (let ((sel (or (plist-get r 'selector) '())))
     (and (or (plist-get sel 'function) (plist-get sel 'package)) #t)))
 
-(define (permission-mcp-verdict buf call)
-  "the verdict for the call (SERVER TOOL) of a server the chat BUF holds: a rule that names the tool or the server decides; else ask in the ask stance and allow-always in the others"
+(define (permission-mcp-decision buf call)
+  "(VERDICT REASON RULE) for the call (SERVER TOOL) of a server the chat BUF holds: a rule that names the tool or the server decides; else ask in the ask stance and allow-always in the others"
   (let* ((action (permission-mcp-action (car call) (cadr call)))
          (hits (filter permission--names-call? (permission-explain action (permission-context buf))))
          (rule (and (pair? hits) (car hits)))
-         (gives (and rule (plist-get rule 'gives))))
-    (cond ((equal? gives 'deny) 'reject)
-          ((equal? gives 'ask) 'ask)
-          ((equal? (chat-permission-mode buf) 'ask) 'ask)
+         (gives (and rule (plist-get rule 'gives)))
+         (why (if rule
+                  (string-append "rule: " (permission-describe-rule rule))
+                  (string-append "the chat holds the MCP server " (car call)))))
+    (cond ((equal? gives 'deny) (list 'reject why rule))
+          ((equal? gives 'ask) (list 'ask why rule))
+          ((equal? (chat-permission-mode buf) 'ask)
+           (list 'ask (string-append why "; the ask stance asks for every call") rule))
           (else (when (equal? gives 'notify) (permission-notify! buf rule action))
-                'allow-always))))
+                (list 'allow-always why rule)))))
 
-;; (permit? BUF TITLE KIND RAW) -> allow-always | ask | reject: the one
-;; permission decision. Every lane asks it: the ACP request, the direct
-;; lane, the MCP proxy and an M-x command a chat runs.
-(define (permit--engine buf title kind raw)
-  "what the rule engine gives this request: allow-always, ask, reject, or #f when no rule speaks"
-  (let* ((hit (permission-decide-all (permission-request-actions title kind raw) (permission-context buf)))
+(define (permission-mcp-verdict buf call)
+  "the verdict of permission-mcp-decision: allow-always, ask or reject"
+  (car (permission-mcp-decision buf call)))
+
+;; The rule engine's step of permission-check (permission-rules.scm): the
+;; deny patterns, the user's Always answers at every scope, and every rule
+;; the user wrote in M-x permissions. The ask stance turns its allow into
+;; an ask: in that stance no allow rule waves a call through.
+(define (permission-step-rules req)
+  "the rules step: (VERDICT REASON RULE) when a rule speaks for one action of the request REQ, else #f"
+  (let* ((buf (plist-get req 'buf))
+         (given (plist-get req 'actions))
+         (actions (if (or (pair? given) (null? given))
+                      given
+                      (permission-request-actions (plist-get req 'title) (plist-get req 'kind) (plist-get req 'raw))))
+         (hit (permission-decide-all actions (permission-context buf)))
          (gives (and hit (car hit))))
-    (cond ((not gives) #f)
-          ((equal? gives 'deny) 'reject)
-          ((equal? gives 'ask) 'ask)
-          ;; ask mode means every call asks: no allow rule waves one through
-          ((equal? (chat-permission-mode buf) 'ask) 'ask)
-          (else (when (equal? gives 'notify) (permission-notify! buf (cadr hit) (caddr hit)))
-                'allow-always))))
+    (and gives
+         (let ((why (string-append "rule: " (permission-describe-rule (cadr hit)))))
+           (cond ((equal? gives 'deny) (list 'reject why (cadr hit)))
+                 ((equal? gives 'ask) (list 'ask why (cadr hit)))
+                 ((equal? (chat-permission-mode buf) 'ask)
+                  (list 'ask (string-append why "; the ask stance asks for every call") (cadr hit)))
+                 (else (when (equal? gives 'notify) (permission-notify! buf (cadr hit) (caddr hit)))
+                       (list 'allow-always why (cadr hit))))))))
 
 (define (permission-notify! buf rule action)
   "say in chat BUF, and in the echo area, that ACTION ran under the notify RULE"
@@ -361,21 +376,11 @@
   'group 'chat 'type 'integer)
 
 (define (permission-refusal-why buf title kind raw)
-  "why permit? refuses this request in the chat BUF, in words for the person: the profile pattern, the rule, or the file tools setting"
-  (let* ((text (string-append (or title "") " " (or kind "") " " (or raw "")))
-         (profile (and buf (buffer-exists? buf) (buffer-local-value 'agent-permission-profile buf)))
-         (pattern (profile-denies? profile text))
-         (ctx (permission-context buf))
-         (mcp (permission-mcp-held-call buf title raw))
-         (hit (if mcp
-                  (let ((hits (filter permission--names-call?
-                                      (permission-explain (permission-mcp-action (car mcp) (cadr mcp)) ctx))))
-                    (and (pair? hits) (list (plist-get (car hits) 'gives) (car hits))))
-                  (permission-decide-all (permission-request-actions title kind raw) ctx))))
-    (cond (pattern (string-append "the chat's profile denies " pattern))
-          ((and hit (equal? (car hit) 'deny)) (string-append "rule: " (permission-describe-rule (cadr hit))))
-          ((and (not mcp) (filesystem-tool? title kind)) "file tools are set to deny -- C-c b f changes this")
-          (else "the permission policy"))))
+  "why permit? refuses this request in the chat BUF, in words for the person: the reason permission-check gives"
+  (let ((check (permission-check (permission-request 'acp buf title kind raw))))
+    (if (equal? (plist-get check 'verdict) 'reject)
+        (plist-get check 'reason)
+        "the permission policy")))
 
 (define (permission--recent-refusals counts)
   (if (pair? counts) (caddr counts) '()))
@@ -427,42 +432,123 @@
           (agent-block-push! buf start (agent-mark slug) "meta" '()))
         (message (string-append "agent " slug " stopped: " reason))))))
 
+;;; --- permission-check: the one decision --------------------------------------
+;;; Every lane asks permission-check. It reads the steps in order, and the
+;;; first step that gives a verdict decides. It answers the verdict, the
+;;; step that gave it, a reason for the person, the rule when a rule
+;;; decides, and the trace of each step it read. The order is the order
+;;; permit? always had. (Phase 2 in docs/FURTHER READING/internal/proposals/
+;;; PERMISSIONS.md)
+
+(define (permission-request lane buf title kind raw &optional actions)
+  "(permission-request LANE BUF TITLE KIND RAW [ACTIONS]) -- the request record that permission-check reads. LANE is acp, direct, proxy, inline or command. ACTIONS, when given, are the actions the rules judge in place of the request's own"
+  (list 'lane lane 'buf buf 'title (or title "") 'kind (or kind "") 'raw (or raw "") 'actions actions))
+
+(define (permission--request-text req)
+  (string-append (plist-get req 'title) " " (plist-get req 'kind) " " (plist-get req 'raw)))
+
+;; a profile names the deny patterns of one chat (agent-permission-profile)
+(define (permission-step-profile req)
+  (let* ((buf (plist-get req 'buf))
+         (profile (and buf (buffer-exists? buf) (buffer-local-value 'agent-permission-profile buf)))
+         (pattern (profile-denies? profile (permission--request-text req))))
+    (and pattern (list 'reject (string-append "the chat's profile denies " pattern)))))
+
+;; a tool of an MCP server the chat holds: no step after this one reads it
+(define (permission-step-held req)
+  (let* ((buf (plist-get req 'buf))
+         (call (permission-mcp-held-call buf (plist-get req 'title) (plist-get req 'raw))))
+    (and call (permission-mcp-decision buf call))))
+
+;; the secret and credential tripwire (security-gate.scm, 0ms): it asks,
+;; and the card says why
+(define (permission-step-secret req)
+  (let ((hit (and (boundp (quote security-gate-secret-hit))
+                  (security-gate-secret-hit (plist-get req 'title) (plist-get req 'kind)
+                                            (plist-get req 'raw) (plist-get req 'buf)))))
+    (and hit (list 'ask hit))))
+
+;; files go through buffers (agent-filesystem-tools)
+(define (permission-step-files req)
+  (let ((v (filesystem-tool-verdict (plist-get req 'title) (plist-get req 'kind))))
+    (and v (list v (string-append "file tools are set to " agent-filesystem-tools " -- C-c b f changes this")))))
+
+;; a shell command is the irreversible act the approve stance promises to
+;; show: the card decides. Only the auto stance runs it unasked, and the
+;; rules above still stop it even then.
+(define (permission-step-shell req)
+  (and (equal? (plist-get req 'kind) "execute")
+       (if (equal? (chat-permission-mode (plist-get req 'buf)) 'auto)
+           (list 'allow-always "the auto stance runs a shell command")
+           (list 'ask (string-append "a shell command asks in the "
+                                     (symbol->string (chat-permission-mode (plist-get req 'buf)))
+                                     " stance")))))
+
+;; an M-x command runs when a predicate of allow-command-when! allows it
+(define (permission-step-command req)
+  (and (equal? (plist-get req 'kind) "command")
+       (if (command-permitted? (plist-get req 'buf) (plist-get req 'title))
+           (list 'allow-always "allow-command-when! allows this command in the chat")
+           (list 'ask "an editor command asks unless allow-command-when! allows it"))))
+
+;; the effects in the tool's catalog stamp
+(define (permission-step-effects req)
+  (let ((v (permission-effects-verdict (plist-get req 'title) (plist-get req 'kind))))
+    (and v (list v (string-append "the tool's effects are "
+                                  (string-join (permission-tool-effects (plist-get req 'title)) ", "))))))
+
+(define (permission-step-stance req)
+  (and (equal? (chat-permission-mode (plist-get req 'buf)) 'ask)
+       (list 'ask "the ask stance asks for every call")))
+
+(define (permission-step-default req)
+  (list 'allow-always (string-append "no step stops the call in the "
+                                     (symbol->string (chat-permission-mode (plist-get req 'buf)))
+                                     " stance")))
+
+;; The steps, in order: (NAME PROCEDURE). Each procedure takes the request
+;; and answers (VERDICT REASON [RULE]), or #f to pass the request on. The
+;; wrappers read each step by name at call time, so a reload of one step
+;; reaches the table.
+(define *permission-steps*
+  (list (list 'profile (lambda (r) (permission-step-profile r)))
+        (list 'held (lambda (r) (permission-step-held r)))
+        (list 'secret (lambda (r) (permission-step-secret r)))
+        (list 'rules (lambda (r) (permission-step-rules r)))
+        (list 'files (lambda (r) (permission-step-files r)))
+        (list 'shell (lambda (r) (permission-step-shell r)))
+        (list 'command (lambda (r) (permission-step-command r)))
+        (list 'effects (lambda (r) (permission-step-effects r)))
+        (list 'stance (lambda (r) (permission-step-stance r)))
+        (list 'default (lambda (r) (permission-step-default r)))))
+
+(define (permission-check req)
+  "(permission-check REQUEST) -> (verdict V step S reason TEXT rule R lane L trace ((STEP RESULT) ...)) for one request of permission-request. V is allow-always, ask or reject"
+  (let loop ((steps *permission-steps*) (trace '()))
+    (let* ((step (car steps))
+           (got ((cadr step) req)))
+      (if (or got (null? (cdr steps)))
+          (let ((got (or got (list 'allow-always "no step gives a verdict"))))
+            (list 'verdict (car got)
+                  'step (car step)
+                  'reason (cadr got)
+                  'rule (and (pair? (cddr got)) (caddr got))
+                  'lane (plist-get req 'lane)
+                  'trace (reverse (cons (list (car step) (car got)) trace))))
+          (loop (cdr steps) (cons (list (car step) 'pass) trace))))))
+
+;; (permit? BUF TITLE KIND RAW) -> allow-always | ask | reject: the verdict
+;; of permission-check, for a caller that needs no reason or trace.
 (define (permit? buf title kind raw)
-    (let* ((text (string-append (or title "") " " (or kind "") " " (or raw "")))
-           (profile (and buf (buffer-exists? buf)
-                         (buffer-local-value 'agent-permission-profile buf)))
-           (mcp (permission-mcp-held-call buf title raw)))
-      (cond ((profile-denies? profile text) 'reject)
-            ;; a tool of an MCP server the chat holds: no other gate reads it
-            (mcp (permission-mcp-verdict buf mcp))
-            ;; deterministic secret and credential leak tripwire (0ms): it asks,
-            ;; and the card says why. Only a call to an MCP server the chat
-            ;; holds skips it, in the clause above
-            ((and (boundp 'security-gate-secret-hit)
-                  (security-gate-secret-hit title kind raw buf))
-             'ask)
-            ;; the rule engine (permission-rules.scm): the deny patterns,
-            ;; the user's Always answers at every scope, and every rule the
-            ;; user wrote in M-x permissions. It sits under the profile and
-            ;; the outsider gate and over the file gate, because a gate set
-            ;; to ask that asks again after Always is the bug.
-            ((permit--engine buf title kind raw))
-            ((filesystem-tool-verdict title kind))  ; files go through buffers
-            ;; a shell command is exactly the irreversible act the approve
-            ;; stance promises to surface: the popup decides, not a silent
-            ;; veto. Only auto runs it unasked — and the deny-list verbs
-            ;; above still stop to ask even then.
-            ((equal? kind "execute")
-             (if (equal? (chat-permission-mode buf) 'auto) 'allow-always 'ask))
-            ((and (equal? kind "command")
-                  (command-permitted? buf title)) 'allow-always)
-            ((equal? kind "command") 'ask)
-            ((permission-effects-verdict title kind))
-            ((equal? (chat-permission-mode buf) 'ask) 'ask)
-            (else 'allow-always))))
+  (plist-get (permission-check (permission-request 'acp buf title kind raw)) 'verdict))
 
 (public! 'permit?
   "(permit? BUF TITLE KIND RAW) -> 'allow-always, 'ask or 'reject for one tool call, command or shell line in BUF's chat")
+(public! 'permission-check
+  "(permission-check REQUEST) -> (verdict V step S reason TEXT rule R lane L trace ((STEP RESULT) ...)): the one permission decision, with the step that gave it")
+(public! 'permission-request
+  "(permission-request LANE BUF TITLE KIND RAW [ACTIONS]) -- the request record that permission-check reads")
+(catalog-meta! 'function "permission-request" 'effects '(pure))
 (public! 'chat-permission-mode-set!
   "(chat-permission-mode-set! BUF 'approve|'auto|'ask) — set a session's permission stance, and tell a live agent")
 (public! 'chat-permission-mode
@@ -497,6 +583,8 @@
   "(permission-mcp-held? BUF SERVER) -- #t when the chat BUF holds the MCP server SERVER through one of its presets")
 (public! 'permission-mcp-held-call
   "(permission-mcp-held-call BUF TITLE RAW) -- (SERVER TOOL) when the request calls a tool of a server the chat BUF holds, else #f")
+(public! 'permission-mcp-decision
+  "(permission-mcp-decision BUF (SERVER TOOL)) -- (VERDICT REASON RULE) for a tool of a server the chat BUF holds")
 (public! 'permission-mcp-verdict
   "(permission-mcp-verdict BUF (SERVER TOOL)) -- allow-always, ask or reject for a tool of a server the chat BUF holds")
 (public! 'permission-mcp-action
@@ -504,6 +592,7 @@
 (catalog-meta! 'function "permission-mcp-action" 'effects '(pure))
 ;; a notify rule writes a line to the chat
 (catalog-meta! 'function "permission-mcp-verdict" 'effects '(write))
+(catalog-meta! 'function "permission-mcp-decision" 'effects '(write))
 (public! 'permission-shell-text
   "(permission-shell-text TITLE KIND RAW) -- the shell text checked by the deny-list")
 

@@ -341,6 +341,13 @@
         (let ((start (agent-render! slug (string-append "  " line "\n") "agent-meta")))
           (agent-block-push! buf start (agent-mark slug) "meta" '()))))))
 
+(define (permission-warn! buf text)
+  "write TEXT as a warning row in the chat BUF, above the card that it explains"
+  (let ((slug (and buf (buffer-exists? buf) (agent-slug-of buf))))
+    (when (and slug (string? text) (not (equal? (string-trim text) "")))
+      (let ((start (agent-render! slug (string-append "  warning: " (string-trim text) "\n") "agent-meta")))
+        (agent-block-push! buf start (agent-mark slug) "meta" '())))))
+
 (define (permit? buf title kind raw)
     (let* ((text (string-append (or title "") " " (or kind "") " " (or raw "")))
            (profile (and buf (buffer-exists? buf)
@@ -392,6 +399,10 @@
 (public! 'permission-signature
   "(permission-signature TITLE KIND RAW) — the verb an Always answer is remembered by")
 
+(effects! '(read))
+(effects! '(write))
+(public! 'permission-warn!
+  "(permission-warn! BUF TEXT) -- write TEXT as a warning row in the chat BUF, above the card that it explains")
 (effects! '(read))
 (public! 'permission-mcp-call
   "(permission-mcp-call TITLE RAW) -- (SERVER TOOL) when a backend request calls a tool of an MCP server other than compos, else #f")

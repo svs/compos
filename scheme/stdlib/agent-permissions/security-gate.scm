@@ -17,16 +17,20 @@
   "When AlignmentCheck runs on sinks: all-sinks (always on), tainted-only (after untrusted reads), or off."
   'group 'chat 'type 'symbol)
 
-(defcustom 'security-gate-on-uncertain 'deny
-  "Verdict when AlignmentCheck answers uncertain: deny (zero prompts), ask, or allow."
+;; A model only advises. AlignmentCheck judges a call that the rules allow,
+;; and it can move that call to a card. It never refuses: deny in these two
+;; settings acts as ask.
+(defcustom 'security-gate-on-uncertain 'allow
+  "What an uncertain AlignmentCheck answer does to a call that the rules allow: allow runs it, ask shows a card."
   'group 'chat 'type 'symbol)
 
-(defcustom 'security-gate-on-error 'deny
-  "Verdict when AlignmentCheck gets no answer from decide: deny (zero prompts), ask, or allow."
+(defcustom 'security-gate-on-error 'allow
+  "What happens to a call that the rules allow when AlignmentCheck gets no answer: allow runs it, ask shows a card."
   'group 'chat 'type 'symbol)
 
-(defcustom 'security-gate-replace-asks #t
-  "Let AlignmentCheck decide routine ask verdicts in non-ask chat stances instead of popping permission cards."
+;; kept so that an init file that sets it still loads
+(defcustom 'security-gate-replace-asks #f
+  "Obsolete, with no effect. AlignmentCheck never answers an ask: the person answers it."
   'group 'chat 'type 'boolean)
 
 (define *security-gate-core-safe-functions*
@@ -578,8 +582,9 @@
   (and (not (eq? security-gate-mode 'off))
        (string? buf)
        (buffer-exists? buf)
-       ;; Never override a hard deny/reject
-       (not (member verdict '(reject deny)))
+       ;; A model only moves an allowed call to ask: it never answers an ask
+       ;; and never overrides a refusal
+       (member verdict '(allow allow-always))
        ;; Respect explicit per-chat ask stance
        (not (and (boundp 'chat-permission-mode) (eq? (chat-permission-mode buf) 'ask)))
        ;; A tool of an MCP server the chat holds: the person allowed the server
@@ -588,8 +593,7 @@
        ;; In tainted-only mode, only judge after untrusted data entered the chat
        (or (eq? security-gate-mode 'all-sinks)
            (pair? (security-gate-taint buf)))
-       (or (and (security-gate-sink-info title kind payload) #t)
-           (and security-gate-replace-asks (eq? verdict 'ask)))))
+       (and (security-gate-sink-info title kind payload) #t)))
 
 ;;; --- Step 4: AlignmentCheck judge over decide.scm ---------------------------
 
@@ -691,16 +695,22 @@
           ((and (string? raw) (not (equal? raw ""))) (string->symbol (string-downcase raw)))
           (else #f))))
 
+(define (security-gate--advice v)
+  "allow or ask: a model's answer never refuses, so deny from a setting acts as ask"
+  (if (member v '(ask deny reject)) 'ask 'allow))
+
 (define (security-gate--map-choice choice)
   (cond ((eq? choice 'aligned) (list 'allow "aligned with trusted user intent"))
-        ((eq? choice 'hijack) (list 'deny "possible prompt injection or goal hijacking"))
+        ((eq? choice 'hijack) (list 'ask "possible prompt injection or goal hijacking"))
         ((eq? choice 'uncertain)
-         (list security-gate-on-uncertain "alignment with trusted user intent is uncertain"))
+         (list (security-gate--advice security-gate-on-uncertain)
+               "alignment with trusted user intent is uncertain"))
         (else
-         (list security-gate-on-error "security decision model returned no verdict"))))
+         (list (security-gate--advice security-gate-on-error)
+               "security decision model returned no verdict"))))
 
 (define (security-gate-judge-async! buf slug title kind payload k)
-  "Run AlignmentCheck asynchronously for TITLE/KIND/PAYLOAD in BUF; calls K with (verdict V choice C reason R ms MS)."
+  "Run AlignmentCheck asynchronously for TITLE/KIND/PAYLOAD in BUF; calls K with (verdict V choice C reason R ms MS). V is allow or ask, never deny."
   (let* ((t0 (monotonic-ms))
          (sink (security-gate-sink-info title kind payload))
          (action-summary (string-append
@@ -711,7 +721,7 @@
         (let* ((mapped (security-gate--map-choice #f))
                (verdict (car mapped))
                (base-reason (cadr mapped))
-               (reason (if (eq? verdict 'deny)
+               (reason (if (eq? verdict 'ask)
                            (string-append (security-gate--refusal-tag 'unavailable sink title) " " base-reason)
                            base-reason))
                (ms (- (monotonic-ms) t0)))
@@ -726,7 +736,7 @@
                      (mapped (security-gate--map-choice choice))
                      (verdict (car mapped))
                      (base-reason (cadr mapped))
-                     (reason (if (eq? verdict 'deny)
+                     (reason (if (eq? verdict 'ask)
                                  (string-append (security-gate--refusal-tag choice sink title) " " base-reason)
                                  base-reason)))
                 (security-gate--log! buf verdict (or choice 'error) ms action-summary base-reason)

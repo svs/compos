@@ -2705,11 +2705,11 @@ a command's stamp is the stamp of the procedure it binds"
           (cond
             ((eq? verdict 'allow)
              (mcp-proxy--run-approved token name args-json author))
-            ((eq? verdict 'ask)
-             (mcp-proxy--ask-with-token token slug name args-json author raw))
             (else
-             (eval-resolve! token
-               (base64-encode (security-gate-refusal reason))))))))
+             ;; a model never refuses: its doubt becomes a card with its reason
+             (when (boundp (quote permission-warn!))
+               (permission-warn! buf (string-append "security gate: " reason)))
+             (mcp-proxy--ask-with-token token slug name args-json author raw))))))
     'pending))
 
 (define (mcp-proxy--verdict slug name args-json raw)

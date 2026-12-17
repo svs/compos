@@ -626,6 +626,10 @@
 
 (public! 'permit?
   "(permit? BUF TITLE KIND RAW) -> 'allow-always, 'ask or 'reject for one tool call, command or shell line in BUF's chat")
+(public! 'permission-config-file?
+  "(permission-config-file? PATH) -- #t when PATH says what agents may do: init.scm, custom.scm, ai-config.scm of the config home, or a group's group.scm")
+(public! 'permission-config-files
+  "(permission-config-files) -- init.scm, custom.scm and ai-config.scm of the config home")
 (public! 'permission-judge-word?
   "(permission-judge-word? CHECK) -- #t when a judge word allows the call of CHECK, so the judge must say yes first")
 (public! 'permission-judge-runs?
@@ -682,6 +686,47 @@
 (effects! '(write))
 
 (catalog-meta! 'function "allow-command-when!" 'domain 'permissions 'effects '(write))
+
+;;; --- the files and settings that say what agents may do --------------------
+;;; An agent changes them only in a call that the person allowed on a card
+;;; (permission-refuse-change!, permission-rules.scm). The write rule
+;;; guards the files on every write path; the advice guards the live
+;;; values that customize-set! and group-setting-set! change. A value that
+;;; stays the same passes, so a reload of the person's config passes.
+
+(define (permission-config-files)
+  "the files that say what agents may do: init.scm, custom.scm and ai-config.scm of the config home"
+  (map (lambda (f) (string-append (compos-config-dir) "/" f)) user-config-files))
+
+(define (permission-config-file? path)
+  "#t when PATH is a file that says what agents may do: a user config file, or the group.scm of a group"
+  (let ((p (and (string? path) (expand-file-name path))))
+    (and p
+         (or (member p (map expand-file-name (permission-config-files)))
+             (and (string-suffix? "/group.scm" p)
+                  (string-prefix? (expand-file-name (string-append (compos-home) "/groups/")) p)))
+         #t)))
+
+(defwrite-rule! 'agents-do-not-write-permissions
+  "an agent does not write the files that say what agents may do (init.scm, custom.scm, ai-config.scm, group.scm); the person can allow the call on a card" #f
+  (lambda (path source)
+    (and (permission-agent-changing?) (permission-config-file? path))))
+
+(define (permission--guard-setting name value)
+  (when (and (member name *permission-settings*) (boundp name) (not (equal? (symbol-value name) value)))
+    (permission-refuse-change! (symbol->string name))))
+
+(define (permission--guard-group-setting g key value)
+  (when (and (member key *permission-group-keys*) (not (equal? (group-setting g key) value)))
+    (permission-refuse-change! (string-append "the group's " (symbol->string key)))))
+
+;; group-setting-set! loads with the packages, after this file
+(define (permission-guard-settings!)
+  (advice-add! 'customize-set! 'before 'permission-guard (quote permission--guard-setting))
+  (when (boundp (quote group-setting-set!))
+    (advice-add! 'group-setting-set! 'before 'permission-guard (quote permission--guard-group-setting))))
+
+(after-init 'permission-guard-settings!)
 
 ;;; --- the one check, where the tool runs ----------------------------------
 ;;; llm-tool-call runs every compos tool on every lane: the MCP proxy of an
@@ -985,9 +1030,20 @@
              rules))
       (if decide-allow-git "\ngit runs without asking (decide-allow-git)\n" ""))))
 
+;; the stances from the narrowest to the widest
+(define *permission-stances* '(ask approve auto))
+
+(define (permission--wider-stance? new old)
+  "#t when the stance NEW asks less than OLD; a stance this list does not name is the widest"
+  (< (length (or (member new *permission-stances*) '()))
+     (length (or (member old *permission-stances*) '()))))
+
 ;; The stance, set outright. Cycling it and applying a bundle take the same
 ;; road: the local, then the live agent, then the modeline.
 (define (chat-permission-mode-set! buf mode)
+  ;; an agent may make a chat ask more, never less
+  (when (permission--wider-stance? mode (chat-permission-mode buf))
+    (permission-refuse-change! "the chat's stance"))
   (buffer-set-local! buf 'chat-permission-mode mode)
   (when (boundp (quote workspace-llm-defaults-note!))
     (workspace-llm-defaults-note! buf))

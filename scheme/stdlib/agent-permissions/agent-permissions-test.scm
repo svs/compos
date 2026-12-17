@@ -1497,3 +1497,88 @@
           (check-contains! (car (caddr r)) "expected" "each line says what it expected")
           (check-contains! (permission-judge-eval-report r) "as expected" "the report counts")
           (check-false! (buffer-exists? "*judge-eval-chat*") "the scratch chat is gone"))))))
+
+;;; --- an agent does not change what agents may do ---------------------------
+
+(define t--pm-free-setting 1)
+
+(define (t--pm-as-agent thunk)
+  (with-edit-author "agent:zz-guard" thunk))
+
+(define (t--pm-raises? thunk)
+  (not (ignore-errors (lambda () (thunk) 'ran))))
+
+(deftest 'an-agent-does-not-write-the-files-that-say-what-agents-may-do
+  "the write rule refuses an agent's write to custom.scm or a group.scm; the person, another file and a call allowed on a card pass"
+  (lambda ()
+    (let* ((custom (string-append (compos-config-dir) "/custom.scm"))
+           (group (string-append (compos-home) "/groups/zz-guard/group.scm"))
+           (refused? (lambda (path)
+                       (let ((r (write-refusal path #f #f)))
+                         (and (string? r) (string-contains? r "agents-do-not-write-permissions"))))))
+      (check-true! (permission-config-file? custom) "custom.scm says what agents may do")
+      (check-true! (permission-config-file? group) "and so does a group.scm")
+      (check-false! (permission-config-file? "/tmp/zz-guard/group.scm") "a group.scm outside the groups does not")
+      (check-true! (t--pm-as-agent (lambda () (refused? custom))) "an agent does not write custom.scm")
+      (check-true! (t--pm-as-agent (lambda () (refused? group))) "or a group.scm")
+      (check-false! (t--pm-as-agent (lambda () (refused? "/tmp/zz-guard-other.scm"))) "another file is not this rule's")
+      (check-false! (with-edit-author "user" (lambda () (refused? custom))) "the person writes custom.scm")
+      (check-false! (t--pm-as-agent
+                      (lambda () (permission-approved-run "agent:zz-guard" "eval-scheme" "{}"
+                                   (lambda () (refused? custom)))))
+                    "a call the person allowed on a card writes it"))))
+
+(deftest 'an-agent-does-not-change-the-settings-that-say-what-agents-may-do
+  "customize-set! of a permission setting raises for an agent; the same value, another setting and the person pass"
+  (lambda ()
+    (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (customize-set! 'agent-allow (cons "zz-guard" agent-allow))))))
+                 "an agent does not widen agent-allow")
+    (check-false! (member "zz-guard" agent-allow) "and the value stays")
+    (check-false! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (customize-set! 'agent-allow agent-allow)))))
+                  "the same value passes, so a reload of the config passes")
+    (check-false! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (customize-set! 't--pm-free-setting 2)))))
+                  "another setting passes")
+    (check-equal! t--pm-free-setting 2 "and changes")
+    (set! t--pm-free-setting 1)
+    (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (permission-rule-add! '(word "zz-guard") 'everywhere 'allow "test" "test")))))
+                 "an agent does not add a rule")
+    (check-false! (member "zz-guard" agent-allow) "and no word is there")))
+
+(deftest 'an-agent-does-not-change-a-groups-permission-keys
+  "group-setting-set! of 'allow raises for an agent; another key passes"
+  (lambda ()
+    (with-stubs (list (list 'group-setting (lambda (g k) '("old"))))
+      (lambda ()
+        (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (group-setting-set! "zz-guard-no-group" 'allow '("new"))))))
+                     "an agent does not widen a group's allow")
+        (check-false! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (group-setting-set! "zz-guard-no-group" 'allow '("old"))))))
+                      "the same value passes")
+        (check-false! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (group-setting-set! "zz-guard-no-group" 'zz-title "x")))))
+                      "another key passes")))))
+
+(deftest 'an-agent-makes-a-chat-ask-more-never-less
+  "chat-permission-mode-set! from approve to auto raises for an agent; from auto to approve passes"
+  (lambda ()
+    (let ((buf (test-buffer! "*zz-guard-stance*" "")))
+      (with-stubs (list (list 'agent-update-modeline! (lambda (b) #f)))
+        (lambda ()
+          (unwind-protect
+            (lambda ()
+              (chat-permission-mode-set! buf 'approve)
+              (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (chat-permission-mode-set! buf 'auto)))))
+                           "an agent does not make the chat ask less")
+              (check-equal! (chat-permission-mode buf) 'approve "and the stance stays")
+              (check-false! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (chat-permission-mode-set! buf 'ask)))))
+                            "an agent makes the chat ask more")
+              (check-equal! (chat-permission-mode buf) 'ask "and the stance changes"))
+            (lambda () (buffer-kill! buf))))))))
+
+(deftest 'the-default-words-ask-before-an-eval-saves-a-setting-or-a-group
+  "agent-ask holds customize-save! and group-config-set!, so an eval that calls one shows a card"
+  (lambda ()
+    (let ((gives (lambda (code)
+                   (let ((hit (permission-decide-all (permission-request-actions "eval-scheme" "tool" code)
+                                                     (list 'group #f 'chat #f 'task #f))))
+                     (and hit (car hit))))))
+      (check-equal! (gives "(customize-save! 'agent-allow '())") 'ask "a save of a setting asks")
+      (check-equal! (gives "(group-config-set! \"g\" 'allow '(\"x\"))") 'ask "a write of group.scm asks"))))

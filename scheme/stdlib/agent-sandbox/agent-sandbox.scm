@@ -78,13 +78,31 @@
 (define (agent-sandbox--quote path)
   (string-append "\"" (string-replace (string-replace path "\\" "\\\\") "\"" "\\\"") "\""))
 
-(define (agent-sandbox-profile dirs)
-  "(agent-sandbox-profile DIRS) — the profile that lets a command write only under DIRS, which are real paths, and to the devices"
+(define (agent-sandbox-profile dirs &optional denied)
+  "(agent-sandbox-profile DIRS [DENIED]) -- the profile that lets a command write only under DIRS, which are real paths, and to the devices; DENIED are filters it may not write under them"
   (string-append
    "(version 1)(allow default)(deny file-write*)(allow file-write* (subpath \"/dev\")"
    (apply string-append
           (map (lambda (d) (string-append " (subpath " (agent-sandbox--quote d) ")")) dirs))
-   ")"))
+   ")"
+   ;; the later rule wins: these files stay shut inside a folder it may write
+   (if (pair? denied) (string-append "(deny file-write* " (string-join denied " ") ")") "")))
+
+(define (agent-sandbox--regex-quote s)
+  (re-replace-all "([.^$*+?()\\[\\]{}|\\\\])" s "\\\\\\0"))
+
+(define (agent-sandbox-denied)
+  "(agent-sandbox-denied) -- the filters a sandboxed command may not write: the files that say what agents may do (init.scm, custom.scm, ai-config.scm, every group.scm)"
+  (let ((config (agent-sandbox--real (compos-config-dir)))
+        (home (agent-sandbox--real (compos-home))))
+    (append
+      (if config
+          (map (lambda (f) (string-append "(literal " (agent-sandbox--quote (string-append config "/" f)) ")"))
+               user-config-files)
+          '())
+      (if home
+          (list (string-append "(regex #\"^" (agent-sandbox--regex-quote home) "/groups/[^/]+/group\\.scm$\")"))
+          '()))))
 
 (define (agent-sandbox-exempt? cmd)
   "(agent-sandbox-exempt? CMD) — #t when every part of CMD runs a program in agent-sandbox-exempt, or cd, and nothing substitutes a command or redirects into a file"
@@ -130,7 +148,7 @@
 
 (define (agent-sandbox-command cmd chat)
   "(agent-sandbox-command CMD CHAT) — CMD as it runs in CHAT's sandbox"
-  (string-append agent-sandbox-exec " -p " (sh-quote (agent-sandbox-profile (agent-sandbox-dirs chat)))
+  (string-append agent-sandbox-exec " -p " (sh-quote (agent-sandbox-profile (agent-sandbox-dirs chat) (agent-sandbox-denied)))
                  " /bin/sh -c " (sh-quote cmd)))
 
 (define (agent-sandbox-wrap cmd &optional chat)
@@ -226,11 +244,12 @@
 (effects! '(read))
 (public! 'agent-sandbox-of "(agent-sandbox-of CHAT) — on or off for CHAT: its llm-config, else its group, else agent-sandbox")
 (public! 'agent-sandbox-on? "(agent-sandbox-on? [CHAT]) — #t when CHAT, else the agent's chat this call runs for, has the sandbox on")
+(public! 'agent-sandbox-denied "(agent-sandbox-denied) -- the filters a sandboxed command may not write: init.scm, custom.scm, ai-config.scm and every group.scm")
 (public! 'agent-sandbox-dirs "(agent-sandbox-dirs CHAT) — where a sandboxed command of CHAT may write, as real paths")
 (public! 'agent-sandbox-wrap "(agent-sandbox-wrap CMD [CHAT]) — CMD in the sandbox when the chat has it on; else CMD")
 (public! 'unsaved-foreign-authors "(unsaved-foreign-authors BUF [ME]) — who, other than ME (else the caller's edit author), made the edits in BUF since its last save; () when none or when the editor cannot tell")
 (effects! '(pure))
 (public! 'agent-sandbox-exempt? "(agent-sandbox-exempt? CMD) — #t when CMD runs only programs in agent-sandbox-exempt, so it skips the sandbox")
-(public! 'agent-sandbox-profile "(agent-sandbox-profile DIRS) — the profile that lets a command write only under DIRS")
+(public! 'agent-sandbox-profile "(agent-sandbox-profile DIRS [DENIED]) -- the profile that lets a command write only under DIRS, and not to the filters DENIED")
 (effects! '(write))
 (public! 'group-sandbox-set! "(group-sandbox-set! G VALUE) — the sandbox for group G's chats: on, off, or #f to follow agent-sandbox")

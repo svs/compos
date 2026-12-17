@@ -80,3 +80,18 @@
                     "outside the callback another buffer stays as it is")
       (buffer-kill! chat)
       (buffer-kill! other))))
+
+(deftest 'a-sandboxed-command-does-not-write-the-files-that-say-what-agents-may-do
+  "the profile denies the config files and every group.scm after it allows the writable folders, so the deny wins"
+  (lambda ()
+    (let* ((denied (agent-sandbox-denied))
+           (profile (agent-sandbox-profile '("/zz/home") denied))
+           (allow-at (string-index profile "(subpath \"/zz/home\")"))
+           (deny-at (string-index profile "(deny file-write* (literal")))
+      (check-true! (and (string? (find (lambda (d) (string-contains? d "custom.scm\")")) denied)) #t) "custom.scm is denied")
+      (check-true! (and (string? (find (lambda (d) (string-contains? d "/groups/[^/]+/group\\.scm$")) denied)) #t)
+                   "every group.scm is denied")
+      (check-true! (and allow-at deny-at (> deny-at allow-at)) "the deny comes after the allow")
+      (check-equal! (agent-sandbox--regex-quote "/a.b+c(d)") "/a\\.b\\+c\\(d\\)" "a path is quoted for the regex")
+      (check-equal! (agent-sandbox-profile '("/zz") '()) (agent-sandbox-profile '("/zz"))
+                    "with nothing denied the profile is as before"))))

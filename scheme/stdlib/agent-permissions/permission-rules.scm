@@ -78,8 +78,8 @@
 
 (defcustom 'agent-ask
   (append (map (lambda (p) (list 'text p)) *permission-deny-patterns*)
-          '((effect "destroy") (effect "spend")))
-  "Words that show a card in every group before an agent runs them. A group's 'ask in group.scm adds to these. The default asks before a shell command that cannot be taken back (git push, rm -rf, sendmail) and before a call that destroys or spends."
+          '((effect "destroy") (effect "spend") "group-config-set!" "customize-save!"))
+  "Words that show a card in every group before an agent runs them. A group's 'ask in group.scm adds to these. The default asks before a shell command that cannot be taken back (git push, rm -rf, sendmail), before a call that destroys or spends, and before a call that writes group.scm or custom.scm."
   'group 'agent)
 
 (defcustom 'agent-deny '()
@@ -510,6 +510,40 @@
           (when pick
             (registry-register! 'permission-classified name (list (permission--str pick)))))))))
 
+;;; --- an agent does not change what agents may do -------------------------
+;;; The person decides what agents may do: the words, the mandate, the
+;;; stance, the judge, the sandbox, and the files that hold them. An agent
+;;; that changes one of them gives itself more than the person gave. So
+;;; an agent changes them only in a call that the person allowed on a
+;;; card. The rule writers below, the stance, customize-set! and
+;;; group-setting-set! ask permission-refuse-change! first, and a write
+;;; rule guards the files (agent-permissions.scm).
+
+;; the settings that say what agents may do
+(define *permission-settings*
+  '(agent-allow agent-judge agent-ask agent-deny agent-mandate
+    permission-judge-mode permission-judge-model
+    security-gate-mode security-gate-on-uncertain security-gate-on-error
+    security-gate-safe-functions security-gate-sensitive-paths
+    agent-filesystem-tools agent-sandbox agent-sandbox-writable))
+
+;; the keys of a group's group.scm that say what its agents may do
+(define *permission-group-keys* '(allow judge ask deny mandate mcp-servers writable sandbox))
+
+(define (permission-agent-changing?)
+  "#t when an agent's call runs now and the person did not allow that call on a card"
+  (let ((a (current-edit-author)))
+    (and (string? a) (string-prefix? "agent:" a)
+         (not (and (boundp (quote *permission-approved*))
+                   (find (lambda (e) (equal? (car e) a)) *permission-approved*)))
+         #t)))
+
+(define (permission-refuse-change! what)
+  "raise a refusal when an agent changes WHAT, which says what agents may do, in a call that the person did not allow"
+  (when (permission-agent-changing?)
+    (error (string-append "refused: an agent does not change what agents may do (" what
+                          "). Ask the person to change it: M-x permissions, Always on a card, or group.scm"))))
+
 ;;; --- writing rules ------------------------------------------------------
 ;;; A rule goes into the store that holds its scope: everywhere into the
 ;;; words for every group (custom.scm), a group into its group.scm, a chat
@@ -535,6 +569,7 @@
 
 (define (permission-config-word! g entry gives)
   "move ENTRY into the GIVES words of the group G's group.scm, or of agent-allow and its kin when G is #f, and out of the other words there; answers the id of its rule, or #f when the store did not take it"
+  (permission-refuse-change! "a word")
   (unless (member gives *permission-words*)
     (error (string-append "a word gives allow, judge, ask or deny, not " (permission--str gives))))
   (let ((ok (fold (lambda (ok key)
@@ -554,6 +589,7 @@
 
 (define (permission-rule-add! sel scope gives &optional by why expires buf)
   "add the rule GIVES for SEL at SCOPE to the store that holds SCOPE; answers its id. A chat or task rule goes into BUF, else the chat of the scope. EXPIRES (turns CHAT-ID END) makes it a pass"
+  (permission-refuse-change! "a rule")
   (let ((scope (or scope 'everywhere)))
     (if (or (not (pair? scope)) (equal? (car scope) 'group))
         (permission-config-word! (and (pair? scope) (cadr scope)) (permission--word-of sel) gives)
@@ -570,6 +606,7 @@
 
 (define (permission-rule-remove! id)
   "take the rule ID back out of its store; answers #t when it was there. The rule of a held server goes with its preset, not here"
+  (permission-refuse-change! "a rule")
   (let ((r (permission-rule id)))
     (cond ((not r) #f)
           ((plist-get r 'config)
@@ -593,6 +630,7 @@
 
 (define (permission-rule-set-gives! id gives)
   "give the rule ID the answer GIVES, in the same store; answers its id now"
+  (permission-refuse-change! "a rule")
   (let ((r (permission-rule id)))
     (and r
          (let ((sel (if (plist-get r 'config) (plist-get r 'entry) (plist-get r 'selector)))
@@ -828,6 +866,10 @@
 (public! 'permission-rule-remove! "(permission-rule-remove! ID) — take a rule back out of its store")
 (public! 'permission-rule-set-gives! "(permission-rule-set-gives! ID GIVES) — give a rule another answer; answers its id now")
 (public! 'permission-config-word! "(permission-config-word! GROUP ENTRY GIVES) — move a word into the GIVES words of GROUP's group.scm, or of agent-allow and its kin when GROUP is #f")
+(public! 'permission-refuse-change! "(permission-refuse-change! WHAT) -- raise a refusal when an agent changes WHAT, which says what agents may do, in a call the person did not allow on a card")
+(catalog-meta! 'function "permission-refuse-change!" 'effects '(read))
+(public! 'permission-agent-changing? "(permission-agent-changing?) -- #t when an agent's call runs now and the person did not allow that call on a card")
+(catalog-meta! 'function "permission-agent-changing?" 'effects '(read))
 (public! 'permission-turns "(permission-turns CHAT-ID) — how many turns the chat ended since the editor started")
 (public! 'permission-pass-expires "(permission-pass-expires CHAT-ID TURNS) — the 'expires of a pass that lasts TURNS turns, this one included")
 (public! 'permission-call-gate "(permission-call-gate CTX) — ((NAME REFUSAL) ...): the names a call rule gives ask or deny in CTX")

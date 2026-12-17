@@ -758,28 +758,32 @@
                 (check-equal! ran 1 "and does not run")))))
         (lambda () (buffer-kill! buf))))))
 
-(deftest 'a-shell-kind-that-asks-parks-and-the-approved-run-passes-the-shell-gate
-  "a payload whose shell kind asks parks; the run the person allowed passes the shell gate, once"
+(deftest 'a-built-shell-command-that-a-word-asks-for-is-refused-unless-the-person-allowed-the-call
+  "the run-time check reads the final command: an ask word refuses it, a deny word refuses it, and an approved call passes once"
   (lambda ()
     (let ((buf (t--pm-chat!))
-          (code "(if #f (shell-command->string \"zz-asked-kind\") 'ran)"))
+          (code "(shell-command->string (string-append \"zzpush\" \" now\"))"))
       (unwind-protect
         (lambda ()
           (buffer-set-local! buf 'chat-permission-mode 'auto)
-          (with-stubs
-            (t--pm-park-stubs buf
-              (list (list 'agent-show-parked! (lambda (&rest _a) #f))
-                    (list 'decide--shell-seen (list (list code 'zzask) (list "zz-asked-kind" 'zzask)))
-                    (list 'decide-shell-policy '((zzask ask)))
-                    (list 'decide-shell-gate #t)
-                    (list 'decide--shell-approved #f)))
+          (with-customs '((agent-ask ("zzpush")) (agent-deny ("zzwipe")))
             (lambda ()
-              (check-contains! (t--pm-run buf "zz-park" "eval-scheme" (list 'code code)) "pending" "the call parks")
-              (check-equal! (decide-shell-verdict code) (decide-refusal 'zzask) "unapproved, the run is refused")
-              (check-false! (permission-approved-run "agent:zz-park" "eval-scheme" (json-encode (list 'code code))
-                              (lambda () (decide-shell-verdict code)))
-                            "approved, the run passes")
-              (check-equal! (decide-shell-verdict code) (decide-refusal 'zzask) "after it, the gate holds again"))))
+              (with-stubs
+                (t--pm-park-stubs buf (list (list 'agent-show-parked! (lambda (&rest _a) #f))
+                                            (list 'decide--shell-approved #f)))
+                (lambda ()
+                  (check-equal! (plist-get (t--pm-tool-check buf code) 'verdict) 'allow-always
+                                "the check cannot read a built command: the auto stance runs the eval")
+                  (check-contains! (permission-shell-command-refusal "zzpush now" buf) "needs the person's answer"
+                                   "at run time the ask word refuses it")
+                  (check-contains! (permission-shell-command-refusal "zzwipe all" buf) "rule: deny"
+                                   "and the deny word")
+                  (check-false! (permission-shell-command-refusal "zzother x" buf) "a command no word names runs")
+                  (check-false! (permission-approved-run "agent:zz-park" "eval-scheme" (json-encode (list 'code code))
+                                  (lambda () (permission-shell-command-refusal "zzpush now" buf)))
+                                "the call the person allowed passes")
+                  (check-contains! (permission-shell-command-refusal "zzpush now" buf) "needs the person's answer"
+                                   "after it, the check holds again"))))))
         (lambda () (buffer-kill! buf))))))
 
 (deftest 'an-allow-runs-a-parked-call-and-wakes-the-agent-with-its-result
@@ -983,6 +987,9 @@
 (define (t--pm-check buf title kind raw)
   (permission-check (permission-request 'acp buf title kind raw)))
 
+(define (t--pm-tool-check buf code)
+  (permission-check (permission-request 'tool buf "eval-scheme" "tool" code)))
+
 (define (t--pm-steps check)
   (map car (plist-get check 'trace)))
 
@@ -997,7 +1004,7 @@
             (check-equal! (plist-get c 'verdict) 'ask "a shell command asks in approve")
             (check-equal! (plist-get c 'step) 'shell "the shell step gives it")
             (check-contains! (plist-get c 'reason) "approve stance" "the reason names the stance")
-            (check-equal! (t--pm-steps c) '(served profile grants shell-refuse secret rules shell-ask files shell)
+            (check-equal! (t--pm-steps c) '(served profile grants secret rules files shell)
                           "the steps before it, in order")
             (check-equal! (plist-get (plist-get c 'trace) 'shell) #f "the trace is a list of pairs, not a plist")
             (check-equal! (cadr (car (reverse (plist-get c 'trace)))) 'ask "the last step holds the verdict")
@@ -1068,7 +1075,7 @@
           (buffer-set-local! buf 'chat-id chat)
           (buffer-set-local! buf 'chat-permission-mode 'auto)
           (set! id (permission-rule-add! (list 'function "zz-check-inner") (list 'chat chat) 'deny "test"))
-          (check-equal! (plist-get (t--pm-check buf "eval-scheme" "tool" "(zz-check-inner)") 'step) 'grants
+          (check-equal! (plist-get (t--pm-tool-check buf "(zz-check-inner)") 'step) 'grants
                         "an eval payload gives one action for each call inside it")
           (check-equal! (plist-get (t--pm-check buf "zz-check-other" "tool" "(zz-check-inner)") 'step) 'default
                         "another tool's arguments are not calls")
@@ -1126,7 +1133,7 @@
                   (list "Eval" "{\"name\": \"mcp__compos__eval-scheme\"}")
                   (list "Eval" "{\"_meta\": {\"claudeCode\": {\"toolName\": \"mcp__compos__buffer-read\"}}}")
                   (list "mcp__zzserved__zz-served-tool" "{}")))
-          (check-equal! (plist-get (t--pm-check buf "eval-scheme" "tool" "(+ 1 2)") 'step) 'stance
+          (check-equal! (plist-get (t--pm-tool-check buf "(+ 1 2)") 'step) 'stance
                         "a bare name is not proof that the editor serves the tool")
           (check-equal! (plist-get (t--pm-check buf "mcp__zzother__write_file" "other" "{}") 'step) 'stance
                         "a server the editor does not serve is judged here")
@@ -1171,41 +1178,39 @@
                                   "the chat's profile holds on the tool lane")))))))
         (lambda () (buffer-kill! buf))))))
 
-(deftest 'the-shell-policy-is-two-steps-of-the-check
-  "a kind the policy refuses is refused with the policy's own words; a kind it asks for asks unless a rule allows the call"
+(deftest 'an-evals-shell-command-is-a-shell-command
+  "an eval that calls a shell asks in approve and runs in auto, as a backend's shell does; a word settles it in every stance"
   (lambda ()
-    (let* ((buf (t--pm-chat!))
-           ;; kinds that no migrated rule names, so the policy table speaks
-           (refused "(shell-command->string \"zz-refused-kind\")")
-           (asked "(shell-command->string \"zz-asked-kind\")")
-           (id #f))
+    (let ((buf (t--pm-chat!))
+          (code "(shell-command->string \"zzbuild all\")"))
       (unwind-protect
         (lambda ()
-          (buffer-set-local! buf 'chat-id "chat:zz-shell")
-          (buffer-set-local! buf 'chat-permission-mode 'auto)
-          (with-stubs
-            (list (list 'decide--shell-seen (list (list refused 'zzno) (list asked 'zzask)))
-                  (list 'decide-shell-policy '((zzno refuse) (zzask ask)))
-                  (list 'decide-shell-gate #t))
+          (buffer-set-local! buf 'chat-permission-mode 'approve)
+          (with-stubs (list (list 'agent-sandbox-on? (lambda (&rest _a) #f)))
             (lambda ()
-              (let ((c (permission-check (permission-request 'tool buf "eval-scheme" "tool" refused))))
-                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(reject shell-refuse)
-                              "the refused kind is refused")
-                (check-equal! (plist-get c 'reply) (decide-refusal 'zzno) "the agent reads the policy's words")
-                (check-contains! (plist-get c 'reason) "refuses a zzno command" "the person reads why"))
-              (let ((c (permission-check (permission-request 'tool buf "eval-scheme" "tool" asked))))
-                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(ask shell-ask)
-                              "the asked kind asks, even in the auto stance"))
-              (set! id (permission-rule-add! (list 'function "shell-command->string") (list 'chat "chat:zz-shell")
-                                             'allow "test"))
-              (let ((c (permission-check (permission-request 'tool buf "eval-scheme" "tool" asked))))
-                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always rules)
-                              "a rule that allows the call skips the shell ask"))
-              (check-equal! (plist-get (permission-check (permission-request 'tool buf "eval-scheme" "tool" refused)) 'step)
-                            'shell-refuse "but not the shell refusal"))))
-        (lambda ()
-          (when id (permission-rule-remove! id))
-          (buffer-kill! buf))))))
+              (let ((c (t--pm-tool-check buf code)))
+                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(ask shell)
+                              "the approve stance asks"))
+              (check-false! (equal? (plist-get (t--pm-tool-check buf "(+ 1 2)") 'step) 'shell)
+                            "an eval with no shell is not a shell command")
+              (with-customs '((agent-allow ("zzbuild")))
+                (lambda ()
+                  (let ((c (t--pm-tool-check buf code)))
+                    (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always grants)
+                                  "a word settles it")
+                    (check-true! (permission-final? c) "for good"))))
+              (buffer-set-local! buf 'chat-permission-mode 'auto)
+              (check-equal! (plist-get (t--pm-tool-check buf code) 'verdict) 'allow-always
+                            "the auto stance runs it")))
+          (buffer-set-local! buf 'chat-permission-mode 'approve)
+          (with-stubs (list (list 'agent-sandbox-on? (lambda (&rest _a) #t)))
+            (lambda ()
+              (check-equal! (plist-get (t--pm-tool-check buf code) 'verdict) 'allow-always
+                            "the sandbox runs it in the approve stance")
+              (buffer-set-local! buf 'chat-permission-mode 'ask)
+              (check-equal! (plist-get (t--pm-tool-check buf code) 'verdict) 'ask
+                            "but not in the ask stance"))))
+        (lambda () (buffer-kill! buf))))))
 
 (deftest 'a-look-writes-no-notify-line
   "a parent's look at a call runs no notify rule; the call itself does"
@@ -1240,12 +1245,11 @@
                                       (cond ((equal? key 'allow) allow)
                                             ((equal? key 'ask) ask)
                                             ((equal? key 'mcp-servers) servers)
-                                            (else #f)))))
-          (list 'decide--shell-seen '()))
+                                            (else #f))))))
     thunk))
 
 (deftest 'a-word-of-group-scm-allows-a-call-for-good
-  "an allow word settles the call in the approve stance: the shell policy, the stance and the judge do not read it, and the run's shell gate lets it through"
+  "an allow word settles the call in the approve stance: the stance and the judge do not read it, and the run-time shell check lets it through"
   (lambda ()
     (let ((buf (t--pm-chat!))
           (status "(shell-command->string \"zzgit status\")"))
@@ -1329,10 +1333,9 @@
             (list (list 'buffer-group (lambda (b) (if (equal? b buf) "grp:zz-words" #f)))
                   (list 'group-setting (lambda (g key) (cond ((equal? key 'ask) '("zzgit push")) ((equal? key 'allow) '("zzls")) (else #f))))
                   (list 'group-config-set! (lambda (g key value) (set! writes (cons (list g key value) writes)) #t))
-                  (list 'group-name (lambda (g) "zz-words"))
-                  (list 'decide--shell-seen '()))
+                  (list 'group-name (lambda (g) "zz-words")))
             (lambda ()
-              (check-equal! (permission-grant-for! buf (permission-shell-actions "zzgit push origin" #f) 'group) "group.scm"
+              (check-equal! (permission-grant-for! buf (permission-shell-actions "zzgit push origin") 'group) "group.scm"
                             "the answer names the file")
               (check-equal! (reverse writes)
                             '(("grp:zz-words" ask #f) ("grp:zz-words" allow ("zzls" "zzgit push")))
@@ -1351,12 +1354,10 @@
           (check-true! (group-config-set! g 'allow '("zzfilegit")) "the file takes the word")
           (check-contains! (read-file (group-config-file g)) "'allow '(\"zzfilegit\")" "group.scm says it")
           (check-equal! (group-setting g 'allow) '("zzfilegit") "the file's word is the group's setting")
-          (with-stubs (list (list 'decide--shell-seen '()))
-            (lambda ()
-              (let ((c (permission-check (permission-request 'tool buf "eval-scheme" "tool"
-                                                             "(shell-command->string \"zzfilegit status\")"))))
-                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always grants) "it runs")
-                (check-true! (permission-final? c) "for good"))))
+          (let ((c (permission-check (permission-request 'tool buf "eval-scheme" "tool"
+                                                         "(shell-command->string \"zzfilegit status\")"))))
+            (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always grants) "it runs")
+            (check-true! (permission-final? c) "for good"))
           (group-config-set! g 'allow #f)
           (check-false! (group-setting g 'allow) "a word the file drops goes"))
         (lambda ()

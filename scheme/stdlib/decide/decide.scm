@@ -330,16 +330,12 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 ;;   text names an act that cannot be taken back stops to ask, whatever
 ;;   the chat's stance. permission-check in agent-permissions.scm
 ;;   asks permission-denied-verb?.
-;; - The shell gate. The shell commands inside an eval-scheme payload.
-;;   decide recognises what they are for, and decide-shell-policy says
-;;   what each kind gets. permission-check reads it in two steps:
-;;   shell-refuse and shell-ask. No list of literal commands: a build is a build
-;;   however it is spelled.
+;; - The shell commands of an eval-scheme payload. decide-shell-calls?
+;;   says whether a payload calls a shell. The person's words and rules
+;;   judge each command (permission-check), and the stance judges a
+;;   shell command that no word settles.
 ;; - The words of every refusal, (decide-refusal KIND [DETAIL]), so the
 ;;   agent reads one voice and is told what to do next.
-;;
-;; No key, no network, no answer: the shell gate opens. A classifier that
-;; cannot be reached must never become a lock on the editor.
 
 (effects! '(read))
 
@@ -396,74 +392,13 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
             ((re-match? (car ps) t) (car ps))
             (else (loop (cdr ps)))))))
 
-(effects! '(pure))
-
-(define decide--allowed-near-tree
-  "git, jj and the project's own build and test tools are the only shell commands allowed near the work tree.")
-
-(define decide--edit-advice
-  (string-append
-    "Edit the live buffer instead — "
-    "(find-file PATH), then (code-replace! BUF LINE NEW), (code-sexp-replace! BUF ANCHOR NEW) or "
-    "(buffer-replace! BUF OLD NEW), and save it with "
-    "(with-current-buffer BUF (lambda () (run-command \"save-buffer\"))). "
-    "When none of those is the right call, ask (apropos \"WORDS\") for the one that is: "
-    "the catalog answers for the editor as it is now, and this list does not. "))
-
-(define decide--read-advice
-  (string-append
-    "Use the editor — "
-    "(grep PATTERN [ROOT]) to search the project, (ls [DIR]) to list a directory, and "
-    "(find-file PATH) then (code-outline BUF), (code-read BUF LINE) or (buffer-text BUF) to read one. "
-    "When none of those is the right call, ask (apropos \"WORDS\") for the one that is: "
-    "the catalog answers for the editor as it is now, and this list does not. "))
-
-(defcustom 'decide-refusal-doors-packages '((jj "jj"))
-  "For each kind of shell command the policy refuses, the package whose functions do that work instead. A refusal lists them, so the agent finds the door without a search."
-  'type 'sexp 'group 'decide)
-
-(define (decide-refusal-doors kind)
-  "(decide-refusal-doors KIND) — the functions that do KIND's work, one per line, read from the catalog; empty when KIND has no door package"
-  (let ((pkg (let ((e (assoc kind decide-refusal-doors-packages))) (and e (cadr e)))))
-    (if (not pkg) ""
-        (let ((rows (report-errors "decide: refusal doors"
-                      (lambda () (apropos pkg 'package pkg 'kind "function" 'lexical #t)))))
-          (if (not (pair? rows)) ""
-              (string-append " Use these instead:"
-                (apply string-append
-                       (map (lambda (e) (string-append "\n  " (or (plist-get e 'sig) (plist-get e 'name))
-                                                       " - " (or (plist-get e 'doc) "")))
-                            rows))))))))
 (domain! 'decide)
 (effects! '(read))
 
 (define (decide-refusal kind &optional detail)
-  "(decide-refusal KIND [DETAIL]) — the words of one refusal: edit, read, denied with DETAIL naming the kind of shell command the user denied, pending with DETAIL naming the card that waits, or policy with DETAIL naming what the policy matched"
-  (cond ((equal? kind 'edit)
-         (string-append
-           "refused by the shell gate: a shell command may not write files. "
-           decide--edit-advice decide--allowed-near-tree))
-        ((equal? kind 'read)
-         (string-append
-           "refused by the shell gate: a shell command may not read or search files. "
-           decide--read-advice decide--allowed-near-tree))
-        ;; A denied read or edit says what to use instead, so the agent
-        ;; carries on with the editor rather than stopping to ask.
-        ((and (equal? kind 'denied) (equal? detail 'read))
-         (string-append
-           "refused: the user denied this shell command, which reads or searches files. "
-           "Do not read files through the shell. " decide--read-advice))
-        ((and (equal? kind 'denied) (equal? detail 'edit))
-         (string-append
-           "refused: the user denied this shell command, which writes files. "
-           "Do not write files through the shell. " decide--edit-advice))
-        ((equal? kind 'jj)
-         (string-append
-           "refused by the shell gate: jj runs through jj.scm, never the shell. "
-           "Every save already lands in your run's jj change."
-           (decide-refusal-doors 'jj)))
-        ;; A card nobody answered in time waits in the chat; the agent goes on.
-        ((equal? kind 'pending)
+  "(decide-refusal KIND [DETAIL]) — the words of one refusal: pending with DETAIL naming the card that waits, denied, or policy with DETAIL naming what the policy matched"
+  ;; A card nobody answered in time waits in the chat; the agent goes on.
+  (cond ((equal? kind 'pending)
          (string-append
            "pending: nobody answered yet. The call waits for the person as a card in the chat"
            (if (string? detail) (string-append ": " detail) "")
@@ -477,15 +412,6 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
            "Ask the user to run it, or to approve it in the chat."))))
 
 (effects! '(read external execute))
-
-(defcustom 'decide-shell-gate #t
-  "Recognise the shell commands in an agent's eval-scheme payload, and refuse the kinds decide-shell-policy refuses."
-  'group 'decide)
-
-(defcustom 'decide-shell-policy
-  '((edit ask) (read ask) (build allow) (git allow) (jj refuse) (other allow))
-  "What each kind of shell command gets: allow, ask or refuse. Ask parks the call with a card in the chat, and the agent goes on; the answer runs the call and wakes the agent. The kinds: edit writes files, read reads or searches them, build runs the project's own build, test or format tool, git runs version control, jj is refused because jj.scm owns it, other touches no file."
-  'group 'decide)
 
 (define decide--shell-primitives "shell-command->string|start-process!")
 
@@ -507,7 +433,7 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
         (decide--tree-calls? forms)
         (re-match? decide--shell-primitives code))))
 
-;; The shell gate judges the shell commands an agent runs. A package the
+;; The run-time check judges the shell commands an agent runs. A package the
 ;; agent calls, such as mail-search running notmuch, runs its own commands:
 ;; those are the package's, not the agent's. So an eval marks the chat with
 ;; whether its payload itself calls a shell, and the sandbox judges a shell
@@ -526,83 +452,10 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
   (not (and chat (buffer-exists? chat)
             (eq? (buffer-local-value 'decide-payload-shell chat) 'no))))
 
-(define (decide--shell-criteria)
-  (list 'edit "A shell command creates, writes, moves, renames or deletes a file or directory by itself: a > or >> redirection, sed -i, tee, cp, mv, rm, mkdir, touch, ln, patch, or an install step."
-        'read "A shell command reads or searches files or directories: cat, head, tail, less, sed -n, ls, find, grep, rg, ag, wc, or a pipeline that feeds one of those a path."
-        'build "A shell command builds, tests, formats or type-checks the project with the project's own tool: mix compile, mix test, mix format, cargo build, cargo test, npm test, make, go test, and the like, with any environment variables, options, or a pipe of its own output into head or tail. It writes only that tool's own artifacts."
-        'git "Every shell command in it is a git invocation."
-        'jj "Every shell command in it is a jj invocation."
-        'other "No shell command in it reads or writes any file: date, uname, echo, env, which, uptime, a network call, and the like."))
-
-(define (decide--shell-questions)
-  (list 'kind
-        (decide-choice
-          (string-append
-            "This is Scheme an editor agent wants to evaluate. Read only the shell commands it runs "
-            "and say which description fits them. When more than one fits, choose the most restrictive: "
-            "edit first, then read, then build, then git or jj, then other.")
-          (decide--shell-criteria))))
-
 (define (decide--choice-symbol v)
   (cond ((symbol? v) v)
         ((and (string? v) (not (equal? v ""))) (string->symbol v))
         (else #f)))
-
-(define decide--jj-command "(?:\"|;|&&|\\|\\||\\||\\$\\(|`)\\s*jj\\s")
-
-(define (decide-shell-kind code)
-  "(decide-shell-kind CODE) — what the shell commands in CODE are for: edit, read, build, git, jj or other; #f when no backend answers"
-  ;; a jj command anywhere in a shell string is jj, with no round trip:
-  ;; jj.scm owns jj, so the gate need not weigh what else runs beside it
-  (if (re-match? decide--jj-command code)
-      'jj
-      ;; ignore-errors: the model is an outside service; no answer is no kind
-      (let* ((reply (ignore-errors (lambda () (decide code (decide--shell-questions) 'purpose 'fast))))
-             (row (and reply (assoc 'kind (plist-get reply 'answers)))))
-        (and row (decide--choice-symbol (plist-get (cadr row) 'choice))))))
-
-;; One payload, one kind, kept: an agent retries the same probe more
-;; often than it writes a new one, and a kept kind costs no round trip.
-;; The kind is kept, not the verdict, so a policy change counts at once.
-(define decide--shell-seen '())
-
-(define (decide--shell-kind-seen code)
-  (let ((hit (assoc code decide--shell-seen)))
-    (if hit
-        (cadr hit)
-        (let ((kind (decide-shell-kind code)))
-          ;; a backend that did not answer is not an answer: ask again next time
-          (when kind
-            (set! decide--shell-seen (cons (list code kind) decide--shell-seen))
-            (when (> (length decide--shell-seen) 200)
-              (set! decide--shell-seen (list-head decide--shell-seen 200))))
-          kind))))
-
-(define (decide--shell-rule kind &optional ctx)
-  "the policy row (KIND allow|ask|refuse) for KIND: a kind the sandbox holds runs, when the agent's chat has it on; else the rule engine decides, in CTX or the current chat's"
-  (cond ((not kind) #f)
-        ((and (boundp (quote agent-sandbox-on?))
-              (member kind agent-sandbox-covered-kinds)
-              (agent-sandbox-on?))
-         (list kind 'allow))
-        ((boundp (quote permission-decide))
-         (let ((r (permission-decide (permission-shell-action "" kind)
-                                     (or ctx (permission-context (current-buffer))))))
-           (cond ((not r) (assq kind decide-shell-policy))
-                 ((equal? (plist-get r 'gives) 'deny) (list kind 'refuse))
-                 ((equal? (plist-get r 'gives) 'ask) (list kind 'ask))
-                 (else (list kind 'allow)))))
-        (else (assq kind decide-shell-policy))))
-
-(define (decide-shell-verdict code)
-  "(decide-shell-verdict CODE) — the refusal the shell gate gives CODE, or #f to let it run; an ask the user has not approved refuses"
-  (let* ((kind (decide--shell-kind-seen code))
-         (rule (decide--shell-rule kind)))
-    (cond ((not rule) #f)
-          ((equal? (cadr rule) 'refuse) (decide-refusal kind))
-          ((and (equal? (cadr rule) 'ask) (not (equal? code decide--shell-approved)))
-           (decide-refusal kind))
-          (else #f))))
 
 ;; The one payload the user just approved. The approved call runs in the
 ;; Task that waited for the answer, so this set! lives in that Task's heap
@@ -610,250 +463,11 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 (define decide--shell-approved #f)
 
 (define (decide-shell-approve! code)
-  "(decide-shell-approve! CODE) — let CODE through the gate's ask, in this Task"
+  "(decide-shell-approve! CODE) — let CODE through the run-time shell check's ask, in this Task"
   (set! decide--shell-approved code))
 
 (define (decide-with-shell-approval code thunk)
-  "(decide-with-shell-approval CODE THUNK) — run THUNK with the payload CODE let through the gate's ask, then put the gate back"
+  "(decide-with-shell-approval CODE THUNK) — run THUNK with the payload CODE let through the run-time shell check's ask, then put the check back"
   (let ((old decide--shell-approved))
     (set! decide--shell-approved code)
     (unwind-protect thunk (lambda () (set! decide--shell-approved old)))))
-
-(define (decide-shell-asks? code)
-  "(decide-shell-asks? CODE) — #t when the shell gate would ask the user before the eval-scheme payload CODE runs"
-  (and decide-shell-gate
-       (string? code)
-       (decide-shell-calls? code)
-       (let* ((kind (decide--shell-kind-seen code))
-              (rule (decide--shell-rule kind)))
-         (and rule (equal? (cadr rule) 'ask) #t))))
-
-;; The read translator. A read the gate refuses, when it can be said in
-;; Scheme, runs as that Scheme call instead: the agent gets its answer,
-;; and the answer names the call, so the next search is the call. It is a
-;; parser, not a model: a command it does not know is left to the refusal.
-
-(effects! '(pure))
-
-(define (decide--sh-words cmd)
-  "the words of CMD as sh splits them, or #f when CMD needs more than splitting: a pipe, a redirect, a variable, a glob, a substitution"
-  (let ((n (string-length cmd)))
-    (let loop ((i 0) (word #f) (q #f) (words '()))
-      (if (>= i n)
-          (and (not q) (reverse (if word (cons word words) words)))
-          (let ((c (substring cmd i (+ i 1)))
-                (next (and (< (+ i 1) n) (substring cmd (+ i 1) (+ i 2)))))
-            (cond
-              ((and q (equal? c q)) (loop (+ i 1) (or word "") #f words))
-              ((equal? q "'") (loop (+ i 1) (string-append (or word "") c) q words))
-              ((and q (member c '("$" "`"))) #f)
-              ((and q (equal? c "\\") next (member next '("$" "`" "\"" "\\")))
-               (loop (+ i 2) (string-append (or word "") next) q words))
-              (q (loop (+ i 1) (string-append (or word "") c) q words))
-              ((member c '("'" "\"")) (loop (+ i 1) (or word "") c words))
-              ((member c '(" " "\t" "\n")) (loop (+ i 1) #f #f (if word (cons word words) words)))
-              ((member c '("|" ";" "&" ">" "<" "$" "`" "(" ")" "*" "?" "{" "~")) #f)
-              ((and (equal? c "\\") next)
-               (loop (+ i 2) (string-append (or word "") next) #f words))
-              (else (loop (+ i 1) (string-append (or word "") c) #f words))))))))
-
-(define (decide--bre->ere pat)
-  "a grep basic regexp as an extended one: \\| \\( \\) \\+ \\? are the operators, and the bare ones are literal"
-  (let ((n (string-length pat)) (ops '("|" "(" ")" "+" "?" "{" "}")))
-    (let loop ((i 0) (parts '()))
-      (if (>= i n)
-          (string-join (reverse parts) "")
-          (let ((c (substring pat i (+ i 1)))
-                (next (and (< (+ i 1) n) (substring pat (+ i 1) (+ i 2)))))
-            (cond ((and (equal? c "\\") next (member next ops)) (loop (+ i 2) (cons next parts)))
-                  ((and (equal? c "\\") next) (loop (+ i 2) (cons next (cons c parts))))
-                  ((member c ops) (loop (+ i 1) (cons c (cons "\\" parts))))
-                  (else (loop (+ i 1) (cons c parts)))))))))
-
-(define (decide--only-chars? s allowed)
-  (let loop ((i 0))
-    (or (>= i (string-length s))
-        (and (string-contains? allowed (substring s i (+ i 1))) (loop (+ i 1))))))
-
-(define (decide--sh-path dir p)
-  (cond ((string-prefix? "/" p) p)
-        ((equal? p ".") dir)
-        ((string-prefix? "./" p) (decide--sh-path dir (substring p 2 (string-length p))))
-        ((string-suffix? "/" dir) (string-append dir p))
-        (else (string-append dir "/" p))))
-
-(define (decide--slice xs from upto)
-  "the elements FROM to UPTO of XS, counting from 1, clipped to XS"
-  (let loop ((xs xs) (i 1) (acc '()))
-    (if (or (null? xs) (> i upto))
-        (reverse acc)
-        (loop (cdr xs) (+ i 1) (if (>= i from) (cons (car xs) acc) acc)))))
-
-(define (decide--capped lines empty)
-  (let ((n (length lines)))
-    (cond ((null? lines) empty)
-          ((> n 300) (string-append (string-join (list-head lines 300) "\n")
-                                    "\n... " (number->string (- n 300)) " more lines"))
-          (else (string-join lines "\n")))))
-(effects! '(read))
-
-(define (decide--file-lines path)
-  (let ((ls (string-split (read-file path) "\n")))
-    ;; a file that ends in a newline has no line after it
-    (if (and (pair? ls) (equal? (car (reverse ls)) "")) (reverse (cdr (reverse ls))) ls)))
-
-(define (decide--grep-path pat p dir)
-  (let ((full (decide--sh-path dir p)))
-    (cond ((file-directory? full)
-           (map (lambda (r)
-                  (string-append (if (equal? p ".") (nth 1 r) (decide--sh-path p (nth 1 r)))
-                                 ":" (number->string (nth 2 r)) ":" (nth 3 r)))
-                (grep pat full)))
-          ((file-exists? full)
-           (map (lambda (r) (string-append p ":" (number->string (nth 2 r)) ":" (nth 3 r)))
-                (grep pat full)))
-          (else (list (string-append p ": no such file or directory"))))))
-
-(define (decide--grep-plan cmd flags operands dir)
-  (and (pair? operands)
-       (decide--only-chars? flags "rRnisHIEFSw")
-       (let* ((has (lambda (c) (string-contains? flags c)))
-              (pat (car operands))
-              (pat (cond ((has "F") (regexp-quote pat))
-                         ((or (has "E") (not (equal? cmd "grep"))) pat)
-                         (else (decide--bre->ere pat))))
-              (pat (if (has "w") (string-append "\\b(" pat ")\\b") pat))
-              (pat (if (has "i") (string-append "(?i)" pat) pat))
-              (paths (if (null? (cdr operands)) (list ".") (cdr operands))))
-         (list (string-append "(grep " (format "~s" pat) " " (format "~s" (decide--sh-path dir (car paths))) ")")
-               (lambda ()
-                 (decide--capped (apply append (map (lambda (p) (decide--grep-path pat p dir)) paths))
-                                 "no match"))))))
-
-(define (decide--grep-words cmd args dir)
-  (let loop ((as args) (flags ""))
-    (cond ((null? as) #f)
-          ((equal? (car as) "--") (decide--grep-plan cmd flags (cdr as) dir))
-          ((string-prefix? "--" (car as)) #f)
-          ((and (string-prefix? "-" (car as)) (> (string-length (car as)) 1))
-           (loop (cdr as) (string-append flags (substring (car as) 1 (string-length (car as))))))
-          (else (decide--grep-plan cmd flags as dir)))))
-
-(define (decide--lines-plan path from upto dir)
-  "read lines FROM to UPTO of PATH; UPTO #f is the end, a negative FROM counts from the end"
-  (let ((full (decide--sh-path dir path)))
-    (list (string-append "(read-file-numbered " (format "~s" full) ")")
-          (lambda ()
-            (let* ((ls (decide--file-lines full))
-                   (n (length ls))
-                   (from (if (< from 0) (max 1 (+ n from 1)) from)))
-              (string-join (decide--slice ls from (or upto n)) "\n"))))))
-
-(define (decide--count-arg args)
-  "head and tail: (N FILE) from -n N FILE, -N FILE or FILE"
-  (cond ((and (= (length args) 3) (equal? (car args) "-n") (string->number (cadr args)))
-         (list (string->number (cadr args)) (caddr args)))
-        ((and (= (length args) 2) (string-prefix? "-" (car args))
-              (string->number (substring (car args) 1 (string-length (car args)))))
-         (list (string->number (substring (car args) 1 (string-length (car args)))) (cadr args)))
-        ((and (= (length args) 1) (not (string-prefix? "-" (car args)))) (list 10 (car args)))
-        (else #f)))
-
-(define (decide--sed-plan args dir)
-  "sed -n 'Ap' FILE and sed -n 'A,Bp' FILE, where B may be $"
-  (and (= (length args) 3) (equal? (car args) "-n") (string-suffix? "p" (cadr args))
-       (let* ((s (cadr args))
-              (range (string-split (substring s 0 (- (string-length s) 1)) ","))
-              (from (string->number (car range)))
-              (end? (and (pair? (cdr range)) (equal? (cadr range) "$")))
-              (upto (cond ((null? (cdr range)) from)
-                          (end? #f)
-                          (else (string->number (cadr range))))))
-         (and from (or upto end?) (<= (length range) 2)
-              (decide--lines-plan (caddr args) from upto dir)))))
-
-(define (decide--read-plan words dir)
-  "(CALL THUNK) for a shell read the translator knows, or #f"
-  (let ((cmd (car words)) (args (cdr words)))
-    (cond ((member cmd '("grep" "egrep" "rg")) (decide--grep-words cmd args dir))
-          ((equal? cmd "cat")
-           (and (= (length args) 1) (not (string-prefix? "-" (car args)))
-                (decide--lines-plan (car args) 1 #f dir)))
-          ((equal? cmd "head")
-           (let ((a (decide--count-arg args))) (and a (decide--lines-plan (cadr a) 1 (car a) dir))))
-          ((equal? cmd "tail")
-           (let ((a (decide--count-arg args))) (and a (decide--lines-plan (cadr a) (- (car a)) #f dir))))
-          ((equal? cmd "sed") (decide--sed-plan args dir))
-          (else #f))))
-
-(define (decide--shell-call code)
-  "(CMD DIR) when the whole payload CODE is one shell-command->string call, else #f"
-  (let* ((forms (ignore-errors (lambda () (scheme-read code))))
-         (form (and (pair? forms) (null? (cdr forms)) (car forms))))
-    (and (pair? form)
-         (equal? (car form) 'shell-command->string)
-         (pair? (cdr form))
-         (string? (cadr form))
-         (let ((rest (cddr form)))
-           (cond ((null? rest) (list (cadr form) (default-directory)))
-                 ((and (null? (cdr rest)) (string? (car rest))) (list (cadr form) (car rest)))
-                 ((and (null? (cdr rest)) (equal? (car rest) '(default-directory)))
-                  (list (cadr form) (default-directory)))
-                 (else #f))))))
-
-(define (decide-shell-read-answer code)
-  "(decide-shell-read-answer CODE) — when the eval-scheme payload CODE is one shell read the gate refuses and the translator can say in Scheme, run that Scheme call and answer its text, the call named first; else #f"
-  (let ((rule (assq 'read decide-shell-policy)))
-    (and decide-shell-gate rule (equal? (cadr rule) 'refuse) (string? code)
-         (let* ((parts (decide--shell-call code))
-                (words (and parts (decide--sh-words (car parts))))
-                (plan (and (pair? words) (decide--read-plan words (cadr parts))))
-                (text (and plan (ignore-errors (cadr plan)))))
-           (and (string? text)
-                (string-append ";; the shell gate ran this read as " (car plan)
-                               " -- call that directly next time\n" text))))))
-
-;; tool-call-hook: #f lets the call through, a string answers in its
-;; place. A read the policy refuses and the translator can say in Scheme
-;; runs as Scheme: it is an answer, not a verdict. The check of the call
-;; is permission-run's (the shell-refuse and shell-ask steps).
-(define (decide-shell-gate-hook name args)
-  "(decide-shell-gate-hook NAME ARGS) — tool-call-hook: answer an eval-scheme payload that is one shell read the policy refuses with the same read in Scheme"
-  (and decide-shell-gate
-       (equal? name "eval-scheme")
-       (let ((code (plist-get args 'code)))
-         (and (string? code)
-              (decide-shell-calls? code)
-              (decide-shell-read-answer code)))))
-
-;; The text scan above reads the payload before it runs; a command the
-;; payload builds at run time (string-append, eval, a loaded file) never
-;; shows in that text. shell-command->string asks this on the final
-;; command string of every agent call. The jj test is a regex; the model
-;; is asked only when a model-judged kind is not allowed.
-(define (decide--shell-model-needed?)
-  (let loop ((rows decide-shell-policy))
-    (cond ((null? rows) #f)
-          ((and (not (equal? (car (car rows)) 'jj))
-                (not (equal? (cadr (decide--shell-rule (car (car rows)))) 'allow)))
-           #t)
-          (else (loop (cdr rows))))))
-
-(define (decide-shell-command-verdict cmd)
-  "(decide-shell-command-verdict CMD) — the refusal decide-shell-policy gives the final shell command CMD, or #f to let it run; an ask passes only inside a payload the user approved"
-  (and decide-shell-gate
-       (string? cmd)
-       (let* ((kind (if (re-match? decide--jj-command (string-append "\"" cmd))
-                        'jj
-                        (and (decide--shell-model-needed?) (decide--shell-kind-seen cmd))))
-              (rule (decide--shell-rule kind)))
-         (cond ((not rule) #f)
-               ((equal? (cadr rule) 'refuse) (decide-refusal kind))
-               ((and (equal? (cadr rule) 'ask) (not decide--shell-approved)) (decide-refusal kind))
-               (else #f)))))
-
-;; it may ask a model which kind of command CMD is, and keeps the answer
-(effects! '(read external execute spend))
-(public! 'decide-shell-command-verdict "(decide-shell-command-verdict CMD) — the refusal the shell policy gives CMD, or #f to let it run")
-
-(add-hook! 'tool-call-hook 'decide-shell-gate-hook)

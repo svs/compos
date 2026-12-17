@@ -559,7 +559,7 @@
 (define package--prs '())
 
 (define (package--git-status-of dir)
-  ;; git only: the shell gate refuses other readers
+  ;; git only
   (let* ((g (lambda (args) (string-append "git -C " (sh-quote dir) " " args)))
          (head (map string-trim
                     (string-split (string-trim

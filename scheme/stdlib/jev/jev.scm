@@ -317,5 +317,5 @@
 (effects! '(read external execute display))
 (public! 'jev-apropos-page "(jev-apropos-page QUERY HIT) — render a jev-apropos hit as a *Help* page")
 
-;;; The shell gate moved to decide.scm, with every other refusal. JEV
-;;; still answers it: decide asks its first live backend, and that is JEV.
+;;; decide asks its first live backend for each typed question, and that
+;;; is JEV.

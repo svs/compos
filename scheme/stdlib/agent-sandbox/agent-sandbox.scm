@@ -37,9 +37,8 @@
 ;; %shell-command->string-builtin is the shell builtin; Compos.Core.SchemeRawNames
 ;; registers it.
 
-;; what the sandbox makes safe to run without asking: the shell gate's
-;; kinds, and the deny patterns that only a shell command can act on
-(define agent-sandbox-covered-kinds '(edit))
+;; what the sandbox makes safe to run without asking: the deny patterns
+;; that only a shell command can act on
 (define agent-sandbox-covered-patterns '("rm[-_ ]+-[a-z]*[rf]"))
 
 (effects! '(pure))
@@ -142,14 +141,14 @@
 (effects! '(write execute))
 
 (define (shell-command->string cmd &rest more)
-  "(shell-command->string CMD [DIR] [CALLBACK]) — run CMD in a shell; stderr merges into the output. With CALLBACK, run in a Task and return at once; CALLBACK gets the output, with the agent's chat as the current buffer, so an event-publish! of a job: topic there wakes that chat. An agent's command must pass decide-shell-policy, judged on CMD itself, and runs in its chat's sandbox when the sandbox is on."
+  "(shell-command->string CMD [DIR] [CALLBACK]) — run CMD in a shell; stderr merges into the output. With CALLBACK, run in a Task and return at once; CALLBACK gets the output, with the agent's chat as the current buffer, so an event-publish! of a job: topic there wakes that chat. An agent's command must pass the person's words and rules, judged on CMD itself (permission-shell-command-refusal), and runs in its chat's sandbox when the sandbox is on."
   (let* ((author (current-edit-author))
          (chat (agent-sandbox--author-chat))
          ;; a package the agent called runs its own commands unjudged
          (no (and (string? author) (string-prefix? "agent:" author) (string? cmd)
-                  (boundp 'decide-shell-command-verdict)
+                  (boundp 'permission-shell-command-refusal)
                   (or (not (boundp 'decide-payload-judged?)) (decide-payload-judged? chat))
-                  (decide-shell-command-verdict cmd))))
+                  (permission-shell-command-refusal cmd chat))))
     (when no (error no))
     (apply %shell-command->string-builtin
            (cons (if chat (agent-sandbox-wrap cmd chat) cmd)

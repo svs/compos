@@ -127,7 +127,7 @@
 
 ;; What a video or sound file holds: its streams, size and length, as
 ;; ffprobe tells it. An agent asks this instead of running ffprobe in a
-;; shell, which the shell gate refuses as a read.
+;; shell.
 (effects! '(read execute))
 (define (media-info path)
   (let* ((cmd (string-append "ffprobe -v error -of json"

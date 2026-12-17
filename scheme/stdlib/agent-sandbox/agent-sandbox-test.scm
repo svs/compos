@@ -1,46 +1,24 @@
 ;;; agent-sandbox-test.scm --- an agent's shell and saves stay inside policy.
 ;;;
-;;; The shell gate reads an eval-scheme payload before it runs; a command
-;;; the payload builds at run time is judged again by shell-command->string
-;;; on its final string. An agent's save refuses while the buffer holds
+;;; The check reads an eval-scheme payload before it runs; a command the
+;;; payload builds at run time is judged again by shell-command->string on
+;;; its final string, against the person's words. An agent's save refuses while the buffer holds
 ;;; another author's unsaved edits.
 
 (domain! 'testing)
 (effects! '(write))
 
-;; the jj command is built here, as an agent would build it, so that no
-;; text scan of this file sees it
-(define t--sandbox-jj (string-append "j" "j describe -m x"))
-
-(deftest 'a-shell-command-built-at-run-time-meets-the-policy
-  "the final command string is judged: a refused kind is refused, other kinds run"
+(deftest 'a-shell-command-built-at-run-time-meets-the-words
+  "shell-command->string reads an agent's final command: a deny word refuses it, other commands run"
   (lambda ()
-    (with-stubs (list (list 'decide-shell-policy '((jj refuse) (other allow))))
+    (with-customs '((agent-deny ("zzsandboxno")))
       (lambda ()
-        (check-equal! (decide-shell-command-verdict t--sandbox-jj) (decide-refusal 'jj)
-                      "a bare jj command is refused")
-        (check-equal! (decide-shell-command-verdict (string-append "cd /tmp && " t--sandbox-jj))
-                      (decide-refusal 'jj) "and one behind another command")
-        (check-false! (decide-shell-command-verdict "command -v jj") "naming jj is not running it")
-        (check-false! (decide-shell-command-verdict "echo ok") "another kind runs")
         (check-false! (with-edit-author "agent:zz-sandbox-rt"
-                        (lambda () (ignore-errors (lambda () (shell-command->string t--sandbox-jj "/tmp")))))
+                        (lambda () (ignore-errors (lambda () (shell-command->string (string-append "zzsandbox" "no x") "/tmp")))))
                       "shell-command->string refuses it for an agent")
         (check-equal! (with-edit-author "agent:zz-sandbox-rt"
                         (lambda () (shell-command->string "echo ok" "/tmp")))
-                      "ok\n" "and runs an allowed command")))))
-
-(deftest 'a-run-time-ask-passes-only-an-approved-payload
-  "an ask kind refuses until the user approves the payload that runs it"
-  (lambda ()
-    (with-stubs (list (list 'decide--shell-seen (list (list "zz-sandbox-edit" 'edit)))
-                      (list 'decide-shell-policy '((edit ask) (jj refuse)))
-                      (list 'decide--shell-approved #f))
-      (lambda ()
-        (check-equal! (decide-shell-command-verdict "zz-sandbox-edit") (decide-refusal 'edit)
-                      "unapproved, refused")
-        (decide-shell-approve! "(some payload)")
-        (check-false! (decide-shell-command-verdict "zz-sandbox-edit") "approved, runs")))))
+                      "ok\n" "and runs a command no word names")))))
 
 (define (t--sandbox-buf name)
   (let ((b (test-buffer! name "")))

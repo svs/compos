@@ -114,7 +114,8 @@
       (for-each release! hs)
       (agent-unlisten! l)
       (error (string-append "shell-job!: the command did not start"
-                            (let ((no (and (boundp 'decide-shell-command-verdict) (decide-shell-command-verdict cmd))))
+                            (let ((no (and (boundp 'permission-shell-command-refusal)
+                                                      (permission-shell-command-refusal cmd (current-buffer)))))
                               (if (string? no) (string-append ": " no) "")))))
     l))
 

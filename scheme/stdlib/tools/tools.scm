@@ -2393,14 +2393,13 @@ a command's stamp is the stamp of the procedure it binds"
   (let ((forms (and (string? code) (ignore-errors (lambda () (scheme-read code))))))
     (if (pair? forms)
         (let* ((cmds (mcp-proxy--shell-commands forms))
-               (kind (and (pair? cmds) (decide--shell-kind-seen code)))
                (names (let dedupe ((ns (mcp-proxy--refs forms)) (out '()))
                         (cond ((null? ns) (reverse out))
                               ((member (car ns) out) (dedupe (cdr ns) out))
                               (else (dedupe (cdr ns) (cons (car ns) out)))))))
           ;; only a shell command carries text: a pattern rule reads shell commands
           (append (map (lambda (n) (permission-call-action n #f)) names)
-                  (apply append (map (lambda (c) (permission-shell-actions c kind)) cmds))))
+                  (apply append (map permission-shell-actions cmds))))
         (list (permission-tool-action "eval-scheme" #f)))))
 
 (define (mcp-proxy--actions slug name args-json raw)

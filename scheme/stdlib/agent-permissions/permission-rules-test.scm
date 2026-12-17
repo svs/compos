@@ -4,16 +4,11 @@
 (effects! '(read))
 
 (deftest 'a-new-home-gets-the-old-stores-as-rules
-  "the first use migrates: the deny patterns become locked asks, the shell policy one rule per kind"
+  "the first use migrates: the deny patterns become locked asks"
   (lambda ()
     (let ((rules (map permission-describe-rule (permission-rules))))
       (check-true! (member "ask text \\bdeploy\\b everywhere (locked)" rules)
-                   (string-append "a deny pattern is a locked ask; the rules: " (value->string rules)))
-      (check-true! (pair? (filter (lambda (r) (and (equal? (plist-get r 'selector) (list 'kind 'shell 'domain "read"))
-                                                   (equal? (plist-get r 'scope) 'everywhere)
-                                                   (equal? (plist-get r 'by) "migration")))
-                                  (permission-rules)))
-                   "the shell policy gives each kind a rule"))))
+                   (string-append "a deny pattern is a locked ask; the rules: " (value->string rules))))))
 
 (deftest 'the-most-specific-rule-wins
   "function over domain, narrow deny over wide allow, narrow scope over wide"
@@ -21,16 +16,17 @@
     (let* ((g "grp:zz-perm") (ctx (list 'group g 'chat "chat:zz-perm" 'task #f))
            (ids (list (permission-rule-add! (list 'kind 'call 'domain "writing" 'effect "write") (list 'group g) 'allow "test")
                       (permission-rule-add! (list 'function "todo-handover!") (list 'group g) 'ask "test")
-                      (permission-rule-add! (list 'kind 'shell 'domain "read") (list 'chat "chat:zz-perm") 'allow "test")
+                      (permission-rule-add! (list 'kind 'shell 'function "zzls") (list 'chat "chat:zz-perm") 'allow "test")
+                      (permission-rule-add! (list 'kind 'shell 'function "zzmix*") 'everywhere 'ask "test")
                       (permission-rule-add! (list 'kind 'shell) (list 'chat "chat:zz-perm") 'allow "test")
                       (permission-rule-add! (list 'kind 'shell 'function "rm*") (list 'group g) 'deny "test")))
            (gives (lambda (a) (let ((r (permission-decide a ctx))) (and r (plist-get r 'gives))))))
       (check-equal! (gives (permission-call-action "todo-create" #f)) 'allow "a write in the domain runs")
       (check-equal! (gives (permission-call-action "todo-handover!" #f)) 'ask "its exception asks")
-      (check-equal! (gives (permission-shell-action "ls" 'read)) 'allow "the chat's rule for the same kind beats the policy")
-      (check-false! (equal? (gives (permission-shell-action "mix compile" 'edit)) 'allow)
-                    "a wider chat rule loses to the policy's kind rule: the selector counts before the scope")
-      (check-equal! (gives (permission-shell-action "rm x" 'edit)) 'deny "a narrow deny beats a wide allow")
+      (check-equal! (gives (permission-shell-action "zzls -la")) 'allow "the chat's rule for the command")
+      (check-equal! (gives (permission-shell-action "zzmix compile")) 'ask
+                    "a wider chat rule loses to a narrower rule everywhere: the selector counts before the scope")
+      (check-equal! (gives (permission-shell-action "rm x")) 'deny "a narrow deny beats a wide allow")
       (for-each (lambda (id) (permission-rule-remove! id)) ids))))
 
 (deftest 'a-function-reached-without-its-name-is-checked-when-it-is-called
@@ -58,11 +54,11 @@
   "a word matches a call by its name, its server, the server's tool, or the first words of its shell command"
   (lambda ()
     (let ((m (lambda (w a) (permission--selector-match? (list 'word w) a))))
-      (check-true! (m "git" (permission-shell-action "git status" #f)) "the first word of a command")
-      (check-true! (m "git push" (permission-shell-action "git push origin main" #f)) "the first words")
-      (check-false! (m "git push" (permission-shell-action "git pull" #f)) "other words")
-      (check-false! (m "push" (permission-shell-action "git push" #f)) "a word in the middle names nothing")
-      (check-true! (m "git" (permission-shell-action "GIT_DIR=x git log" #f)) "past an assignment")
+      (check-true! (m "git" (permission-shell-action "git status")) "the first word of a command")
+      (check-true! (m "git push" (permission-shell-action "git push origin main")) "the first words")
+      (check-false! (m "git push" (permission-shell-action "git pull")) "other words")
+      (check-false! (m "push" (permission-shell-action "git push")) "a word in the middle names nothing")
+      (check-true! (m "git" (permission-shell-action "GIT_DIR=x git log")) "past an assignment")
       (check-true! (m "zzsrv" (permission-tool-action "mcp__zzsrv__make_it" #f)) "every tool of a server")
       (check-true! (m "zzsrv.make_it" (permission-tool-action "mcp__zzsrv__make_it" #f)) "one tool of a server")
       (check-false! (m "zzsrv.other" (permission-tool-action "mcp__zzsrv__make_it" #f)) "another tool")
@@ -74,7 +70,7 @@
     (check-equal! (permission-shell-parts "cd x && git push; echo 'a;b' | wc -l")
                   '("cd x" "git push" "echo 'a;b'" "wc -l") "four commands")
     (check-equal! (permission-shell-parts "make 2>&1 >/dev/null") '("make 2>&1 >/dev/null") "a redirect separates nothing")
-    (check-equal! (length (permission-shell-actions "a || b" #f)) 2 "one action per command")
+    (check-equal! (length (permission-shell-actions "a || b")) 2 "one action per command")
     (check-true! (permission-shell-opaque? "echo $(rm -rf x)") "a substitution")
     (check-true! (permission-shell-opaque? "echo x > ~/.bashrc") "a redirect into a file")
     (check-false! (permission-shell-opaque? "make 2>&1 >/dev/null") "a redirect to /dev/null")
@@ -94,13 +90,13 @@
                                                     ((equal? key 'judge) '("zzsrv.send"))
                                                     (else #f))))))
             (lambda ()
-              (check-equal! (gives (permission-shell-action "zzgit status" #f)) 'allow "the group allows zzgit")
-              (check-equal! (gives (permission-shell-action "zzgit push origin" #f)) 'ask "the longer word asks")
-              (check-equal! (gives (permission-shell-action "zzrm -rf /" #f)) 'deny "the longer word denies")
-              (check-equal! (gives (permission-shell-action "zzsame x" #f)) 'allow "the group beats init.scm")
+              (check-equal! (gives (permission-shell-action "zzgit status")) 'allow "the group allows zzgit")
+              (check-equal! (gives (permission-shell-action "zzgit push origin")) 'ask "the longer word asks")
+              (check-equal! (gives (permission-shell-action "zzrm -rf /")) 'deny "the longer word denies")
+              (check-equal! (gives (permission-shell-action "zzsame x")) 'allow "the group beats init.scm")
               (check-equal! (gives (permission-tool-action "mcp__zzsrv__read" #f)) 'allow "the server's word")
               (check-equal! (gives (permission-tool-action "mcp__zzsrv__send" #f)) 'judge "the tool's word beats it")
-              (check-false! (permission-decide (permission-shell-action "zzgit status" #f) (list 'group #f 'chat #f 'task #f))
+              (check-false! (permission-decide (permission-shell-action "zzgit status") (list 'group #f 'chat #f 'task #f))
                             "a chat in no group: the group's words do not hold"))))))))
 
 (deftest 'a-pattern-counts-the-words-it-names

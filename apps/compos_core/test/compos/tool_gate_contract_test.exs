@@ -114,25 +114,11 @@ defmodule Compos.ToolGateContractTest do
   # The stock check is in llm-tool-call, as on every lane. A call it asks
   # about parks: the model reads "pending" at once, and the person's allow
   # runs the call later.
-  test "a payload whose shell command the policy asks for parks, and the allow runs it" do
-    code = ~s{(begin (set! zz-gate-ran 'ran) (if #f (shell-command->string "zz-edit") 'ran))}
+  test "a payload whose shell command an ask word names parks, and the allow runs it" do
+    code = ~s{(begin (set! zz-gate-ran 'ran) (if #f (shell-command->string "zz-edit x") 'ran))}
 
-    eval!("""
-    (begin
-      (define zz-shell-saved (list decide--shell-seen decide-shell-policy decide-shell-gate))
-      (set! decide--shell-seen (cons (list #{inspect(code)} 'edit) decide--shell-seen))
-      (set! decide-shell-policy '((edit ask)))
-      (set! decide-shell-gate #t))
-    """)
-
-    on_exit(fn ->
-      Session.eval("""
-      (begin
-        (set! decide--shell-seen (car zz-shell-saved))
-        (set! decide-shell-policy (cadr zz-shell-saved))
-        (set! decide-shell-gate (caddr zz-shell-saved)))
-      """)
-    end)
+    eval!("(begin (define zz-ask-saved agent-ask) (set! agent-ask '(\"zz-edit\")))")
+    on_exit(fn -> Session.eval("(set! agent-ask zz-ask-saved)") end)
 
     start_turn("eval-scheme", %{"code" => code})
     assert {result, false} = tool_result()

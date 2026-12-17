@@ -74,41 +74,6 @@
       (check-equal! (plist-get standard 'answers) '() "no rows")
       (check-equal! (plist-get standard 'usage) '(0 0 laya) "and nothing spent"))))
 
-(deftest 'decide-shell-gate-follows-the-policy
-  "a recognised kind gets what decide-shell-policy says; a build passes, a read is refused"
-  (lambda ()
-    (with-stub 'decide--shell-seen
-      (list (list "zz-build" 'build) (list "zz-read" 'read) (list "zz-edit" 'edit))
-      (lambda ()
-        (check-equal! (decide-shell-verdict "zz-build") #f "a build runs")
-        (check-equal! (decide-shell-verdict "zz-read") (decide-refusal 'read) "a read is refused")
-        (check-equal! (decide-shell-verdict "zz-edit") (decide-refusal 'edit) "an edit is refused")))))
-
-(deftest 'decide-shell-gate-asks-then-lets-the-approved-payload-through
-  "an ask kind asks; unapproved it refuses, approved it runs, and only that payload"
-  (lambda ()
-    (with-stubs
-      (list (list 'decide--shell-seen
-                  (list (list "(shell-command->string \"zz-edit\")" 'edit)
-                        (list "(shell-command->string \"zz-other\")" 'edit)
-                        (list "(shell-command->string \"zz-build\")" 'build)))
-            (list 'decide-shell-policy '((edit ask) (build allow)))
-            (list 'decide--shell-approved decide--shell-approved))
-      (lambda ()
-        (check-equal! (decide-shell-asks? "(shell-command->string \"zz-edit\")") #t "an edit asks")
-        (check-equal! (decide-shell-asks? "(shell-command->string \"zz-build\")") #f "a build does not")
-        (check-equal! (decide-shell-asks? "(+ 1 2)") #f "no shell, no ask")
-        (check-equal! (decide-shell-verdict "(shell-command->string \"zz-edit\")") (decide-refusal 'edit) "unapproved, refused")
-        (decide-shell-approve! "(shell-command->string \"zz-edit\")")
-        (check-equal! (decide-shell-verdict "(shell-command->string \"zz-edit\")") #f "approved, runs")
-        (check-equal! (decide-shell-verdict "(shell-command->string \"zz-other\")") (decide-refusal 'edit) "another payload still refused")))))
-
-(deftest 'decide-shell-gate-hook-lets-plain-scheme-through
-  "a payload with no shell command never reaches a backend"
-  (lambda ()
-    (check-equal! (decide-shell-gate-hook "eval-scheme" '(code "(+ 1 2)")) #f "no shell, no verdict")
-    (check-equal! (decide-shell-gate-hook "read-file" '(path "x")) #f "another tool is not gated here")))
-
 (deftest 'decide-allow-git-silences-only-git
   "with decide-allow-git on, git verbs stop asking and the rest still ask"
   (lambda ()
@@ -125,11 +90,7 @@
   (lambda ()
     (check-equal! (string-contains? (decide-refusal 'denied) "ask what to do instead") #t "denied")
     (check-equal! (string-contains? (decide-refusal 'policy "rm -rf") "(rm -rf)") #t "policy names its rule")
-    (check-equal! (string-contains? (decide-refusal 'read) "(grep PATTERN") #t "read names the editor call")
-    (check-equal! (string-contains? (decide-refusal 'denied 'read) "(grep PATTERN") #t "a denied read names the editor call")
-    (check-equal! (string-contains? (decide-refusal 'denied 'read) "ask what to do instead") #f "a denied read does not stop to ask")
-    (check-equal! (string-contains? (decide-refusal 'denied 'edit) "(buffer-replace! BUF") #t "a denied edit names the editor call")
-    (check-equal! (decide-refusal 'denied 'other) (decide-refusal 'denied) "any other denial still asks")))
+    (check-equal! (string-contains? (decide-refusal 'pending "x") "The answer wakes you") #t "pending says what comes")))
 
 ;; The boot manifest lost decide.scm once, and the permission policy then
 ;; denied every agent action on an unbound name.

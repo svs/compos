@@ -368,18 +368,10 @@
       (permission-classify-later! name))
     (permission--entry-action 'call name entry text)))
 
-(define *permission-shell-kind-effects*
-  '((read ("read" "execute")) (edit ("write" "execute")) (build ("write" "execute"))
-    (git ("write" "execute")) (jj ("write" "execute")) (other ("execute"))))
-
-(define (permission-shell-action cmd kind)
-  "the action of the shell command CMD, whose decide kind is KIND (read, edit, build, git, jj, other) or #f"
-  (let ((fx (assq kind *permission-shell-kind-effects*)))
-    (list 'kind 'shell 'function (permission-verb cmd) 'package "shell"
-          'domain (and kind (symbol->string kind))
-          'effects (if fx (cadr fx) '("execute" "unknown"))
-          'text cmd
-          'opaque (permission-shell-opaque? cmd))))
+(define (permission-shell-action cmd)
+  "the action of the shell command CMD"
+  (list 'kind 'shell 'function (permission-verb cmd) 'package "shell" 'domain #f
+        'effects '("execute" "unknown") 'text cmd 'opaque (permission-shell-opaque? cmd)))
 
 ;; A shell line is several commands: a && b ; c | d. Each is one action,
 ;; so a rule or a word judges each command, and the line gets the
@@ -417,12 +409,12 @@
     (or (re-match? "`|\\$\\(|<\\(|>\\(" bare)
         (re-match? "(^|[^0-9&>])>>?(?!\\s*(&|/dev/null))" plain))))
 
-(define (permission-shell-actions cmd kind)
+(define (permission-shell-actions cmd)
   "one action per simple command of the shell line CMD (permission-shell-action)"
   (let ((parts (permission-shell-parts (or cmd ""))))
     (if (null? parts)
-        (list (permission-shell-action (or cmd "") kind))
-        (map (lambda (p) (permission-shell-action p kind)) parts))))
+        (list (permission-shell-action (or cmd "")))
+        (map permission-shell-action parts))))
 
 (define (permission-tool-action title text)
   "the action of a backend tool call TITLE"
@@ -684,14 +676,7 @@
       (let ((before (length (permission-rules))) (dropped '())
             (add! (lambda (sel scope gives why &optional lock)
                     (permission-rule-add! sel scope gives "migration" why lock))))
-        ;; 1. the shell policy: one rule per kind, everywhere
-        (when (boundp (quote decide-shell-policy))
-          (for-each (lambda (row)
-                      (add! (list 'kind 'shell 'domain (symbol->string (car row))) 'everywhere
-                            (if (equal? (cadr row) 'refuse) 'deny (cadr row))
-                            "was decide-shell-policy"))
-                    decide-shell-policy))
-        ;; 2. the deny patterns: locked asks; only the user changes them
+        ;; 2. the deny patterns (1, the shell policy, is gone): locked asks; only the user changes them
         (when (boundp (quote *permission-deny-patterns*))
           (for-each (lambda (p) (add! (list 'text p) 'everywhere 'ask "was *permission-deny-patterns*" #t))
                     *permission-deny-patterns*))
@@ -738,9 +723,9 @@
 (public! 'permission-decide-all "(permission-decide-all ACTIONS CTX) — (GIVES RULE ACTION) of the strictest action, or #f")
 (public! 'permission-rule-rank "(permission-rule-rank RULE) — its precedence as numbers; greater wins")
 (public! 'permission-call-action "(permission-call-action NAME TEXT) — the action of calling NAME, from its stamps")
-(public! 'permission-shell-action "(permission-shell-action CMD KIND) — the action of a shell command of decide kind KIND")
+(public! 'permission-shell-action "(permission-shell-action CMD) — the action of a shell command")
 (public! 'permission-tool-action "(permission-tool-action TITLE TEXT) — the action of a backend tool call")
-(public! 'permission-shell-actions "(permission-shell-actions CMD KIND) — one action per simple command of the shell line CMD")
+(public! 'permission-shell-actions "(permission-shell-actions CMD) — one action per simple command of the shell line CMD")
 (public! 'permission-shell-parts "(permission-shell-parts CMD) — the simple commands of a shell line, split outside quotes")
 (public! 'permission-shell-opaque? "(permission-shell-opaque? CMD) — #t when a shell command substitutes a command or redirects into a file")
 (public! 'permission-config-rules "(permission-config-rules CTX) — the rules of the person's words: agent-allow and its kin, and the group's group.scm")

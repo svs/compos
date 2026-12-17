@@ -70,8 +70,8 @@
   (or (jj-root (buffer-path (current-buffer)))
       (jj-root-of-dir (buffer-directory (current-buffer)))))
 
-;; jj.scm is the one door to jj, so its commands skip the shell policy
-;; that refuses jj to an agent's own shell calls (agent-sandbox.scm).
+;; jj.scm is the one door to jj, so its commands skip the run-time check
+;; of an agent's own shell calls (agent-sandbox.scm).
 (define (jj-sh root cmd) (%shell-command->string-builtin cmd root))
 
 (define (jj-at root field)
@@ -708,7 +708,7 @@
 
 ;;; --- reading ------------------------------------------------------------
 
-;; The shell gate refuses jj, so these are how an agent reads history. They
+;; These are how an agent reads history, in place of jj in a shell. They
 ;; never snapshot: a read must not sweep anyone's unsaved bytes into @.
 (domain! 'files)
 (effects! '(read external execute))

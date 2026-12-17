@@ -542,33 +542,11 @@
        (not (equal? (plist-get (plist-get check 'rule) 'gives) 'judge))
        #t))
 
-;; The shell policy (decide-shell-policy in decide.scm) gives each kind of
-;; shell command in an eval-scheme payload allow, ask or refuse. A refuse
-;; holds whatever a rule allows; an ask yields to a rule that allows.
 (define (permission--eval-code req)
   "the code of an eval-scheme request, or #f"
   (and (member (permission-tool-name (plist-get req 'title) (plist-get req 'raw)) *permission-eval-tools*)
        (let ((code (permission-eval-code (plist-get req 'raw))))
          (and (string? code) code))))
-
-(define (permission--shell-rule req)
-  "(KIND allow|ask|refuse) for the shell commands of an eval-scheme request, or #f"
-  (let ((code (permission--eval-code req)))
-    (and code (boundp (quote decide-shell-calls?)) decide-shell-gate
-         (decide-shell-calls? code)
-         (let ((kind (decide--shell-kind-seen code)))
-           (and kind (decide--shell-rule kind (permission-context (plist-get req 'buf))))))))
-
-(define (permission-step-shell-refuse req)
-  (let ((rule (permission--shell-rule req)))
-    (and rule (equal? (cadr rule) 'refuse)
-         (list 'reject (string-append "the shell policy refuses a " (symbol->string (car rule)) " command")
-               #f (decide-refusal (car rule))))))
-
-(define (permission-step-shell-ask req)
-  (let ((rule (permission--shell-rule req)))
-    (and rule (equal? (cadr rule) 'ask)
-         (list 'ask (string-append "the shell policy asks before a " (symbol->string (car rule)) " command")))))
 
 ;; the secret and credential tripwire (security-gate.scm, 0ms): it asks,
 ;; and the card says why
@@ -583,16 +561,40 @@
   (let ((v (filesystem-tool-verdict (plist-get req 'title) (plist-get req 'kind))))
     (and v (list v (string-append "file tools are set to " agent-filesystem-tools " -- C-c b f changes this")))))
 
-;; a shell command is the irreversible act the approve stance promises to
-;; show: the card decides. Only the auto stance runs it unasked, and the
-;; rules above still stop it even then.
+;; A shell command is the irreversible act the approve stance promises to
+;; show: a backend's shell, and an eval that calls a shell. The card
+;; decides. The auto stance runs it unasked, and so does the sandbox for
+;; an eval: the kernel holds what the command writes. A word or a rule
+;; above decides first, in every stance.
 (define (permission-step-shell req)
-  (and (equal? (plist-get req 'kind) "execute")
-       (if (equal? (chat-permission-mode (plist-get req 'buf)) 'auto)
-           (list 'allow-always "the auto stance runs a shell command")
-           (list 'ask (string-append "a shell command asks in the "
-                                     (symbol->string (chat-permission-mode (plist-get req 'buf)))
-                                     " stance")))))
+  (let* ((buf (plist-get req 'buf))
+         (stance (chat-permission-mode buf))
+         (code (permission--eval-code req))
+         (eval-shell (and code (decide-shell-calls? code))))
+    (cond ((not (or eval-shell (equal? (plist-get req 'kind) "execute"))) #f)
+          ((equal? stance 'auto) (list 'allow-always "the auto stance runs a shell command"))
+          ((and eval-shell (not (equal? stance 'ask)) (boundp (quote agent-sandbox-on?)) (agent-sandbox-on? buf))
+           (list 'allow-always "the sandbox holds what the eval's shell command writes"))
+          (else (list 'ask (string-append "a shell command asks in the " (symbol->string stance) " stance"))))))
+
+;; The check reads the shell commands that an eval names as literals. A
+;; command that the eval builds at run time shows only when it runs, so
+;; shell-command->string asks this of the final command of an agent's
+;; eval. A word or a rule that denies one of its commands refuses it. One
+;; that asks refuses it too, unless the person allowed the call on a card
+;; or a word settled it (decide-with-shell-approval).
+(define (permission-shell-command-refusal cmd chat)
+  "(permission-shell-command-refusal CMD CHAT) -- the refusal of the final shell command CMD of an agent's eval in the chat CHAT, or #f to let it run"
+  (let* ((hit (and (string? cmd) (permission-decide-all (permission-shell-actions cmd) (permission-context chat))))
+         (gives (and hit (car hit))))
+    (cond ((equal? gives 'deny)
+           (string-append "refused: rule: " (permission-describe-rule (cadr hit))
+                          ". Do not try another way to do the same act. Ask the user what to do instead."))
+          ((and (equal? gives 'ask) (not decide--shell-approved))
+           (string-append "refused: the shell command " (plist-get (caddr hit) 'text)
+                          " needs the person's answer (rule: " (permission-describe-rule (cadr hit))
+                          "). Write the command as a literal string in the eval, so a card can ask the person."))
+          (else #f))))
 
 ;; an M-x command runs when a predicate of allow-command-when! allows it
 (define (permission-step-command req)
@@ -625,10 +627,8 @@
   (list (list 'served (lambda (r) (permission-step-served r)))
         (list 'profile (lambda (r) (permission-step-profile r)))
         (list 'grants (lambda (r) (permission-step-grants r)))
-        (list 'shell-refuse (lambda (r) (permission-step-shell-refuse r)))
         (list 'secret (lambda (r) (permission-step-secret r)))
         (list 'rules (lambda (r) (permission-step-rules r)))
-        (list 'shell-ask (lambda (r) (permission-step-shell-ask r)))
         (list 'files (lambda (r) (permission-step-files r)))
         (list 'shell (lambda (r) (permission-step-shell r)))
         (list 'command (lambda (r) (permission-step-command r)))
@@ -753,8 +753,9 @@
         ((equal? (car xs) x) (cdr xs))
         (else (cons (car xs) (permission--drop-one x (cdr xs))))))
 
-;; The shell gate of decide.scm reads the final shell commands again as
-;; they run. It lets through the payload that the person allowed.
+;; The run-time check (permission-shell-command-refusal) reads the final
+;; shell commands again as they run. It lets through the payload that the
+;; person allowed.
 (define (permission--shell-approved args thunk)
   (let ((code (and (pair? args) (plist-get args 'code))))
     (if (and (string? code) (boundp (quote decide-with-shell-approval)))
@@ -762,7 +763,7 @@
         (thunk))))
 
 (define (permission-approved-run author name args-json thunk)
-  "(permission-approved-run AUTHOR NAME ARGS-JSON THUNK) -- run THUNK, the call NAME with ARGS-JSON of AUTHOR that the person allowed: the check and the shell gate let this one call through"
+  "(permission-approved-run AUTHOR NAME ARGS-JSON THUNK) -- run THUNK, the call NAME with ARGS-JSON of AUTHOR that the person allowed: the check and the run-time shell check let this one call through"
   (let* ((args (json-parse args-json))
          (e (list author name args)))
     (set! *permission-approved* (cons e *permission-approved*))
@@ -862,6 +863,9 @@
 
 (public! 'permission-run
   "(permission-run NAME ARGS RUN) -- the check of one tool call where the tool runs: run it, park it for the person, or refuse it")
+(public! 'permission-shell-command-refusal
+  "(permission-shell-command-refusal CMD CHAT) -- the refusal of the final shell command CMD of an agent's eval in the chat CHAT, or #f: an ask or deny word refuses it unless the person allowed the call")
+(catalog-meta! 'function "permission-shell-command-refusal" 'effects '(read))
 (public! 'permission-tool-request
   "(permission-tool-request BUF NAME ARGS) -- the request of one tool call of the agent of the chat BUF, for permission-check")
 (catalog-meta! 'function "permission-tool-request" 'effects '(pure))
@@ -999,8 +1003,8 @@
       " — the backend's own mode, read live from the session\n"
       "file tools (C-c b f): " agent-filesystem-tools
       " — deny routes the agent's edits through buffers instead\n"
-      "shell (execute): "
-      (if (equal? stance 'auto) "runs without asking" "asks first") "\n"
+      "shell, the backend's and an eval's: "
+      (if (equal? stance 'auto) "runs without asking" "asks first, unless a word settles it") "\n"
       "editor commands: catalogued effects decide — pure and read run, "
       "destroy and spend ask\n"
       ;; what "Always" built. A standing rule is state the user made, so
@@ -1016,15 +1020,7 @@
         (map (lambda (p) (string-append "  " p "\n"))
              (filter (lambda (p) (not (and decide-allow-git (decide--git-pattern? p))))
                      *permission-deny-patterns*)))
-      (if decide-allow-git "\ngit runs without asking (decide-allow-git)\n" "")
-      "\nshell gate: "
-      (if decide-shell-gate
-          (string-append "on — "
-            (string-join (map (lambda (r) (string-append (symbol->string (car r)) " " (symbol->string (cadr r))))
-                              decide-shell-policy)
-                         ", "))
-          "off")
-      "\n")))
+      (if decide-allow-git "\ngit runs without asking (decide-allow-git)\n" ""))))
 
 ;; The stance, set outright. Cycling it and applying a bundle take the same
 ;; road: the local, then the live agent, then the modeline.
@@ -1211,11 +1207,10 @@
       ;; JSON input, the title and the raw text are the line
       (permission-shell-actions (if (permission--raw-json raw)
                                     (permission-command-text title raw)
-                                    (string-trim (string-append (or title "") " " (or raw ""))))
-                                #f)
+                                    (string-trim (string-append (or title "") " " (or raw "")))))
       (let ((shell (permission-shell-text title kind raw)))
         (cons (permission-tool-action title #f)
-              (if shell (permission-shell-actions shell #f) '())))))
+              (if shell (permission-shell-actions shell) '())))))
 
 (define (permission--word-of sel)
   "the entry a person writes in group.scm for the selector SEL: its word, a function it names alone, else SEL itself"

@@ -2874,13 +2874,30 @@ a command's stamp is the stamp of the procedure it binds"
             (security-gate-should-judge? buf name "tool" payload verdict))
        (mcp-proxy--security-judge slug name args-json author raw))
       ((member verdict '(allow allow-always))
+       (when buf (permission-allowed! buf))
        (mcp-proxy--run name args-json author))
       ((and (equal? verdict 'ask) slug (agent-info slug))
        (mcp-proxy--ask slug name args-json author raw))
+      ;; a rule refused it: one row in the chat says why, and repeated
+      ;; refusals stop the turn (permission-refused!)
+      ((and buf (member verdict '(deny reject)))
+       (permission-refused! buf (string-append name ": " (mcp-proxy--clip (first-line payload) 120))
+         (or (report-errors "mcp-proxy--refusal-why"
+               (lambda () (mcp-proxy--refusal-why buf slug name args-json raw held)))
+             "the permission policy"))
+       (mcp-proxy--refused raw verdict))
       ;; no chat to ask in means nobody can answer, and the honest
       ;; answer to an unanswerable ask is still no
       (else
         (mcp-proxy--refused raw verdict)))))
+
+(define (mcp-proxy--refusal-why buf slug name args-json raw held)
+  "why the rules refuse one proxied call of the chat BUF, in words for the person"
+  (let ((hit (permission-decide-all (mcp-proxy--actions slug name args-json raw) (permission-context buf))))
+    (cond (held (permission-refusal-why buf (string-append "mcp__" (car held) "__" (cadr held)) "tool" raw))
+          ((and hit (equal? (car hit) 'deny)) (string-append "rule: " (permission-describe-rule (cadr hit))))
+          ((permission-denied-verb? raw) (string-append "the deny-list names " (permission-denied-verb? raw)))
+          (else "the permission policy"))))
 
 ;; the inline path, with the agent's edits attributed to its thread
 

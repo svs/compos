@@ -318,23 +318,21 @@
                 (lambda (v reason)
                   (cond
                     ((equal? v 'allow)
+                     (permission-allowed! buf)
                      (agent-answer-permission! slug "allow_once" "allow"))
                     ((equal? v 'allow-always)
+                     (permission-allowed! buf)
                      (agent-answer-permission! slug "allow_always" "allow"))
+                    ;; the policy refused: one row says why, and repeated
+                    ;; refusals stop the turn (permission-refused!)
                     ((member v '(reject deny))
-                     (agent-answer-permission! slug "reject_once" "reject")
-                     (cond
-                       ((and (string? reason) (not (equal? reason "")))
-                        (let ((start (agent-render! slug
-                                       (string-append "  (security gate refused: " reason ")\n")
-                                       "agent-meta")))
-                          (agent-block-push! buf start (agent-mark slug) "meta" '())))
-                       ((and (boundp (quote filesystem-tool?))
-                             (filesystem-tool? title kind))
-                        (let ((start (agent-render! slug
-                                       "  (file tools are set to deny — C-c b f changes this)\n"
-                                       "agent-meta")))
-                          (agent-block-push! buf start (agent-mark slug) "meta" '())))))
+                     (agent-answer-permission! slug "reject_once" "reject" #t)
+                     (permission-refused! buf title
+                       (if (and (string? reason) (not (equal? reason "")))
+                           (string-append "security gate: " reason)
+                           (or (report-errors "permission-refusal-why"
+                                 (lambda () (permission-refusal-why buf title kind raw)))
+                               "the permission policy"))))
                     ;; a hidden chat has no pane for a card: its document's frame
                     ;; gets the question in the minibuffer, and the answer is the
                     ;; same answer C-c C-y or C-c C-n would give

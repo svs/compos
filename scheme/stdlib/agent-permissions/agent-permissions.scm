@@ -347,6 +347,85 @@
     (when (and slug (string? text) (not (equal? (string-trim text) "")))
       (let ((start (agent-render! slug (string-append "  warning: " (string-trim text) "\n") "agent-meta")))
         (agent-block-push! buf start (agent-mark slug) "meta" '())))))
+;; Every refusal that no person gave writes a row in the chat with its
+;; reason, and the chat counts it. Refusals that repeat stop the turn: the
+;; agent is stuck, and more tries only spend. An allowed call ends a run
+;; of refusals. A message from the person clears both counts. The counts
+;; are runtime state: chat-runtime-locals lists permission-refusals.
+(defcustom 'permission-refusal-run-limit 3
+  "Stop the agent's turn after this many refusals in a row, with no allowed call between them. 0 never stops the turn."
+  'group 'chat 'type 'integer)
+
+(defcustom 'permission-refusal-limit 10
+  "Stop the agent's turn after this many refusals since the person's last message. 0 never stops the turn."
+  'group 'chat 'type 'integer)
+
+(define (permission-refusal-why buf title kind raw)
+  "why permit? refuses this request in the chat BUF, in words for the person: the profile pattern, the rule, or the file tools setting"
+  (let* ((text (string-append (or title "") " " (or kind "") " " (or raw "")))
+         (profile (and buf (buffer-exists? buf) (buffer-local-value 'agent-permission-profile buf)))
+         (pattern (profile-denies? profile text))
+         (ctx (permission-context buf))
+         (mcp (permission-mcp-held-call buf title raw))
+         (hit (if mcp
+                  (let ((hits (filter permission--names-call?
+                                      (permission-explain (permission-mcp-action (car mcp) (cadr mcp)) ctx))))
+                    (and (pair? hits) (list (plist-get (car hits) 'gives) (car hits))))
+                  (permission-decide-all (permission-request-actions title kind raw) ctx))))
+    (cond (pattern (string-append "the chat's profile denies " pattern))
+          ((and hit (equal? (car hit) 'deny)) (string-append "rule: " (permission-describe-rule (cadr hit))))
+          ((and (not mcp) (filesystem-tool? title kind)) "file tools are set to deny -- C-c b f changes this")
+          (else "the permission policy"))))
+
+(define (permission--recent-refusals counts)
+  (if (pair? counts) (caddr counts) '()))
+
+(define (permission-refused! buf title why)
+  "write the refusal of TITLE, with WHY, as a row in the chat BUF, and count it. Stop the turn when refusals repeat; then answer #t"
+  (let ((slug (and buf (buffer-exists? buf) (agent-slug-of buf))))
+    (and slug
+         (let* ((counts (buffer-local-value 'permission-refusals buf))
+                (run (+ 1 (if (pair? counts) (car counts) 0)))
+                (total (+ 1 (if (pair? counts) (cadr counts) 0)))
+                (line (string-append title " (" why ")"))
+                (recent (take (cons line (permission--recent-refusals counts)) 10))
+                (start (agent-render! slug (string-append "  refused: " line "\n") "agent-meta"))
+                (stop (cond ((and (> permission-refusal-run-limit 0) (>= run permission-refusal-run-limit))
+                             (string-append (number->string run) " refusals in a row"))
+                            ((and (> permission-refusal-limit 0) (>= total permission-refusal-limit))
+                             (string-append (number->string total) " refusals since your last message"))
+                            (else #f))))
+           (agent-block-push! buf start (agent-mark slug) "meta" '())
+           (desktop-skip! buf 'permission-refusals)
+           (buffer-set-local! buf 'permission-refusals (if stop #f (list run total recent)))
+           (when stop (permission--stop-refused! buf slug stop (take recent run)))
+           (and stop #t)))))
+
+(define (permission-allowed! buf)
+  "end the run of refusals in the chat BUF: a call passed the gate"
+  (when (and buf (buffer-exists? buf))
+    (let ((counts (buffer-local-value 'permission-refusals buf)))
+      (when (and (pair? counts) (> (car counts) 0))
+        (buffer-set-local! buf 'permission-refusals (list 0 (cadr counts) '()))))))
+
+;; The stop runs after the gate returns: a cancel from inside the gate
+;; waits on the turn, and the turn waits on the gate.
+(define (permission--stop-refused! buf slug reason recent)
+  (task-run! (lambda () #t)
+    (lambda (_ok _v)
+      (when (buffer-exists? buf)
+        (when (member (agent-status slug) '(running starting needs_attention))
+          (agent-finalize-running-tools! buf "cancelled")
+          (llm-session-cancel! slug)
+          (agent-clear-waiting! buf))
+        (let ((start (agent-render! slug
+                       (string-append "\n── stopped: " reason " ──\n"
+                                      (apply string-append
+                                             (map (lambda (r) (string-append "  " r "\n")) (reverse recent)))
+                                      "  Tell the agent what to do next, or change a rule in M-x permissions.\n")
+                       "agent-permission")))
+          (agent-block-push! buf start (agent-mark slug) "meta" '()))
+        (message (string-append "agent " slug " stopped: " reason))))))
 
 (define (permit? buf title kind raw)
     (let* ((text (string-append (or title "") " " (or kind "") " " (or raw "")))
@@ -404,6 +483,13 @@
 (effects! '(write))
 (public! 'permission-warn!
   "(permission-warn! BUF TEXT) -- write TEXT as a warning row in the chat BUF, above the card that it explains")
+(public! 'permission-refused!
+  "(permission-refused! BUF TITLE WHY) -- write a refusal row in the chat BUF and count it; stop the turn when refusals repeat")
+(public! 'permission-allowed!
+  "(permission-allowed! BUF) -- end the run of refusals in the chat BUF")
+(public! 'permission-refusal-why
+  "(permission-refusal-why BUF TITLE KIND RAW) -- why permit? refuses the request, in words for the person")
+(catalog-meta! 'function "permission-refusal-why" 'effects '(read))
 (effects! '(read))
 (public! 'permission-mcp-call
   "(permission-mcp-call TITLE RAW) -- (SERVER TOOL) when a backend request calls a tool of an MCP server other than compos, else #f")
@@ -629,7 +715,8 @@
            (loop (cdr os) (car os)))
           (else (loop (cdr os) by-prefix)))))
 
-(define (agent-answer-permission! slug exact prefix)
+;; QUIET: the caller writes its own row, as the policy's refusal does.
+(define (agent-answer-permission! slug exact prefix &optional quiet)
   (let ((info (agent-info slug)))
     (let ((perm (and info (plist-get info 'permission))))
       (cond
@@ -649,7 +736,7 @@
               (if opt (car opt) #f))
             (when (boundp 'questions-permission-changed!)
               (questions-permission-changed! (agent-buf slug)))
-            (when (string-prefix? "reject" prefix)
+            (when (and (string-prefix? "reject" prefix) (not quiet))
               (let ((start (agent-render! slug
                              (string-append "permission denied: "
                                             (plist-get perm 'title) "\n")

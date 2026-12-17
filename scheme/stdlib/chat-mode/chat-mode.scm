@@ -2217,8 +2217,9 @@ the chat."
     chat-summary-gen agent-turn-error chat-goal-noted chat-summary-error
     ;; auto-close and auto-continue turn guards
     chat-auto-close-armed chat-auto-continue-armed chat-auto-continue-count chat-auto-continuing
-    ;; proxied calls whose card parked at its deadline (tools.scm)
-    permission-parked))
+    ;; proxied calls whose card parked at its deadline (tools.scm), and
+    ;; the refusals since the person's last message (agent-permissions.scm)
+    permission-parked permission-refusals))
 
 (define (chat-clear-locals! buf keys)
   ;; One write for the set: each buffer-set-local! is a broadcast, a frame

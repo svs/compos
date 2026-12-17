@@ -134,7 +134,7 @@ defmodule Compos.ToolGateContractTest do
   test "a policy that rejects denies the call, and the tool does not run" do
     eval!("(agent-permission-fn! (lambda (slug name kind raw) 'reject))")
 
-    assert {"permission denied: denied by policy", true} = tool_turn("eval-scheme", @mark)
+    assert {"permission denied: denied by policy" <> _, true} = tool_turn("eval-scheme", @mark)
     assert eval!("zz-gate-ran") == "no"
   end
 
@@ -166,7 +166,7 @@ defmodule Compos.ToolGateContractTest do
       (lambda (slug name kind raw) (set! zz-gate-ran (list name kind raw)) 'reject))
     """)
 
-    assert {"permission denied: denied by policy", true} =
+    assert {"permission denied: denied by policy" <> _, true} =
              tool_turn("eval-scheme", %{"code" => "(+ 1 1)"})
 
     assert eval!("zz-gate-ran") ==

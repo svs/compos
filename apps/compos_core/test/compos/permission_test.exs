@@ -481,6 +481,46 @@ defmodule Compos.PermissionTest do
     end
   end
 
+  # A refusal says why in the chat. Three in a row stop the turn, so a
+  # stuck agent does not spend the session on tries that cannot pass.
+  describe "refusals" do
+    test "each refusal names its reason, and the third in a row stops the turn" do
+      options = ~s{options (("once" "Allow" "allow_once") ("no" "Deny" "reject_once"))}
+
+      perms =
+        for i <- 1..3 do
+          ~s{(type permission rpc-id #{i} title "Send zzdeny #{i}" kind "other" raw "zzdeny #{i}" #{options})}
+        end
+        |> Enum.join("\n")
+
+      {:ok, _} =
+        Session.eval("""
+        (execute* "go" '(backend "stub" script
+          (((type chunk text "ready"))
+           (#{perms}
+            (type hang)))))
+        """)
+
+      buf = "*chat:a1*"
+      slug = slug_of(buf)
+      assert eventually(fn -> Buffer.text(buf) =~ "ready" end)
+      assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug)) end)
+
+      eval!("""
+      (buffer-set-local! "#{buf}" 'agent-permission-profile '(deny-patterns ("zzdeny")))
+      """)
+
+      {:ok, _} = Session.eval(~s[(agent-prompt! "#{slug}" "send them")])
+
+      assert eventually(fn -> Buffer.text(buf) =~ "stopped: 3 refusals in a row" end)
+      text = Buffer.text(buf)
+      assert text =~ "refused: Send zzdeny 1 (the chat's profile denies zzdeny)"
+      assert text =~ "refused: Send zzdeny 3"
+      refute text =~ "permission denied: Send zzdeny"
+      assert eventually(fn -> not match?(%{status: :running}, Agent.info(slug)) end)
+    end
+  end
+
   # 5 s: the first test of a run shares the VM with the boot warmup
   defp eventually(fun, tries \\ 100) do
     cond do

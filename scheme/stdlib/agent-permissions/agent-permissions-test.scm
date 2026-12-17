@@ -843,3 +843,99 @@
                               fx)
                         #t)
                    "the chat says it timed out"))))
+
+;;; --- refusals that say why, and stop when they repeat ------------------------
+
+(define (t--pm-refusal-stubs buf on-stop on-row extra)
+  "stubs for permission-refused!: ON-STOP gets each cancelled slug, ON-ROW each row's text"
+  (append
+   (list (list 'agent-slug-of (lambda (b) (and (equal? b buf) "zz-refuse")))
+         (list 'agent-mark (lambda (&rest _a) 0))
+         (list 'agent-render! (lambda (_s text _face) (on-row text) 0))
+         (list 'agent-status (lambda (_s) 'running))
+         (list 'agent-finalize-running-tools! (lambda (&rest _a) #f))
+         (list 'agent-clear-waiting! (lambda (&rest _a) #f))
+         (list 'llm-session-cancel! (lambda (s) (on-stop s)))
+         (list 'task-run! (lambda (thunk k) (k #t (thunk)))))
+   extra))
+
+(deftest 'a-refusal-writes-its-reason-and-repeated-refusals-stop-the-turn
+  "each refusal is a row with its reason; the third in a row stops the turn once, with a summary"
+  (lambda ()
+    (let ((buf (t--pm-chat!)) (stops '()) (rows '()))
+      (unwind-protect
+        (lambda ()
+          (with-stubs (t--pm-refusal-stubs buf (lambda (x) (set! stops (cons x stops))) (lambda (x) (set! rows (cons x rows))) '())
+            (lambda ()
+              (with-customs '((permission-refusal-run-limit 3) (permission-refusal-limit 10))
+                (lambda ()
+                  (check-false! (permission-refused! buf "Send zz1" "rule: deny zz") "one refusal does not stop")
+                  (check-contains! (car rows) "refused: Send zz1 (rule: deny zz)" "the row names the call and the reason")
+                  (permission-refused! buf "Send zz2" "rule: deny zz")
+                  (check-equal! stops '() "two do not stop")
+                  (check-true! (permission-refused! buf "Send zz3" "rule: deny zz") "the third in a row stops")
+                  (check-equal! stops '("zz-refuse") "the turn is cancelled once")
+                  (check-contains! (car rows) "stopped: 3 refusals in a row" "a summary says why")
+                  (check-contains! (car rows) "Send zz1" "and lists the refusals")
+                  (check-false! (buffer-local-value 'permission-refusals buf) "the count starts again"))))))
+        (lambda () (buffer-kill! buf))))))
+
+(deftest 'an-allowed-call-ends-a-run-of-refusals-but-not-the-total
+  "an allowed call resets the run; the total since the person's message still stops the turn"
+  (lambda ()
+    (let ((buf (t--pm-chat!)) (stops '()) (rows '()))
+      (unwind-protect
+        (lambda ()
+          (with-stubs (t--pm-refusal-stubs buf (lambda (x) (set! stops (cons x stops))) (lambda (x) (set! rows (cons x rows))) '())
+            (lambda ()
+              (with-customs '((permission-refusal-run-limit 3) (permission-refusal-limit 4))
+                (lambda ()
+                  (permission-refused! buf "zz a" "why")
+                  (permission-refused! buf "zz b" "why")
+                  (permission-allowed! buf)
+                  (check-equal! (car (buffer-local-value 'permission-refusals buf)) 0 "the run ends")
+                  (check-false! (permission-refused! buf "zz c" "why") "a new run of one")
+                  (check-true! (permission-refused! buf "zz d" "why") "the fourth since the message stops")
+                  (check-contains! (car rows) "4 refusals since your last message" "the summary says which limit"))))))
+        (lambda () (buffer-kill! buf))))))
+
+(deftest 'a-refusal-limit-of-zero-never-stops-the-turn
+  "a limit of 0 turns the stop off; the rows still say why"
+  (lambda ()
+    (let ((buf (t--pm-chat!)) (stops '()) (rows '()))
+      (unwind-protect
+        (lambda ()
+          (with-stubs (t--pm-refusal-stubs buf (lambda (x) (set! stops (cons x stops))) (lambda (x) (set! rows (cons x rows))) '())
+            (lambda ()
+              (with-customs '((permission-refusal-run-limit 0) (permission-refusal-limit 0))
+                (lambda ()
+                  (for-each (lambda (i) (permission-refused! buf "zz" "why")) '(1 2 3 4 5))
+                  (check-equal! stops '() "no stop")
+                  (check-equal! (length rows) 5 "five rows"))))))
+        (lambda () (buffer-kill! buf))))))
+
+(deftest 'the-direct-lane-and-the-proxy-write-the-refusal-row
+  "the direct lane's gate and the proxy name the refusal in the chat; an allowed call ends the run"
+  (lambda ()
+    (let ((buf (t--pm-chat!)) (refused '()) (allowed 0))
+      (unwind-protect
+        (lambda ()
+          (with-stubs
+            (list (list 'agent-buf (lambda (s) (and (equal? s "zz-refuse") buf)))
+                  (list 'agent-info (lambda (s) (and (equal? s "zz-refuse") '(status running))))
+                  (list 'permission-refused! (lambda (b title why) (set! refused (cons (list title why) refused)) #f))
+                  (list 'permission-allowed! (lambda (b) (set! allowed (+ allowed 1))))
+                  (list 'mcp-proxy--verdict (lambda (&rest _a) 'deny))
+                  (list 'mcp-proxy--run (lambda (&rest _a) (base64-encode "ran"))))
+            (lambda ()
+              (let ((v (llm-tool-gate (lambda (s n k r) 'reject) "zz-refuse" "zz-tool" "raw" '())))
+                (check-equal! (car v) 'deny "the direct lane denies")
+                (check-equal! (car (car refused)) "zz-tool" "and writes the row"))
+              (llm-tool-gate (lambda (s n k r) 'allow) "zz-refuse" "zz-tool" "raw" '())
+              (check-equal! allowed 1 "an allowed call ends the run")
+              (let ((args (base64-encode (json-encode (list 'code "(zz-refused-call)")))))
+                (check-contains! (base64-decode (mcp-proxy-call "eval-scheme" args "agent:zz-refuse"))
+                                 "refused" "the proxy refuses")
+                (check-equal! (car (car refused)) "eval-scheme: (zz-refused-call)" "and writes the row")
+                (check-equal! (cadr (car refused)) "the permission policy" "with its reason")))))
+        (lambda () (buffer-kill! buf))))))

@@ -55,9 +55,27 @@
         ((not policy) 'allow)
         (else
          (let ((v (policy slug name "tool" raw)))
-           (cond ((eq? v 'reject) (list 'deny "denied by policy"))
+           (cond ((eq? v 'reject) (list 'deny (llm-gate--refused slug name raw)))
                  ((eq? v 'ask) (llm-gate--warn slug name raw) (list 'ask-permission))
-                 (else 'allow))))))
+                 (else (llm-gate--allowed slug) 'allow))))))
+
+;; A refusal writes its row in the chat, and the model reads the same
+;; reason. Refusals that repeat stop the turn (permission-refused!).
+(define (llm-gate--refused slug name raw)
+  (let* ((buf (and (boundp 'agent-buf) (agent-buf slug)))
+         (why (or (and buf (boundp 'permission-refusal-why)
+                       (report-errors "permission-refusal-why"
+                         (lambda () (permission-refusal-why buf name "tool" raw))))
+                  "the permission policy")))
+    (when (and buf (boundp 'permission-refused!))
+      (permission-refused! buf name why))
+    (string-append "denied by policy: " why
+                   ". Do not try another way to do the same act. Ask the user what to do instead.")))
+
+(define (llm-gate--allowed slug)
+  (when (boundp 'permission-allowed!)
+    (let ((buf (and (boundp 'agent-buf) (agent-buf slug))))
+      (when buf (permission-allowed! buf)))))
 
 ;; The card of this lane is the editor's own, so the lane writes the reason
 ;; above it: a secret in the call is the reason the policy asks.

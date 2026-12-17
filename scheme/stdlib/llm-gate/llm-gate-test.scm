@@ -13,9 +13,10 @@
 (deftest 'llm-gate-refuses-what-the-policy-rejects
   "reject denies with the reason the model reads; ask asks the user"
   (lambda ()
-    (check-equal! (llm-tool-gate (llm-gate-test--policy 'reject) "a1" "eval-scheme" "raw" '())
-                  '(deny "denied by policy")
-                  "reject is a denial")
+    (let ((v (llm-tool-gate (llm-gate-test--policy 'reject) "zz-no-chat" "eval-scheme" "raw" '())))
+      (check-equal! (car v) 'deny "reject is a denial")
+      (check-contains! (cadr v) "denied by policy: " "it names the policy")
+      (check-contains! (cadr v) "Ask the user" "and says what to do next"))
     (check-equal! (llm-tool-gate (llm-gate-test--policy 'ask) "a1" "eval-scheme" "raw" '())
                   '(ask-permission)
                   "ask asks the user")))

@@ -208,7 +208,10 @@
   (let* ((buf (agent-buf slug))
          (_ (when (and buf (not (agent-wake-source raw))
                        (not (buffer-local-value 'chat-auto-continuing buf)))
-              (buffer-set-local! buf 'chat-auto-continue-count 0)))
+              (buffer-set-local! buf 'chat-auto-continue-count 0)
+              ;; the person spoke: the refusals before count no more
+              (when (buffer-local-value 'permission-refusals buf)
+                (buffer-set-local! buf 'permission-refusals #f))))
          ;; a one-shot note - a skill body a mode pushed - rides the next
          ;; message exactly once, then clears
          (once (or (buffer-local-value 'chat-note-once buf) ""))

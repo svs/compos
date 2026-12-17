@@ -1,6 +1,6 @@
 # Permissions: evaluation and a proposed design
 
-Status: proposal, 2026-12-17. Nothing in this document is built yet. Line numbers refer to commit e0911db.
+Status: proposal, 2026-12-17. Phase 1 is built (see "Migration"). Phases 2 to 5 are not. Line numbers in the evaluation refer to commit e0911db, before Phase 1.
 
 ## Verdict
 
@@ -258,15 +258,16 @@ Each phase ships alone and keeps the suite green.
 
 **Phase 0: settings, today.** No code. See "Relief now" below.
 
-**Phase 1: a model never denies, and an ask reaches a person.** This phase removes the reported problem.
+**Phase 1: a model never denies, and an ask reaches a person.** Built on 2026-12-17. This phase removes the reported problem. Before it, a fix made a tool of an MCP server that the chat holds always run, on every lane (PERMISSION-SPHERES.md, "Status").
 
-- `security-gate.scm`: `should-judge?` runs only on an `allow` verdict. `map-choice` gives `ask` for "hijack" with the reason on the card, and the rule's own verdict for "uncertain" and "no answer". `security-gate-replace-asks` goes.
-- The tripwire gives `ask` with a warning row, not `reject`. It matches a path marker only as a path argument, not as a substring of the payload.
-- The proxy card waits; a deadline answers "pending", not "denied". The three refusal texts replace the one.
-- The direct lane asks the shell policy in `permit?`, as the proxy does, so an `ask` kind raises a card there too.
-- Every refusal writes a chat line with its reason.
-- The refusal counter: three refusals in a row, or ten in a session, stop the turn and show one card.
-- Tests: for each lane and stance, stub `decide` to return each answer and an error, and check that the verdict is never `deny` unless a rule denies, and never `allow` where a rule asks and does not delegate. Answer the cards through `KeyDispatch.handle_key/1`, with keys that the test binds itself.
+- Built: `security-gate.scm`: `should-judge?` runs only on an `allow` verdict. `map-choice` gives `ask` for "hijack", with the reason in a warning row above the card. "Uncertain" and "no answer" allow by default, and their `deny` setting asks. `security-gate-replace-asks` has no effect.
+- Built: the tripwire gives `ask` with a warning row, not `reject`, on all three lanes. A proxied call with no chat to ask is still refused. A path marker matches only whole parts of a path.
+- Built: the proxy card parks at its deadline. The agent reads "pending" and goes on. The card stays in the chat, and the answer runs the call and wakes the agent with its result.
+- Built: the direct lane asks the shell policy at its gate (`llm-tool-gate`), as the proxy does, so an `ask` kind raises a card there too. The allowed payload runs through the shell gate's ask once.
+- Built: every refusal that no person gave writes a chat row with its reason, on the ACP lane, the direct lane and the proxy. The inline `M-o` session says it in the echo area.
+- Built: the refusal counter. Three refusals in a row, or ten since the person's last message, stop the turn and write one summary row.
+- Partly built: tests. Each change has Scheme tests and an end-to-end test on its lane, and a parked card is answered through `KeyDispatch.handle_key/1`. The full matrix of lane, stance and model answer is not written.
+- Not in Phase 1: the proxy still reads the default stance, not the chat's, for a call that no rule decides (`(permit? #f ...)` in `mcp-proxy--verdict`). Phase 2 removes this with the one pipeline.
 
 **Phase 2: one pipeline.** `permission-check` with the trace. The four lanes call it. The stances become rule sets. `permit?` keeps its name as a one-line alias. `permission-always-rules`, `*command-permission-rules*` and the profile deny patterns become rules. `*permission-log*`, `M-x permission-why`, and a new `permission-policy-report`. The docs in `07. AGENTS.md` describe the pipeline.
 
@@ -278,7 +279,7 @@ Each phase ships alone and keeps the suite green.
 
 ## Relief now
 
-These settings in `~/.compos/init.scm` stop the silent refusals before any code changes. They keep the secret tripwire and the deny rules.
+A build with Phase 1 needs none of these settings. For an older build, these settings in `~/.compos/init.scm` stop the silent refusals. They keep the secret tripwire and the deny rules.
 
 ```scheme
 ;; the model judges only chats that read outside text
@@ -290,7 +291,7 @@ These settings in `~/.compos/init.scm` stop the silent refusals before any code 
 (customize-set! 'permission-ask-timeout-ms 600000)
 ```
 
-Two limits remain until Phase 1. In a tainted chat, the model still answers the locked asks (`git push`, send mail) and can run them with no card. A "hijack" answer still denies with no card. To see how often the gate refused you, open `M-x security-log` and count the lines that contain `[deny/uncertain` or `[deny/error`.
+With these settings, two limits remain in an older build. In a tainted chat, the model still answers the locked asks (`git push`, send mail) and can run them with no card. A "hijack" answer still denies with no card. To see how often the gate refused you, open `M-x security-log` and count the lines that contain `[deny/uncertain` or `[deny/error`.
 
 ## Open questions
 

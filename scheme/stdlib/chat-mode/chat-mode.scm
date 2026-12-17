@@ -503,7 +503,7 @@
 ;; One transport, one decision: an M-o session answers a permission the
 ;; way a chat does, through permit? under the document's stance. The
 ;; document has no pane for a card, so an ask is a y-or-n question in the
-;; minibuffer, and a refusal is silent, as the deny-list intends.
+;; minibuffer, and a refusal says why in the echo area.
 (define (llm-inline-permission-verdict buf event)
   (permit? buf
            (or (plist-get event 'title) "")
@@ -516,7 +516,14 @@
          (verdict (llm-inline-permission-verdict buf event)))
     (when rpc
       (cond ((equal? verdict 'reject)
-             (agent-permission-respond! id rpc (llm-inline--option event "reject")))
+             (agent-permission-respond! id rpc (llm-inline--option event "reject"))
+             (message (string-append "refused: " (or (plist-get event 'title) "a tool call") " ("
+                                     (or (report-errors "permission-refusal-why"
+                                           (lambda () (permission-refusal-why buf (or (plist-get event 'title) "")
+                                                                              (or (plist-get event 'kind) "")
+                                                                              (or (plist-get event 'raw) ""))))
+                                         "the permission policy")
+                                     ")")))
             ((equal? verdict 'ask)
              (y-or-n (string-append "Allow " (or (plist-get event 'title) "this") "?")
                (lambda () (agent-permission-respond! id rpc (llm-inline--allow-option event)))

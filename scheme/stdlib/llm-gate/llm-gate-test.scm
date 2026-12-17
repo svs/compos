@@ -156,3 +156,26 @@
       (check-false! (llm-retry-delay 3 '(503 #f) 500) "the third failure stands")
       (check-false! (llm-retry-delay 1 '(400 #f) 500) "a refusal is not retried")
       (check-equal! (llm-retry-delay 1 '(503 #f) 0) 1 "a zero base still waits one millisecond"))))
+
+(deftest 'llm-gate-asks-when-the-shell-policy-asks
+  "a payload whose shell kind asks raises a card on the direct lane; the person's allow lets that payload through, once"
+  (lambda ()
+    (let ((code "(if #f (shell-command->string \"zz-edit\") 'ran)"))
+      (with-stubs
+        (list (list 'decide--shell-seen (list (list code 'edit)))
+              (list 'decide-shell-policy '((edit ask)))
+              (list 'decide-shell-gate #t)
+              (list 'decide--shell-asked '())
+              (list 'decide--shell-approved #f))
+        (lambda ()
+          (check-equal! (llm-tool-gate (llm-gate-test--policy 'allow) "zz-shell" "eval-scheme"
+                                       (json-encode (list 'code code)) (list 'code code))
+                        '(ask-permission) "the card asks")
+          (check-equal! (decide-shell-verdict code) (decide-refusal 'edit) "unapproved, the run is refused")
+          (check-true! (decide-shell-take-asked! "zz-shell" code) "the gate kept its ask for the run")
+          (check-false! (decide-shell-take-asked! "zz-shell" code) "for one run")
+          (check-false! (decide-with-shell-approval code (lambda () (decide-shell-verdict code)))
+                        "approved, the run passes")
+          (check-equal! (decide-shell-verdict code) (decide-refusal 'edit) "after it, the gate holds again")
+          (check-equal! (llm-tool-gate (llm-gate-test--policy 'allow) "zz-shell" "eval-scheme" "{}" '(code "(+ 1 2)"))
+                        'allow "no shell command, no card"))))))

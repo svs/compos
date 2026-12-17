@@ -483,7 +483,7 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 
 (defcustom 'decide-shell-policy
   '((edit ask) (read ask) (build allow) (git allow) (jj refuse) (other allow))
-  "What each kind of shell command gets: allow, ask or refuse. Ask raises a permission card in the chat and refuses when nobody answers in permission-ask-timeout-ms, or when the lane has no chat to ask. The kinds: edit writes files, read reads or searches them, build runs the project's own build, test or format tool, git runs version control, jj is refused because jj.scm owns it, other touches no file."
+  "What each kind of shell command gets: allow, ask or refuse. Ask raises a permission card in the chat, on the MCP proxy and on the direct lane. A proxy card that nobody answers in permission-ask-timeout-ms parks, and the agent goes on. A call with no chat to ask is refused. The kinds: edit writes files, read reads or searches them, build runs the project's own build, test or format tool, git runs version control, jj is refused because jj.scm owns it, other touches no file."
   'group 'decide)
 
 (define decide--shell-primitives "shell-command->string|start-process!")
@@ -611,6 +611,33 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 (define (decide-shell-approve! code)
   "(decide-shell-approve! CODE) — let CODE through the gate's ask, in this Task"
   (set! decide--shell-approved code))
+
+;; The direct lane's approvals. Its gate asks the person before a payload
+;; whose shell command the policy asks for, and the tool loop runs the call
+;; later, on its own lane. The gate keeps (SLUG CODE) here when it asks.
+;; Only an allowed card lets the call reach the chat's tool dispatch, which
+;; takes the entry and runs that one payload through the ask.
+(define decide--shell-asked '())
+
+(define (decide-shell-asked! slug code)
+  "(decide-shell-asked! SLUG CODE) — the direct lane's gate asks the person about the payload CODE of the chat SLUG"
+  (let ((e (list slug code)))
+    (set! decide--shell-asked
+          (take (cons e (filter (lambda (x) (not (equal? x e))) decide--shell-asked)) 20))))
+
+(define (decide-shell-take-asked! slug code)
+  "(decide-shell-take-asked! SLUG CODE) — #t, once, when the gate asked the person about CODE of the chat SLUG; the entry goes"
+  (let ((e (list slug code)))
+    (and (member e decide--shell-asked)
+         (begin
+           (set! decide--shell-asked (filter (lambda (x) (not (equal? x e))) decide--shell-asked))
+           #t))))
+
+(define (decide-with-shell-approval code thunk)
+  "(decide-with-shell-approval CODE THUNK) — run THUNK with the payload CODE let through the gate's ask, then put the gate back"
+  (let ((old decide--shell-approved))
+    (set! decide--shell-approved code)
+    (unwind-protect thunk (lambda () (set! decide--shell-approved old)))))
 
 (define (decide-shell-asks? code)
   "(decide-shell-asks? CODE) — #t when the shell gate would ask the user before the eval-scheme payload CODE runs"

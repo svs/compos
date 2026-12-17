@@ -114,6 +114,40 @@ defmodule Compos.ToolGateContractTest do
     refute result =~ "permission denied"
   end
 
+  # The shell policy asks for some kinds of shell command. The proxy raised
+  # a card for them; this lane refused them with no card.
+  test "a payload whose shell command the policy asks for raises a card, and the allow runs it" do
+    code = ~s{(begin (set! zz-gate-ran 'ran) (if #f (shell-command->string "zz-edit") 'ran))}
+
+    eval!("""
+    (begin
+      (define zz-shell-saved (list decide--shell-seen decide-shell-policy decide-shell-gate))
+      (set! decide--shell-seen (cons (list #{inspect(code)} 'edit) decide--shell-seen))
+      (set! decide-shell-policy '((edit ask)))
+      (set! decide-shell-gate #t)
+      (agent-permission-fn! (lambda (slug name kind raw) 'allow)))
+    """)
+
+    on_exit(fn ->
+      Session.eval("""
+      (begin
+        (set! decide--shell-seen (car zz-shell-saved))
+        (set! decide-shell-policy (cadr zz-shell-saved))
+        (set! decide-shell-gate (caddr zz-shell-saved)))
+      """)
+    end)
+
+    start_turn("eval-scheme", %{"code" => code})
+
+    {slug, id} = pending_permission()
+    assert eval!("zz-gate-ran") == "no"
+    assert :ok = Agent.respond_permission(slug, id, "allow")
+
+    assert {result, false} = tool_result()
+    refute result =~ "refused"
+    assert eval!("zz-gate-ran") == "ran"
+  end
+
   # 15 s: a killed chat's last events can hold the next chat's lane for seconds
   defp pending_permission(tries \\ 300) do
     found =

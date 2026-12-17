@@ -56,8 +56,41 @@
         (else
          (let ((v (policy slug name "tool" raw)))
            (cond ((eq? v 'reject) (list 'deny (llm-gate--refused slug name raw)))
-                 ((eq? v 'ask) (llm-gate--warn slug name raw) (list 'ask-permission))
+                 ((eq? v 'ask)
+                  (llm-gate--warn slug name raw)
+                  (llm-gate--note-shell-ask! slug name input)
+                  (list 'ask-permission))
+                 ;; the shell policy asks for this payload's kind of shell
+                 ;; command: a card asks, as on the MCP proxy
+                 ((llm-gate--shell-asks? slug name raw input)
+                  (llm-gate--note-shell-ask! slug name input)
+                  (list 'ask-permission))
                  (else (llm-gate--allowed slug) 'allow))))))
+
+;; The proxy asks when decide-shell-policy asks for the kind of a shell
+;; command in an eval-scheme payload, unless a rule allows the call. The
+;; direct lane asks the same, here, at its own chokepoint.
+(define (llm-gate--code name input)
+  (and (equal? name "eval-scheme") (list? input)
+       (let ((code (plist-get input 'code))) (and (string? code) code))))
+
+(define (llm-gate--shell-asks? slug name raw input)
+  (let ((code (llm-gate--code name input)))
+    (and code (boundp 'decide-shell-asks?) (decide-shell-asks? code)
+         (not (llm-gate--rule-allows? slug name raw)))))
+
+(define (llm-gate--rule-allows? slug name raw)
+  (let* ((buf (and (boundp 'agent-buf) (agent-buf slug)))
+         (hit (and (boundp 'mcp-proxy--actions)
+                   (permission-decide-all (mcp-proxy--actions slug name raw raw) (permission-context buf)))))
+    (and hit (member (car hit) '(allow notify)) #t)))
+
+;; The person's allow reaches the tool dispatch of this chat, which runs
+;; the payload through the shell gate's ask (decide-shell-take-asked!).
+(define (llm-gate--note-shell-ask! slug name input)
+  (let ((code (llm-gate--code name input)))
+    (when (and code (boundp 'decide-shell-asked!))
+      (decide-shell-asked! slug code))))
 
 ;; A refusal writes its row in the chat, and the model reads the same
 ;; reason. Refusals that repeat stop the turn (permission-refused!).

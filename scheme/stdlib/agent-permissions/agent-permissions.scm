@@ -247,11 +247,12 @@
         (else (and (member kind '("delete" "fetch" "other")) #t)))))
 
 ;;; --- an MCP server that the chat holds allows all of its tools -------------
-;;; The person turns a server on for a chat with a preset; an agent cannot
-;;; (mcp.scm refuses it). Every tool of a held server then runs, on every
-;;; lane and in every stance but ask. No title pattern, effect guess,
-;;; secret scan or model reads the call. Only a rule that names the tool or
-;;; the server in M-x permissions stops it, and the person writes that rule.
+;;; The person turns a server on for a chat with a preset, or for a group
+;;; with 'mcp-servers; an agent cannot (mcp.scm refuses it). The chat then
+;;; has an allow rule for the server's package (permission-config-rules),
+;;; so every tool of it runs in every stance but ask, and no model reads
+;;; the call. A word or a rule of the person that names the tool or the
+;;; server decides instead.
 
 (define (permission--mcp-split name)
   "(SERVER TOOL) of the name mcp__SERVER__TOOL, else #f"
@@ -295,56 +296,14 @@
              (and (boundp (quote tool-servers)) (member (string->symbol (car call)) (tool-servers)) #t))
          call)))
 
-(define (permission-group-servers buf)
-  "the MCP servers the group of the chat BUF gives its agents, by name: its 'mcp-servers in group.scm"
-  (let* ((g (and (string? buf) (buffer-exists? buf) (buffer-group buf)))
-         (v (and g (boundp (quote group-setting)) (group-setting g 'mcp-servers))))
-    (map (lambda (x) (if (symbol? x) (symbol->string x) x))
-         (cond ((string? v) (list v)) ((pair? v) v) (else '())))))
-
 (define (permission-mcp-held? buf server)
   "#t when the chat BUF holds the MCP server SERVER: through one of its presets, or because its group gives the server in 'mcp-servers"
-  (let ((s (if (symbol? server) server (string->symbol server))))
-    (and (string? buf) (buffer-exists? buf)
-         (not (equal? s 'compos))
-         (or (and (boundp (quote chat-active-servers)) (member s (chat-active-servers buf)))
-             (member (symbol->string s) (permission-group-servers buf)))
-         #t)))
-
-(define (permission-mcp-held-call buf title raw)
-  "(SERVER TOOL) when the request calls a tool of an MCP server that the chat BUF holds, else #f"
-  (let ((call (permission-mcp-call title raw)))
-    (and call (permission-mcp-held? buf (car call)) call)))
+  (and (member (if (symbol? server) (symbol->string server) server) (permission-held-servers buf)) #t))
 
 (define (permission-mcp-action server tool)
   "the action of calling TOOL of the MCP server SERVER: a rule names it by function mcp__SERVER__TOOL or by package SERVER"
   (list 'kind 'tool 'function (string-append "mcp__" server "__" tool)
         'package server 'domain "mcp" 'effects '("external") 'text #f))
-
-(define (permission--names-call? r)
-  "#t when the rule R names a call outright, by function, by package or by a word"
-  (let ((sel (or (plist-get r 'selector) '())))
-    (and (or (plist-get sel 'function) (plist-get sel 'package) (plist-get sel 'word)) #t)))
-
-(define (permission-mcp-decision buf call &optional look)
-  "(VERDICT REASON RULE) for the call (SERVER TOOL) of a server the chat BUF holds: a rule that names the tool or the server decides; else ask in the ask stance and allow-always in the others. LOOK: a notify rule writes no line"
-  (let* ((action (permission-mcp-action (car call) (cadr call)))
-         (hits (filter permission--names-call? (permission-explain action (permission-context buf))))
-         (rule (and (pair? hits) (car hits)))
-         (gives (and rule (plist-get rule 'gives)))
-         (why (if rule
-                  (string-append "rule: " (permission-describe-rule rule))
-                  (string-append "the chat holds the MCP server " (car call)))))
-    (cond ((equal? gives 'deny) (list 'reject why rule))
-          ((equal? gives 'ask) (list 'ask why rule))
-          ((equal? (chat-permission-mode buf) 'ask)
-           (list 'ask (string-append why "; the ask stance asks for every call") rule))
-          (else (when (and (equal? gives 'notify) (not look)) (permission-notify! buf rule action))
-                (list 'allow-always why rule)))))
-
-(define (permission-mcp-verdict buf call)
-  "the verdict of permission-mcp-decision: allow-always, ask or reject"
-  (car (permission-mcp-decision buf call)))
 
 ;; The rule engine's step of permission-check (permission-rules.scm): the
 ;; deny patterns, the user's Always answers at every scope, and every rule
@@ -492,15 +451,6 @@
                     (string-append "the editor serves " (car call) " " (cadr call)
                                    ", and llm-tool-call checks the call with its arguments"))))))
 
-;; a tool of an MCP server the chat holds: no step after this one reads it.
-;; llm-tool-call names a tool of a server of tool-server! by its own name.
-(define (permission-step-held req)
-  (let* ((buf (plist-get req 'buf))
-         (call (if (and (equal? (plist-get req 'lane) 'tool) (boundp (quote mcp-proxy--held-call)))
-                   (mcp-proxy--held-call buf (plist-get req 'title))
-                   (permission-mcp-held-call buf (plist-get req 'title) (plist-get req 'raw)))))
-    (and call (permission-mcp-decision buf call (plist-get req 'look)))))
-
 ;; The person's words decide first: a rule that names the call settles it
 ;; (a word of group.scm or agent-allow, an Always answer, a rule of M-x
 ;; permissions). A request settles only when each of its actions does;
@@ -573,7 +523,9 @@
     (and best
          (let* ((rule (car best))
                 (gives (plist-get rule 'gives))
-                (why (string-append "rule: " (permission-describe-rule rule))))
+                (why (if (equal? (plist-get rule 'by) "held")
+                         (plist-get rule 'why)
+                         (string-append "rule: " (permission-describe-rule rule)))))
            (cond ((equal? gives 'deny) (list 'reject why rule))
                  ((equal? gives 'ask) (list 'ask why rule))
                  (open #f)
@@ -584,9 +536,9 @@
                        (list 'allow-always why rule)))))))
 
 (define (permission-final? check)
-  "#t when the person settled CHECK, so no model reads the call: an allow of a word or a rule that names the call, a server the chat holds, or a call the editor serves (llm-tool-call checks it). A judge rule is not final"
+  "#t when the person settled CHECK, so no model reads the call: an allow of a word or a rule that names the call (a server the chat holds is such a rule), or a call the editor serves (llm-tool-call checks it). A judge rule is not final"
   (and (member (plist-get check 'verdict) '(allow allow-always))
-       (member (plist-get check 'step) '(served grants held))
+       (member (plist-get check 'step) '(served grants))
        (not (equal? (plist-get (plist-get check 'rule) 'gives) 'judge))
        #t))
 
@@ -674,7 +626,6 @@
         (list 'profile (lambda (r) (permission-step-profile r)))
         (list 'grants (lambda (r) (permission-step-grants r)))
         (list 'shell-refuse (lambda (r) (permission-step-shell-refuse r)))
-        (list 'held (lambda (r) (permission-step-held r)))
         (list 'secret (lambda (r) (permission-step-secret r)))
         (list 'rules (lambda (r) (permission-step-rules r)))
         (list 'shell-ask (lambda (r) (permission-step-shell-ask r)))
@@ -749,19 +700,11 @@
 (public! 'permission-mcp-call
   "(permission-mcp-call TITLE RAW) -- (SERVER TOOL) when a backend request calls a tool of an MCP server other than compos, else #f")
 (public! 'permission-mcp-held?
-  "(permission-mcp-held? BUF SERVER) -- #t when the chat BUF holds the MCP server SERVER through one of its presets")
-(public! 'permission-mcp-held-call
-  "(permission-mcp-held-call BUF TITLE RAW) -- (SERVER TOOL) when the request calls a tool of a server the chat BUF holds, else #f")
-(public! 'permission-mcp-decision
-  "(permission-mcp-decision BUF (SERVER TOOL)) -- (VERDICT REASON RULE) for a tool of a server the chat BUF holds")
-(public! 'permission-mcp-verdict
-  "(permission-mcp-verdict BUF (SERVER TOOL)) -- allow-always, ask or reject for a tool of a server the chat BUF holds")
+  "(permission-mcp-held? BUF SERVER) -- #t when the chat BUF holds the MCP server SERVER: through a preset, or its group's 'mcp-servers")
 (public! 'permission-mcp-action
   "(permission-mcp-action SERVER TOOL) -- the rule-engine action of one MCP tool call: function mcp__SERVER__TOOL, package SERVER")
 (catalog-meta! 'function "permission-mcp-action" 'effects '(pure))
 ;; a notify rule writes a line to the chat
-(catalog-meta! 'function "permission-mcp-verdict" 'effects '(write))
-(catalog-meta! 'function "permission-mcp-decision" 'effects '(write))
 (public! 'permission-shell-text
   "(permission-shell-text TITLE KIND RAW) -- the shell text checked by the deny-list")
 

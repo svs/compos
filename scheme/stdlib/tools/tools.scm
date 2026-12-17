@@ -2629,14 +2629,6 @@ a command's stamp is the stamp of the procedure it binds"
          (not (and (pair? rule) (equal? (plist-get rule 'gives) 'notify)))
          #t)))
 
-(define (mcp-proxy--held-call buf name)
-  "(SERVER TOOL) when NAME is a tool of a server the editor serves besides compos and the chat BUF holds that server, else #f"
-  (let ((server (tool-server (string->symbol name))))
-    (and buf (not (equal? server 'compos))
-         (boundp (quote permission-mcp-held?))
-         (permission-mcp-held? buf server)
-         (list (symbol->string server) name))))
-
 ;; One proxied call. The check is where the tool runs (llm-tool-call), so
 ;; this lane only names the agent and carries the call there. The author
 ;; names the thread when the proxy sends one; otherwise the chat this eval

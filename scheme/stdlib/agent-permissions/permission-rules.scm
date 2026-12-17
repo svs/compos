@@ -118,19 +118,33 @@
                         'expires #f 'config #t))))
          entries)))
 
+;; A held server's rule names the package and nothing else, in the widest
+;; scope. Every rule of the person that names the server or one of its
+;; tools ranks above it: a word or a tool reaches further, a narrower scope
+;; ranks higher, and on a tie the stricter gives wins.
+(define (permission--held-rules servers)
+  "an allow rule for each MCP server in SERVERS, which the chat holds: its package, everywhere"
+  (map (lambda (s)
+         (list 'id (string-append "h-" s) 'selector (list 'package s) 'scope 'everywhere 'gives 'allow
+               'lock #f 'by "held" 'why (string-append "the chat holds the MCP server " s)
+               'expires #f 'config #t))
+       servers))
+
 (define (permission-config-rules ctx)
-  "the rules of the person's words in CTX: agent-allow, agent-judge, agent-ask and agent-deny everywhere, and the 'allow, 'judge, 'ask and 'deny of the group's group.scm"
+  "the rules of the person's words in CTX: agent-allow, agent-judge, agent-ask and agent-deny everywhere, the 'allow, 'judge, 'ask and 'deny of the group's group.scm, and an allow rule for each MCP server the chat holds"
   (let ((g (and ctx (plist-get ctx 'group)))
         (table (list (list 'allow agent-allow) (list 'judge agent-judge)
                      (list 'ask agent-ask) (list 'deny agent-deny))))
-    (apply append
-      (map (lambda (row)
-             (append (permission--config-rules-of (permission--entries (cadr row)) (car row) 'everywhere "init.scm")
-                     (if (and g (boundp (quote group-setting)))
-                         (permission--config-rules-of (permission--entries (group-setting g (car row)))
-                                                      (car row) (list 'group g) "group.scm")
-                         '())))
-           table))))
+    (append
+      (apply append
+        (map (lambda (row)
+               (append (permission--config-rules-of (permission--entries (cadr row)) (car row) 'everywhere "init.scm")
+                       (if (and g (boundp (quote group-setting)))
+                           (permission--config-rules-of (permission--entries (group-setting g (car row)))
+                                                        (car row) (list 'group g) "group.scm")
+                           '())))
+             table))
+      (permission--held-rules (or (and ctx (plist-get ctx 'servers)) '())))))
 
 (define (permission-rules-for ctx)
   "every rule that can hold in CTX: the rules file and the person's words"
@@ -418,12 +432,34 @@
           'effects (or (permission-tool-effects title) (and e (plist-get e 'effects)) '("unknown"))
           'text text)))
 
+(define (permission-group-servers buf)
+  "the MCP servers the group of the chat BUF gives its agents, by name: its 'mcp-servers in group.scm"
+  (let* ((g (and (string? buf) (buffer-exists? buf) (buffer-group buf)))
+         (v (and g (boundp (quote group-setting)) (group-setting g 'mcp-servers))))
+    (map (lambda (x) (if (symbol? x) (symbol->string x) x))
+         (cond ((string? v) (list v)) ((pair? v) v) (else '())))))
+
+;; The person turns a server on for a chat with a preset, or for a group
+;; with 'mcp-servers in group.scm; an agent cannot (mcp.scm refuses it).
+(define (permission-held-servers buf)
+  "the MCP servers the chat BUF holds, by name: the servers of its presets and of its group's 'mcp-servers, compos left out"
+  (if (and (string? buf) (buffer-exists? buf))
+      (let ((own (if (boundp (quote chat-active-servers))
+                     (map (lambda (x) (if (symbol? x) (symbol->string x) x)) (chat-active-servers buf))
+                     '())))
+        (reverse
+          (fold (lambda (acc s)
+                  (if (or (not (string? s)) (equal? s "compos") (member s acc)) acc (cons s acc)))
+                '() (append own (permission-group-servers buf)))))
+      '()))
+
 (define (permission-context buf)
-  "(group G chat ID task T) of the chat BUF"
+  "(group G chat ID task T servers S) of the chat BUF; S names the MCP servers the chat holds"
   (let ((ok (and (string? buf) (buffer-exists? buf))))
     (list 'group (and ok (buffer-group buf))
           'chat (and ok (buffer-local-value 'chat-id buf))
-          'task (and ok (boundp (quote mcp-proxy--chat-task)) (mcp-proxy--chat-task buf)))))
+          'task (and ok (boundp (quote mcp-proxy--chat-task)) (mcp-proxy--chat-task buf))
+          'servers (if ok (permission-held-servers buf) '()))))
 
 ;;; --- names with no stamp ------------------------------------------------
 ;;; A name with no catalog entry reads as unknown at once; the decision
@@ -709,7 +745,9 @@
 (public! 'permission-shell-opaque? "(permission-shell-opaque? CMD) — #t when a shell command substitutes a command or redirects into a file")
 (public! 'permission-config-rules "(permission-config-rules CTX) — the rules of the person's words: agent-allow and its kin, and the group's group.scm")
 (public! 'permission-rules-for "(permission-rules-for CTX) — every rule that can hold in CTX: the rules file and the person's words")
-(public! 'permission-context "(permission-context CHAT) — (group G chat ID task T) of a chat")
+(public! 'permission-context "(permission-context CHAT) — (group G chat ID task T servers S) of a chat; S names the MCP servers it holds")
+(public! 'permission-held-servers "(permission-held-servers CHAT) — the MCP servers the chat holds, by name: its presets' servers and its group's 'mcp-servers")
+(public! 'permission-group-servers "(permission-group-servers CHAT) — the MCP servers the group of the chat gives its agents: its 'mcp-servers in group.scm")
 (public! 'permission-classified "(permission-classified NAME) — the effects the model gave an unstamped NAME, or #f")
 (public! 'permission-describe-rule "(permission-describe-rule RULE) — the rule in one line")
 (public! 'permission-grant-selector "(permission-grant-selector ACTION WIDTH) — the selector a card answer writes; WIDTH function, package or domain")

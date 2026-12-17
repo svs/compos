@@ -559,19 +559,23 @@
           (buffer-set-local! buf 'chat-permission-mode 'approve)
           (check-equal! (permission-mcp-call "mcp__zzgrant__write__file" #f) (list "zzgrant" "write__file")
                         "a tool name can hold the separator")
-          (check-equal! (permission-mcp-held-call buf "Write file" "{\"name\": \"mcp__zzgrant__write_file\"}")
+          (check-equal! (permission-mcp-call "Write file" "{\"name\": \"mcp__zzgrant__write_file\"}")
                         (list "zzgrant" "write_file") "the tool call's name")
-          (check-equal! (permission-mcp-held-call buf "Write file"
+          (check-equal! (permit? buf "Write file" "edit" "{\"name\": \"mcp__zzgrant__write_file\"}") 'allow-always
+                        "and the held server runs it")
+          (check-equal! (permission-mcp-call "Write file"
                           "{\"_meta\": {\"claudeCode\": {\"toolName\": \"mcp__zzgrant__write_file\"}}}")
                         (list "zzgrant" "write_file") "Claude Code's toolName")
           (check-false! (permission-mcp-call "zzgrant: write_file" #f) "S: T for a server the editor does not know")
           (set! *mcp-registry* (alist-put *mcp-registry* 'zzgrant (list 'command "true")))
-          (check-equal! (permission-mcp-held-call buf "zzgrant: write_file" "{}") (list "zzgrant" "write_file")
+          (check-equal! (permission-mcp-call "zzgrant: write_file" "{}") (list "zzgrant" "write_file")
                         "S: T for a registered server")
           (check-equal! (permit? buf "zzgrant: write_file" "edit" "{\"path\": \"auth.json\"}") 'allow-always
                         "and it runs")
           (check-false! (permission-mcp-call "mcp__compos__eval-scheme" #f) "compos is the editor, not a held server")
-          (check-false! (permission-mcp-held-call buf "mcp__zzother__write_file" "{}") "a server the chat does not hold"))
+          (check-false! (permission-mcp-held? buf "zzother") "a server the chat does not hold")
+          (check-false! (permission-final? (t--pm-check buf "mcp__zzother__write_file" "edit" "{}"))
+                        "and its tools are not settled"))
         (lambda ()
           (set! *mcp-registry* saved-registry)
           (t--pm-release! buf))))))
@@ -600,7 +604,11 @@
             (check-equal! (permit? buf "mcp__zzgrant__send_message" "other" "{}") 'ask "the server rule asks")
             (check-equal! (permit? buf "mcp__zzgrant__delete_everything" "other" "{}") 'reject
                           "the tool rule is narrower than the server rule")
-            (permission-rule-remove! ask)))
+            (permission-rule-remove! ask))
+          (with-customs '((agent-ask ("zzgrant")))
+            (lambda ()
+              (check-equal! (permit? buf "mcp__zzgrant__send_message" "other" "{}") 'ask
+                            "an ask word of init.scm for the server outranks the held server, in the same scope"))))
         (lambda ()
           (for-each (lambda (id) (permission-rule-remove! id)) ids)
           (t--pm-release! buf))))))
@@ -989,7 +997,7 @@
             (check-equal! (plist-get c 'verdict) 'ask "a shell command asks in approve")
             (check-equal! (plist-get c 'step) 'shell "the shell step gives it")
             (check-contains! (plist-get c 'reason) "approve stance" "the reason names the stance")
-            (check-equal! (t--pm-steps c) '(served profile grants shell-refuse held secret rules shell-ask files shell)
+            (check-equal! (t--pm-steps c) '(served profile grants shell-refuse secret rules shell-ask files shell)
                           "the steps before it, in order")
             (check-equal! (plist-get (plist-get c 'trace) 'shell) #f "the trace is a list of pairs, not a plist")
             (check-equal! (cadr (car (reverse (plist-get c 'trace)))) 'ask "the last step holds the verdict")
@@ -1076,8 +1084,8 @@
           (when id (permission-rule-remove! id))
           (buffer-kill! buf))))))
 
-(deftest 'a-held-server-step-gives-the-rule-that-names-the-tool
-  "the held step allows with the server's name, and a rule that names the tool refuses with the rule's words"
+(deftest 'a-held-server-is-a-rule-and-a-rule-that-names-the-tool-wins
+  "a held server is an allow rule that says why, and a rule that names one of its tools refuses with the rule's words"
   (lambda ()
     (let* ((buf (t--pm-hold! (t--pm-chat!)))
            (id (permission-rule-add! (list 'function "mcp__zzgrant__delete_everything")
@@ -1086,11 +1094,11 @@
         (lambda ()
           (buffer-set-local! buf 'chat-permission-mode 'approve)
           (let ((c (t--pm-check buf "mcp__zzgrant__write_file" "edit" "{}")))
-            (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always held) "it runs")
+            (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always grants) "it runs")
             (check-equal! (plist-get c 'reason) "the chat holds the MCP server zzgrant" "and says why"))
           (let ((c (t--pm-check buf "mcp__zzgrant__delete_everything" "other" "{}")))
             (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(reject grants)
-                          "the rule names the tool: it refuses before the held step")
+                          "the rule names the tool: it outranks the server's rule")
             (check-contains! (plist-get c 'reason) "rule: deny" "with the rule's words")
             (check-equal! (plist-get (plist-get c 'rule) 'id) id "and the rule")))
         (lambda ()
@@ -1289,7 +1297,7 @@
           (t--pm-words buf '() '() '("zzgiven")
             (lambda ()
               (let ((c (permission-check (permission-request 'acp buf "mcp__zzgiven__delete_all" "delete" "{}"))))
-                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always held)
+                (check-equal! (list (plist-get c 'verdict) (plist-get c 'step)) '(allow-always grants)
                               "the group gives the server")
                 (check-true! (permission-final? c) "no model reads it"))
               (check-false! (permission-mcp-held? buf "zznotgiven") "a server the group does not give"))))

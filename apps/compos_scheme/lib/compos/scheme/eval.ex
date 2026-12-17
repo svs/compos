@@ -230,8 +230,56 @@ defmodule Compos.Scheme.Eval do
   defp comp([{:sym, "cond"} | clauses], sc), do: {:cond, Enum.map(clauses, &clause(&1, sc))}
   defp comp([{:sym, "when"}, test | body], sc), do: {:when, compile(test, sc), seq(body, sc)}
   defp comp([{:sym, "unless"}, test | body], sc), do: {:unless, compile(test, sc), seq(body, sc)}
+  defp comp([{:sym, "quasiquote"}, template], sc), do: qq(template, 1, sc)
+
+  defp comp([{:sym, "unquote"}, _], _sc),
+    do: raise(Error, message: "unquote (,) is outside a quasiquote (`)")
+
+  defp comp([{:sym, "unquote-splicing"}, _], _sc),
+    do: raise(Error, message: "unquote-splicing (,@) is outside a quasiquote (`)")
+
   defp comp([op | args], sc), do: {:call, compile(op, sc), seq(args, sc), call_name(op)}
   defp comp(other, _sc), do: raise(Error, message: "cannot evaluate: #{inspect(other)}")
+
+  # --- quasiquote ---------------------------------------------------------------
+  # `T is T as written, except that each ,E is the value of E and each ,@E
+  # puts the elements of the list E in its place. The compile expands T into
+  # calls to cons and append, so the run loop and Native need no node of
+  # their own. A part of T with no comma in it stays one quoted constant.
+  # DEPTH counts the backquotes around a form: a comma inside a nested
+  # backquote belongs to the inner one, as in R7RS.
+  defp qq([{:sym, "unquote"}, expr], 1, sc), do: compile(expr, sc)
+  defp qq([{:sym, "unquote"}, expr] = form, depth, sc), do: qq_tag(form, expr, depth - 1, sc)
+  defp qq([{:sym, "quasiquote"}, expr] = form, depth, sc), do: qq_tag(form, expr, depth + 1, sc)
+
+  defp qq([{:sym, "unquote-splicing"}, _], 1, _sc),
+    do: raise(Error, message: "unquote-splicing (,@) must be an element of a list")
+
+  defp qq([{:sym, "unquote-splicing"}, expr] = form, depth, sc), do: qq_tag(form, expr, depth - 1, sc)
+
+  defp qq([[{:sym, "unquote-splicing"}, expr] | tail], 1, sc),
+    do: qq_call("append", [compile(expr, sc), qq(tail, 1, sc)], sc)
+
+  defp qq([head | tail] = form, depth, sc) do
+    case {qq(head, depth, sc), qq(tail, depth, sc)} do
+      {{:quote, _}, {:quote, _}} -> {:quote, form}
+      {head, tail} -> qq_call("cons", [head, tail], sc)
+    end
+  end
+
+  defp qq(form, _depth, _sc), do: {:quote, form}
+
+  # (TAG EXPR) one backquote level in or out: the tag stays as data
+  defp qq_tag([tag, _] = form, expr, depth, sc) do
+    case qq(expr, depth, sc) do
+      {:quote, _} -> {:quote, form}
+      inner -> qq_call("cons", [{:quote, tag}, qq_call("cons", [inner, {:quote, []}], sc)], sc)
+    end
+  end
+
+  # the global NAME, also in a body that binds a local of that name
+  defp qq_call(name, args, :dyn), do: {:call, {:sym, name}, args, name}
+  defp qq_call(name, args, _sc), do: {:call, {:gvar, name}, args, name}
 
   defp clause([{:sym, "else"} | body], sc), do: {:else, seq(body, sc)}
   defp clause([test | body], sc), do: {compile(test, sc), seq(body, sc)}

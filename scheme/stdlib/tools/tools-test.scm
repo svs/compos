@@ -166,3 +166,14 @@
               (apropos--sync-failed! "no key")
               (apropos--sync-failed! "no key")))))
       (check-equal! said 1 "two failures, one message"))))
+
+(deftest 'the-read-eval-checks-only-the-computed-parts-of-a-quasiquote
+  "a symbol in a quasiquote template is data; a name in an unquoted part is checked as code"
+  (lambda ()
+    (for-each (lambda (code) (check-false! (eval-read-refusal code) code))
+              '("(let ((n 1)) `(no-such-tag \"div\" n ,n kids (,@(list n))))"
+                "`(a `(b ,(c ,(car '(1)))))"))
+    (for-each (lambda (pair)
+                (check-contains! (eval-read-refusal (car pair)) (cadr pair) (car pair)))
+              '(("`(a ,(no-such-fn-here 1))" "no-such-fn-here")
+                ("`(a ,@(chat-stable-id \"x\"))" "chat-stable-id")))))

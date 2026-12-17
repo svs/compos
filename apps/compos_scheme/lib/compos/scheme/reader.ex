@@ -8,6 +8,10 @@ defmodule Compos.Scheme.Reader do
     * strings  -> binary
     * booleans -> `true` | `false`  (#t / #f)
     * lists    -> Elixir lists; a dotted pair (a . b) is the improper list [a | b]
+
+  Four prefixes abbreviate a two-element form, as in R7RS: `'x` is
+  `(quote x)`, `` `x `` is `(quasiquote x)`, `,x` is `(unquote x)`, and
+  `,@x` is `(unquote-splicing x)`.
   """
 
   defmodule Error do
@@ -50,7 +54,7 @@ defmodule Compos.Scheme.Reader do
   defp spans(<<"(", rest::binary>>, line, d, st, acc), do: spans(rest, line, d + 1, st || line, acc)
   defp spans(<<")", rest::binary>>, line, 1, st, acc), do: spans(rest, line, 0, nil, [{st, line} | acc])
   defp spans(<<")", rest::binary>>, line, d, st, acc), do: spans(rest, line, max(d - 1, 0), st, acc)
-  defp spans(<<"'", rest::binary>>, line, d, st, acc), do: spans(rest, line, d, st || line, acc)
+  defp spans(<<c, rest::binary>>, line, d, st, acc) when c in ~c[',`], do: spans(rest, line, d, st || line, acc)
 
   defp spans(<<"\"", more::binary>> = bin, line, d, st, acc) do
     {_str, rest} = tok_string(more, [])
@@ -99,7 +103,10 @@ defmodule Compos.Scheme.Reader do
   defp tok(<<";", rest::binary>>, acc), do: tok(skip_line(rest), acc)
   defp tok(<<"(", rest::binary>>, acc), do: tok(rest, [:lparen | acc])
   defp tok(<<")", rest::binary>>, acc), do: tok(rest, [:rparen | acc])
-  defp tok(<<"'", rest::binary>>, acc), do: tok(rest, [:quote | acc])
+  defp tok(<<"'", rest::binary>>, acc), do: tok(rest, [{:prefix, "quote"} | acc])
+  defp tok(<<"`", rest::binary>>, acc), do: tok(rest, [{:prefix, "quasiquote"} | acc])
+  defp tok(<<",@", rest::binary>>, acc), do: tok(rest, [{:prefix, "unquote-splicing"} | acc])
+  defp tok(<<",", rest::binary>>, acc), do: tok(rest, [{:prefix, "unquote"} | acc])
 
   defp tok(<<"\"", rest::binary>>, acc) do
     {str, rest} = tok_string(rest, [])
@@ -153,7 +160,7 @@ defmodule Compos.Scheme.Reader do
 
   defp hex_escape(_, _), do: :error
 
-  defp tok_atom(<<c, _::binary>> = bin, acc) when c in ~c[ \t\r\n()";'] or bin == <<>> do
+  defp tok_atom(<<c, _::binary>> = bin, acc) when c in ~c[ \t\r\n()";'`,] or bin == <<>> do
     {acc |> Enum.reverse() |> IO.iodata_to_binary(), bin}
   end
 
@@ -166,9 +173,9 @@ defmodule Compos.Scheme.Reader do
   defp read_expr([:lparen | rest]), do: read_list(rest, [])
   defp read_expr([:rparen | _]), do: raise(Error, message: "unexpected )")
 
-  defp read_expr([:quote | rest]) do
+  defp read_expr([{:prefix, name} | rest]) do
     {form, rest} = read_expr(rest)
-    {[{:sym, "quote"}, form], rest}
+    {[{:sym, name}, form], rest}
   end
 
   defp read_expr([{:str, s} | rest]), do: {s, rest}

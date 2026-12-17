@@ -10,6 +10,13 @@ Builtin behaviours in the compos Scheme that a reader would guess wrong. Each on
 - `(plist-get #f KEY)` raises `cdr: no function clause`. JSON null parses to `#f`, so code that walks parsed JSON needs a guarded getter.
 - `(cons 1 2)` raises "no function clause matching". `cons` wants a list tail; use a two-element list for a pair.
 
+## Templates
+
+- Quasiquote works as in R7RS. `` `(tag "div" text ,label children (,@rows)) `` builds the list in one form: `,E` puts the value of E in place, and `,@E` puts the elements of the list E in place. Use it in place of nested `(list 'tag ...)` calls.
+- There are no macros. A template builds data at run time; it does not define syntax.
+- `,@E` copies the elements of E. A change to E after the template runs does not change the result.
+- `append` keeps its last argument as the tail: `(append '(1) 2)` is the dotted pair `(1 . 2)`.
+
 ## JSON
 
 - `(json-encode '())` is `"[]"`. An empty plist and an empty list are the same value, so there is no empty object; omit the key instead.

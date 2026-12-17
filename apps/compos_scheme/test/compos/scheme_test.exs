@@ -191,4 +191,65 @@ defmodule Compos.SchemeTest do
   test "printer round-trips" do
     assert Scheme.print(run("'(1 \"a\" foo #t)")) == ~s{(1 "a" foo #t)}
   end
+
+  describe "quasiquote" do
+    test "a template with no comma is its own quoted constant" do
+      assert run("`(a (b \"c\") 1)") == run("'(a (b \"c\") 1)")
+      assert run("`x") == {:sym, "x"}
+    end
+
+    test "unquote puts a value in place; unquote-splicing puts the elements" do
+      assert run("(let ((x 1) (xs '(2 3))) `(a ,x ,@xs b))") ==
+               [{:sym, "a"}, 1, 2, 3, {:sym, "b"}]
+
+      assert run("(let ((xs '())) `(,@xs))") == []
+      assert run("(let ((x 2)) `(1 . ,x))") == [1 | 2]
+      assert run("(let ((xs '(1 2))) `(,@xs . tail))") == [1, 2 | {:sym, "tail"}]
+    end
+
+    test "a splice copies its list, so the template never shares the caller's list" do
+      assert run("""
+             (define xs (list 1 2))
+             (define ys `(,@xs 3))
+             (list xs ys)
+             """) == [[1, 2], [1, 2, 3]]
+    end
+
+    test "the reader abbreviates the four prefixes" do
+      assert Compos.Scheme.Reader.read_one("`(a ,b ,@c 'd)") |> elem(0) ==
+               [
+                 {:sym, "quasiquote"},
+                 [
+                   {:sym, "a"},
+                   [{:sym, "unquote"}, {:sym, "b"}],
+                   [{:sym, "unquote-splicing"}, {:sym, "c"}],
+                   [{:sym, "quote"}, {:sym, "d"}]
+                 ]
+               ]
+    end
+
+    test "a comma inside a nested backquote belongs to the inner one" do
+      assert Scheme.print(run("(let ((x 1)) `(a `(b ,(c ,x))))")) == "(a (quasiquote (b (unquote (c 1)))))"
+    end
+
+    test "a template in a lexical closure reads its locals and the global cons" do
+      assert run("""
+             (define (row cons) `(td ,cons))
+             (map row '(1 2))
+             """) == [[{:sym, "td"}, 1], [{:sym, "td"}, 2]]
+    end
+
+    test "a comma outside a backquote is an error that names it" do
+      assert {:error, msg} = Scheme.eval_string(Scheme.new(), "(define x 1) ,x")
+      assert msg =~ "outside a quasiquote"
+      assert {:error, msg} = Scheme.eval_string(Scheme.new(), "(define x '(1)) `,@x")
+      assert msg =~ "element of a list"
+    end
+
+    test "append keeps its last argument as the tail" do
+      assert run("(append '(1) '(2) 3)") == [1, 2 | 3]
+      assert run("(append)") == []
+      assert run("(append '(1 2))") == [1, 2]
+    end
+  end
 end

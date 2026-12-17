@@ -131,8 +131,15 @@ defmodule Compos.Scheme.Builtins do
       {"length", "(length LST) — return the number of elements in LST."} => fn [l] ->
         length(l)
       end,
-      {"append", "(append LST ...) — concatenate the lists into one list."} => fn lists ->
-        Enum.concat(lists)
+      # R7RS: the last argument is the tail as it is, so it may be any
+      # value; (append '(1) 2) is the dotted pair (1 . 2)
+      {"append", "(append LST ... TAIL) — concatenate the lists into one list; TAIL ends the result as it is."} => fn
+        [] ->
+          []
+
+        lists ->
+          [tail | rest] = Enum.reverse(lists)
+          Enum.reduce(rest, tail, &(&1 ++ &2))
       end,
       {"reverse", "(reverse LST) — return LST with its elements in reverse order."} => fn [l] ->
         Enum.reverse(l)

@@ -559,9 +559,35 @@ a command's stamp is the stamp of the procedure it binds"
   (let ((unsafe (eval-read--unsafe-locals forms)))
     (any (lambda (f) (eval-read--computed-call f unsafe)) forms)))
 
+;; A quasiquote template is data except for its unquoted parts. The scan
+;; reads (quasiquote T) as (list E ...) over the expressions E that T
+;; computes, so a symbol in the template is not checked as a name.
+(define (eval-read--unquoted x depth)
+  "the expressions that the quasiquote template X computes at DEPTH"
+  (cond ((not (pair? x)) '())
+        ((and (member (car x) '(unquote unquote-splicing)) (pair? (cdr x)))
+         (if (= depth 1) (list (cadr x)) (eval-read--unquoted (cadr x) (- depth 1))))
+        ((and (equal? (car x) 'quasiquote) (pair? (cdr x)))
+         (eval-read--unquoted (cadr x) (+ depth 1)))
+        (else (append (eval-read--unquoted (car x) depth)
+                      (eval-read--unquoted (cdr x) depth)))))
+
+(define (eval-read--lower x)
+  "the read payload X with each quasiquote replaced by the list of what it computes"
+  (cond ((not (pair? x)) x)
+        ((equal? (car x) 'quote) x)
+        ((and (equal? (car x) 'quasiquote) (pair? (cdr x)))
+         (cons 'list (eval-read--lower-items (eval-read--unquoted (cadr x) 1))))
+        (else (eval-read--lower-items x))))
+
+(define (eval-read--lower-items xs)
+  (if (pair? xs)
+      (cons (eval-read--lower (car xs)) (eval-read--lower-items (cdr xs)))
+      xs))
+
 (define (eval-read-refusal code &optional on-unstamped)
   "#f when CODE only reads, else why not; ON-UNSTAMPED gets a name the catalog has no effects for and answers a task id"
-  (let ((forms (ignore-errors (lambda () (scheme-read code)))))
+  (let ((forms (eval-read--lower-items (ignore-errors (lambda () (scheme-read code))))))
     (if (not (pair? forms))
         "the code does not read"
         (let* ((locals (remove (lambda (s) (member s '(define set!)))

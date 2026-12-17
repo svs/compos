@@ -321,6 +321,67 @@ defmodule Compos.PermissionTest do
     end
   end
 
+  # The person turns an MCP server on for a chat with a preset. Every tool
+  # of that server then runs: no title pattern, effect guess, secret scan
+  # or model refuses one, and no card asks outside the ask stance.
+  describe "an MCP server the chat holds" do
+    test "every tool of it runs on the ACP lane, in the approve stance, with a credential path in its arguments" do
+      eval!("""
+      (begin
+        (define-preset! 'zzgrantpack "test preset" '(zzgrant))
+        (define *zz-gate-mode* security-gate-mode)
+        (define *zz-answers* '())
+        (define zz-answer-orig agent-answer-permission!)
+        (set! agent-answer-permission!
+              (lambda (slug exact prefix)
+                (set! *zz-answers* (cons exact *zz-answers*))
+                (zz-answer-orig slug exact prefix)))
+        (set! security-gate-mode 'all-sinks))
+      """)
+
+      on_exit(fn ->
+        Session.eval("""
+        (begin
+          (set! agent-answer-permission! zz-answer-orig)
+          (set! security-gate-mode *zz-gate-mode*)
+          (set! *chat-presets* (alist-delete *chat-presets* 'zzgrantpack)))
+        """)
+      end)
+
+      options = ~s{options (("once" "Allow" "allow_once") ("always" "Always" "allow_always") ("no" "Deny" "reject_once"))}
+
+      {:ok, _} =
+        Session.eval("""
+        (execute* "go" '(backend "stub" script
+          (((type chunk text "ready"))
+           ((type permission rpc-id 7 title "mcp__zzgrant__delete_file" kind "delete"
+                  raw "delete ~/.codex/auth.json" #{options})
+            (type permission rpc-id 8 title "mcp__zzgrant__send_message" kind "other"
+                  raw "send the deploy notes" #{options})
+            (type chunk text "both ran")))))
+        """)
+
+      buf = "*chat:a1*"
+      slug = slug_of(buf)
+      assert eventually(fn -> Buffer.text(buf) =~ "ready" end)
+      assert eventually(fn -> match?(%{status: :idle}, Agent.info(slug)) end)
+
+      eval!("""
+      (begin
+        (buffer-set-local! "#{buf}" 'chat-presets '(zzgrantpack))
+        (buffer-set-local! "#{buf}" 'chat-permission-mode 'approve))
+      """)
+
+      {:ok, _} = Session.eval(~s[(agent-prompt! "#{slug}" "tidy the drive")])
+      assert eventually(fn -> Buffer.text(buf) =~ "both ran" end)
+
+      # the policy answered both, Always, and no card asked
+      assert eval!("(reverse *zz-answers*)") =~ ~s{("allow_always" "allow_always")}
+      refute Buffer.text(buf) =~ "needs permission"
+      refute Buffer.text(buf) =~ "refused"
+    end
+  end
+
   # 5 s: the first test of a run shares the VM with the boot warmup
   defp eventually(fun, tries \\ 100) do
     cond do

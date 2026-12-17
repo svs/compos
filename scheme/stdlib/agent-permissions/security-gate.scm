@@ -156,6 +156,54 @@
     (and (pair? parts)
          (not (any (lambda (p) (not (security-gate--safe-shell-part? p))) parts)))))
 
+;;; --- an eval that only calls the MCP servers the chat holds ---------------
+;;; The person turns a server on with a preset, and every tool of it runs.
+;;; An eval reaches a server with (mcp-call! 'SERVER ...). mcp-call! reads
+;;; the server list of the current buffer, and an eval can change that
+;;; buffer, so only a literal server name that the chat holds counts.
+
+(define (security-gate--mcp-servers-called x)
+  "the server of every mcp-call! in the read payload X: a symbol when the call names it as a literal, else #f"
+  (cond ((not (pair? x)) '())
+        ((equal? (car x) 'quote) '())
+        (else
+         (let ((here (and (equal? (car x) 'mcp-call!) (pair? (cdr x))
+                          (let ((a (cadr x)))
+                            (list (and (pair? a) (equal? (car a) 'quote) (pair? (cdr a))
+                                       (symbol? (cadr a)) (cadr a)))))))
+           (append (or here '())
+                   (apply append (map security-gate--mcp-servers-called (eval-read--items x))))))))
+
+(define (security-gate--outward-fn? fn)
+  "#t when the catalog stamps FN with an effect that can carry data out or that it does not know"
+  (let* ((e (catalog-entry 'function fn))
+         (fx (and e (plist-get e 'effects))))
+    (and (pair? fx)
+         (any (lambda (f) (member f '("external" "spend" "destroy" "execute" "unknown"))) fx)
+         #t)))
+
+(define (security-gate-held-mcp-only? buf title kind payload)
+  "#t when PAYLOAD is an eval whose only outward calls are mcp-call! to servers the chat BUF holds, each named as a literal"
+  (let ((t (if (boundp 'permission-tool-name) (permission-tool-name title payload) (or title ""))))
+    (and (string? buf)
+         (member t '("eval-scheme" "mcp__compos__eval-scheme"))
+         (boundp 'permission-mcp-held?)
+         (boundp 'mcp-proxy--calls)
+         (let ((forms (ignore-errors (lambda () (scheme-read (or payload ""))))))
+           (and (pair? forms)
+                (null? (if (boundp 'mcp-proxy--shell-commands) (mcp-proxy--shell-commands forms) '()))
+                (null? (security-gate--run-commands forms))
+                (let ((calls (mcp-proxy--calls forms))
+                      (servers (security-gate--mcp-servers-called forms)))
+                  (and (member "mcp-call!" calls)
+                       (not (any (lambda (fn) (and (not (equal? fn "mcp-call!"))
+                                                   (not (security-gate--safe-function? fn))
+                                                   (security-gate--outward-fn? fn)))
+                                 calls))
+                       (pair? servers)
+                       (not (any (lambda (s) (not (and s (permission-mcp-held? buf s)))) servers))
+                       #t)))))))
+
 (define (security-gate--sink-effects? fx)
   (and (pair? fx)
        (or (member "spend" fx)
@@ -414,11 +462,12 @@
       ((and (string? t) (string-prefix? "mcp__" t) (not (string-prefix? "mcp__compos__" t))) #t)
       (else (and (security-gate-sink-info title kind payload) #t)))))
 
-(define (security-gate-secret-hit title kind payload)
-  "Return a reason string when PAYLOAD on an outbound/shell call leaks a live secret or credential path, else #f."
+(define (security-gate-secret-hit title kind payload &optional buf)
+  "Return a reason string when PAYLOAD on an outbound/shell call leaks a live secret or credential path, else #f. An eval of the chat BUF that only calls the MCP servers it holds is not scanned."
   (and (not (eq? security-gate-mode 'off))
        (string? payload)
        (not (equal? payload ""))
+       (not (and buf (security-gate-held-mcp-only? buf title kind payload)))
        (security-gate--outbound-or-shell? title kind payload)
        (or
          ;; 1. Live in-memory secret values
@@ -533,6 +582,9 @@
        (not (member verdict '(reject deny)))
        ;; Respect explicit per-chat ask stance
        (not (and (boundp 'chat-permission-mode) (eq? (chat-permission-mode buf) 'ask)))
+       ;; A tool of an MCP server the chat holds: the person allowed the server
+       (not (and (boundp 'permission-mcp-held-call) (permission-mcp-held-call buf title payload)))
+       (not (security-gate-held-mcp-only? buf title kind payload))
        ;; In tainted-only mode, only judge after untrusted data entered the chat
        (or (eq? security-gate-mode 'all-sinks)
            (pair? (security-gate-taint buf)))
@@ -696,7 +748,8 @@
 (effects! '(read))
 (public! 'security-gate-intent "(security-gate-intent BUF) -- trusted user/cron/listener intent lines for BUF")
 (public! 'security-gate-taint "(security-gate-taint BUF) -- untrusted read surfaces touched in BUF")
-(public! 'security-gate-secret-hit "(security-gate-secret-hit TITLE KIND PAYLOAD) -- reason string when PAYLOAD leaks a secret or credential path, else #f")
+(public! 'security-gate-secret-hit "(security-gate-secret-hit TITLE KIND PAYLOAD [BUF]) -- reason string when PAYLOAD leaks a secret or credential path, else #f")
+(public! 'security-gate-held-mcp-only? "(security-gate-held-mcp-only? BUF TITLE KIND PAYLOAD) -- #t when an eval only calls the MCP servers the chat BUF holds")
 (public! 'security-gate-sink-info "(security-gate-sink-info TITLE KIND PAYLOAD) -- sink metadata plist or #f")
 (public! 'security-gate-should-judge? "(security-gate-should-judge? BUF TITLE KIND PAYLOAD VERDICT) -- #t when AlignmentCheck should judge this call")
 

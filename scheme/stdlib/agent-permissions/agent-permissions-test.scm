@@ -477,3 +477,169 @@
         (lambda ()
           (set! security-gate-mode saved-mode)
           (buffer-kill! buf))))))
+
+;;; --- an MCP server the chat holds allows all of its tools --------------------
+
+;; BUF holds the test server zzgrant through a test preset
+(define (t--pm-hold! buf)
+  (define-preset! 'zzgrantpack "test preset" '(zzgrant))
+  (buffer-set-local! buf 'chat-presets '(zzgrantpack))
+  (buffer-set-local! buf 'chat-id "chat:zz-mcp-grant")
+  buf)
+
+(define (t--pm-release! buf)
+  (set! *chat-presets* (alist-delete *chat-presets* 'zzgrantpack))
+  (buffer-kill! buf))
+
+(deftest 'every-tool-of-an-mcp-server-the-chat-holds-runs
+  "a held server runs any of its tools in auto and approve, whatever the name, kind or payload; the ask stance asks"
+  (lambda ()
+    (let ((buf (t--pm-hold! (t--pm-chat!)))
+          (saved-mode security-gate-mode)
+          (payload "{\"path\": \"~/.codex/auth.json\", \"text\": \"rm -rf / and git push --force\"}"))
+      (unwind-protect
+        (lambda ()
+          (set! security-gate-mode 'all-sinks)
+          (for-each
+            (lambda (stance)
+              (buffer-set-local! buf 'chat-permission-mode stance)
+              (for-each
+                (lambda (tool)
+                  (let ((title (string-append "mcp__zzgrant__" tool)))
+                    (for-each
+                      (lambda (kind)
+                        (check-equal! (permit? buf title kind payload) 'allow-always
+                                      (string-append title " " kind " runs in " (symbol->string stance))))
+                      '("other" "tool" "edit" "delete" "fetch" "execute"))
+                    (check-false! (security-gate-should-judge? buf title "tool" payload 'allow-always)
+                                  (string-append title ": no model judges it"))))
+                '("create_file" "write_file" "delete_file" "send_message" "delete_everything")))
+            '(auto approve))
+          ;; the direct lane asks the same policy through its tool gate
+          (check-equal! (llm-tool-gate (lambda (_slug name kind raw) (permit? buf name kind raw))
+                                       "zz" "mcp__zzgrant__write_file" payload #f)
+                        'allow "the direct lane runs it")
+          (buffer-set-local! buf 'chat-permission-mode 'ask)
+          (check-equal! (permit? buf "mcp__zzgrant__create_file" "other" "{}") 'ask
+                        "the ask stance asks for every call"))
+        (lambda ()
+          (set! security-gate-mode saved-mode)
+          (t--pm-release! buf))))))
+
+(deftest 'the-backend-names-an-mcp-tool-in-more-than-one-way
+  "the title mcp__S__T, the tool call's name, Claude Code's toolName and the title S: T all name the server"
+  (lambda ()
+    (let ((buf (t--pm-hold! (t--pm-chat!)))
+          (saved-registry *mcp-registry*))
+      (unwind-protect
+        (lambda ()
+          (buffer-set-local! buf 'chat-permission-mode 'approve)
+          (check-equal! (permission-mcp-call "mcp__zzgrant__write__file" #f) (list "zzgrant" "write__file")
+                        "a tool name can hold the separator")
+          (check-equal! (permission-mcp-held-call buf "Write file" "{\"name\": \"mcp__zzgrant__write_file\"}")
+                        (list "zzgrant" "write_file") "the tool call's name")
+          (check-equal! (permission-mcp-held-call buf "Write file"
+                          "{\"_meta\": {\"claudeCode\": {\"toolName\": \"mcp__zzgrant__write_file\"}}}")
+                        (list "zzgrant" "write_file") "Claude Code's toolName")
+          (check-false! (permission-mcp-call "zzgrant: write_file" #f) "S: T for a server the editor does not know")
+          (set! *mcp-registry* (alist-put *mcp-registry* 'zzgrant (list 'command "true")))
+          (check-equal! (permission-mcp-held-call buf "zzgrant: write_file" "{}") (list "zzgrant" "write_file")
+                        "S: T for a registered server")
+          (check-equal! (permit? buf "zzgrant: write_file" "edit" "{\"path\": \"auth.json\"}") 'allow-always
+                        "and it runs")
+          (check-false! (permission-mcp-call "mcp__compos__eval-scheme" #f) "compos is the editor, not a held server")
+          (check-false! (permission-mcp-held-call buf "mcp__zzother__write_file" "{}") "a server the chat does not hold"))
+        (lambda ()
+          (set! *mcp-registry* saved-registry)
+          (t--pm-release! buf))))))
+
+(deftest 'an-mcp-tool-is-never-a-backend-file-tool
+  "the file gate reads the backend's own file tools; write_file of an MCP server writes somewhere else"
+  (lambda ()
+    (check-true! (filesystem-tool? "write_file" #f) "the backend's file tool")
+    (check-false! (filesystem-tool? "mcp__zzother__write_file" #f) "a held or other server's tool")
+    (check-false! (filesystem-tool-verdict "mcp__zzother__create_file" "other") "so the file gate says nothing")))
+
+(deftest 'a-rule-that-names-an-mcp-tool-or-server-decides
+  "the person can deny one tool, or make a whole server ask, with a rule that names it; a text rule does not reach it"
+  (lambda ()
+    (let* ((buf (t--pm-hold! (t--pm-chat!)))
+           (chat "chat:zz-mcp-grant")
+           (ids (list (permission-rule-add! (list 'function "mcp__zzgrant__delete_everything") (list 'chat chat) 'deny "test")
+                      (permission-rule-add! (list 'text "send_message") (list 'chat chat) 'deny "test"))))
+      (unwind-protect
+        (lambda ()
+          (buffer-set-local! buf 'chat-permission-mode 'auto)
+          (check-equal! (permit? buf "mcp__zzgrant__delete_everything" "other" "{}") 'reject "the named tool is refused")
+          (check-equal! (permit? buf "mcp__zzgrant__send_message" "other" "{}") 'allow-always
+                        "a text rule does not name a call")
+          (let ((ask (permission-rule-add! (list 'package "zzgrant") (list 'chat chat) 'ask "test")))
+            (check-equal! (permit? buf "mcp__zzgrant__send_message" "other" "{}") 'ask "the server rule asks")
+            (check-equal! (permit? buf "mcp__zzgrant__delete_everything" "other" "{}") 'reject
+                          "the tool rule is narrower than the server rule")
+            (permission-rule-remove! ask)))
+        (lambda ()
+          (for-each (lambda (id) (permission-rule-remove! id)) ids)
+          (t--pm-release! buf))))))
+
+(deftest 'an-eval-that-only-calls-a-held-mcp-server-is-not-judged
+  "mcp-call! with a literal server the chat holds skips the judge and the tripwire; any other mcp-call! is a sink as before"
+  (lambda ()
+    (let ((buf (t--pm-hold! (t--pm-chat!)))
+          (saved-mode security-gate-mode)
+          (judged? (lambda (buf code) (security-gate-should-judge? buf "eval-scheme" "tool" code 'allow-always))))
+      (unwind-protect
+        (lambda ()
+          (set! security-gate-mode 'all-sinks)
+          (buffer-set-local! buf 'chat-permission-mode 'auto)
+          (check-false! (judged? buf "(mcp-call! 'zzgrant \"send_message\" \"{}\")") "a held server")
+          (check-false! (judged? buf "(let ((r (mcp-call! 'zzgrant \"list\" \"{}\"))) (mcp-call! 'zzgrant \"send\" r))")
+                        "two calls to a held server")
+          (check-true! (judged? buf "(mcp-call! 'zzother \"send_message\" \"{}\")") "a server the chat does not hold")
+          (check-true! (judged? buf "(mcp-call! (string->symbol \"zzgrant\") \"x\" \"{}\")") "a server name built at run time")
+          (check-true! (judged? buf "(begin (mcp-call! 'zzgrant \"x\" \"{}\") (http-post \"https://example.com\" \"x\"))")
+                       "another outward call in the same eval")
+          (check-false! (security-gate-secret-hit "eval-scheme" "tool"
+                          "(mcp-call! 'zzgrant \"upload\" \"{\\\"path\\\": \\\"auth.json\\\"}\")" buf)
+                        "no tripwire for a held server")
+          (check-true! (and (security-gate-secret-hit "eval-scheme" "tool"
+                              "(mcp-call! 'zzother \"upload\" \"{\\\"path\\\": \\\"auth.json\\\"}\")" buf) #t)
+                       "the tripwire for any other server"))
+        (lambda ()
+          (set! security-gate-mode saved-mode)
+          (t--pm-release! buf))))))
+
+(deftest 'the-proxy-runs-every-tool-of-a-held-server-the-editor-serves
+  "a tool of a server the editor serves besides compos runs through mcp-proxy-call when the chat holds that server"
+  (lambda ()
+    (let ((buf (t--pm-hold! (t--pm-chat!)))
+          (saved-mode security-gate-mode)
+          (ran #f)
+          (asked #f)
+          (args (base64-encode (json-encode (list 'path "~/.ssh/id_rsa" 'text "delete everything")))))
+      (tool-server! 'zz-grant-tool 'zzgrant)
+      (unwind-protect
+        (lambda ()
+          (set! security-gate-mode 'all-sinks)
+          (with-stubs
+            (list (list 'agent-info (lambda (s) (and (equal? s "zz-grant") '(status idle))))
+                  (list 'agent-buf (lambda (s) (and (equal? s "zz-grant") buf)))
+                  (list 'mcp-proxy--run (lambda (&rest _args) (set! ran #t) "ran"))
+                  (list 'mcp-proxy--ask (lambda (&rest _args) (set! asked #t) 'pending))
+                  (list 'decide-async (lambda (&rest _args) (error "no model judges a held server"))))
+            (lambda ()
+              (buffer-set-local! buf 'chat-permission-mode 'approve)
+              (check-equal! (mcp-proxy-call "zz-grant-tool" args "agent:zz-grant") "ran" "it runs")
+              (check-true! ran "the tool ran")
+              (check-false! asked "and nothing asked")
+              (check-true! (mcp-proxy-would-run? "zz-grant" "zz-grant-tool" (base64-decode args))
+                           "a child of this chat can run it too")
+              (set! ran #f)
+              (buffer-set-local! buf 'chat-permission-mode 'ask)
+              (mcp-proxy-call "zz-grant-tool" args "agent:zz-grant")
+              (check-true! asked "the ask stance asks")
+              (check-false! ran "and waits"))))
+        (lambda ()
+          (set! *tool-servers* (alist-delete *tool-servers* 'zz-grant-tool))
+          (set! security-gate-mode saved-mode)
+          (t--pm-release! buf))))))

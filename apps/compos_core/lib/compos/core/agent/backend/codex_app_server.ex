@@ -607,16 +607,22 @@ defmodule Compos.Core.Agent.Backend.CodexAppServer do
   defp mcp_tool_approval?(params),
     do: get_in(params, ["_meta", "codex_approval_kind"]) == "mcp_tool_call"
 
-  # The permission event carries the bare tool name as the title — the
-  # same name the direct lane and the MCP proxy hand the policy — and
-  # the tool arguments in raw, so the deny-verb scan sees the payload.
+  # The permission event carries the tool name as the title and the tool
+  # arguments in raw, so the deny-verb scan sees the payload. A compos
+  # tool keeps its bare name, the same name the direct lane and the MCP
+  # proxy hand the policy. A tool of another server is mcp__SERVER__TOOL,
+  # the name Claude Code uses: the policy reads the server from it and
+  # runs every tool of a server the chat holds.
   defp emit_mcp_tool_permission(state, id, params) do
     meta = Map.get(params, "_meta") || %{}
     message = Map.get(params, "message") || "MCP tool call"
 
     tool =
-      Map.get(meta, "tool_name") || Map.get(meta, "tool_title") ||
-        tool_from_message(message) || message
+      mcp_tool_title(
+        Map.get(params, "serverName"),
+        Map.get(meta, "tool_name") || Map.get(meta, "tool_title") ||
+          tool_from_message(message) || message
+      )
 
     raw =
       case Map.get(meta, "tool_params") do
@@ -637,6 +643,11 @@ defmodule Compos.Core.Agent.Backend.CodexAppServer do
       ]
     )
   end
+
+  defp mcp_tool_title(server, tool) when is_binary(server) and server not in ["", "compos"],
+    do: "mcp__#{server}__#{tool}"
+
+  defp mcp_tool_title(_server, tool), do: tool
 
   defp tool_from_message(message) do
     case Regex.run(~r/run tool "([^"]+)"/, message) do

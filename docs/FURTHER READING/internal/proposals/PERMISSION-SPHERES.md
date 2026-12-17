@@ -75,13 +75,33 @@ Every act has an origin. The lane that receives the act sets it. The content of 
 - To allow server S in a sphere is to allow every tool of S, including tools that S adds later.
 - The check for an MCP call is one membership test: is S in the sphere of this origin? Nothing else reads an MCP call. No tool-name pattern, no effect guess, no secret scan, no model and no taint applies.
 - Every lane gives the check the server and the tool as data. No lane sends a display title that a pattern must take apart.
-- An agent sees the tools of the servers in its sphere, and only those. A tool it sees is a tool it may call. For a server outside its sphere, the agent can ask with `(sphere-request! 'mcp 'S WHY)`.
-- One place says that a server is allowed: the sphere. Registration installs a server, and the connection is mechanism. A preset is a named list of servers that a sphere includes.
+- What the agent sees is a separate setting: the tool surface (section 5). A tool that is hidden from the agent is still allowed. For a server outside its sphere, the agent can ask with `(sphere-request! 'mcp 'S WHY)`.
+- One place says that a server is allowed: the sphere. Registration installs a server, and the connection is mechanism.
 - The backend hears the same grant. compos gives Claude Code `mcp__S__*` and gives Codex the same approval, so the backend does not ask either. Both read the same data, so they cannot disagree.
 - A person can add an exception to one tool, for example deny `delete_repository`. That is a rule of step 2. No exception exists by default.
 - When a sphere holds a server that reads outside text (mail, web, Slack) and also a way out (send, push, a server that writes), the sphere editor shows a warning once, when the person makes the sphere. The warning never comes at call time.
 
-## 5. Asks that do not stop the work
+## 5. The tool surface: what the agent sees
+
+The sphere says what an agent may do. The tool surface says which tools the agent sees, so that its context holds what the work needs. The two are separate settings. gptel keeps them apart in the same way: `gptel-tools` chooses the tools that a request sends, and the `:confirm` key of a tool decides whether a call asks.
+
+- Each tool has one of three levels:
+
+| Level | What the agent's context holds | When to use it |
+| --- | --- | --- |
+| shown | the tool's full schema, in every request | tools that the work uses often |
+| listed | the tool's name and one line, in a short catalog; the schema comes on demand through `mcp-find` and `mcp-tool-schema`, or through the provider's deferred tool loading | the default for MCP servers |
+| hidden | nothing; search does not find the tool | tools that only distract this agent |
+
+- The surface is a subset of the sphere. A tool that the agent may not call is never shown or listed, because it costs context and leads to a refused call.
+- Hiding never refuses. When an agent calls a hidden tool of a granted server, the call runs. A hidden tool saves context; it is not a security gate.
+- Three places set the surface, and the nearest wins: the chat, the group, and a preset. A preset is a named surface, as in gptel: "research" shows the web tools and lists the rest.
+- `M-x chat-tool-surface` becomes a menu, as gptel's tool menu is. It shows each server and each tool with its level and its cost in tokens, and the total. One key moves a tool between the levels.
+- After an agent fetches the schema of a listed tool, that tool stays shown for the rest of the session. The agent does not fetch the same schema twice.
+- A change takes effect at the next turn, because a new tool list ends the prompt cache of the turn in progress. The menu says so.
+- Where the backend connects to an MCP server itself, compos serves that server to the backend through its own MCP proxy, so that the same filter holds on every lane.
+
+## 6. Asks that do not stop the work
 
 - An ask parks only the act that needs it. The agent reads "parked as question Q: continue with other work; the answer wakes you".
 - The person answers from the card, `M-x questions`, the chat list or a phone notification.
@@ -90,32 +110,33 @@ Every act has an origin. The lane that receives the act sets it. The content of 
 - An ask never expires into a refusal. When a run ends with asks still open, they go into the digest.
 - When an agent can do nothing more until an answer comes, it ends its turn and sleeps. The answer wakes it.
 
-## 6. Limits and review instead of prompts
+## 7. Limits and review instead of prompts
 
 - Budgets and rates are the safety net for autonomy: money, tokens, sends, pushes, shell commands. A limit asks; it does not refuse.
 - Provenance and jj record every change that an agent makes, with its origin and sphere. The person reviews after the work, and undoes what is wrong. An act that is easy to undo needs no card before it runs.
 - `M-x permissions` shows how much each capability was used. A capability with no use in 14 days offers "remove".
 
-## 7. Outside text
+## 8. Outside text
 
 - Inside the sphere, outside text does not change a verdict. The sphere is the limit on what a hijacked agent can do, so the person sizes the sphere with that in mind. The warning in section 4 helps at that moment.
 - The chat still records which outside sources it read. Cards and the log show them as information.
 
-## 8. What the person sees
+## 9. What the person sees
 
 - The modeline shows the sphere and the number of parked asks.
 - A card shows the origin chain, the act, the capability that is missing, and the buttons.
 - A refusal names the rule that refused and the key that opens it.
 - The log holds every ask, every refusal and every outward act, with the origin and the sphere.
 
-## 9. How it maps onto compos
+## 10. How it maps onto compos
 
 | Concept | Today | Change |
 | --- | --- | --- |
 | origin | `current-edit-author` is `"agent:SLUG"` | an origin chain that every lane sets, and `KeyDispatch` sets to person |
 | sphere | rules in `permission-rules.sexp` with a scope | rules grouped under a sphere id, new facets `server`, `host`, `branch`, `recipient`, and limits |
 | check | `permit?` plus thirteen other gates | `permission-check`, with the origin first |
-| MCP grant | the registry, the hub, presets, and presets on in a chat | the sphere names servers; a preset is a list that a sphere includes |
+| MCP grant | the registry, the hub, presets, and presets on in a chat | the sphere names servers |
+| tool surface | presets on in a chat; `mcp-find` for the rest | three levels per tool, set by chat, group and preset; never a gate |
 | stances | `approve`, `auto`, `ask` | spheres; `ask` is a sphere that holds only reads |
 | AlignmentCheck | a gate that refuses | removed from the decision |
 | file-tool regex | matches any tool title | applies only to the backend's own built-in edit tools, found by name and lane |
@@ -129,11 +150,13 @@ Every act has an origin. The lane that receives the act sets it. The content of 
 4. The Codex lane receives `serverName` but passes only the bare tool name to the policy (`codex_app_server.ex:613`). A rule cannot name the server, and a tool with the name of a compos tool gets that tool's effects.
 5. A chat sees the servers of its presets (`mcp.scm:187`). A sub-agent or a woken chat without the preset gets "not in this chat's bundle" for a server that the person allowed in another chat.
 
-One setting removes cause 2 and cause 3 for `mcp-call!` in an eval, before any code changes:
+Status: the first change fixes causes 1 to 4. `permit?` reads the server and the tool from the request (`permission-mcp-held-call`): the title `mcp__S__T`, the tool call's name, Claude Code's `toolName`, or the title `S: T` for a server the editor knows. When the chat holds S, the call runs before any other gate, in every stance but ask. Only a rule that names the tool (`function mcp__S__T`) or the server (`package S`) changes that. The file-tool gate skips MCP tools. AlignmentCheck and the tripwire skip a held server's tools, and an eval whose only outward calls are `mcp-call!` to held servers named as literals. The MCP proxy does the same for a server that the editor serves besides compos. The Codex lane names the server in the title. A test on each lane calls `create_file`, `write_file`, `delete_file`, `send_message` and `delete_everything` on a held server, with a credential path in the arguments, and expects each call to run.
+
+Cause 5 remains. It needs the sphere: a child chat and a woken chat get the servers of the sphere they work in, not only the presets of their own buffer.
+
+On a build without that change, one setting removes cause 2 and cause 3 for `mcp-call!` in an eval:
 
 ```scheme
 (customize-set! 'security-gate-safe-functions
                 (cons "mcp-call!" security-gate-safe-functions))
 ```
-
-Causes 1, 4 and 5, and cause 2 on the ACP lane, need a code change. The change is small: give the check the server and the tool as data on every lane, and allow the call before any other gate when the server is granted. A test for each lane calls tools with names such as `create_file`, `send_message` and `delete_everything` on a granted server, and expects each call to run.

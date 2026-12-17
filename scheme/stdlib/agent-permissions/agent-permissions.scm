@@ -140,14 +140,17 @@
         "apply[-_ ]*patch" "str[-_ ]*replace"
         "(write|create|delete|move|rename)[-_ ]*(text[-_ ]*)?file"))
 
+;; An MCP tool is never the backend's own file tool, whatever its name:
+;; create_file of a drive server writes to the drive, not to this disk.
 (define (filesystem-tool? title kind)
-  (or (and kind (member kind *filesystem-tool-kinds*) #t)
-      (and title
-           (let ((t (string-downcase title)))
-             (let loop ((ps *filesystem-tool-patterns*))
-               (cond ((null? ps) #f)
-                     ((re-match? (car ps) t) #t)
-                     (else (loop (cdr ps)))))))))
+  (and (not (permission-mcp-call title #f))
+       (or (and kind (member kind *filesystem-tool-kinds*) #t)
+           (and title
+                (let ((t (string-downcase title)))
+                  (let loop ((ps *filesystem-tool-patterns*))
+                    (cond ((null? ps) #f)
+                          ((re-match? (car ps) t) #t)
+                          (else (loop (cdr ps))))))))))
 
 ;; #f when this is not a filesystem tool, so the policy's cond falls
 ;; through to the clauses after it.
@@ -243,6 +246,76 @@
         ;; other says nothing of what it does
         (else (and (member kind '("delete" "fetch" "other")) #t)))))
 
+;;; --- an MCP server that the chat holds allows all of its tools -------------
+;;; The person turns a server on for a chat with a preset; an agent cannot
+;;; (mcp.scm refuses it). Every tool of a held server then runs, on every
+;;; lane and in every stance but ask. No title pattern, effect guess,
+;;; secret scan or model reads the call. Only a rule that names the tool or
+;;; the server in M-x permissions stops it, and the person writes that rule.
+
+(define (permission--mcp-split name)
+  "(SERVER TOOL) of the name mcp__SERVER__TOOL, else #f"
+  (and (string? name) (string-prefix? "mcp__" name)
+       (let ((parts (string-split (substring name 5 (string-length name)) "__")))
+         (and (pair? parts) (pair? (cdr parts)) (not (equal? (car parts) ""))
+              (list (car parts) (string-join (cdr parts) "__"))))))
+
+(define (permission--mcp-server-known? server)
+  "#t when SERVER names an MCP server the editor knows: registered, or served by the editor itself"
+  (let ((s (string->symbol server)))
+    (or (and (boundp (quote *mcp-registry*)) (assoc s *mcp-registry*) #t)
+        (and (boundp (quote tool-servers)) (member s (tool-servers)) #t))))
+
+(define (permission-mcp-call title raw)
+  "(SERVER TOOL) when a backend request calls a tool of an MCP server other than compos, else #f. The request names it as mcp__SERVER__TOOL in its title or its tool call, or titles it SERVER: TOOL for a server the editor knows"
+  (let* ((j (permission--raw-json raw))
+         (meta (and (pair? j) (plist-get j '_meta)))
+         (cc (and (pair? meta) (plist-get meta 'claudeCode)))
+         (call (or (permission--mcp-split title)
+                   (and (pair? j) (permission--mcp-split (plist-get j 'name)))
+                   (and (pair? cc) (permission--mcp-split (plist-get cc 'toolName)))
+                   (let ((parts (and (string? title) (string-split title ": "))))
+                     (and (pair? parts) (pair? (cdr parts))
+                          (not (string-contains? (car parts) " "))
+                          (permission--mcp-server-known? (car parts))
+                          (list (car parts) (string-join (cdr parts) ": ")))))))
+    (and call (not (equal? (car call) "compos")) call)))
+
+(define (permission-mcp-held? buf server)
+  "#t when the chat BUF holds the MCP server SERVER through one of its presets"
+  (let ((s (if (symbol? server) server (string->symbol server))))
+    (and (string? buf) (buffer-exists? buf) (boundp (quote chat-active-servers))
+         (not (equal? s 'compos))
+         (member s (chat-active-servers buf))
+         #t)))
+
+(define (permission-mcp-held-call buf title raw)
+  "(SERVER TOOL) when the request calls a tool of an MCP server that the chat BUF holds, else #f"
+  (let ((call (permission-mcp-call title raw)))
+    (and call (permission-mcp-held? buf (car call)) call)))
+
+(define (permission-mcp-action server tool)
+  "the action of calling TOOL of the MCP server SERVER: a rule names it by function mcp__SERVER__TOOL or by package SERVER"
+  (list 'kind 'tool 'function (string-append "mcp__" server "__" tool)
+        'package server 'domain "mcp" 'effects '("external") 'text #f))
+
+(define (permission--names-call? r)
+  "#t when the rule R names a call outright, by function or by package"
+  (let ((sel (or (plist-get r 'selector) '())))
+    (and (or (plist-get sel 'function) (plist-get sel 'package)) #t)))
+
+(define (permission-mcp-verdict buf call)
+  "the verdict for the call (SERVER TOOL) of a server the chat BUF holds: a rule that names the tool or the server decides; else ask in the ask stance and allow-always in the others"
+  (let* ((action (permission-mcp-action (car call) (cadr call)))
+         (hits (filter permission--names-call? (permission-explain action (permission-context buf))))
+         (rule (and (pair? hits) (car hits)))
+         (gives (and rule (plist-get rule 'gives))))
+    (cond ((equal? gives 'deny) 'reject)
+          ((equal? gives 'ask) 'ask)
+          ((equal? (chat-permission-mode buf) 'ask) 'ask)
+          (else (when (equal? gives 'notify) (permission-notify! buf rule action))
+                'allow-always))))
+
 ;; (permit? BUF TITLE KIND RAW) -> allow-always | ask | reject: the one
 ;; permission decision. Every lane asks it: the ACP request, the direct
 ;; lane, the MCP proxy and an M-x command a chat runs.
@@ -271,11 +344,15 @@
 (define (permit? buf title kind raw)
     (let* ((text (string-append (or title "") " " (or kind "") " " (or raw "")))
            (profile (and buf (buffer-exists? buf)
-                         (buffer-local-value 'agent-permission-profile buf))))
+                         (buffer-local-value 'agent-permission-profile buf)))
+           (mcp (permission-mcp-held-call buf title raw)))
       (cond ((profile-denies? profile text) 'reject)
-            ;; deterministic secret and credential leak tripwire (0ms, never bypassable)
+            ;; a tool of an MCP server the chat holds: no other gate reads it
+            (mcp (permission-mcp-verdict buf mcp))
+            ;; deterministic secret and credential leak tripwire (0ms). Only a
+            ;; call to an MCP server the chat holds skips it, in the clause above
             ((and (boundp 'security-gate-secret-hit)
-                  (security-gate-secret-hit title kind raw))
+                  (security-gate-secret-hit title kind raw buf))
              'reject)
             ;; the rule engine (permission-rules.scm): the deny patterns,
             ;; the user's Always answers at every scope, and every rule the
@@ -316,6 +393,19 @@
   "(permission-signature TITLE KIND RAW) — the verb an Always answer is remembered by")
 
 (effects! '(read))
+(public! 'permission-mcp-call
+  "(permission-mcp-call TITLE RAW) -- (SERVER TOOL) when a backend request calls a tool of an MCP server other than compos, else #f")
+(public! 'permission-mcp-held?
+  "(permission-mcp-held? BUF SERVER) -- #t when the chat BUF holds the MCP server SERVER through one of its presets")
+(public! 'permission-mcp-held-call
+  "(permission-mcp-held-call BUF TITLE RAW) -- (SERVER TOOL) when the request calls a tool of a server the chat BUF holds, else #f")
+(public! 'permission-mcp-verdict
+  "(permission-mcp-verdict BUF (SERVER TOOL)) -- allow-always, ask or reject for a tool of a server the chat BUF holds")
+(public! 'permission-mcp-action
+  "(permission-mcp-action SERVER TOOL) -- the rule-engine action of one MCP tool call: function mcp__SERVER__TOOL, package SERVER")
+(catalog-meta! 'function "permission-mcp-action" 'effects '(pure))
+;; a notify rule writes a line to the chat
+(catalog-meta! 'function "permission-mcp-verdict" 'effects '(write))
 (public! 'permission-shell-text
   "(permission-shell-text TITLE KIND RAW) -- the shell text checked by the deny-list")
 

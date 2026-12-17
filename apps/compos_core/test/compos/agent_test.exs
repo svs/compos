@@ -560,6 +560,41 @@ defmodule Compos.AgentTest do
     assert_receive {:frame, %{"id" => 94, "result" => %{"action" => "decline"}}}, 1_000
   end
 
+  test "native Codex names the server of an MCP tool that compos does not serve" do
+    {:ok, backend} =
+      Compos.Core.Agent.Backend.CodexAppServer.start(
+        %{"cmd" => "fake", "cwd" => File.cwd!(), "model" => "gpt-5.5"},
+        self()
+      )
+
+    on_exit(fn -> Compos.Core.Agent.Backend.CodexAppServer.close(backend) end)
+    assert_receive {:transport_open, ^backend}, 1_000
+
+    inject(backend, %{
+      "id" => 95,
+      "method" => "mcpServer/elicitation/request",
+      "params" => %{
+        "serverName" => "drive",
+        "threadId" => "thread-1",
+        "turnId" => "turn-1",
+        "mode" => "form",
+        "message" => "Allow the drive MCP server to run tool \"create_file\"?",
+        "requestedSchema" => %{"type" => "object", "properties" => %{}},
+        "_meta" => %{
+          "codex_approval_kind" => "mcp_tool_call",
+          "tool_params" => %{"name" => "notes.txt"}
+        }
+      }
+    })
+
+    # the policy reads the server from the title: a server the chat holds
+    # runs all of its tools
+    assert_receive {:backend_event, permission}, 1_000
+    assert Backend.event_type(permission) == "permission"
+    assert Backend.plist_get(permission, "title") == "mcp__drive__create_file"
+    assert Backend.plist_get(permission, "raw") =~ "notes.txt"
+  end
+
   test "native Codex resumes a persisted llm-mode thread" do
     {:ok, backend} =
       Compos.Core.Agent.Backend.CodexAppServer.start(

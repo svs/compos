@@ -2726,12 +2726,24 @@ a command's stamp is the stamp of the procedure it binds"
 (define (mcp-proxy-would-run? slug name args-json)
   "#t when the chat SLUG could make this call unasked. A notify rule answers #f: it tells the user, and this only looks"
   (let* ((raw (mcp-proxy--call-text name args-json))
+         (buf (agent-buf slug))
+         (held (mcp-proxy--held-call buf name))
          (hit (permission-decide-all (mcp-proxy--actions slug name args-json raw)
-                                     (permission-context (agent-buf slug)))))
-    (and (not (and hit (equal? (car hit) 'notify)))
-         (not (mcp-proxy--shell-refusal name args-json slug))
-         (member (mcp-proxy--verdict slug name args-json raw) '(allow allow-always))
-         #t)))
+                                     (permission-context buf))))
+    (if held
+        (and (equal? (permission-mcp-verdict buf held) 'allow-always) #t)
+        (and (not (and hit (equal? (car hit) 'notify)))
+             (not (mcp-proxy--shell-refusal name args-json slug))
+             (member (mcp-proxy--verdict slug name args-json raw) '(allow allow-always))
+             #t))))
+
+(define (mcp-proxy--held-call buf name)
+  "(SERVER TOOL) when NAME is a tool of a server the editor serves besides compos and the chat BUF holds that server, else #f"
+  (let ((server (tool-server (string->symbol name))))
+    (and buf (not (equal? server 'compos))
+         (boundp (quote permission-mcp-held?))
+         (permission-mcp-held? buf server)
+         (list (symbol->string server) name))))
 
 (define (mcp-proxy-call name args-b64 &optional author)
   (let* ((args-json (base64-decode args-b64))
@@ -2743,6 +2755,8 @@ a command's stamp is the stamp of the procedure it binds"
                    (agent-slug-of (current-buffer))))
          (buf (and slug (agent-info slug) (agent-buf slug)))
          (payload (or (and (equal? name "eval-scheme") (mcp-proxy--code args-json)) raw))
+         ;; a tool of a server the chat holds: only a rule that names it reads it
+         (held (mcp-proxy--held-call buf name))
          ;; track untrusted read surfaces on the chat
          (_ (when (and buf (boundp (quote security-gate-note-read!)))
               (security-gate-note-read! buf name args-json)))
@@ -2751,12 +2765,12 @@ a command's stamp is the stamp of the procedure it binds"
                       (boundp (quote decide-shell-read-answer))
                       (decide-shell-read-answer (mcp-proxy--code args-json))))
          (refusal (and (not answer) (mcp-proxy--shell-refusal name args-json slug)))
-         (secret-hit (and (not answer) (not refusal)
+         (secret-hit (and (not answer) (not refusal) (not held)
                           (boundp (quote security-gate-secret-hit))
-                          (security-gate-secret-hit name "tool" payload)))
-         (verdict (if (or answer refusal secret-hit)
-                      'deny
-                      (mcp-proxy--verdict slug name args-json raw))))
+                          (security-gate-secret-hit name "tool" payload buf)))
+         (verdict (cond (held (permission-mcp-verdict buf held))
+                        ((or answer refusal secret-hit) 'deny)
+                        (else (mcp-proxy--verdict slug name args-json raw)))))
     (cond
       (answer (base64-encode answer))
       (refusal (base64-encode refusal))
@@ -2764,7 +2778,7 @@ a command's stamp is the stamp of the procedure it binds"
        (when (boundp (quote security-gate--log!))
          (security-gate--log! buf 'deny 'secret 0 (string-append name ": " (mcp-proxy--clip payload 120)) secret-hit))
        (base64-encode (security-gate-refusal secret-hit)))
-      ((and buf (boundp (quote security-gate-should-judge?))
+      ((and buf (not held) (boundp (quote security-gate-should-judge?))
             (security-gate-should-judge? buf name "tool" payload verdict))
        (mcp-proxy--security-judge slug name args-json author raw))
       ((member verdict '(allow allow-always))

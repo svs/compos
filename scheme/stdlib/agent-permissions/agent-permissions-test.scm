@@ -1651,3 +1651,11 @@
                    "raw-write-file! refuses a config file")
       (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (append-file! custom "x")))))
                    "append-file! refuses it"))))
+
+(deftest 'the-gate-reads-an-eval-with-a-dotted-parameter-list
+  "the secret check walks (lambda (f . a) ...) and finds a run-command in its body"
+  (lambda ()
+    (check-false! (security-gate-secret-hit "eval-scheme" "tool" "(lambda (f . a) #f)")
+                  "a lambda with a rest parameter does not stop the check")
+    (check-equal! (security-gate--run-commands (scheme-read "(lambda (f . a) (run-command \"zz\"))")) '("zz")
+                  "a command in the body of such a lambda counts")))

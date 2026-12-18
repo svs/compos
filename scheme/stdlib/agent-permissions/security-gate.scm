@@ -129,14 +129,15 @@
               (pair? (cdr form))
               (string? (cadr form)))
          (list (cadr form)))
-        (else (apply append (map security-gate--run-commands form)))))
+        ;; a dotted tail, as in (lambda (f . a) ...), is one more element
+        (else (apply append (map security-gate--run-commands (eval-read--items form))))))
 
 (define (security-gate--dynamic-run-command? form)
   "Return #t when FORM contains a (run-command ...) call whose target is not a literal string."
   (cond ((not (pair? form)) #f)
         ((eq? (car form) 'run-command)
          (not (and (pair? (cdr form)) (string? (cadr form)))))
-        (else (any security-gate--dynamic-run-command? form))))
+        (else (any security-gate--dynamic-run-command? (eval-read--items form)))))
 
 (define (security-gate--strip-todo-boilerplate text)
   "Drop the trailing todo-API instructions appended by todo--brief so intent keeps the task brief."

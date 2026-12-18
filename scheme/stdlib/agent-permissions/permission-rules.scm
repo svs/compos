@@ -515,9 +515,9 @@
 ;;; stance, the judge, the sandbox, and the files that hold them. An agent
 ;;; that changes one of them gives itself more than the person gave. So
 ;;; an agent changes them only in a call that the person allowed on a
-;;; card. The rule writers below, the stance, customize-set! and
-;;; group-setting-set! ask permission-refuse-change! first, and a write
-;;; rule guards the files (agent-permissions.scm).
+;;; card. The interpreter holds the wall: under the agent's mark it refuses
+;;; a change of a protected name, local or file (permission-protect!,
+;;; agent-permissions.scm). The rule writers below need no check of their own.
 
 ;; the settings that say what agents may do
 (define *permission-settings*
@@ -565,7 +565,6 @@
 
 (define (permission-config-word! g entry gives)
   "move ENTRY into the GIVES words of the group G's group.scm, or of agent-allow and its kin when G is #f, and out of the other words there; answers the id of its rule, or #f when the store did not take it"
-  (permission-refuse-change! "a word")
   (unless (member gives *permission-words*)
     (error (string-append "a word gives allow, judge, ask or deny, not " (permission--str gives))))
   (let ((ok (fold (lambda (ok key)
@@ -585,7 +584,6 @@
 
 (define (permission-rule-add! sel scope gives &optional by why expires buf)
   "add the rule GIVES for SEL at SCOPE to the store that holds SCOPE; answers its id. A chat or task rule goes into BUF, else the chat of the scope. EXPIRES (turns CHAT-ID END) makes it a pass"
-  (permission-refuse-change! "a rule")
   (let ((scope (or scope 'everywhere)))
     (if (or (not (pair? scope)) (equal? (car scope) 'group))
         (permission-config-word! (and (pair? scope) (cadr scope)) (permission--word-of sel) gives)
@@ -602,7 +600,6 @@
 
 (define (permission-rule-remove! id)
   "take the rule ID back out of its store; answers #t when it was there. The rule of a held server goes with its preset, not here"
-  (permission-refuse-change! "a rule")
   (let ((r (permission-rule id)))
     (cond ((not r) #f)
           ((plist-get r 'config)
@@ -626,7 +623,6 @@
 
 (define (permission-rule-set-gives! id gives)
   "give the rule ID the answer GIVES, in the same store; answers its id now"
-  (permission-refuse-change! "a rule")
   (let ((r (permission-rule id)))
     (and r
          (let ((sel (if (plist-get r 'config) (plist-get r 'entry) (plist-get r 'selector)))

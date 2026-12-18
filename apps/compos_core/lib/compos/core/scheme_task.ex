@@ -28,6 +28,8 @@ defmodule Compos.Core.SchemeTask do
     id = :erlang.unique_integer([:positive, :monotonic])
     ref = %Ref{id: id}
     root = {:scheme_task, id}
+    # a task that an agent's call starts runs as the agent
+    closure = Compos.Scheme.Eval.keep_principal(closure)
     Roots.hold(root, closure)
 
     # a task an agent's eval starts runs under the same permission gate

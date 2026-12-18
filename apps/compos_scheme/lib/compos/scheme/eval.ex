@@ -631,6 +631,25 @@ defmodule Compos.Scheme.Eval do
     end
   end
 
+  @doc """
+  F, kept for a later call: while an agent's call runs, a procedure that
+  leaves this process (a callback, a task, a handler) runs as the agent
+  when it is called. Any other value comes back as it is.
+  """
+  def keep_principal(f) do
+    case principal() do
+      nil -> f
+      p -> mark(f, p)
+    end
+  end
+
+  defp mark({:interposed, _, {:principal, _}} = f, _p), do: f
+
+  defp mark(f, p) when is_tuple(f) and elem(f, 0) in [:closure, :builtin, :interposed],
+    do: {:interposed, f, {:principal, p}}
+
+  defp mark(f, _p), do: f
+
   @doc false
   # a free name, read by native code
   def gvar(store, ref, name), do: gated(Env.lookup(store, ref, name), name)

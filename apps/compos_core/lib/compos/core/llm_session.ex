@@ -65,7 +65,7 @@ defmodule Compos.Core.LLMSession do
     Enum.each(@callback_kinds, fn kind ->
       case Map.get(callbacks, kind) do
         nil -> :ok
-        callback -> Roots.put({:llm_session, id, kind}, callback)
+        callback -> Roots.put({:llm_session, id, kind}, Compos.Scheme.Eval.keep_principal(callback))
       end
     end)
   end

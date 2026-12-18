@@ -94,14 +94,24 @@ defmodule Compos.Scheme.Env do
   # (Eval.principal/0), a define, set!, interpose or unbind of one in a root
   # frame is refused: the agent's code would decide its own permission. The
   # person, the boot and the config change them. Names only join the set.
+  # A name can have a rule, a Scheme procedure (RULE OLD NEW) that reads and
+  # writes nothing: the change passes when it answers true. A shared global
+  # that holds permission among other things takes a rule.
   @protected {__MODULE__, :protected}
 
   @doc "Protect NAMES from an agent's define, set!, interpose and unbind in a root frame; answers how many are protected."
   def protect_names(names) do
     set = :persistent_term.get(@protected, %{})
-    new = Enum.reduce(names, set, fn n, acc -> Map.put(acc, name_string(n), true) end)
+    new = Enum.reduce(names, set, fn n, acc -> Map.put_new(acc, name_string(n), true) end)
     if map_size(new) != map_size(set), do: :persistent_term.put(@protected, new)
     map_size(new)
+  end
+
+  @doc "Protect NAME and give it RULE, a procedure (RULE OLD NEW); a later rule replaces the earlier one."
+  def protect_name(name, rule) do
+    set = :persistent_term.get(@protected, %{})
+    :persistent_term.put(@protected, Map.put(set, name_string(name), rule))
+    map_size(set)
   end
 
   @doc "True when an agent's call may not change the global NAME."
@@ -126,15 +136,57 @@ defmodule Compos.Scheme.Env do
         :ok
 
       p ->
-        if is_map_key(:persistent_term.get(@protected, %{}), name) and root?(store, ref) and
-             not same_value?(store, ref, name, val),
-           do:
+        rule = Map.get(:persistent_term.get(@protected, %{}), name)
+
+        cond do
+          not root?(store, ref) or same_value?(store, ref, name, val) ->
+            :ok
+
+          rule != nil ->
+            unless rule_allows?(rule, store, ref, name, val),
+              do:
+                raise(Compos.Scheme.Eval.Error,
+                  message: "#{name} says what agents may do: #{p} cannot change it. Ask the person to change it."
+                )
+
+            :ok
+
+          editor_procedure?(store, ref, name, p) ->
             raise(Compos.Scheme.Eval.Error,
-              message: "#{name} says what agents may do: #{p} cannot change it. Ask the person to change it."
+              message:
+                "#{name} is a procedure of the editor: #{p} cannot replace it. Define a new name, or change its file."
             )
 
-        :ok
+          true ->
+            :ok
+        end
     end
+  end
+
+  # A procedure that the agent's call did not make: the permission engine
+  # calls hundreds of them, and a replaced one would decide for it. The
+  # agent's own procedures keep its mark (Eval.keep_principal/1).
+  defp editor_procedure?(store, ref, name, p) do
+    case fetch(store, ref, name) do
+      {:ok, {:interposed, _, {:principal, ^p}}} -> false
+      {:ok, v} when is_tuple(v) and elem(v, 0) in [:closure, :builtin, :interposed] -> true
+      _ -> false
+    end
+  end
+
+  defp rule_allows?(true, _store, _ref, _name, _val), do: false
+  defp rule_allows?(_rule, _store, _ref, _name, :unbound), do: false
+
+  defp rule_allows?(rule, store, ref, name, val) do
+    old =
+      try do
+        lookup(store, ref, name)
+      rescue
+        _ -> false
+      end
+
+    {ok, _store} = Compos.Scheme.Eval.apply_fn(rule, [old, val], store)
+    ok not in [false, nil]
   end
 
   @doc "True when REF is a root frame, one without a parent."

@@ -57,4 +57,39 @@ defmodule Compos.SchemePrincipalTest do
 
     assert Eval.principal() == nil
   end
+
+  test "under an agent's mark, a procedure the agent did not make does not change; its own does",
+       %{interp: interp} do
+    {_, interp} = evaluate(interp, "(define (zz-proc) 1)")
+
+    Eval.with_principal("agent:zz", fn ->
+      assert {:error, msg} = Scheme.eval_string(interp, "(define (zz-proc) 2)")
+      assert msg =~ "zz-proc is a procedure of the editor: agent:zz cannot replace it"
+      assert {:error, _} = Scheme.eval_string(interp, "(set! zz-proc (lambda () 2))")
+      assert {:error, _} = Scheme.eval_string(interp, "(define (car x) x)")
+      assert {4, _} = evaluate(interp, "(define (zz-own x) x) (define (zz-own x) (* 2 x)) (zz-own 2)")
+    end)
+
+    assert {1, _} = evaluate(interp, "(zz-proc)")
+  end
+
+  test "a rule decides what an agent writes over a protected global", %{interp: interp} do
+    {rule, interp} = evaluate(interp, "(define zz-ruled 3) (lambda (old new) (> new old))")
+    Env.protect_name({:sym, "zz-ruled"}, rule)
+
+    Eval.with_principal("agent:zz", fn ->
+      assert {:error, msg} = Scheme.eval_string(interp, "(set! zz-ruled 1)")
+      assert msg =~ "zz-ruled says what agents may do"
+      assert {5, _} = evaluate(interp, "(set! zz-ruled 5) zz-ruled")
+    end)
+  end
+
+  test "keep_principal gives a callback the mark of the call that passes it", %{interp: interp} do
+    {person_fn, interp} = evaluate(interp, "(lambda () (set! zz-guarded 3))")
+    assert Eval.keep_principal(person_fn) == person_fn
+
+    kept = Eval.with_principal("agent:zz", fn -> Eval.keep_principal(person_fn) end)
+    assert_raise Eval.Error, ~r/agent:zz cannot change it/, fn -> Eval.apply_fn(kept, [], interp.store) end
+    assert Eval.principal() == nil
+  end
 end

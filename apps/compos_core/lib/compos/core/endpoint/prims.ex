@@ -78,6 +78,7 @@ defmodule Compos.Core.Endpoint.Prims do
   # A GC-rooted result callback: it fires from the
   # conn process, so the Scheme apply always moves to a task.
   defp endpoint_cb(callback) do
+    callback = Compos.Scheme.Eval.keep_principal(callback)
     refkey = {:endpoint_call, make_ref()}
     Roots.hold(refkey, callback)
     # the callback comes back to the frame and buffer that asked

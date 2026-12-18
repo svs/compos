@@ -687,12 +687,9 @@
 
 (catalog-meta! 'function "allow-command-when!" 'domain 'permissions 'effects '(write))
 
-;;; --- the files and settings that say what agents may do --------------------
-;;; An agent changes them only in a call that the person allowed on a card
-;;; (permission-refuse-change!, permission-rules.scm). The write rule
-;;; guards the files on every write path; the advice guards the live
-;;; values that customize-set! and group-setting-set! change. A value that
-;;; stays the same passes, so a reload of the person's config passes.
+;;; --- the files that say what agents may do ---------------------------------
+;;; permission-protect! below protects them from an agent's call: on disk and
+;;; in their buffers.
 
 (define (permission-config-files)
   "the files that say what agents may do: init.scm, custom.scm and ai-config.scm of the config home"
@@ -707,33 +704,22 @@
                   (string-prefix? (expand-file-name (string-append (compos-home) "/groups/")) p)))
          #t)))
 
-(defwrite-rule! 'agents-do-not-write-permissions
-  "an agent does not write the files that say what agents may do (init.scm, custom.scm, ai-config.scm, group.scm); the person can allow the call on a card" #f
-  (lambda (path source)
-    (and (permission-agent-changing?) (permission-config-file? path))))
-
-(define (permission--guard-setting name value)
-  (when (and (member name *permission-settings*) (boundp name) (not (equal? (symbol-value name) value)))
-    (permission-refuse-change! (symbol->string name))))
-
-(define (permission--guard-group-setting g key value)
-  (when (and (member key *permission-group-keys*) (not (equal? (group-setting g key) value)))
-    (permission-refuse-change! (string-append "the group's " (symbol->string key)))))
-
-;; group-setting-set! loads with the packages, after this file
-(define (permission-guard-settings!)
-  (advice-add! 'customize-set! 'before 'permission-guard (quote permission--guard-setting))
-  (when (boundp (quote group-setting-set!))
-    (advice-add! 'group-setting-set! 'before 'permission-guard (quote permission--guard-group-setting))))
-
-(after-init 'permission-guard-settings!)
+;; A daemon that loaded the earlier guard drops its advice: the interpreter
+;; guard below replaces it.
+(when (boundp 'advice-remove!)
+  (advice-remove! 'customize-set! 'permission-guard)
+  (advice-remove! 'group-setting-set! 'permission-guard))
 
 ;;; --- what an agent's call may not change -----------------------------------
 ;;; permission-run runs an agent's call under the agent's mark
-;;; (with-agent-principal). Under it the interpreter refuses a define, set!
-;;; or advice of a protected name, the primitives refuse a protected buffer
-;;; local or path, and every lambda the call makes keeps the mark. The
-;;; person, the boot and the config change them.
+;;; (with-agent-principal). Under it:
+;;;   - define, set! and advice fail for a protected name, and for every
+;;;     procedure that the agent did not make;
+;;;   - a protected buffer local or global changes only as its rule allows;
+;;;   - the primitives refuse a protected path, on disk and in its buffer,
+;;;     and the setters of the editor's handlers;
+;;;   - a lambda, task or callback that leaves the call keeps the mark.
+;;; The person, the boot and the config change them.
 
 ;; the files whose every definition decides what agents may do
 (defcustom 'permission-protected-files
@@ -741,12 +727,10 @@
   "The libraries whose definitions an agent's call may not change: the permission engine and the runner of tool calls."
   'group 'agent)
 
+;; the values of other files that say what agents may do; a procedure needs
+;; no entry, as the interpreter keeps every procedure from an agent's call
 (define *permission-protected-names*
-  '(write-file! append-file! write-private-file! buffer-save! write-check! write-refusal
-    defwrite-rule! allow-one-write! write-refuse! *write-rules* *write-permit*
-    customize-set! set-symbol-value! advice-add! advice-remove! advice--dispatch
-    mcp-refuse-agent! mcp-refuse-agent-change! mcp--agent-eval? chat-presets-set! chat-preset-on!
-    permission-protected-files))
+  '(*write-rules* *write-permit* permission-protected-files))
 
 (define *permission-protected-locals*
   '(chat-permission-mode chat-presets permission-chat-rules permission-chat-passes
@@ -808,20 +792,71 @@
     (and (list? new) (>= (length new) (length old))
          (permission--within? (if (pair? old) (list-head old (- (length old) 1)) '()) new))))
 
+;; The rule of a shared global that holds permission among other things:
+;; (RULE OLD NEW) answers #t when an agent's call may write NEW over OLD.
+;; Every group keeps its permission keys, and a new group has none.
+(define (permission--group-words record)
+  (let ((settings (or (group-record-settings record) '())))
+    (filter (lambda (row) (cadr row))
+            (map (lambda (k) (list k (plist-get settings k))) *permission-group-keys*))))
+
+(define (permission--group-records-rule old new)
+  (let* ((words (lambda (records id)
+                 (let ((r (find (lambda (r) (equal? (group-record-id r) id)) records)))
+                   (if r (permission--group-words r) '()))))
+        (same (lambda (from to)
+                (null? (remove (lambda (r) (equal? (words to (group-record-id r)) (permission--group-words r)))
+                               from)))))
+    (and (list? new) (same (or old '()) new) (same new (or old '())))))
+
+;; An agent adds an MCP server or a preset, and changes only one that its
+;; own chat made (*mcp-made*, mcp.scm). A server that a chat holds is
+;; allowed, so a changed command would run with that permission.
+(define (permission--definitions-rule who)
+  (lambda (old new)
+    (let ((me (current-principal)))
+      (and (list? new)
+           (null? (remove (lambda (row)
+                            (or (equal? row (assoc (car row) new))
+                                (equal? (mcp--made-by who (value->string (car row))) me)))
+                          (or old '())))))))
+
+;; a row of *mcp-made* names its own agent, for a name that is new
+(define (permission--made-rule old new)
+  (let ((me (current-principal)) (old (or old '())))
+    (and (list? new)
+         (null? (remove (lambda (row) (member row new)) old))
+         (null? (remove (lambda (row)
+                          (or (member row old)
+                              (let* ((key (car row))
+                                     (table (if (equal? (car key) 'preset) *chat-presets* *mcp-registry*)))
+                                (and (equal? (cadr row) me) (not (mcp--defined? table (cadr key)))))))
+                        new)))))
+
+(define (permission--engine-names)
+  "the global names of the permission engine: the definitions of permission-protected-files, and the doors"
+  (append (apply append
+                 (map (lambda (lib)
+                        (let ((path (locate-library lib)))
+                          (if path
+                              (remove (lambda (n) (memq n *permission-bookkeeping-names*))
+                                      (permission-definitions (scheme-read (read-file path))))
+                              '())))
+                      permission-protected-files))
+          *permission-protected-names*))
+
 (define (permission-protect!)
-  "protect what says what agents may do from an agent's call: the definitions of permission-protected-files, the doors, the permission locals and the files that hold permissions"
-  (for-each (lambda (lib)
-              (let ((path (locate-library lib)))
-                (when path
-                  (protect-names! (remove (lambda (n) (memq n *permission-bookkeeping-names*))
-                                          (permission-definitions (scheme-read (read-file path))))))))
-            permission-protected-files)
-  (protect-names! *permission-protected-names*)
+  "protect what says what agents may do from an agent's call: the values of the permission engine, the permission locals and globals, and the files that hold permissions. The interpreter itself refuses a procedure that the agent did not make"
+  (protect-names! (permission--engine-names))
   (protect-locals! *permission-protected-locals*)
   (protect-local! 'chat-permission-mode permission--stance-rule)
   (protect-local! 'chat-presets permission--presets-rule)
   (protect-local! 'security-trusted-intent permission--intent-rule)
   (protect-local! 'security-tainted-sources permission--taint-rule)
+  (protect-name! '*group-records* permission--group-records-rule)
+  (protect-name! '*mcp-registry* (permission--definitions-rule 'mcp-register!))
+  (protect-name! '*chat-presets* (permission--definitions-rule 'preset))
+  (protect-name! '*mcp-made* permission--made-rule)
   (protect-paths!
     (append (map (lambda (f) (string-append "^" (regexp-quote (file-realpath f)) "$")) (permission-config-files))
             (list (string-append "^" (regexp-quote (file-realpath (compos-home))) "/groups/[^/]+/group\\.scm$")))))
@@ -919,7 +954,7 @@
                              (plist-get check 'reason)))
       (permission-warn! buf (string-append "security gate: " (plist-get check 'reason))))
     (mcp-proxy--park! buf (list 'id id 'title title 'name name 'args args-json
-                                'author (current-edit-author) 'raw raw))
+                                'author (llm-tool-author) 'raw raw))
     (agent-show-parked! buf title)
     (message (string-append "agent " (or slug buf) " waits for permission: " title))
     (when slug
@@ -934,7 +969,7 @@
 
 (define (permission-run name args run)
   "(permission-run NAME ARGS RUN) -- the check of one tool call, where the tool runs: the result of RUN when the call may run, else what the agent reads, a refusal or pending. A call with no agent behind it runs"
-  (let ((author (current-edit-author))
+  (let ((author (llm-tool-author))
         (buf (llm-tool-buffer)))
     (if (or (not (permission--agent-author? author))
             (member (list author name args) *permission-approved*))
@@ -1141,9 +1176,7 @@
 ;; The stance, set outright. Cycling it and applying a bundle take the same
 ;; road: the local, then the live agent, then the modeline.
 (define (chat-permission-mode-set! buf mode)
-  ;; an agent may make a chat ask more, never less
-  (when (permission--wider-stance? mode (chat-permission-mode buf))
-    (permission-refuse-change! "the chat's stance"))
+  ;; an agent's call makes a chat ask more, never less (permission--stance-rule)
   (buffer-set-local! buf 'chat-permission-mode mode)
   (when (boundp (quote workspace-llm-defaults-note!))
     (workspace-llm-defaults-note! buf))

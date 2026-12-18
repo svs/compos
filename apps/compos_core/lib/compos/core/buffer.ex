@@ -565,10 +565,10 @@ defmodule Compos.Core.Buffer do
 
   @doc "Insert at point, advancing point."
   def insert(name, text, opts \\ []),
-    do: GenServer.call(via(name), {:insert, text, source(opts), author(opts)})
+    do: edit(name, {:insert, text, source(opts), author(opts)})
 
   def append(name, text, opts \\ []),
-    do: GenServer.call(via(name), {:append, text, source(opts), author(opts)})
+    do: edit(name, {:append, text, source(opts), author(opts)})
 
   # `:locals` writes buffer-locals in the SAME message as the insert. A
   # local that names a byte position (the agent's saved mark) must move
@@ -576,13 +576,13 @@ defmodule Compos.Core.Buffer do
   # from this one already painted a frame in which the position is stale.
   def insert_at(name, pos, text, opts \\ []),
     do:
-      GenServer.call(
-        via(name),
+      edit(
+        name,
         {:insert_at, pos, text, source(opts), author(opts), Keyword.get(opts, :locals, %{})}
       )
 
   def delete_range(name, pos, len, opts \\ []),
-    do: GenServer.call(via(name), {:delete_range, pos, len, source(opts), author(opts)})
+    do: edit(name, {:delete_range, pos, len, source(opts), author(opts)})
 
   @doc """
   Insert TEXT at the byte position the buffer-local LOCAL names, and advance
@@ -593,7 +593,7 @@ defmodule Compos.Core.Buffer do
   advanced position.
   """
   def insert_at_local(name, local, text, opts \\ []),
-    do: GenServer.call(via(name), {:insert_at_local, local, text, source(opts), author(opts)})
+    do: edit(name, {:insert_at_local, local, text, source(opts), author(opts)})
 
   @doc """
   Declare the buffer-local LOCAL a marker: a byte position this buffer keeps
@@ -613,8 +613,8 @@ defmodule Compos.Core.Buffer do
   process before mutating; a stale version returns `{:error, :conflict}`.
   """
   def replace_range(name, pos, len, text, opts \\ []) do
-    GenServer.call(
-      via(name),
+    edit(
+      name,
       {:replace_range, pos, len, text, source(opts), author(opts),
        Keyword.get(opts, :expected_version)}
     )
@@ -622,7 +622,7 @@ defmodule Compos.Core.Buffer do
 
   @doc "Delete n chars forward from point (negative = backward). Returns deleted text."
   def delete_char(name, n \\ 1, opts \\ []),
-    do: GenServer.call(via(name), {:delete_char, n, source(opts), author(opts)})
+    do: edit(name, {:delete_char, n, source(opts), author(opts)})
 
   @doc """
   Attribution spans for the current text, as `{start, end, author}`, sorted.
@@ -814,8 +814,10 @@ defmodule Compos.Core.Buffer do
   Returns `{:ok, changed?}`, or `{:error, reason}` when the bytes are not
   something this buffer can read.
   """
-  def merge(name, bytes) when is_binary(bytes),
-    do: GenServer.call(via(name), {:merge, bytes}, 30_000)
+  def merge(name, bytes) when is_binary(bytes) do
+    Compos.Core.Principal.check_edit!(name)
+    GenServer.call(via(name), {:merge, bytes}, 30_000)
+  end
 
   @doc "Start or resume Provenance without deleting prior history."
   def provenance_start(name, opts \\ []) do
@@ -861,11 +863,11 @@ defmodule Compos.Core.Buffer do
   def end_of_buffer(name), do: GenServer.call(via(name), {:motion, :eob})
 
   def undo(name, opts \\ []),
-    do: GenServer.call(via(name), {:undo, source(opts), author(opts)})
+    do: edit(name, {:undo, source(opts), author(opts)})
 
   @doc "Redo one step this buffer's undos took back; `{:error, :no_redo}` when none wait."
   def redo(name, opts \\ []),
-    do: GenServer.call(via(name), {:redo, source(opts), author(opts)})
+    do: edit(name, {:redo, source(opts), author(opts)})
 
   @doc """
   All render inputs (text, point, mark, version, locals, overlays, hidden)
@@ -994,6 +996,14 @@ defmodule Compos.Core.Buffer do
   # dictionary value, and every mutation the evaluated code makes picks it
   # up here without threading an argument through the whole call chain
   defp author(opts), do: Keyword.get(opts, :author, Process.get(:compos_edit_author))
+
+  # every edit of the text: an agent's call does not edit the buffer of a
+  # file that says what agents may do, so no change of it waits for a save
+  # (Compos.Core.Principal)
+  defp edit(name, msg) do
+    Compos.Core.Principal.check_edit!(name)
+    GenServer.call(via(name), msg)
+  end
 
   # The text of a dormant buffer: its checkpoint holds it, or its log does.
   defp dormant_text(%{id: id}) do

@@ -84,6 +84,7 @@ defmodule Compos.Core.DB.Prims do
   defp db_value(v), do: v
 
   defp db_cb(callback) do
+    callback = Compos.Scheme.Eval.keep_principal(callback)
     refkey = {:db_call, make_ref()}
     Roots.hold(refkey, callback)
     # the callback comes back to the frame and buffer that asked

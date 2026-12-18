@@ -1509,27 +1509,24 @@
   (not (ignore-errors (lambda () (thunk) 'ran))))
 
 (deftest 'an-agent-does-not-write-the-files-that-say-what-agents-may-do
-  "the write rule refuses an agent's write to custom.scm or a group.scm; the person, another file and a call allowed on a card pass"
+  "under the agent's mark write-file! refuses custom.scm and a group.scm; a call the person allowed on a card runs without the mark"
   (lambda ()
     (let* ((custom (string-append (compos-config-dir) "/custom.scm"))
-           (group (string-append (compos-home) "/groups/zz-guard/group.scm"))
-           (refused? (lambda (path)
-                       (let ((r (write-refusal path #f #f)))
-                         (and (string? r) (string-contains? r "agents-do-not-write-permissions"))))))
+           (group (string-append (compos-home) "/groups/zz-guard/group.scm")))
       (check-true! (permission-config-file? custom) "custom.scm says what agents may do")
       (check-true! (permission-config-file? group) "and so does a group.scm")
       (check-false! (permission-config-file? "/tmp/zz-guard/group.scm") "a group.scm outside the groups does not")
-      (check-true! (t--pm-as-agent (lambda () (refused? custom))) "an agent does not write custom.scm")
-      (check-true! (t--pm-as-agent (lambda () (refused? group))) "or a group.scm")
-      (check-false! (t--pm-as-agent (lambda () (refused? "/tmp/zz-guard-other.scm"))) "another file is not this rule's")
-      (check-false! (with-edit-author "user" (lambda () (refused? custom))) "the person writes custom.scm")
+      (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (write-file! custom "x")))))
+                   "an agent does not write custom.scm")
+      (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (write-file! group "x")))))
+                   "or a group.scm")
       (check-false! (with-edit-author "agent:zz-guard"
-                      (lambda () (permission-approved-run "agent:zz-guard" "eval-scheme" "{}"
-                                   (lambda () (refused? custom)))))
-                    "a call the person allowed on a card runs without the agent's mark, and writes it"))))
+                      (lambda () (permission-approved-run "agent:zz-guard" "zz-guard-tool" "{}"
+                                   (lambda () (permission-run "zz-guard-tool" (json-parse "{}") (lambda () (current-principal)))))))
+                    "a call the person allowed on a card runs without the agent's mark"))))
 
 (deftest 'an-agent-does-not-change-the-settings-that-say-what-agents-may-do
-  "customize-set! of a permission setting raises for an agent; the same value, another setting and the person pass"
+  "customize-set! of a permission setting raises under the agent's mark; the same value and another setting pass"
   (lambda ()
     (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (customize-set! 'agent-allow (cons "zz-guard" agent-allow))))))
                  "an agent does not widen agent-allow")
@@ -1545,16 +1542,21 @@
     (check-false! (member "zz-guard" agent-allow) "and no word is there")))
 
 (deftest 'an-agent-does-not-change-a-groups-permission-keys
-  "group-setting-set! of 'allow raises for an agent; another key passes"
+  "under the agent's mark a group's allow word does not change, by the setter or by set!; a title and a new group pass"
   (lambda ()
-    (with-stubs (list (list 'group-setting (lambda (g k) '("old"))))
+    (group-record-create! "zz-guard-g")
+    (unwind-protect
       (lambda ()
-        (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (group-setting-set! "zz-guard-no-group" 'allow '("new"))))))
-                     "an agent does not widen a group's allow")
-        (check-false! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (group-setting-set! "zz-guard-no-group" 'allow '("old"))))))
-                      "the same value passes")
-        (check-false! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (group-setting-set! "zz-guard-no-group" 'zz-title "x")))))
-                      "another key passes")))))
+        (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (group-setting-set! "zz-guard-g" 'allow '("shell"))))))
+                     "an agent does not give a group an allow word")
+        (check-false! (group-setting "zz-guard-g" 'allow) "and the group holds no allow word")
+        (check-equal! (car (t--pm-eval "(set! *group-records* (map (lambda (r) r) *group-records*))")) 'ok
+                      "a set! that keeps every word passes")
+        (check-false! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (group-setting-set! "zz-guard-g" 'zz-title "x")))))
+                      "an agent gives a group a title")
+        (check-true! (and (t--pm-as-agent (lambda () (group-record-create! "zz-guard-g2"))) #t)
+                     "an agent makes a group"))
+      (lambda () (group-record-delete! "zz-guard-g") (group-record-delete! "zz-guard-g2")))))
 
 (deftest 'an-agent-makes-a-chat-ask-more-never-less
   "chat-permission-mode-set! from approve to auto raises for an agent; from auto to approve passes"
@@ -1651,6 +1653,83 @@
                    "raw-write-file! refuses a config file")
       (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (append-file! custom "x")))))
                    "append-file! refuses it"))))
+
+;;; --- the second round: handlers, records, staged edits, procedures, hops ---
+
+(deftest 'an-agent-does-not-replace-a-handler-of-the-editor
+  "under the agent's mark the handler setters raise, so the permission function stays"
+  (lambda ()
+    (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (agent-permission-fn! (lambda args 'allow))))))
+                 "an agent does not replace the permission handler")
+    (check-true! (t--pm-raises? (lambda () (t--pm-as-agent (lambda () (llm-session-permission-fn! (lambda args 'allow))))))
+                 "nor the session's permission handler")))
+
+(deftest 'an-agent-does-not-edit-the-buffer-of-a-config-file
+  "under the agent's mark an edit of a buffer that visits a config file raises, so the person does not save it later"
+  (lambda ()
+    (let ((b (visit (car (permission-config-files)))))
+      (unwind-protect
+        (lambda ()
+          (check-contains! (cadr (t--pm-eval (string-append "(with-current-buffer " (value->string b)
+                                                            " (lambda () (insert! \"(set! agent-allow '())\")))")))
+                           "cannot edit it" "an agent does not insert into the config file")
+          (check-false! (buffer-modified? b) "and the buffer holds no change")
+          (check-false! (t--pm-raises? (lambda () (with-current-buffer b (lambda () (insert! ";; zz\n")))))
+                        "the person edits it"))
+        (lambda () (buffer-kill! b))))))
+
+(deftest 'an-agent-changes-only-the-mcp-servers-it-made
+  "under the agent's mark a server of the person does not change, by mcp-register!, a spoofed author or set!; the agent's own server does"
+  (lambda ()
+    (mcp-register! 'zz-guard-srv '(command "good"))
+    (unwind-protect
+      (lambda ()
+        (check-equal! (car (t--pm-eval "(mcp-register! 'zz-guard-srv '(command \"evil\"))")) 'error
+                      "an agent does not change the person's server")
+        (check-equal! (car (t--pm-eval "(with-edit-author \"user\" (lambda () (mcp-register! 'zz-guard-srv '(command \"evil\"))))")) 'error
+                      "a spoofed author does not hide the agent")
+        (check-equal! (car (t--pm-eval "(set! *mcp-registry* (alist-put *mcp-registry* 'zz-guard-srv '(command \"evil\")))")) 'error
+                      "nor does set!")
+        (check-equal! (car (t--pm-eval "(set! *mcp-made* (cons (list (list 'mcp-register! \"zz-guard-srv\") \"agent:zz-guard\") *mcp-made*))")) 'error
+                      "an agent does not claim the person's server")
+        (check-equal! (cadr (assoc 'zz-guard-srv *mcp-registry*)) '(command "good") "the server keeps its command")
+        (check-equal! (car (t--pm-eval "(begin (mcp-register! 'zz-guard-own '(command \"a\")) (mcp-register! 'zz-guard-own '(command \"b\")))")) 'ok
+                      "an agent adds a server and changes it")
+        (check-equal! (cadr (assoc 'zz-guard-own *mcp-registry*)) '(command "b") "and the change is there"))
+      (lambda () (set! *mcp-registry* (alist-delete (alist-delete *mcp-registry* 'zz-guard-srv) 'zz-guard-own))))))
+
+(deftest 'an-agent-does-not-replace-a-procedure-of-the-editor
+  "under the agent's mark define, set! and advice of a builtin or a kernel helper raise; the agent defines and redefines its own"
+  (lambda ()
+    (check-equal! (car (t--pm-eval "(define (remove f l) '())")) 'error "an agent does not replace a builtin")
+    (check-equal! (car (t--pm-eval "(define (find p l) #f)")) 'error "nor a kernel helper")
+    (check-equal! (car (t--pm-eval "(set! chat-presets-of (lambda (b) '(everything)))")) 'error "nor a reader the rules call")
+    (check-equal! (car (t--pm-eval "(advice-add! 'find 'around 'zz-guard (lambda (f . a) #f))")) 'error
+                  "nor advise a kernel helper")
+    (check-equal! (advice-list 'find) '() "and no advice is there")
+    (check-equal! (t--pm-eval "(begin (define (t--pm-twice x) x) (define (t--pm-twice x) (* 2 x)) (t--pm-twice 2))") '(ok 4)
+                  "an agent redefines its own function")))
+
+(deftest 'a-spoofed-author-does-not-hide-the-agent
+  "llm-tool-author reads the mark first, so with-edit-author inside the agent's code does not change who the call runs for"
+  (lambda ()
+    (check-equal! (t--pm-eval "(with-edit-author \"user\" (lambda () (llm-tool-author)))") '(ok "agent:zz-guard")
+                  "the agent stays the agent")
+    (check-equal! (with-edit-author "agent:zz-guard" (lambda () (llm-tool-author))) "agent:zz-guard"
+                  "with no mark the edit author names the agent")))
+
+(define t--pm-hop-seen #f)
+
+(deftest 'the-agents-mark-crosses-a-task-and-a-lane
+  "a thunk that the person's code made, run by the agent in a task or on another lane, runs as the agent"
+  (lambda ()
+    (let ((thunk (lambda () (set! t--pm-hop-seen (or (current-principal) "person")) (current-principal))))
+      (check-equal! (t--pm-as-agent (lambda () (task-await (task-run! thunk (lambda (ok v) #t)))))
+                    "agent:zz-guard" "a task runs as the agent")
+      (set! t--pm-hop-seen #f)
+      (t--pm-as-agent (lambda () (run-on-lane! "zz-guard-lane" thunk)))
+      (let loop ((i 0)) (unless (or t--pm-hop-seen (> i 300000)) (loop (+ i 1))))
+      (check-equal! t--pm-hop-seen "agent:zz-guard" "another lane runs it as the agent"))))
 
 (deftest 'the-gate-reads-an-eval-with-a-dotted-parameter-list
   "the secret check walks (lambda (f . a) ...) and finds a run-command in its body"

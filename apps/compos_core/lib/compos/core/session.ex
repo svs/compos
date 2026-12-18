@@ -1339,6 +1339,7 @@ defmodule Compos.Core.Session do
         end,
       {"llm", "(llm PROMPT CALLBACK) — start an async completion; CALLBACK gets the reply text."} =>
         fn [prompt, callback] ->
+          callback = Compos.Scheme.Eval.keep_principal(callback)
           # the callback vanishes into an opaque fun until the reply arrives —
           # root it for the GC, and unroot once it has fired
           key = {:llm, make_ref()}
@@ -1360,6 +1361,7 @@ defmodule Compos.Core.Session do
       {"llm-with-model",
        "(llm-with-model PROMPT MODEL CALLBACK [ON-ERROR]) — async completion on MODEL; CALLBACK gets the reply text, ON-ERROR the error text."} =>
         fn [prompt, model, callback | rest] ->
+          {callback, rest} = {Compos.Scheme.Eval.keep_principal(callback), Enum.map(rest, &Compos.Scheme.Eval.keep_principal/1)}
           key = {:llm, make_ref()}
           Roots.hold(key, {callback, rest})
           {fid, buffer} = {Frame.current(), Frame.buffer_context()}
@@ -1405,6 +1407,8 @@ defmodule Compos.Core.Session do
       {"llm-tools",
        "(llm-tools PROMPT SYSTEM SPECS DISPATCHER CB [USAGE-CB]) — async tool loop; CB gets text."} =>
         fn [prompt, system, specs, dispatcher, callback | rest] ->
+          {dispatcher, callback} = {Compos.Scheme.Eval.keep_principal(dispatcher), Compos.Scheme.Eval.keep_principal(callback)}
+          rest = Enum.map(rest, &Compos.Scheme.Eval.keep_principal/1)
           usage_cb = List.first(rest)
           requested_model = Enum.at(rest, 1)
           key = {:llm_tools, make_ref()}
@@ -1890,6 +1894,9 @@ defmodule Compos.Core.Session do
       {"protect-locals!",
        "(protect-locals! NAMES) — an agent's call may not set these buffer locals; answers how many are protected"} =>
         fn [names] -> Compos.Core.Principal.protect_locals(names) end,
+      {"protect-name!",
+       "(protect-name! NAME RULE) — an agent's call may change the global NAME only when (RULE OLD NEW) answers true"} =>
+        fn [name, rule] -> Compos.Scheme.Env.protect_name(name, rule) end,
       {"protect-local!",
        "(protect-local! NAME RULE) — an agent's call may set the buffer local NAME only when (RULE BUF OLD NEW) answers true"} =>
         fn [name, rule] -> Compos.Core.Principal.protect_local(name, rule) end,
@@ -2124,6 +2131,8 @@ defmodule Compos.Core.Session do
       {"on-change!",
        "(on-change! BUF CB ['eager]) — call (CB POS INSERTED DELETED-LEN SOURCE) on changes; fires only while BUF is visible or in the current buffer's group, unless 'eager; return an id."} =>
         fn [buf, callback | rest] ->
+          callback = Compos.Scheme.Eval.keep_principal(callback)
+
           {:ok, id} =
             Compos.Core.Reactor.on_change(
               buf,
@@ -2301,7 +2310,7 @@ defmodule Compos.Core.Session do
           # lane debounce stays off :ui and runs for the buffer that scheduled it
           Roots.put(
             key,
-            {generation, timer, callback, arg,
+            {generation, timer, Compos.Scheme.Eval.keep_principal(callback), arg,
              {:ctx, Frame.current(), Frame.buffer_context(), debounce_target_lane()}}
           )
           :void
@@ -2401,6 +2410,7 @@ defmodule Compos.Core.Session do
     |> Map.merge(Compos.Core.Conn.Prims.entries())
     |> Map.merge(Compos.Core.LLMSession.Prims.entries())
     |> Map.merge(Compos.Core.Rex.Prims.entries())
+    |> Compos.Core.Principal.guard()
     |> Compos.Core.SchemeRawNames.add()
   end
 
@@ -2471,6 +2481,7 @@ defmodule Compos.Core.Session do
     case SchemeTask.start(closure, [], label: task_label(closure)) do
       {:ok, task} ->
         key = {:scheme_task_callback, task.id}
+        callback = Compos.Scheme.Eval.keep_principal(callback)
         Roots.hold(key, callback)
         fid = Frame.current()
         buffer = Frame.buffer_context()

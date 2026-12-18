@@ -7876,13 +7876,14 @@
 (public! 'with-agent-principal "(with-agent-principal AUTHOR THUNK) — run THUNK as the agent AUTHOR; an agent's mark already there stays")
 (public! 'protect-names! "(protect-names! NAMES) — an agent's call may not define, set! or advise these globals")
 (public! 'protect-locals! "(protect-locals! NAMES) — an agent's call may not set these buffer locals")
+(public! 'protect-name! "(protect-name! NAME RULE) — an agent's call changes the global NAME only when (RULE OLD NEW) answers true")
 (public! 'protect-local! "(protect-local! NAME RULE) — an agent's call sets the local NAME only when (RULE BUF OLD NEW) answers true")
 (public! 'protect-paths! "(protect-paths! REGEXES) — an agent's call may not write a file whose real path matches one")
 (effects! '(read))
 (public! 'current-principal "(current-principal) — \"agent:SLUG\" while an agent's call runs, else #f")
 (public! 'protected-name? "(protected-name? NAME) — #t when an agent's call may not change the global NAME")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'permissions))
-          '("with-agent-principal" "protect-names!" "protect-locals!" "protect-local!" "protect-paths!"
+          '("with-agent-principal" "protect-names!" "protect-name!" "protect-locals!" "protect-local!" "protect-paths!"
             "current-principal" "protected-name?"))
 (effects! '(read))
 (public! 'buffer-path "(buffer-path NAME) -> file path or #f")

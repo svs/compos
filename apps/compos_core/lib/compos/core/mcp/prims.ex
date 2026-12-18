@@ -65,6 +65,7 @@ defmodule Compos.Core.MCP.Prims do
 
           [server, tool, args, callback] ->
             key = {:mcp_call, make_ref()}
+            callback = Compos.Scheme.Eval.keep_principal(callback)
             Roots.hold(key, callback)
             {server, tool, args} = {s(server), s(tool), mcp_args(args)}
             slug = current_agent_slug()

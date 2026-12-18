@@ -118,6 +118,8 @@ defmodule Compos.Core.SmtpServer do
 
   @doc "Start one named SMTP server. Port zero asks the OS for an unused port."
   def start(name, spec, handler) when is_binary(name) and is_map(spec) do
+    handler = Compos.Scheme.Eval.keep_principal(handler)
+
     cond do
       not Regex.match?(~r/^[a-z0-9._@-]+$/, name) ->
         {:error, "smtp server names are [a-z0-9._@-]: #{name}"}

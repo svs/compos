@@ -49,6 +49,8 @@ defmodule Compos.Core.Lane do
       {:reply, value} = fun.(nil)
       value
     else
+      fun = keep_principal(fun)
+
       call_worker(
         whereis(key),
         key,
@@ -137,11 +139,21 @@ defmodule Compos.Core.Lane do
   def cast(key, fun, label \\ "") do
     logical_key = key
     enqueued_at = System.monotonic_time(:millisecond)
+    fun = keep_principal(fun)
 
     GenServer.cast(
       whereis(key),
       {:run, fun, label, logical_key, enqueued_at}
     )
+  end
+
+  # work sent from an agent's call runs as the agent in the worker
+  # (Compos.Scheme.Eval.principal/0)
+  defp keep_principal(fun) do
+    case Compos.Scheme.Eval.principal() do
+      nil -> fun
+      p -> fn from -> Compos.Scheme.Eval.with_principal(p, fn -> fun.(from) end) end
+    end
   end
 
   @doc "Kill the lane's worker; queued work is lost, the store survives."

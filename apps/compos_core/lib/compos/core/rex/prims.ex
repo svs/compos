@@ -83,6 +83,7 @@ defmodule Compos.Core.Rex.Prims do
   # A GC-rooted result callback: it fires from the connection's process,
   # so the Scheme apply moves to a task.
   defp rex_cb(callback) do
+    callback = Compos.Scheme.Eval.keep_principal(callback)
     refkey = {:rex_call, make_ref()}
     Roots.hold(refkey, callback)
     {fid, buffer} = {Compos.Core.Frame.current(), Compos.Core.Frame.buffer_context()}

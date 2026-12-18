@@ -3432,6 +3432,7 @@ defmodule Compos.Core.SchemeAPI do
   # the single writer of the interpreter store. The closure stays rooted in
   # Roots until the callback fires, which protects it from the GC.
   defp async_dispatch(callback, work) do
+    callback = Compos.Scheme.Eval.keep_principal(callback)
     key = {:async_call, make_ref()}
     rooted? = Roots.hold(key, callback)
     # the callback comes back to the lane, frame, and buffer that asked, as

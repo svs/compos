@@ -30,8 +30,19 @@ defmodule Compos.Core.Principal do
     "delete-file!" => [0],
     "trash-file!" => [0],
     "copy-file!" => [1],
-    "rename-file!" => [0, 1]
+    "rename-file!" => [0, 1],
+    "set-file-mode!" => [0],
+    "touch-file!" => [0],
+    "make-symlink!" => [1]
   }
+
+  # The primitives that set the ONE handler of a kind: the editor's own
+  # wiring, which a package sets as it loads. The permission handlers answer
+  # a backend's requests, so a handler an agent sets would allow anything.
+  @handlers ~w(agent-permission-fn! llm-session-permission-fn! agent-on-event! agent-on-turn-end!
+               agent-context-fn! agent-record-fn! llm-session-on-event! llm-session-context-fn!
+               llm-session-record-fn! on-event! rex-on-event! fs-on-change! block-on-click!
+               browser-serve!)
 
   @doc "Protect the buffer locals NAMES from an agent's call; answers how many are protected."
   def protect_locals(names) do
@@ -64,6 +75,18 @@ defmodule Compos.Core.Principal do
 
   def protected_path?(_), do: false
 
+  @doc "Raise when an agent's call edits the text of BUFFER and BUFFER visits a protected path."
+  def check_edit!(buffer) do
+    with p when p != nil <- Eval.principal(),
+         path when is_binary(path) <- Compos.Core.Buffer.path(buffer),
+         true <- protected_path?(path) do
+      raise Eval.Error,
+        message: "#{path} says what agents may do: #{p} cannot edit it. Ask the person to change it."
+    else
+      _ -> :ok
+    end
+  end
+
   @doc "ENTRIES, a primitive map, with the writers and the local setters guarded."
   def guard(entries) do
     Map.new(entries, fn {{name, _doc} = key, fun} -> {key, wrap(name, fun)} end)
@@ -73,6 +96,16 @@ defmodule Compos.Core.Principal do
     check = fn args -> check_paths!(name, write_paths(name, args)) end
     arity(fun, check)
   end
+
+  # The primitives that say what is protected: a rule that an agent set
+  # would answer true for everything.
+  @protectors ~w(protect-names! protect-name! protect-locals! protect-local! protect-paths!)
+
+  defp wrap(name, fun) when name in @handlers,
+    do: refuse(name, fun, "sets a handler of the editor: the agent cannot replace it")
+
+  defp wrap(name, fun) when name in @protectors,
+    do: refuse(name, fun, "says what agents may do: the agent cannot change it")
 
   defp wrap("buffer-set-local!", fun) do
     fn [buf, k, v] = args, store -> call(fun, args, check_local!(buf, k, v, store)) end
@@ -92,6 +125,15 @@ defmodule Compos.Core.Principal do
 
   defp wrap(_name, fun), do: fun
 
+  defp refuse(name, fun, why) do
+    arity(fun, fn _args ->
+      case Eval.principal() do
+        nil -> true
+        p -> raise Eval.Error, message: "#{name} #{why} (#{p}). Ask the person to change it."
+      end
+    end)
+  end
+
   defp arity(fun, check) do
     case Function.info(fun, :arity) do
       {:arity, 1} -> fn args -> check.(args) && fun.(args) end
@@ -106,8 +148,8 @@ defmodule Compos.Core.Principal do
     end
   end
 
-  defp write_paths("buffer-save!", []) do
-    buf = Compos.Core.Editor.current_buffer()
+  defp write_paths("buffer-save!", args) do
+    buf = List.first(args) || Compos.Core.Editor.current_buffer()
     [buf && Compos.Core.Buffer.path(buf)]
   end
 

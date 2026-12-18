@@ -39,10 +39,19 @@
 ;; A chat never widens its own tool surface. Adding a server, naming a
 ;; preset or turning one on is the user's act: an agent that could do it
 ;; from eval-scheme would walk around every permission the chat holds.
-;; An agent's tool call runs under the edit author "agent:SLUG", which
-;; the session restores when the call ends, even when it raises.
+;; An agent's call runs under its mark (current-principal). No code in the
+;; call takes the mark off; the edit author only labels edits.
 (define (mcp--agent-eval?)
-  (let ((a (current-edit-author))) (and (string? a) (string-prefix? "agent:" a))))
+  (and (current-principal) #t))
+
+;; the definitions that an agent made: ((WHO NAME) AUTHOR) rows. An agent's
+;; call adds a row for a name that is new, and changes no row
+;; (permission-protect!, agent-permissions.scm).
+(define *mcp-made* '())
+
+(define (mcp--made-by who name)
+  (let ((row (assoc (list who name) *mcp-made*)))
+    (and row (cadr row))))
 
 ;; A chat may write the definitions: register an MCP server, define a
 ;; preset, give it a prompt. Turning one on in a chat, connecting a server,
@@ -61,11 +70,11 @@
 (define (mcp-refuse-agent-change! who exists? &optional name)
   ;; the chat that made a definition may keep working on it
   (when (and exists? (mcp--agent-eval?)
-             (not (and name (equal? (registry-lookup 'mcp-made (list who name) #f) (current-edit-author)))))
+             (not (and name (equal? (mcp--made-by who name) (current-principal)))))
     (error (string-append (symbol->string who)
                           ": a chat may define a new MCP server or preset, not change one that exists; ask the user, or pick a new name")))
   (when (and name (mcp--agent-eval?) (not exists?))
-    (registry-register! 'mcp-made (list who name) (current-edit-author))))
+    (set! *mcp-made* (cons (list (list who name) (current-principal)) *mcp-made*))))
 
 (define (mcp-register! name spec)
   (mcp-refuse-agent-change! 'mcp-register! (mcp--defined? *mcp-registry* name) (value->string name))

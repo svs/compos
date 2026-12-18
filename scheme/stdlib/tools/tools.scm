@@ -13,13 +13,20 @@
 
 (define *llm-tools* '())
 
+;; The agent that makes the call that runs now, "agent:SLUG", or #f for a
+;; person. Inside an agent's call the mark decides (current-principal): no
+;; code in the call changes it, and with-edit-author only labels edits.
+;; Before the mark, the tool runner's edit author names the agent. A global
+;; set around the tool call was shared by every lane: two parallel calls left
+;; it set, and then the user's own M-x restart-daemon read as an agent's call.
+(define (llm-tool-author)
+  (or (current-principal)
+      (let ((a (current-edit-author))) (and (string? a) (string-prefix? "agent:" a) a))))
+
 ;; The chat whose agent makes the call that runs now, or #f for a person.
-;; It reads the edit author, which the caller's process holds. A global set
-;; around the tool call was shared by every lane: two parallel calls left it
-;; set, and then the user's own M-x restart-daemon read as an agent's call.
 (define (llm-tool-buffer)
-  (let ((a (current-edit-author)))
-    (and (string? a) (string-prefix? "agent:" a)
+  (let ((a (llm-tool-author)))
+    (and a
          (let ((buf (agent-buf (substring a 6 (string-length a)))))
            (and buf (buffer-exists? buf) buf)))))
 
@@ -661,7 +668,8 @@ a command's stamp is the stamp of the procedure it binds"
          (string-append "M-x command:\n" (function-source (command-fn name))))
         (else (string-append "no function or command named "
                              (symbol->string name)))))
-(public! 'llm-tool-buffer "(llm-tool-buffer) — the chat whose agent makes the current call, by the edit author; #f for a person")
+(public! 'llm-tool-author "(llm-tool-author) — \"agent:SLUG\" of the agent that makes the current call, by its mark; #f for a person")
+(public! 'llm-tool-buffer "(llm-tool-buffer) — the chat whose agent makes the current call, by its mark; #f for a person")
 (catalog-meta! 'function "llm-tool-buffer" 'domain 'chat 'effects '(read))
 (public! 'describe-function "(describe-function 'NAME) — the Scheme source of a function or M-x command; a builtin gives its one-line doc")
 (public! 'global-names "(global-names) — every globally bound name, sorted; a builtin")

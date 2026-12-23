@@ -177,10 +177,28 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the web_click command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-web-click",
+          "markdownDescription": "Enables the web_click command without any pre-configured scope."
+        },
+        {
           "description": "Enables the web_close command without any pre-configured scope.",
           "type": "string",
           "const": "allow-web-close",
           "markdownDescription": "Enables the web_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the web_eval command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-web-eval",
+          "markdownDescription": "Enables the web_eval command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the web_eval_async command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-web-eval-async",
+          "markdownDescription": "Enables the web_eval_async command without any pre-configured scope."
         },
         {
           "description": "Enables the web_go command without any pre-configured scope.",
@@ -195,6 +213,18 @@
           "markdownDescription": "Enables the web_hide command without any pre-configured scope."
         },
         {
+          "description": "Enables the web_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-web-keys",
+          "markdownDescription": "Enables the web_keys command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the web_navigate command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-web-navigate",
+          "markdownDescription": "Enables the web_navigate command without any pre-configured scope."
+        },
+        {
           "description": "Enables the web_reset command without any pre-configured scope.",
           "type": "string",
           "const": "allow-web-reset",
@@ -207,16 +237,46 @@
           "markdownDescription": "Enables the web_set_cookies command without any pre-configured scope."
         },
         {
+          "description": "Enables the web_settle command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-web-settle",
+          "markdownDescription": "Enables the web_settle command without any pre-configured scope."
+        },
+        {
           "description": "Enables the web_show command without any pre-configured scope.",
           "type": "string",
           "const": "allow-web-show",
           "markdownDescription": "Enables the web_show command without any pre-configured scope."
         },
         {
+          "description": "Enables the web_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-web-snapshot",
+          "markdownDescription": "Enables the web_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the web_click command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-web-click",
+          "markdownDescription": "Denies the web_click command without any pre-configured scope."
+        },
+        {
           "description": "Denies the web_close command without any pre-configured scope.",
           "type": "string",
           "const": "deny-web-close",
           "markdownDescription": "Denies the web_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the web_eval command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-web-eval",
+          "markdownDescription": "Denies the web_eval command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the web_eval_async command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-web-eval-async",
+          "markdownDescription": "Denies the web_eval_async command without any pre-configured scope."
         },
         {
           "description": "Denies the web_go command without any pre-configured scope.",
@@ -231,6 +291,18 @@
           "markdownDescription": "Denies the web_hide command without any pre-configured scope."
         },
         {
+          "description": "Denies the web_keys command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-web-keys",
+          "markdownDescription": "Denies the web_keys command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the web_navigate command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-web-navigate",
+          "markdownDescription": "Denies the web_navigate command without any pre-configured scope."
+        },
+        {
           "description": "Denies the web_reset command without any pre-configured scope.",
           "type": "string",
           "const": "deny-web-reset",
@@ -243,10 +315,22 @@
           "markdownDescription": "Denies the web_set_cookies command without any pre-configured scope."
         },
         {
+          "description": "Denies the web_settle command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-web-settle",
+          "markdownDescription": "Denies the web_settle command without any pre-configured scope."
+        },
+        {
           "description": "Denies the web_show command without any pre-configured scope.",
           "type": "string",
           "const": "deny-web-show",
           "markdownDescription": "Denies the web_show command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the web_snapshot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-web-snapshot",
+          "markdownDescription": "Denies the web_snapshot command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

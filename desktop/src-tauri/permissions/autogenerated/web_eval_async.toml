@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-web-eval-async"
+description = "Enables the web_eval_async command without any pre-configured scope."
+commands.allow = ["web_eval_async"]
+
+[[permission]]
+identifier = "deny-web-eval-async"
+description = "Denies the web_eval_async command without any pre-configured scope."
+commands.deny = ["web_eval_async"]

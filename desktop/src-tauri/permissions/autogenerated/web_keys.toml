@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-web-keys"
+description = "Enables the web_keys command without any pre-configured scope."
+commands.allow = ["web_keys"]
+
+[[permission]]
+identifier = "deny-web-keys"
+description = "Denies the web_keys command without any pre-configured scope."
+commands.deny = ["web_keys"]

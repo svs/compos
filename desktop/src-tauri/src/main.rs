@@ -19,6 +19,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod drive;
+
 use std::collections::HashMap;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
@@ -191,6 +193,28 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 /// IPC, so it asks by navigating to a scheme the shell catches and cancels.
 const RELEASE_SCHEME: &str = "compos-release";
 const WEB_INIT_JS: &str = r#"
+// browser use: count the page's requests in flight, so "settled" means
+// no request pending and no DOM change for a moment (drive.rs, app.js)
+(() => {
+  const net = (window.__composNet = { n: 0, on: new Set() });
+  const tell = () => net.on.forEach((f) => f());
+  const up = () => { net.n++; tell(); };
+  const down = () => { net.n = Math.max(0, net.n - 1); tell(); };
+  const f = window.fetch;
+  if (f) window.fetch = function (...a) { up(); return f.apply(this, a).finally(down); };
+  const send = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.send = function (...a) {
+    up();
+    this.addEventListener("loadend", down, { once: true });
+    return send.apply(this, a);
+  };
+  // a page that changes its address itself (pushState) tells the waiters too
+  for (const k of ["pushState", "replaceState"]) {
+    const h = history[k];
+    history[k] = function (...a) { const r = h.apply(this, a); tell(); return r; };
+  }
+  window.addEventListener("popstate", tell);
+})();
 window.addEventListener("keydown", (e) => {
   if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "g" || e.key === "G")) {
     e.preventDefault();
@@ -205,6 +229,27 @@ fn give_back_focus<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
         let _ = main.set_focus();
         let _ = main.eval("document.getElementById('kb-sink')?.focus()");
     }
+}
+
+/// A view finished loading URL, maybe by its own navigation: remember it as
+/// the view's address, so the editor naming it does not load it again, and
+/// tell the editor page, so the buffer follows (web-native--loaded!).
+fn page_loaded<R: tauri::Runtime>(wv: &tauri::Webview<R>, url: String) {
+    let app = wv.app_handle().clone();
+    let label = wv.label().to_string();
+    app.state::<WebViews>().0.lock().unwrap().insert(label.clone(), url.clone());
+    let id = label.strip_prefix("web-").unwrap_or(&label).to_string();
+    let _ = wv.eval_with_callback("document.title", move |title| {
+        if let Some(main) = app.get_webview("main") {
+            let js = format!(
+                "window.nativeWeb && window.nativeWeb.loaded({}, {}, {})",
+                serde_json::to_string(&id).unwrap_or_default(),
+                serde_json::to_string(&url).unwrap_or_default(),
+                if title.is_empty() { "null".to_string() } else { title }
+            );
+            let _ = main.eval(js);
+        }
+    });
 }
 
 /// Show the view ID at URL over the rect X Y W H, making it the first time.
@@ -237,8 +282,17 @@ async fn web_show(
     }
     let window = app.get_window("main").ok_or("no main window")?;
     let handle = app.clone();
+    let loads = app.state::<drive::SharedLoads>().inner().clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
         .initialization_script(WEB_INIT_JS)
+        // browser use waits on this to know a page finished loading
+        .on_page_load(move |wv, payload| match payload.event() {
+            tauri::webview::PageLoadEvent::Started => loads.started(wv.label()),
+            tauri::webview::PageLoadEvent::Finished => {
+                loads.finished(wv.label());
+                page_loaded(&wv, payload.url().to_string());
+            }
+        })
         .on_navigation(move |u| {
             if u.scheme() == RELEASE_SCHEME {
                 give_back_focus(&handle);
@@ -288,9 +342,16 @@ async fn web_reset(app: tauri::AppHandle, views: tauri::State<'_, WebViews>) -> 
     Ok(())
 }
 
-/// back, forward or reload in the view ID.
+/// back, forward or reload in the view ID. Answers the load count before
+/// it, so a wait can ask for the load it starts (drive.rs web_settle).
 #[tauri::command]
-async fn web_go(app: tauri::AppHandle, id: String, action: String) -> Result<(), String> {
+async fn web_go(
+    app: tauri::AppHandle,
+    loads: tauri::State<'_, drive::SharedLoads>,
+    id: String,
+    action: String,
+) -> Result<u64, String> {
+    let seen = loads.count(&web_label(&id));
     let js = match action.as_str() {
         "back" => "history.back()",
         "forward" => "history.forward()",
@@ -299,9 +360,8 @@ async fn web_go(app: tauri::AppHandle, id: String, action: String) -> Result<(),
     };
     if let Some(view) = app.get_webview(&web_label(&id)) {
         view.eval(js).map_err(err)?;
-        view.set_focus().map_err(err)?;
     }
-    Ok(())
+    Ok(seen)
 }
 
 /// A cookie as Chrome's DevTools gives it (Network.getCookies).
@@ -361,13 +421,21 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(WebViews::default())
+        .manage(drive::SharedLoads::default())
         .invoke_handler(tauri::generate_handler![
             web_show,
             web_hide,
             web_close,
             web_reset,
             web_go,
-            web_set_cookies
+            web_set_cookies,
+            drive::web_eval,
+            drive::web_eval_async,
+            drive::web_navigate,
+            drive::web_settle,
+            drive::web_click,
+            drive::web_keys,
+            drive::web_snapshot
         ])
         // closing the window asks first: a stray Cmd-W must not drop the
         // shell. The daemon keeps running either way.
@@ -399,7 +467,8 @@ fn main() {
                 .remote(format!("{}/*", url.trim_end_matches('/')))
                 .remote("http://localhost:*/*".to_string())
                 .remote("http://127.0.0.1:*/*".to_string());
-            for cmd in ["web-show", "web-hide", "web-close", "web-reset", "web-go", "web-set-cookies"] {
+            for cmd in ["web-show", "web-hide", "web-close", "web-reset", "web-go", "web-set-cookies",
+                "web-eval", "web-eval-async", "web-navigate", "web-settle", "web-click", "web-keys", "web-snapshot"] {
                 cap = cap.permission(format!("allow-{cmd}"));
             }
             app.add_capability(cap)?;

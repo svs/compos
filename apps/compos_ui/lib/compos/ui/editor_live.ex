@@ -441,6 +441,33 @@ defmodule Compos.Ui.EditorLive do
 
   # a client-scrolled window reporting its pixel offset (S1) — a passive
   # mirror into the leaf, so refresh and restart give the place back
+  # a native view loaded a page on its own: its buffer follows it
+  def handle_event("native_web_loaded", %{"buffer" => buf, "url" => url} = p, socket)
+      when is_binary(buf) and is_binary(url) do
+    title = if is_binary(p["title"]), do: p["title"], else: ""
+
+    if fid = socket.assigns[:frame] do
+      Input.run(fid, fn ->
+        Compos.Core.Session.call_named("web-native--loaded!", [buf, url, title])
+      end)
+    end
+
+    {:noreply, socket}
+  end
+
+  # the desktop shell answered a browser-use op (native-browser-* in
+  # web.scm): hand the answer to the Scheme that asked
+  def handle_event("native_web_reply", %{"req" => req, "ok" => ok, "value" => value}, socket)
+      when is_binary(value) do
+    if fid = socket.assigns[:frame] do
+      Input.run(fid, fn ->
+        Compos.Core.Session.call_named("web-native--reply!", [req, ok == true, value])
+      end)
+    end
+
+    {:noreply, socket}
+  end
+
   def handle_event("cscroll", %{"win" => win, "top" => top}, socket) when is_integer(top) do
     with id when is_integer(id) <- safe_int(win) do
       Compos.Core.Editor.set_client_top(id, top, socket.assigns.frame)

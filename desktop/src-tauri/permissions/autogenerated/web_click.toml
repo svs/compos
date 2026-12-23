@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-web-click"
+description = "Enables the web_click command without any pre-configured scope."
+commands.allow = ["web_click"]
+
+[[permission]]
+identifier = "deny-web-click"
+description = "Denies the web_click command without any pre-configured scope."
+commands.deny = ["web_click"]

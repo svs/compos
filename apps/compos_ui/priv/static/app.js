@@ -878,8 +878,202 @@
       document.addEventListener("transitionend", sync, true);
       document.addEventListener("animationend", sync, true);
     }
+    // --- browser use -------------------------------------------------------
+    // Scheme drives a view through these ops (native-browser-* in web.scm).
+    // read numbers the page's interactive elements; click and type take a
+    // number from the last read. Clicks and keys are native events (drive.rs).
+    const READ_JS = `(() => {
+      const C = window.__compos || (window.__compos = {});
+      const sel = 'a[href],button,input,textarea,select,summary,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=menuitem],[role=option],[role=switch],[role=combobox],[role=textbox],[contenteditable=""],[contenteditable=true],[onclick],[tabindex]:not([tabindex="-1"])';
+      const els = [];
+      C.refs = {};
+      let n = 0;
+      for (const el of document.querySelectorAll(sel)) {
+        const r = el.getBoundingClientRect();
+        if (r.width < 2 || r.height < 2) continue;
+        if (r.bottom < -innerHeight || r.top > innerHeight * 3) continue;
+        const st = getComputedStyle(el);
+        if (st.visibility === 'hidden' || st.display === 'none' || +st.opacity === 0) continue;
+        const ref = ++n;
+        C.refs[ref] = el;
+        const by = el.getAttribute('aria-labelledby');
+        const byText = by ? by.split(/\\s+/).map((i) => { const t = document.getElementById(i); return t ? t.textContent : ''; }).join(' ') : '';
+        const svgTitle = el.querySelector && el.querySelector('svg title');
+        const img = el.querySelector && el.querySelector('img[alt]');
+        const name = (el.getAttribute('aria-label') || byText || el.innerText || el.value || el.placeholder ||
+                      el.title || el.alt || (svgTitle && svgTitle.textContent) || (img && img.alt) ||
+                      el.getAttribute('data-tooltip') || el.getAttribute('data-tooltip-content') ||
+                      el.name || el.id || '').trim().replace(/\\s+/g, ' ').slice(0, 100);
+        const e = { ref, tag: el.tagName.toLowerCase(), name };
+        const role = el.getAttribute('role'); if (role) e.role = role;
+        if (el.type) e.type = el.type;
+        if (el.href) e.href = el.href;
+        if (el.value && el.tagName !== 'BUTTON') e.value = String(el.value).slice(0, 100);
+        if (el.checked) e.checked = true;
+        if (el.disabled) e.disabled = true;
+        e.visible = r.top < innerHeight && r.bottom > 0;
+        els.push(e);
+      }
+      return { url: location.href, title: document.title, scroll: Math.round(scrollY),
+               height: document.documentElement.scrollHeight, viewport: innerHeight,
+               elements: els, text: (document.body ? document.body.innerText : '').slice(0, 30000) };
+    })()`;
+    const CENTER_JS = (ref) => `(() => {
+      const el = window.__compos && window.__compos.refs && window.__compos.refs[${Number(ref)}];
+      if (!el || !el.isConnected) return null;
+      el.scrollIntoView({ block: 'center', inline: 'center' });
+      const r = el.getBoundingClientRect();
+      const a = el.closest('a[href]');
+      const away = a && a.href && a.href.split('#')[0] !== location.href.split('#')[0] && !a.target;
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2, leave: away ? location.href : null };
+    })()`;
+    const SCROLL_JS = (a) => `(() => {
+      ${a.to === 'top' ? 'scrollTo(0, 0);' : a.to === 'bottom' ? 'scrollTo(0, document.documentElement.scrollHeight);'
+        : `scrollBy(0, ${Number(a.dy || 0) || Math.round(innerHeight * 0.8)});`}
+      return { scroll: Math.round(scrollY), height: document.documentElement.scrollHeight, viewport: innerHeight };
+    })()`;
+    // the page settles: no page change and no DOM change for QUIET ms, up to
+    // MAX ms. The page resolves the promise; nothing polls.
+    // LEAVE: the click was on a link elsewhere, so first the address changes
+    const SETTLE_BODY = (quiet, max, leave) => `
+      window.__composWhy = null;
+      await new Promise((done) => {
+        const net = window.__composNet || { n: 0, on: new Set() };
+        const from = ${JSON.stringify(leave || "")};
+        let t;
+        const end = (why) => {
+          obs.disconnect(); net.on.delete(arm); clearTimeout(t); clearTimeout(cap);
+          removeEventListener('pagehide', away);
+          done(why);
+        };
+        // the page is leaving for a new one: the shell waits for that load
+        const away = () => end('unloading');
+        addEventListener('pagehide', away);
+        // the quiet clock runs only while no request is in flight, and after
+        // the address left FROM when the click was a link elsewhere
+        const arm = () => {
+          clearTimeout(t);
+          if (net.n === 0 && (!from || location.href !== from)) t = setTimeout(end, ${quiet});
+        };
+        const obs = new MutationObserver(arm);
+        obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+        net.on.add(arm);
+        arm();
+        const cap = setTimeout(end, ${max});
+      }).then((why) => (window.__composWhy = why));
+      if (window.__composWhy === 'unloading') return { unloading: true };
+      return { url: location.href, title: document.title };`;
+    // an element matching SELECTOR, or the text TEXT, is on the page
+    const WAIT_BODY = (a) => `
+      const want = () => ${a.selector ? `document.querySelector(${JSON.stringify(a.selector)})`
+                                      : `(document.body && document.body.innerText.includes(${JSON.stringify(a.text || "")}))`};
+      if (want()) return true;
+      return await new Promise((done) => {
+        const obs = new MutationObserver(() => { if (want()) { obs.disconnect(); clearTimeout(cap); done(true); } });
+        obs.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+        const cap = setTimeout(() => { obs.disconnect(); done(false); }, ${Number(a.ms) || 10000});
+      });`;
+    const runIn = async (id, body, ms) => {
+      const out = await tauri.invoke("web_eval_async", { id, body, ms: ms || 30000 });
+      return out === "" || out === undefined ? null : JSON.parse(out);
+    };
+    // settle in this page; when it leaves, wait for the next page to load,
+    // then settle there
+    // CAP: how long the address may take to leave, when it should
+    const settle = async (id, leave, since, cap) => {
+      // a new load in the view ends the script (drive.rs PAGE_LEFT): that is leaving too
+      const max = cap || (leave ? 10000 : 5000);
+      const r = await runIn(id, SETTLE_BODY(300, max, leave), max + 3000).catch(() => ({ unloading: true }));
+      if (!r || !r.unloading) return r;
+      await tauri.invoke("web_settle", { id, ms: 20000, since: since === undefined ? null : since }).catch(() => null);
+      return runIn(id, SETTLE_BODY(300, 5000, null), 8000).catch(() => null);
+    };
+    const viewFor = (a) => {
+      if (a.view) return a.view;
+      if (a.buffer) {
+        for (const id of views.keys()) {
+          if (views.get(id).hook.el.dataset.buffer === a.buffer) return id;
+        }
+        throw new Error(`no native view shows ${a.buffer}`);
+      }
+      const first = views.keys().next();
+      if (first.done) throw new Error("no native view is open");
+      return first.value;
+    };
+    const evalIn = async (id, js) => {
+      const out = await tauri.invoke("web_eval", { id, js });
+      return out === "" || out === undefined ? null : JSON.parse(out);
+    };
+    const clickAt = async (id, a) => {
+      let at = { x: a.x, y: a.y };
+      if (a.ref !== undefined && a.ref !== null) {
+        at = await evalIn(id, CENTER_JS(a.ref));
+        if (!at) throw new Error(`element ${a.ref} is gone: read the page again`);
+      }
+      const since = await tauri.invoke("web_click", { id, x: at.x, y: at.y, count: a.count || 1, mods: a.mods || [] });
+      const page = await settle(id, at.leave, since);
+      return Object.assign({ x: at.x, y: at.y }, page || {});
+    };
+    // back, forward, reload: the address changes, or a new page loads
+    const go = async (id, action) => {
+      const from = action === "reload" ? null : await evalIn(id, "location.href").catch(() => null);
+      const since = await tauri.invoke("web_go", { id, action });
+      if (action === "reload") {
+        await tauri.invoke("web_settle", { id, ms: 20000, since }).catch(() => null);
+        return (await settle(id)) || true;
+      }
+      // no history that way: the address never leaves, so a short cap
+      return (await settle(id, from, since, 3000)) || true;
+    };
+    const ops = {
+      views: async () => [...views.entries()].map(([id, v]) => ({ id, buffer: v.hook.el.dataset.buffer, url: v.hook.el.dataset.url })),
+      read: async (id) => evalIn(id, READ_JS),
+      eval: async (id, a) => evalIn(id, a.js),
+      click: async (id, a) => clickAt(id, a),
+      type: async (id, a) => {
+        if (a.ref !== undefined && a.ref !== null) await clickAt(id, a);
+        if (a.clear) {
+          await tauri.invoke("web_keys", { id, key: "a", mods: ["cmd"] });
+          await tauri.invoke("web_keys", { id, key: "Backspace" });
+        }
+        await tauri.invoke("web_keys", { id, text: String(a.text || "") });
+        if (a.submit) await tauri.invoke("web_keys", { id, key: "Enter" });
+        return (await settle(id)) || true;
+      },
+      key: async (id, a) => { await tauri.invoke("web_keys", { id, key: a.key, mods: a.mods || [] }); return (await settle(id)) || true; },
+      run: async (id, a) => runIn(id, a.body, a.ms),
+      wait: async (id, a) => runIn(id, WAIT_BODY(a), (Number(a.ms) || 10000) + 2000),
+      scroll: async (id, a) => evalIn(id, SCROLL_JS(a)),
+      goto: async (id, a) => { await tauri.invoke("web_navigate", { id, url: a.url }); return (await settle(id)) || true; },
+      back: async (id) => go(id, "back"),
+      forward: async (id) => go(id, "forward"),
+      reload: async (id) => go(id, "reload"),
+      settle: async (id, a) => { await tauri.invoke("web_settle", { id, ms: a.ms || 10000 }); return true; },
+      snapshot: async (id, a) => tauri.invoke("web_snapshot", { id, path: a.path })
+    };
+    const runOp = async (msg) => {
+      if (!tauri) throw new Error("this client is not the desktop app");
+      const fn = ops[msg.op];
+      if (!fn) throw new Error(`unknown op ${msg.op}`);
+      const a = msg.args || {};
+      return fn(msg.op === "views" ? null : viewFor(a), a);
+    };
+
     return {
       native: !!tauri,
+      // one browser-use op from Scheme; REPLY gets { req, ok, value } with
+      // value as JSON text, or the error message when ok is false
+      op(msg, reply) {
+        runOp(msg).then(
+          (v) => reply({ req: msg.req, ok: true, value: JSON.stringify(v === undefined ? null : v) }),
+          (e) => reply({ req: msg.req, ok: false, value: String((e && e.message) || e) })
+        );
+      },
+      // a view loaded a page (main.rs page_loaded): the buffer follows it
+      loaded(id, url, title) {
+        const v = views.get(id);
+        if (v) v.hook.pushEvent("native_web_loaded", { buffer: v.hook.el.dataset.buffer, url, title: title || "" });
+      },
       add(hook) {
         views.set(hook.el.id, { hook, last: null });
         hook.ro = new ResizeObserver(sync);
@@ -3188,6 +3382,10 @@
         // (web-native-import-cookies!): the page passes them to the shell
         this.handleEvent("native-web-cookies", ({ json }) => {
           if (window.nativeWeb) window.nativeWeb.setCookies(JSON.parse(json));
+        });
+        // browser use: Scheme asks, the shell does it, the answer goes back
+        this.handleEvent("native-web-op", ({ json }) => {
+          if (window.nativeWeb) window.nativeWeb.op(JSON.parse(json), (r) => this.pushEvent("native_web_reply", r));
         });
 
         // this TAB's frame rides the payload as data-frame (S5,

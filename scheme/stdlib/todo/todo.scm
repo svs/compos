@@ -1883,6 +1883,8 @@
 (define (todo-agents-full?)
   (and (integer? todo-agent-max) (> todo-agent-max 0)
        (>= (length (todo-agents-busy)) todo-agent-max)))
+(public! 'todo-agents-full? "(todo-agents-full?) — #t when todo-agent-max todo chats that agents started are busy, so the next one queues")
+(catalog-meta! 'function "todo-agents-full?" 'domain 'writing 'effects '(read))
 
 (define (todo--agent-queue! id g caller)
   (unless (assoc id *todo-agent-queue*)
@@ -1895,6 +1897,8 @@
 (define (todo-agent-queue)
   "the tasks waiting for an agent slot, oldest first: (ID GROUP CALLER)"
   *todo-agent-queue*)
+(public! 'todo-agent-queue "(todo-agent-queue) — the tasks waiting for an agent slot, oldest first: (ID GROUP CALLER)")
+(catalog-meta! 'function "todo-agent-queue" 'domain 'writing 'effects '(read))
 
 (define (todo--agent-dequeue! &rest _)
   ;; start queued tasks while slots are free; a task that was closed or

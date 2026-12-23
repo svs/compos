@@ -131,6 +131,37 @@
     (check-equal! (string-contains? (decide-refusal 'denied 'edit) "(buffer-replace! BUF") #t "a denied edit names the editor call")
     (check-equal! (decide-refusal 'denied 'other) (decide-refusal 'denied) "any other denial still asks")))
 
+;; the chain, with every backend but OpenRouter out of reach
+(define (t--decide-openrouter-only thunk)
+  (with-stubs
+    (list (list 'decide-backends '(jev openrouter))
+          (list 'decide-default '((fast . jev)))
+          (list 'jev-provider-ready? (lambda (p) (eq? p 'openrouter)))
+          (list 'jev-systemone
+                (lambda (state questions &optional model provider)
+                  (list 'answers '(q (type "noul" noul 0.9) no (type "refusal" refusal "unsafe"))
+                        'usage '(input_tokens 7 output_tokens 1)
+                        'provider provider))))
+    thunk))
+
+(deftest 'decide-openrouter-answers-in-the-chain-and-for-the-fast-purpose
+  "a purpose that names jev means the hosted model, whoever serves it"
+  (lambda ()
+    (t--decide-openrouter-only
+      (lambda ()
+        (let ((qs '(q (type "noul" instructions "is it?"))))
+          (check-equal! (nth 2 (plist-get (decide "text" qs) 'usage)) 'openrouter "the chain")
+          (check-equal! (nth 2 (plist-get (decide "text" qs 'purpose 'fast) 'usage)) 'openrouter
+                        "the fast purpose"))))))
+
+(deftest 'decide-a-refusal-is-no-answer
+  "a refused question must not read as a decision"
+  (lambda ()
+    (t--decide-openrouter-only
+      (lambda ()
+        (let ((rows (plist-get (decide "text" '()) 'answers)))
+          (check-equal! (map car rows) '(q) "only the answered question"))))))
+
 ;; The boot manifest lost decide.scm once, and the permission policy then
 ;; denied every agent action on an unbound name.
 (deftest 'the-shell-gate-is-loaded-at-boot

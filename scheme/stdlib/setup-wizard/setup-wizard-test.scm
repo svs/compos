@@ -123,3 +123,55 @@
       (check-equal! (length (window-list)) 1 "one window")
       (check-true! (member (current-buffer) (list *setup-wizard-buffer* *setup-buffer*))
                    "the home page"))))
+
+;; The Decision step with an OpenRouter key and no other; SAVED collects
+;; what the step saves, and no request leaves.
+(define t--wiz-saved '())
+(define (t--wiz-decide-with backends thunk)
+  (set! t--wiz-saved '())
+  (with-stubs
+    (list (list 'decide-backends backends)
+          (list 'jev-openrouter-model "zz/decider")
+          (list 'jev-provider-ready? (lambda (p) (eq? p 'openrouter)))
+          (list 'customize-save!
+                (lambda (name value)
+                  (set! t--wiz-saved (cons (list name value) t--wiz-saved))
+                  (set-symbol-value! name value)))
+          (list 'setup-wizard-redraw! (lambda (buf) #t))
+          (list 'setup-wizard-redraw-open! (lambda () #t))
+          (list 'setup-wizard-decide-test!
+                (lambda (buf &optional b) (set! t--wiz-saved (cons (list 'tested b) t--wiz-saved)))))
+    thunk))
+
+(deftest 'the-decision-step-offers-openrouter
+  "the card shows the model, and has a button for the key and the model"
+  (lambda ()
+    (t--wiz-decide-with '(jev laya)
+      (lambda ()
+        (let ((text (t--wiz-text (setup-wizard--decide-blocks "*Setup*"))))
+          (check-contains! text "zz/decider" "the model")
+          (check-contains! text "wizard:decide-key:openrouter-api-key" "the key button")
+          (check-contains! text "wizard:decide-use:openrouter" "a ready backend that is not in use")
+          (check-contains! text "wizard:decide-model" "the model button"))))))
+
+(deftest 'a-custom-decision-model-is-saved-used-and-tested
+  "any provider/model slug works; other text changes nothing"
+  (lambda ()
+    (t--wiz-decide-with '(jev laya)
+      (lambda ()
+        (setup-wizard-decide-model-set! "*Setup*" "not-a-slug")
+        (check-equal! t--wiz-saved '() "no slash, no change")
+        (setup-wizard-decide-model-set! "*Setup*" " new/model-9 ")
+        (check-equal! t--wiz-saved
+                      '((tested openrouter)
+                        (decide-backends (openrouter jev laya))
+                        (jev-openrouter-model "new/model-9"))
+                      "saved, in use, tested")))))
+
+(deftest 'the-decision-model-list-survives-a-failed-request
+  "the known models lead, and stand alone when OpenRouter does not answer"
+  (lambda ()
+    (check-equal! (setup-wizard--decide-model-slugs #f) setup-wizard--decide-models "no reply")
+    (check-equal! (setup-wizard--decide-model-slugs
+                    '(data ((id "cloudflare/clef-2") (id "zz/new"))))
+                  (append setup-wizard--decide-models '("zz/new")) "new ones follow, once")))

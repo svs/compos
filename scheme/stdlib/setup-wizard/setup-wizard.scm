@@ -308,6 +308,7 @@
 ;; the decision model: decide asks the first backend that is ready
 (define (setup-wizard--decide-ready? b)
   (cond ((eq? b 'jev) (decide-jev-ready?))
+        ((eq? b 'openrouter) (decide-openrouter-ready?))
         ((eq? b 'laya) (and (featurep 'laya) (laya-available?)))
         (else #f)))
 
@@ -330,6 +331,16 @@
                                   (else "no key"))
                             (list (list "wizard:decide-key:typesafe-api-key"
                                         (if ready? "Change the key" "Add a key")))))
+                     ((eq? b 'openrouter)
+                      (list "OpenRouter" "Decision models from many providers, with one key"
+                            (cond ((not (boundp 'jev-openrouter-model)) "the JEV package is not installed")
+                                  (ready? (string-append "key found, model " jev-openrouter-model))
+                                  (else "no key"))
+                            (if (boundp 'jev-openrouter-model)
+                                (list (list "wizard:decide-key:openrouter-api-key"
+                                            (if ready? "Change the key" "Add a key"))
+                                      (list "wizard:decide-model" "Choose the model"))
+                                '())))
                      (else
                       (list "laya" "Answers on this machine, in a local daemon"
                             (cond ((not (featurep 'laya)) "the laya package is not installed")
@@ -358,7 +369,7 @@
         (list 'tag "div" 'class "wizard-grid"
               ;; a fixed order: Use this changes which one is in use, never
               ;; where a card stands
-              'children (map setup-wizard--decide-card '(jev laya)))
+              'children (map setup-wizard--decide-card '(jev openrouter laya)))
         (component 'wizard/nav
           (list 'back (list "wizard:back" "← Back" "p")
                 'next (list "wizard:next" "Next →" "n")))))
@@ -405,6 +416,53 @@
                 (string-append "answered in " (number->string (cadddr usage)) " ms"))
               (setup-wizard--decide-note! b 'failed "no answer; check the key, then test again"))))
       'backend b 'timeout 10)))
+
+;; Put backend B first, so decide asks it before the others.
+(define (setup-wizard-decide-use! buf b)
+  (customize-save! 'decide-backends (cons b (filter (lambda (x) (not (eq? x b))) decide-backends)))
+  (message (string-append "Setup: decisions use " (symbol->string b) " first"))
+  (setup-wizard-redraw! buf))
+
+;; B has a new key or model. A backend that decide does not ask yet comes
+;; into use, and a backend with a key is tested at once.
+(define (setup-wizard--decide-chosen! buf b)
+  (if (setup-wizard--decide-ready? b)
+      (begin
+        (unless (memq b decide-backends) (setup-wizard-decide-use! buf b))
+        (setup-wizard-decide-test! buf b))
+      (setup-wizard-redraw-open!)))
+
+;; offered first, and alone when OpenRouter does not send its list
+(define setup-wizard--decide-models
+  '("~typesafe/jev-latest" "openai/gpt-6-luna-decisions" "cloudflare/clef-2"
+    "cloudflare/clef-flash" "~perplexity/pplx-decider-latest"
+    "~perplexity/pplx-decider-flash-latest"))
+
+(define (setup-wizard--decide-model-slugs reply)
+  "The slugs to offer: the known ones, then the others in REPLY, the parsed model list or #f."
+  (let ((data (and (pair? reply) (plist-get reply 'data))))
+    (append setup-wizard--decide-models
+            (filter (lambda (id) (and (string? id) (not (member id setup-wizard--decide-models))))
+                    (map (lambda (m) (plist-get m 'id)) (if (pair? data) data '()))))))
+
+(define (setup-wizard-decide-model-set! buf slug)
+  "Save SLUG as the OpenRouter decision model, and test it when there is a key."
+  (let ((slug (string-trim slug)))
+    (if (not (string-contains? slug "/"))
+        (message "Setup: a model slug has the form provider/model")
+        (begin
+          (customize-save! 'jev-openrouter-model slug)
+          (setup-wizard--decide-chosen! buf 'openrouter)))))
+
+(define (setup-wizard-decide-model! buf)
+  "Ask which decision model OpenRouter runs: a listed one, or any slug."
+  (message "Setup: reading the OpenRouter model list...")
+  (http-get-json "https://openrouter.ai/api/v1/models?output_modalities=decisions" '(timeout 4000)
+    (lambda (reply)
+      (completing-read "Decision model (M-RET takes a slug as typed): "
+                       (setup-wizard--decide-model-slugs reply)
+                       (lambda (slug) (setup-wizard-decide-model-set! buf slug))
+                       'default jev-openrouter-model))))
 
 ;; the browser extension: Compos in the user's own Chrome
 (define (setup-wizard--browser-blocks)
@@ -910,22 +968,15 @@
     ((equal? id "wizard:ollama-pull") (setup-wizard-pull-ollama-remote!) #t)
     ((equal? id "wizard:ollama-host") (setup-wizard-ollama-host!) #t)
     ((string-prefix? "wizard:decide-use:" id)
-     (let ((d (string->symbol (substring-bytes id 18 (string-byte-length id)))))
-       (customize-save! 'decide-backends (cons d (filter (lambda (x) (not (eq? x d))) decide-backends)))
-       (message (string-append "Setup: decisions use " (symbol->string d) " first"))
-       (setup-wizard-redraw! buf))
-     #t)
+     (setup-wizard-decide-use! buf (string->symbol (substring-bytes id 18 (string-byte-length id)))) #t)
+    ((equal? id "wizard:decide-model") (setup-wizard-decide-model! buf) #t)
     ((string-prefix? "wizard:decide-test:" id)
      (setup-wizard-decide-test! buf (string->symbol (substring-bytes id 19 (string-byte-length id)))) #t)
     ;; a key that is in is tested at once, as a chosen connector is
     ((string-prefix? "wizard:decide-key:" id)
      (let* ((s (string->symbol (substring-bytes id 18 (string-byte-length id))))
-            (b 'jev))
-       (setup-ask-secret! s #f
-         (lambda ()
-           (if (setup-wizard--decide-ready? b)
-               (setup-wizard-decide-test! buf b)
-               (setup-wizard-redraw-open!)))))
+            (b (if (eq? s 'openrouter-api-key) 'openrouter 'jev)))
+       (setup-ask-secret! s #f (lambda () (setup-wizard--decide-chosen! buf b))))
      #t)
     ((equal? id "wizard:learn") (setup-open-learning-space!) #t)
     ((equal? id "wizard:connectors") (run-command "setup-wizard-connectors") #t)

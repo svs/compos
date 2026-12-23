@@ -201,6 +201,12 @@
           "markdownDescription": "Enables the web_reset command without any pre-configured scope."
         },
         {
+          "description": "Enables the web_set_cookies command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-web-set-cookies",
+          "markdownDescription": "Enables the web_set_cookies command without any pre-configured scope."
+        },
+        {
           "description": "Enables the web_show command without any pre-configured scope.",
           "type": "string",
           "const": "allow-web-show",
@@ -229,6 +235,12 @@
           "type": "string",
           "const": "deny-web-reset",
           "markdownDescription": "Denies the web_reset command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the web_set_cookies command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-web-set-cookies",
+          "markdownDescription": "Denies the web_set_cookies command without any pre-configured scope."
         },
         {
           "description": "Denies the web_show command without any pre-configured scope.",

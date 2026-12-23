@@ -2614,6 +2614,12 @@ defmodule Compos.Core.SchemeAPI do
         fn [id] ->
           length(Registry.lookup(Compos.Core.Events.registry(), {:frame, id}))
         end,
+      {"client-push!",
+       "(client-push! FRAME EVENT JSON) — send EVENT with the JSON string JSON to the clients that show FRAME; the desktop shell's page acts on native-web events. Answers the number of clients."} =>
+        fn [id, event, json] when is_binary(event) and is_binary(json) ->
+          Compos.Core.Events.push_frame(id, event, json)
+          length(Registry.lookup(Compos.Core.Events.registry(), {:frame, id}))
+        end,
       {"selected-frame", "(selected-frame) — return the current frame's id."} => fn [] ->
         Compos.Core.Frame.current() || Editor.last_active_frame()
       end,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-web-set-cookies"
+description = "Enables the web_set_cookies command without any pre-configured scope."
+commands.allow = ["web_set_cookies"]
+
+[[permission]]
+identifier = "deny-web-set-cookies"
+description = "Denies the web_set_cookies command without any pre-configured scope."
+commands.deny = ["web_set_cookies"]

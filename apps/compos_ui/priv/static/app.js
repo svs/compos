@@ -892,7 +892,18 @@
         invoke("web_close", { id: hook.el.id });
       },
       sync,
-      go(id, action) { if (tauri) invoke("web_go", { id, action }); }
+      go(id, action) { if (tauri) invoke("web_go", { id, action }); },
+      // cookies as Chrome's DevTools gives them; the shell writes them to
+      // the store every native view shares, and reloads the open views
+      setCookies(cookies) {
+        if (!tauri || !Array.isArray(cookies)) return;
+        tauri.invoke("web_set_cookies", { cookies })
+          .then((n) => {
+            console.info("native web: set", n, "cookies");
+            for (const id of views.keys()) invoke("web_go", { id, action: "reload" });
+          })
+          .catch((e) => console.warn("native web: web_set_cookies", e));
+      }
     };
   })();
 
@@ -3172,6 +3183,11 @@
         window.addEventListener("cut", this.clipH, { signal });
         this.handleEvent("clipboard", ({ text }) => {
           if (text) copyText(text);
+        });
+        // Scheme hands the desktop shell cookies for its native web views
+        // (web-native-import-cookies!): the page passes them to the shell
+        this.handleEvent("native-web-cookies", ({ json }) => {
+          if (window.nativeWeb) window.nativeWeb.setCookies(JSON.parse(json));
         });
 
         // this TAB's frame rides the payload as data-frame (S5,

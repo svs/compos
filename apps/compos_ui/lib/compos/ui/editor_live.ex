@@ -795,6 +795,10 @@ defmodule Compos.Ui.EditorLive do
     end
   end
 
+  # Scheme sent this client an event (client-push!): pass it to the page
+  def handle_info({:client_push, event, json}, socket),
+    do: {:noreply, push_event(socket, event, %{json: json})}
+
   def handle_info({:editor_change, _}, socket), do: {:noreply, socket |> drain() |> refresh()}
   def handle_info({:buffer_display, _}, socket), do: {:noreply, socket |> drain() |> refresh()}
   def handle_info({:buffer_change, _, _}, socket), do: {:noreply, socket |> drain() |> refresh()}

@@ -90,6 +90,16 @@ defmodule Compos.Core.Events do
     Registry.unregister(@registry, {:frame, id})
   end
 
+  @doc """
+  Send EVENT with PAYLOAD, a JSON string, to every client that shows frame
+  ID, as a LiveView push event. A client that does not handle EVENT drops it.
+  """
+  def push_frame(id, event, payload) when is_binary(event) and is_binary(payload) do
+    Registry.dispatch(@registry, {:frame, id}, fn entries ->
+      for {pid, _} <- entries, do: send(pid, {:client_push, event, payload})
+    end)
+  end
+
   def broadcast_frame(id) do
     Registry.dispatch(@registry, {:frame, id}, fn entries ->
       for {pid, _} <- entries, do: send(pid, {:frame_change, id})

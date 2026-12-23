@@ -304,6 +304,51 @@ async fn web_go(app: tauri::AppHandle, id: String, action: String) -> Result<(),
     Ok(())
 }
 
+/// A cookie as Chrome's DevTools gives it (Network.getCookies).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CookieIn {
+    name: String,
+    value: String,
+    domain: String,
+    path: Option<String>,
+    secure: Option<bool>,
+    http_only: Option<bool>,
+    /// seconds since the epoch; -1 or absent for a session cookie
+    expires: Option<f64>,
+    same_site: Option<String>,
+}
+
+/// Write COOKIES into the cookie store every native web view shares, so a
+/// site opens signed in as it is in Chrome. Answers how many it wrote.
+#[tauri::command]
+async fn web_set_cookies(app: tauri::AppHandle, cookies: Vec<CookieIn>) -> Result<usize, String> {
+    use tauri::webview::cookie::{time::OffsetDateTime, Cookie, SameSite};
+    let main = app.get_webview("main").ok_or("no main webview")?;
+    let mut n = 0;
+    for c in cookies {
+        let mut k = Cookie::new(c.name, c.value);
+        k.set_domain(c.domain);
+        k.set_path(c.path.unwrap_or_else(|| "/".to_string()));
+        k.set_secure(c.secure.unwrap_or(false));
+        k.set_http_only(c.http_only.unwrap_or(false));
+        if let Some(e) = c.expires.filter(|e| *e > 0.0) {
+            if let Ok(t) = OffsetDateTime::from_unix_timestamp(e as i64) {
+                k.set_expires(t);
+            }
+        }
+        match c.same_site.as_deref() {
+            Some("Strict") => k.set_same_site(SameSite::Strict),
+            Some("Lax") => k.set_same_site(SameSite::Lax),
+            Some("None") => k.set_same_site(SameSite::None),
+            _ => {}
+        }
+        main.set_cookie(k).map_err(err)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 fn main() {
     let url = daemon_url();
     let (host, port) = host_port(&url);
@@ -316,7 +361,14 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(WebViews::default())
-        .invoke_handler(tauri::generate_handler![web_show, web_hide, web_close, web_reset, web_go])
+        .invoke_handler(tauri::generate_handler![
+            web_show,
+            web_hide,
+            web_close,
+            web_reset,
+            web_go,
+            web_set_cookies
+        ])
         // closing the window asks first: a stray Cmd-W must not drop the
         // shell. The daemon keeps running either way.
         .on_window_event(|window, event| {
@@ -347,7 +399,7 @@ fn main() {
                 .remote(format!("{}/*", url.trim_end_matches('/')))
                 .remote("http://localhost:*/*".to_string())
                 .remote("http://127.0.0.1:*/*".to_string());
-            for cmd in ["web-show", "web-hide", "web-close", "web-reset", "web-go"] {
+            for cmd in ["web-show", "web-hide", "web-close", "web-reset", "web-go", "web-set-cookies"] {
                 cap = cap.permission(format!("allow-{cmd}"));
             }
             app.add_capability(cap)?;

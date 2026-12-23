@@ -302,9 +302,11 @@
     body.reading .pt { display: none !important; }
     body.reading { padding-bottom: 50vh !important; }
     #reading-sec-bar, #reading-para-bar { position: absolute; width: 2px; border-radius: 1px;
-      pointer-events: none; background: color-mix(in srgb, currentColor 30%, transparent); }
-    #reading-para-bar { background: color-mix(in srgb, currentColor 85%, transparent); }
-    .reading-poi { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 2px; }
+      pointer-events: none; background: color-mix(in srgb, currentColor 15%, transparent); }
+    #reading-para-bar { background: color-mix(in srgb, currentColor 35%, transparent); }
+    .reading-poi { background: color-mix(in srgb, currentColor 10%, transparent); border-radius: 3px;
+      box-shadow: 0 0 0 2px color-mix(in srgb, currentColor 10%, transparent);
+      text-decoration-thickness: 2px; text-decoration-color: currentColor; }
   `;
   // the keys that begin a chord: the key after one is the chord's, not ours
   const READ_PREFIX = ["C-x", "C-c", "C-h", "Escape"];

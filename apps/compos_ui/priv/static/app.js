@@ -1000,10 +1000,9 @@
       if (first.done) throw new Error("no native view is open");
       return first.value;
     };
-    const evalIn = async (id, js) => {
-      const out = await tauri.invoke("web_eval", { id, js });
-      return out === "" || out === undefined ? null : JSON.parse(out);
-    };
+    // an expression, through the async path: the plain evaluate gives no
+    // answer on some pages (LinkedIn's sign-in wall)
+    const evalIn = async (id, js) => runIn(id, `return (${js});`);
     const clickAt = async (id, a) => {
       let at = { x: a.x, y: a.y };
       if (a.ref !== undefined && a.ref !== null) {

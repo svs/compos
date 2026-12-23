@@ -231,6 +231,30 @@ fn give_back_focus<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
+static POPUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A window a web view's page asked for: its own native window, wearing the
+/// page's title, linked to its opener. Closing the sign-in page closes it.
+fn open_popup(
+    app: &tauri::AppHandle,
+    url: &tauri::Url,
+    features: tauri::webview::NewWindowFeatures,
+) -> tauri::webview::NewWindowResponse<tauri::Wry> {
+    let n = POPUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let blank: tauri::Url = "about:blank".parse().unwrap();
+    let built = tauri::WebviewWindowBuilder::new(app, format!("popup-{n}"), WebviewUrl::External(blank))
+        .window_features(features)
+        .title(url.as_str())
+        .on_document_title_changed(|w, title| {
+            let _ = w.set_title(&title);
+        })
+        .build();
+    match built {
+        Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+        Err(_) => tauri::webview::NewWindowResponse::Deny,
+    }
+}
+
 /// A view finished loading URL, maybe by its own navigation: remember it as
 /// the view's address, so the editor naming it does not load it again, and
 /// tell the editor page, so the buffer follows (web-native--loaded!).
@@ -283,8 +307,12 @@ async fn web_show(
     let window = app.get_window("main").ok_or("no main window")?;
     let handle = app.clone();
     let loads = app.state::<drive::SharedLoads>().inner().clone();
+    let popups = app.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
         .initialization_script(WEB_INIT_JS)
+        // a page's window.open (a Google sign-in, a share dialog) is a real
+        // window linked to the page, so the popup can answer its opener
+        .on_new_window(move |url, features| open_popup(&popups, &url, features))
         // browser use waits on this to know a page finished loading
         .on_page_load(move |wv, payload| match payload.event() {
             tauri::webview::PageLoadEvent::Started => loads.started(wv.label()),

@@ -391,6 +391,9 @@ async fn web_show(
         let mut map = views.0.lock().unwrap();
         if map.get(&label).map(|v| &v.0) != Some(&url) {
             view.navigate(parsed).map_err(err)?;
+            // the editor sent it to a new page: the keyboard stays with the
+            // editor. Only a click gives a web view the keyboard.
+            let _ = caller.set_focus();
             let owner = map.get(&label).map(|v| v.1.clone()).unwrap_or_else(|| caller.label().to_string());
             map.insert(label, (url, owner));
         }
@@ -436,6 +439,9 @@ async fn web_show(
         })
         .map_err(err)?;
     views.0.lock().unwrap().insert(label, (url, owner));
+    // a new child view takes the keyboard from WebKit: give it back, so
+    // an agent that opens a page takes nothing from the user
+    let _ = caller.set_focus();
     Ok(())
 }
 

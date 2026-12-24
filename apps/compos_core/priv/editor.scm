@@ -6440,6 +6440,7 @@
 ;; one a keymap makes for each key: keys run it, M-x does not list it
 (define (command-internal? name)
   (string-contains? name "--"))
+(public! 'command-internal? "(command-internal? NAME) — #t when command NAME holds --, a package's own helper that M-x does not list")
 
 (effects! '(read))
 

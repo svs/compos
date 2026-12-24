@@ -266,6 +266,24 @@ pub fn grant(app: &AppHandle, url: &str) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Every editor page in the shell. WebKit opens its context menu on
+/// Ctrl-Return, a key the editor binds (C-RET): the key has no default
+/// action, and a context menu right after it is cancelled. A right-click
+/// still opens one.
+const EDITOR_INIT_JS: &str = r#"
+(() => {
+  let ctrlReturn = 0;
+  window.addEventListener("keydown", (e) => {
+    // no default action: WebKit's is the context menu. The editor's own
+    // handlers still see the key, and none of them reads defaultPrevented.
+    if (e.key === "Enter" && e.ctrlKey) { ctrlReturn = performance.now(); e.preventDefault(); }
+  }, true);
+  window.addEventListener("contextmenu", (e) => {
+    if (performance.now() - ctrlReturn < 1000) e.preventDefault();
+  }, true);
+})();
+"#;
+
 /// Open an editor window on the daemon at URL. Without URL it is the first
 /// window: it shows the splash until the start daemon answers.
 pub fn open_window(app: &AppHandle, url: Option<&str>) -> Result<String, String> {
@@ -290,6 +308,7 @@ pub fn open_window(app: &AppHandle, url: Option<&str>) -> Result<String, String>
     });
     WebviewWindowBuilder::new(app, &label, target)
         .initialization_script(format!("window.__composSplash = {splash};"))
+        .initialization_script(EDITOR_INIT_JS)
         .title(daemon_name(app, &daemon))
         .inner_size(1280.0, 860.0)
         .min_inner_size(480.0, 320.0)

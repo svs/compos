@@ -111,6 +111,8 @@ defmodule Compos.Core.Desktop do
   @impl true
   def init(_opts) do
     Process.flag(:trap_exit, true)
+    # saving and restoring the desktop is the host's own work
+    Compos.Core.Principal.put({:system, :desktop})
     Events.subscribe_editor()
     send(self(), :watch_session)
     # A restore is owed from here until one finishes. While it is owed this

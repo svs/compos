@@ -187,7 +187,9 @@ defmodule Compos.PrincipalTest do
         ~r/Principal\.put\(st\.principal\)/,
         ~r/Principal\.put_agent\(slug\)/,
         ~r/Principal\.with\(principal, /,
-        ~r/Principal\.bind\(principal, /
+        ~r/Principal\.bind\(principal, /,
+        # host bookkeeping names its own source, a constant in the code
+        ~r/Principal\.put\(\{:system, :[a-z_]+\}\)/
       ]
 
       user_entry = ["compos_ui/lib/compos/ui/editor_live.ex", "compos_ui/lib/compos/ui/mobile_live.ex"]

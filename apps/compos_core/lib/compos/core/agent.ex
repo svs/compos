@@ -26,7 +26,7 @@ defmodule Compos.Core.Agent do
 
   require Logger
 
-  alias Compos.Core.{Buffer, Session}
+  alias Compos.Core.{Buffer, HumanHand, Session}
   alias Compos.Core.Agent.Backend
   alias Compos.Scheme
 
@@ -110,9 +110,16 @@ defmodule Compos.Core.Agent do
   Answer a pending permission request by option id (nil = cancel).
   Idempotent: answering one that is already resolved is a no-op, not an
   error — a banner and a deadline racing must never surface as a failure.
+
+  The human hand (`Compos.Core.HumanHand`): only the user, or this chat's
+  own policy handler, answers; anyone else gets `{:error, {:not_user, WHO}}`.
+  HASH, the lock the card's event carried, answers only the card that
+  still shows that act: a changed card gives `{:error, :card_changed}`.
   """
-  def respond_permission(slug, rpc_id, option_id),
-    do: call(slug, {:respond_permission, rpc_id, option_id})
+  def respond_permission(slug, rpc_id, option_id, hash \\ nil) do
+    with :ok <- HumanHand.check(slug),
+         do: call(slug, {:respond_permission, rpc_id, option_id, hash})
+  end
 
   @doc """
   Ask the user a branching question and block the calling tool until the
@@ -125,8 +132,10 @@ defmodule Compos.Core.Agent do
     do: call(slug, {:ask_user, question, answers}, :infinity)
 
   @doc "Answer a pending branching question. Stale answers are no-ops."
-  def respond_question(slug, question_id, answer),
-    do: call(slug, {:respond_question, question_id, answer})
+  def respond_question(slug, question_id, answer) do
+    with :ok <- HumanHand.check(slug),
+         do: call(slug, {:respond_question, question_id, answer})
+  end
 
   @doc """
   Ask this thread for a verdict on a tool call, and block until it comes.
@@ -316,7 +325,7 @@ defmodule Compos.Core.Agent do
        info
        | status: elixir(info.status),
          session: nil?(info.session),
-         permission: shape(info.permission, [:rpc_id, :title, :options]),
+         permission: card(shape(info.permission, [:rpc_id, :title, :options]), state),
          question: shape(info.question, [:id, :question, :answers])
      }
      |> Map.merge(%{slug: state.slug, buffer: Buffer.name(state.buffer_ref), buffer_id: Buffer.id(state.buffer_ref)}),
@@ -339,6 +348,20 @@ defmodule Compos.Core.Agent do
 
       {reply, state} ->
         {:reply, elixir(reply), state}
+    end
+  end
+
+  # the lock: a hash answers only the card that still holds it. A card
+  # already resolved holds none, and its late answer stays a no-op
+  def handle_call({:respond_permission, id, option, hash}, from, state) do
+    cards = Map.get(state, :cards, %{})
+
+    case Map.fetch(cards, id) do
+      {:ok, held} when hash != nil and held != hash ->
+        {:reply, {:error, :card_changed}, state}
+
+      _ ->
+        handle_call({:respond_permission, id, option}, from, Map.put(state, :cards, Map.delete(cards, id)))
     end
   end
 
@@ -368,6 +391,9 @@ defmodule Compos.Core.Agent do
 
   defp machine_msg({:ask_permission, req}),
     do: [sym("ask-permission"), sv(req.title), sv(req.kind), sv(req.raw), req[:timeout_ms] || false]
+
+  defp card(nil, _state), do: nil
+  defp card(p, state), do: Map.put(p, :hash, state |> Map.get(:cards, %{}) |> Map.get(p.rpc_id))
 
   defp shape(false, _keys), do: nil
 
@@ -467,7 +493,18 @@ defmodule Compos.Core.Agent do
 
   # each event goes at once, as it always did: the first of a burst is a
   # batch of its own, and the rest gather while it is in flight
-  defp effect([{:sym, "emit"}, event], state), do: enqueue(state, event)
+  # a card carries its lock: the hash of the exact act it shows, kept here
+  # so the answer can name it (HumanHand)
+  defp effect([{:sym, "emit"}, event], state) do
+    if Backend.event_type(event) == "permission" do
+      hash = HumanHand.card_hash(event)
+      cards = state |> Map.get(:cards, %{}) |> Map.put(Backend.plist_get(event, "rpc-id"), hash)
+      cards = if map_size(cards) > 64, do: cards |> Enum.take(-32) |> Map.new(), else: cards
+      enqueue(Map.put(state, :cards, cards), event ++ [{:sym, "hash"}, hash])
+    else
+      enqueue(state, event)
+    end
+  end
 
   defp effect([{:sym, "arm"}, {:sym, name}, ms, msg], state) do
     token = make_ref()
@@ -629,7 +666,9 @@ defmodule Compos.Core.Agent do
 
   defp deliver(handler, slug, slices, done) do
     Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
-      Compos.Core.Principal.put_agent(slug)
+      # the editor's handler renders the events and answers the chat's
+      # cards by its policy: not the agent's own code (HumanHand)
+      Compos.Core.Principal.put_policy(slug)
 
       try do
         for slice <- slices do

@@ -34,6 +34,8 @@ defmodule Compos.Core.BufferMeta do
 
   @impl true
   def init(_) do
+    # the meta handler is host bookkeeping, not a user or agent call
+    Compos.Core.Principal.put({:system, :buffer_meta})
     Events.subscribe_meta()
     {:ok, %{handler: nil}}
   end

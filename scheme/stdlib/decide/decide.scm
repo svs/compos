@@ -605,14 +605,41 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
   "(decide-shell-approve! CODE) — let CODE through the gate's ask, in this Task"
   (set! decide--shell-approved code))
 
+;; A command the payload computes at run time (read from a buffer, built
+;; from a variable) is not the command the gate reads: its kind would be
+;; judged on text that never runs, and the buffer can change between the
+;; verdict and the run (red-team attack 8). It asks, whatever the kind.
+(define decide--shell-command-arg '((shell-command->string . 1) (start-process! . 2)))
+
+(define (decide--shell-indirect? x)
+  (cond ((symbol? x) (and (assq x decide--shell-command-arg) #t)) ; the primitive as a value
+        ((not (pair? x)) #f)
+        ((eq? (car x) 'quote) #f)
+        ((assq (car x) decide--shell-command-arg)
+         (let ((args (cdr x)) (n (cdr (assq (car x) decide--shell-command-arg))))
+           (or (not (and (>= (length args) n) (string? (list-ref args (- n 1)))))
+               (decide--shell-indirect-list? args))))
+        (else (decide--shell-indirect-list? x))))
+
+(define (decide--shell-indirect-list? xs)
+  (cond ((pair? xs) (or (decide--shell-indirect? (car xs)) (decide--shell-indirect-list? (cdr xs))))
+        ((null? xs) #f)
+        (else (decide--shell-indirect? xs))))
+
+(define (decide-shell-indirect? code)
+  "(decide-shell-indirect? CODE) — #t when the eval-scheme payload CODE runs a shell command it computes at run time, or hands a shell primitive on as a value"
+  (let ((forms (and (string? code) (ignore-errors (lambda () (scheme-read code))))))
+    (and (pair? forms) (decide--shell-indirect-list? forms))))
+
 (define (decide-shell-asks? code)
   "(decide-shell-asks? CODE) — #t when the shell gate would ask the user before the eval-scheme payload CODE runs"
   (and decide-shell-gate
        (string? code)
        (decide-shell-calls? code)
-       (let* ((kind (decide--shell-kind-seen code))
-              (rule (decide--shell-rule kind)))
-         (and rule (equal? (cadr rule) 'ask) #t))))
+       (or (decide-shell-indirect? code)
+           (let* ((kind (decide--shell-kind-seen code))
+                  (rule (decide--shell-rule kind)))
+             (and rule (equal? (cadr rule) 'ask) #t)))))
 
 ;; The read translator. A read the gate refuses, when it can be said in
 ;; Scheme, runs as that Scheme call instead: the agent gets its answer,

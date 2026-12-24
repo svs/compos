@@ -243,7 +243,12 @@ defmodule Compos.Core.Workflow do
         events ->
           name = spec.name
           timeout = spec.timeout_ms
-          task = Task.Supervisor.async_nolink(Compos.Core.TaskSupervisor, fn -> run_batch(name, events, timeout) end)
+          principal = Map.get(spec, :principal)
+
+          task =
+            Task.Supervisor.async_nolink(Compos.Core.TaskSupervisor, fn ->
+              run_batch(name, events, timeout, principal)
+            end)
 
           run = %{
             task: task,
@@ -263,7 +268,7 @@ defmodule Compos.Core.Workflow do
   # In the task: the batch runs on the workflow's own lane. emit! and once!
   # collect in that lane process's dictionary; what they collected comes
   # back with the result, and nothing of it is written yet.
-  defp run_batch(name, events, timeout) do
+  defp run_batch(name, events, timeout, principal) do
     Lane.run(
       {:workflow, name},
       fn _from ->
@@ -277,7 +282,8 @@ defmodule Compos.Core.Workflow do
         end
       end,
       timeout + 5_000,
-      "workflow " <> name
+      "workflow " <> name,
+      principal: principal
     )
   end
 

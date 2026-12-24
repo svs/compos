@@ -11,6 +11,8 @@ defmodule Compos.Core.Principal do
   - `:user` — the human: a LiveView frame, a keystroke, a click.
   - `{:agent, slug}` — an agent chat: its MCP socket, its tool loop.
   - `{:system, source}` — hooks, cron, webhooks: no user grants.
+    `{:system, {:policy, slug}}` is the editor's handler of one chat's
+    backend events: it may answer that chat's cards by policy.
   - `:nobody` — unknown. Never defaults to `:user`.
 
   `with-edit-author` is an attribution label only: it sets
@@ -52,6 +54,14 @@ defmodule Compos.Core.Principal do
   def put_agent(slug) when is_binary(slug) and slug != "", do: put({:agent, slug})
   def put_agent(_slug), do: :ok
 
+  @doc """
+  Hold `{:system, {:policy, SLUG}}`: the editor's own handler of the chat
+  SLUG's backend events, which answers that chat's cards by its policy
+  (`Compos.Core.HumanHand`). Never an agent's own code.
+  """
+  def put_policy(slug) when is_binary(slug) and slug != "", do: put({:system, {:policy, slug}})
+  def put_policy(_slug), do: :ok
+
   @doc "Run FUN holding P, and restore what this process held before."
   def with(p, fun) when is_function(fun, 0) do
     check!(p)
@@ -91,6 +101,7 @@ defmodule Compos.Core.Principal do
   def to_text(:user), do: "user"
   def to_text(:nobody), do: "nobody"
   def to_text({:agent, slug}), do: "agent:" <> slug
+  def to_text({:system, {:policy, slug}}) when is_binary(slug), do: "system:policy:" <> slug
   def to_text({:system, source}) when is_binary(source), do: "system:" <> source
   def to_text({:system, source}) when is_atom(source), do: "system:" <> Atom.to_string(source)
   def to_text({:system, source}), do: "system:" <> inspect(source)

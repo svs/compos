@@ -53,6 +53,9 @@ defmodule Compos.Core.Workflows do
   @doc "Start the workflow SPEC names, or reconfigure it when it runs. SPEC needs :name and :listen."
   def define(%{name: name, listen: listen} = spec) when is_binary(name) and is_list(listen) do
     :ok = ensure_started()
+    # its batches run for whoever defined it, as a listener's handler does;
+    # never taken from SPEC, which is data the caller wrote
+    spec = Map.put(spec, :principal, Compos.Core.Principal.held())
 
     case Workflow.whereis(name) do
       nil ->

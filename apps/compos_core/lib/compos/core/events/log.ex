@@ -409,6 +409,10 @@ defmodule Compos.Core.Events.Log do
   def handle_info(:notify, state) do
     if Session.ready?() do
       Task.start(fn ->
+        # the log says events arrived; the handlers that read them act for
+        # the principal each listener stored
+        Compos.Core.Principal.put({:system, :events})
+
         try do
           Session.call_named(@notify_fn, [], nil, 30_000)
         catch

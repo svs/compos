@@ -63,9 +63,13 @@
   ;; ACP carries the tool call's own input beside the title; a Bash call
   ;; puts the command there. The title is the fallback, and on the direct
   ;; lane it is all there is.
-  (let* ((call (json-parse (or raw "")))
-         (input (and call (plist-get call 'rawInput)))
-         (cmd (and input (plist-get input 'command))))
+  ;; A call that carries its command at the top (the direct lane's own
+  ;; input) is read the same way: the title "Run git status" would key the
+  ;; family "run git", and an Always for git status would cover git push.
+  (let* ((call (ignore-errors (lambda () (json-parse (or raw "")))))
+         (input (and (pair? call) (plist-get call 'rawInput)))
+         (cmd (or (and (pair? input) (plist-get input 'command))
+                  (and (pair? call) (plist-get call 'command)))))
     (if (and (string? cmd) (not (equal? cmd ""))) cmd (or title ""))))
 
 (define (permission-verb text)
@@ -268,11 +272,83 @@
         (let ((start (agent-render! slug (string-append "  " line "\n") "agent-meta")))
           (agent-block-push! buf start (agent-mark slug) "meta" '()))))))
 
+;; The gates' side of the human hand. An agent's eval that reaches for a
+;; card answer, a question answer, a rule, the stance or the settings that
+;; decide what asks, or pushes a card block of its own, is refused at the
+;; door: Elixir would refuse the answer anyway (Compos.Core.HumanHand), and
+;; the rest is the user's to change in M-x permissions. A call spelled
+;; another way (eval of a built string, apply on a looked-up name) is
+;; attack 6, for the primitive doors of step 3; a quoted name, as in
+;; (describe-function 'agent-permission-respond!), only names it.
+(define permission-hand-functions
+  "^(agent-permission-respond!|agent-question-respond!|agent-answer-permission!|agent-answer-question!|child-permission-answer!|permission-respond!|permission-rule-[a-z-]*!|permission-grant-for!|permission-always-allow!|permission--answer-always!|chat-permission-mode-set!|agent-set-mode!|agent-sync-permission-mode!|agent-permission-fn!)$")
+(define permission-hand-commands "^(agent-permission-|chat-set-permission-mode|permissions?-)")
+(define permission-hand-settings "permission|sandbox|security-gate|decide-shell|call-gate")
+(define permission-hand-setters
+  '(set! customize-save! customize-set! customize-set-variable! set-default! buffer-set-local! setq))
+(define permission-hand-runners '(run-command execute-extended-command command-execute call-interactively))
+
+(define (permission--hand-sym x)
+  (cond ((symbol? x) x)
+        ((and (pair? x) (eq? (car x) 'quote) (pair? (cdr x)) (symbol? (cadr x))) (cadr x))
+        (else #f)))
+
+(define (permission--mentions-permission? x)
+  (cond ((string? x) (string-contains? x "permission"))
+        ((symbol? x) (string-contains? (symbol->string x) "permission"))
+        ((pair? x) (or (permission--mentions-permission? (car x)) (permission--mentions-permission? (cdr x))))
+        (else #f)))
+
+(define (permission--hand-form x)
+  (cond
+    ((symbol? x)
+     (let ((n (symbol->string x))) (and (re-match? permission-hand-functions n) n)))
+    ((not (pair? x)) #f)
+    ((eq? (car x) 'quote) #f)
+    ((and (memq (car x) permission-hand-runners) (pair? (cdr x)) (string? (cadr x))
+          (re-match? permission-hand-commands (cadr x)))
+     (cadr x))
+    ((and (memq (car x) permission-hand-setters)
+          (find (lambda (a)
+                  (let ((s (permission--hand-sym a)))
+                    (and s (re-match? permission-hand-settings (symbol->string s)))))
+                (let ((args (cdr x)))
+                  (if (and (pair? args) (pair? (cdr args))) (list (car args) (cadr args))
+                      (if (pair? args) (list (car args)) '())))))
+     (symbol->string (car x)))
+    ((and (eq? (car x) 'agent-block-push!) (permission--mentions-permission? (cdr x)))
+     "agent-block-push! of a card")
+    (else (permission--hand-list x))))
+
+(define (permission--hand-list xs)
+  (cond ((pair? xs) (or (permission--hand-form (car xs)) (permission--hand-list (cdr xs))))
+        ((null? xs) #f)
+        (else (permission--hand-form xs))))
+
+(define (permission-hand-hit title raw)
+  "the call of the human hand an eval-scheme payload RAW (code, or the tool call's JSON) reaches for, as text; #f when none"
+  (and (string? title) (string-contains? title "eval-scheme") (string? raw)
+       (ignore-errors
+         (lambda ()
+           (let* ((call (and (string-prefix? "{" (string-trim raw)) (json-parse raw)))
+                  (input (and (pair? call) (plist-get call 'rawInput)))
+                  (code (or (and (pair? input) (plist-get input 'code))
+                            (and (pair? call) (plist-get call 'code))
+                            raw))
+                  (forms (and (string? code) (scheme-read code))))
+             (and (pair? forms) (permission--hand-list forms)))))))
+
+(public! 'permission-hand-hit
+  "(permission-hand-hit TITLE RAW) — the call of the human hand (a card or question answer, a rule, the stance, a permission setting, a forged card) an eval-scheme payload reaches for; #f when none")
+(catalog-meta! 'function "permission-hand-hit" 'domain 'permissions 'effects '(pure))
+
 (define (permit? buf title kind raw)
     (let* ((text (string-append (or title "") " " (or kind "") " " (or raw "")))
            (profile (and buf (buffer-exists? buf)
                          (buffer-local-value 'agent-permission-profile buf))))
       (cond ((profile-denies? profile text) 'reject)
+            ;; only the user answers a card or changes what asks
+            ((permission-hand-hit title raw) 'reject)
             ;; deterministic secret and credential leak tripwire (0ms, never bypassable)
             ((and (boundp 'security-gate-secret-hit)
                   (security-gate-secret-hit title kind raw))
@@ -527,14 +603,43 @@
            (loop (cdr os) (car os)))
           (else (loop (cdr os) by-prefix)))))
 
-(define (agent-answer-permission! slug exact prefix)
-  (let ((info (agent-info slug)))
-    (let ((perm (and info (plist-get info 'permission))))
+;;; The human hand (docs/PERMISSIONS.md, Level 0 item 4). A card is
+;;; answered by the user, or by this chat's own policy as its event
+;;; arrives; Elixir refuses anyone else (Compos.Core.HumanHand), so an
+;;; agent, its tasks and timers, a child and a sibling cannot answer one.
+;;; Each card's event carries a hash of the exact act it shows. The answer
+;;; names it, so a card that changed since it was shown is refused.
+(define (permission-respond! slug rpc option hash)
+  "answer the card RPC of the chat SLUG with OPTION, locked to HASH when the card carried one"
+  (if (and (string? hash) (not (equal? hash "")))
+      (agent-permission-respond! slug rpc option hash)
+      (agent-permission-respond! slug rpc option)))
+
+;; what each card showed, by its rpc id: the lock the user's answer names
+(define (permission-note-shown! buf e)
+  (when (and buf (buffer-exists? buf) (plist-get e 'rpc-id))
+    (let ((old (or (buffer-local-value 'permission-shown buf) '())))
+      (desktop-skip! buf 'permission-shown)
+      (buffer-set-local! buf 'permission-shown
+        (cons (list (plist-get e 'rpc-id) (plist-get e 'hash))
+              (if (> (length old) 9) (list-head old 9) old))))))
+
+(define (permission-shown-hash buf rpc)
+  (let ((hit (and buf (buffer-exists? buf)
+                  (assoc rpc (or (buffer-local-value 'permission-shown buf) '())))))
+    (and hit (cadr hit))))
+
+(define (agent-answer-permission! slug exact prefix &optional card)
+  "answer the chat SLUG's pending card with the option EXACT, else the first that starts with PREFIX. CARD, a card's own event, answers that card (the policy's answer); else the pending one, locked to what the chat showed of it"
+  (let* ((info (and (not card) (agent-info slug)))
+         (perm (or card (and info (plist-get info 'permission)))))
       (if (not perm)
           (message "no pending permission")
-          (let ((opt (agent-perm-option (plist-get perm 'options) exact prefix)))
-            (agent-permission-respond! slug (plist-get perm 'rpc-id)
-              (if opt (car opt) #f))
+          (let* ((rpc (plist-get perm 'rpc-id))
+                 (hash (or (and (not card) (permission-shown-hash (agent-buf slug) rpc))
+                           (plist-get perm 'hash)))
+                 (opt (agent-perm-option (or (plist-get perm 'options) '()) exact prefix)))
+            (permission-respond! slug rpc (if opt (car opt) #f) hash)
             (when (boundp 'questions-permission-changed!)
               (questions-permission-changed! (agent-buf slug)))
             (when (string-prefix? "reject" prefix)
@@ -543,12 +648,12 @@
                                             (plist-get perm 'title) "\n")
                              "agent-meta")))
                 (agent-block-push! (agent-buf slug) start
-                  (agent-mark slug) "meta" '()))))))))
+                  (agent-mark slug) "meta" '())))))))
 
-;;; A parent chat answers for a child it spawned. It may allow, once, only a
-;;; call its own policy would run unasked, so a child is no way around the
-;;; user's rules. A child an outsider's words woke waits for the user. The
-;;; card stays in the child, and the first answer wins.
+;;; A parent chat answered for a child it spawned. The human hand ends it:
+;;; a parent is an agent, so Elixir refuses its answer like any other
+;;; agent's (red-team attack 7), and a child's card waits for the user.
+;;; The record of what the child asked stays, for M-x questions.
 (define (permission--ask-record slug rpc)
   (let ((buf (agent-buf slug)))
     (and buf (buffer-exists? buf)
@@ -576,10 +681,8 @@
 
 (define (permission-ask-ms slug name args-json)
   "how long an editor card in the chat SLUG waits: longer when its parent can answer, which takes a turn"
-  (if (ignore-errors
-        (lambda () (permission-parent-allows? slug (list 'editor #t 'call (list name args-json)))))
-      (max permission-ask-timeout-ms permission-timeout-ms)
-      permission-ask-timeout-ms))
+  ;; a parent no longer answers (the human hand), so no card waits on one
+  permission-ask-timeout-ms)
 
 (define (permission-ask-parent! slug e)
   "keep the request E of the chat SLUG, and wake the parent that may answer it"
@@ -596,19 +699,11 @@
     (desktop-skip! buf 'permission-asks)
     (buffer-set-local! buf 'permission-asks
       (cons ask (if (> (length old) 9) (list-head old 9) old)))
-    (when (permission-parent-allows? slug ask)
-      (agent-wake! (subagent-live-buffer (subagent-parent slug)) "agent"
-        (string-append
-          "your child chat " buf " needs permission: " (plist-get ask 'title)
-          "\nThe call: " (if (plist-get ask 'call)
-                             (string-append (car (plist-get ask 'call)) " " (cadr (plist-get ask 'call)))
-                             raw)
-          "\nAllow it once only if it belongs to the work you gave the child: "
-          "(child-permission-answer! " (value->string slug) " " (value->string rpc) " 'allow)"
-          "\nOr refuse it: the same call with 'deny. The user can answer first.")))))
+    ;; no parent is woken to answer: only the user answers a card
+    ask))
 
 (define (child-permission-answer! child rpc answer)
-  "(child-permission-answer! CHILD RPC-ID 'allow|'deny) — a parent chat answers, once, the permission request of a chat it spawned; it may allow only a call it could run itself without asking"
+  "(child-permission-answer! CHILD RPC-ID 'allow|'deny) — retired: a parent chat is an agent, and only the user answers a card, so Elixir refuses it (docs/PERMISSIONS.md, Level 0 item 4)"
   (let* ((caller (subagent-spawner))
          (slug (subagent-slug child))
          (info (and slug (agent-info slug)))
@@ -638,7 +733,7 @@
       answer)))
 
 (public! 'child-permission-answer!
-  "(child-permission-answer! CHILD RPC-ID 'allow|'deny) — a parent chat answers, once, the permission request of a chat it spawned; it may allow only a call it could run itself without asking")
+  "(child-permission-answer! CHILD RPC-ID 'allow|'deny) — retired: a parent chat is an agent, and only the user answers a card, so Elixir refuses it (docs/PERMISSIONS.md, Level 0 item 4)")
 (catalog-meta! 'function "child-permission-answer!" 'domain 'chat 'effects '(write))
 
 (define-command "agent-permission-allow" "Allow the pending permission request once"

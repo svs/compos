@@ -290,6 +290,9 @@ defmodule Compos.Core.Telemetry do
   def handle_info(:notify, state) do
     if Session.ready?() do
       Task.start(fn ->
+        # host bookkeeping: acts for no one's grants
+        Compos.Core.Principal.put({:system, :telemetry})
+
         try do
           Session.call_named(@notify_fn, [], nil, 5_000)
         catch

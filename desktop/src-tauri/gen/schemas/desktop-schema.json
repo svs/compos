@@ -177,6 +177,12 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the menu_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-menu-set",
+          "markdownDescription": "Enables the menu_set command without any pre-configured scope."
+        },
+        {
           "description": "Enables the web_click command without any pre-configured scope.",
           "type": "string",
           "const": "allow-web-click",
@@ -225,6 +231,12 @@
           "markdownDescription": "Enables the web_navigate command without any pre-configured scope."
         },
         {
+          "description": "Enables the web_popups command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-web-popups",
+          "markdownDescription": "Enables the web_popups command without any pre-configured scope."
+        },
+        {
           "description": "Enables the web_reset command without any pre-configured scope.",
           "type": "string",
           "const": "allow-web-reset",
@@ -253,6 +265,12 @@
           "type": "string",
           "const": "allow-web-snapshot",
           "markdownDescription": "Enables the web_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the menu_set command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-menu-set",
+          "markdownDescription": "Denies the menu_set command without any pre-configured scope."
         },
         {
           "description": "Denies the web_click command without any pre-configured scope.",
@@ -301,6 +319,12 @@
           "type": "string",
           "const": "deny-web-navigate",
           "markdownDescription": "Denies the web_navigate command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the web_popups command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-web-popups",
+          "markdownDescription": "Denies the web_popups command without any pre-configured scope."
         },
         {
           "description": "Denies the web_reset command without any pre-configured scope.",

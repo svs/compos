@@ -20,6 +20,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod drive;
+mod shell;
 
 use std::collections::HashMap;
 use std::net::{TcpStream, ToSocketAddrs};
@@ -28,8 +29,6 @@ use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::ipc::CapabilityBuilder;
-use tauri::menu::{Menu, MenuItem, Submenu};
 use tauri::{LogicalPosition, LogicalSize, Manager, WebviewBuilder, WebviewUrl};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
@@ -172,10 +171,29 @@ fn spawn_daemon() {
 // page drives it through the commands below; it measures the window and
 // sends the rect in CSS pixels, which are this window's logical pixels.
 
-/// Each live view: its label, and the URL the editor last gave it. The
-/// page navigates on its own; only a new URL from the editor moves it.
+/// Each live view: its label, then the URL the editor last gave it and the
+/// editor window that holds it. The page navigates on its own; only a new
+/// URL from the editor moves it.
 #[derive(Default)]
-struct WebViews(Mutex<HashMap<String, String>>);
+struct WebViews(Mutex<HashMap<String, (String, String)>>);
+
+/// Close the live views of the editor window OWNER: its page is gone.
+fn close_views_of(app: &tauri::AppHandle, owner: &str) {
+    let labels: Vec<String> = {
+        let views = app.state::<WebViews>();
+        let mut map = views.0.lock().unwrap();
+        let mine: Vec<String> = map.iter().filter(|(_, v)| v.1 == owner).map(|(l, _)| l.clone()).collect();
+        for l in &mine {
+            map.remove(l);
+        }
+        mine
+    };
+    for label in labels {
+        if let Some(view) = app.get_webview(&label) {
+            let _ = view.close();
+        }
+    }
+}
 
 fn web_label(id: &str) -> String {
     let clean: String = id
@@ -224,17 +242,32 @@ window.addEventListener("keydown", (e) => {
 }, true);
 "#;
 
-fn give_back_focus<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    if let Some(main) = app.get_webview("main") {
+/// The editor window OWNER takes the keyboard back from its web views.
+fn give_back_focus<R: tauri::Runtime>(app: &tauri::AppHandle<R>, owner: &str) {
+    if let Some(main) = app.get_webview(owner) {
         let _ = main.set_focus();
         let _ = main.eval("document.getElementById('kb-sink')?.focus()");
     }
 }
 
+/// What a web view and its popups call themselves: Safari's own string. The
+/// bare WKWebView string has no Version/ and Safari/ tokens, and Google
+/// takes it for an embedded app and breaks sign-in (LinkedIn's Continue
+/// with Google failed so).
+const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
 static POPUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A window a web view's page asked for: its own native window, wearing the
-/// page's title, linked to its opener. Closing the sign-in page closes it.
+/// page's title, linked to its opener. WebKit leaves window.close() to the
+/// app, which wry ignores; the page's close comes as compos-close:// instead,
+/// so a sign-in page that is done closes its window.
+const POPUP_INIT_JS: &str = r#"(() => {
+  const close = () => { location.href = "compos-close://window"; };
+  try { Object.defineProperty(window, "close", { value: close, configurable: true, writable: true }); }
+  catch (_) { window.close = close; }
+})();"#;
+
 fn open_popup(
     app: &tauri::AppHandle,
     url: &tauri::Url,
@@ -242,8 +275,26 @@ fn open_popup(
 ) -> tauri::webview::NewWindowResponse<tauri::Wry> {
     let n = POPUPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let blank: tauri::Url = "about:blank".parse().unwrap();
-    let built = tauri::WebviewWindowBuilder::new(app, format!("popup-{n}"), WebviewUrl::External(blank))
+    let label = format!("popup-{n}");
+    let closer = app.clone();
+    let own = label.clone();
+    let built = tauri::WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
         .window_features(features)
+        .user_agent(SAFARI_UA)
+        .initialization_script(POPUP_INIT_JS)
+        .on_navigation(move |u| {
+            if u.scheme() != "compos-close" {
+                return true;
+            }
+            let app = closer.clone();
+            let own = own.clone();
+            let _ = closer.run_on_main_thread(move || {
+                if let Some(w) = app.get_webview_window(&own) {
+                    let _ = w.close();
+                }
+            });
+            false
+        })
         .title(url.as_str())
         .on_document_title_changed(|w, title| {
             let _ = w.set_title(&title);
@@ -261,10 +312,16 @@ fn open_popup(
 fn page_loaded<R: tauri::Runtime>(wv: &tauri::Webview<R>, url: String) {
     let app = wv.app_handle().clone();
     let label = wv.label().to_string();
-    app.state::<WebViews>().0.lock().unwrap().insert(label.clone(), url.clone());
+    let owner = {
+        let views = app.state::<WebViews>();
+        let mut map = views.0.lock().unwrap();
+        let owner = map.get(&label).map(|v| v.1.clone()).unwrap_or_else(|| "main".to_string());
+        map.insert(label.clone(), (url.clone(), owner.clone()));
+        owner
+    };
     let id = label.strip_prefix("web-").unwrap_or(&label).to_string();
     let _ = wv.eval_with_callback("document.title", move |title| {
-        if let Some(main) = app.get_webview("main") {
+        if let Some(main) = app.get_webview(&owner) {
             let js = format!(
                 "window.nativeWeb && window.nativeWeb.loaded({}, {}, {})",
                 serde_json::to_string(&id).unwrap_or_default(),
@@ -281,6 +338,7 @@ fn page_loaded<R: tauri::Runtime>(wv: &tauri::Webview<R>, url: String) {
 #[tauri::command]
 async fn web_show(
     app: tauri::AppHandle,
+    caller: tauri::Webview,
     views: tauri::State<'_, WebViews>,
     id: String,
     url: String,
@@ -298,17 +356,21 @@ async fn web_show(
         view.set_size(size).map_err(err)?;
         view.show().map_err(err)?;
         let mut map = views.0.lock().unwrap();
-        if map.get(&label) != Some(&url) {
+        if map.get(&label).map(|v| &v.0) != Some(&url) {
             view.navigate(parsed).map_err(err)?;
-            map.insert(label, url);
+            let owner = map.get(&label).map(|v| v.1.clone()).unwrap_or_else(|| caller.label().to_string());
+            map.insert(label, (url, owner));
         }
         return Ok(());
     }
-    let window = app.get_window("main").ok_or("no main window")?;
+    let window = caller.window();
+    let owner = caller.label().to_string();
+    let focus_owner = owner.clone();
     let handle = app.clone();
     let loads = app.state::<drive::SharedLoads>().inner().clone();
     let popups = app.clone();
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
+        .user_agent(SAFARI_UA)
         .initialization_script(WEB_INIT_JS)
         // a page's window.open (a Google sign-in, a share dialog) is a real
         // window linked to the page, so the popup can answer its opener
@@ -323,14 +385,14 @@ async fn web_show(
         })
         .on_navigation(move |u| {
             if u.scheme() == RELEASE_SCHEME {
-                give_back_focus(&handle);
+                give_back_focus(&handle, &focus_owner);
                 false
             } else {
                 true
             }
         });
     window.add_child(builder, pos, size).map_err(err)?;
-    views.0.lock().unwrap().insert(label, url);
+    views.0.lock().unwrap().insert(label, (url, owner));
     Ok(())
 }
 
@@ -358,15 +420,11 @@ async fn web_close(
     Ok(())
 }
 
-/// Close every view: the editor page loaded afresh and knows none of them.
+/// Close every view of the calling window: its editor page loaded afresh
+/// and knows none of them.
 #[tauri::command]
-async fn web_reset(app: tauri::AppHandle, views: tauri::State<'_, WebViews>) -> Result<(), String> {
-    let labels: Vec<String> = views.0.lock().unwrap().drain().map(|(l, _)| l).collect();
-    for label in labels {
-        if let Some(view) = app.get_webview(&label) {
-            let _ = view.close();
-        }
-    }
+async fn web_reset(app: tauri::AppHandle, caller: tauri::Webview) -> Result<(), String> {
+    close_views_of(&app, caller.label());
     Ok(())
 }
 
@@ -410,9 +468,9 @@ struct CookieIn {
 /// Write COOKIES into the cookie store every native web view shares, so a
 /// site opens signed in as it is in Chrome. Answers how many it wrote.
 #[tauri::command]
-async fn web_set_cookies(app: tauri::AppHandle, cookies: Vec<CookieIn>) -> Result<usize, String> {
+async fn web_set_cookies(caller: tauri::Webview, cookies: Vec<CookieIn>) -> Result<usize, String> {
     use tauri::webview::cookie::{time::OffsetDateTime, Cookie, SameSite};
-    let main = app.get_webview("main").ok_or("no main webview")?;
+    let main = caller;
     let mut n = 0;
     for c in cookies {
         let mut k = Cookie::new(c.name, c.value);
@@ -448,8 +506,22 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        // an editor page that loads in the focused window gets the
+        // keyboard: without this the editor takes no key until a click
+        .on_page_load(|webview, payload| {
+            let label = webview.label().to_string();
+            if !shell::is_editor(&label) || payload.event() != tauri::webview::PageLoadEvent::Finished {
+                return;
+            }
+            let app = webview.app_handle().clone();
+            if *app.state::<shell::Shell>().focused.lock().unwrap() == label {
+                let _ = webview.window().set_focus();
+                give_back_focus(&app, &label);
+            }
+        })
         .manage(WebViews::default())
         .manage(drive::SharedLoads::default())
+        .manage(shell::Shell::new(url.clone()))
         .invoke_handler(tauri::generate_handler![
             web_show,
             web_hide,
@@ -457,7 +529,9 @@ fn main() {
             web_reset,
             web_go,
             web_set_cookies,
+            shell::menu_set,
             drive::web_eval,
+            drive::web_popups,
             drive::web_eval_async,
             drive::web_navigate,
             drive::web_settle,
@@ -465,79 +539,48 @@ fn main() {
             drive::web_keys,
             drive::web_snapshot
         ])
-        // closing the window asks first: a stray Cmd-W must not drop the
-        // shell. The daemon keeps running either way.
+        // closing an editor window asks first: a stray Cmd-W must not drop
+        // it. The daemon keeps running either way.
         .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let w = window.clone();
-                window
-                    .dialog()
-                    .message("The daemon and your buffers keep running.")
-                    .title("Close the compos window?")
-                    .parent(window)
-                    .buttons(MessageDialogButtons::OkCancelCustom(
-                        "Close".to_string(),
-                        "Cancel".to_string(),
-                    ))
-                    .show(move |close| {
-                        if close {
-                            let _ = w.destroy();
-                        }
-                    });
+            let label = window.label().to_string();
+            if !shell::is_editor(&label) {
+                return;
+            }
+            match event {
+                tauri::WindowEvent::Focused(true) => shell::focus_changed(window.app_handle(), &label),
+                tauri::WindowEvent::Destroyed => shell::window_closed(window.app_handle(), &label),
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    let w = window.clone();
+                    window
+                        .dialog()
+                        .message("The daemon and your buffers keep running.")
+                        .title("Close the compos window?")
+                        .parent(window)
+                        .buttons(MessageDialogButtons::OkCancelCustom(
+                            "Close".to_string(),
+                            "Cancel".to_string(),
+                        ))
+                        .show(move |close| {
+                            if close {
+                                let _ = w.destroy();
+                            }
+                        });
+                }
+                _ => {}
             }
         })
+        .on_menu_event(|app, event| shell::on_menu(app, event.id().as_ref()))
         .setup(move |app| {
-            // the editor page comes from the daemon, a remote origin to
-            // Tauri: grant it the web view commands, and nothing more
-            let mut cap = CapabilityBuilder::new("native-web")
-                .window("main")
-                .remote(format!("{}/*", url.trim_end_matches('/')))
-                .remote("http://localhost:*/*".to_string())
-                .remote("http://127.0.0.1:*/*".to_string());
-            for cmd in ["web-show", "web-hide", "web-close", "web-reset", "web-go", "web-set-cookies",
-                "web-eval", "web-eval-async", "web-navigate", "web-settle", "web-click", "web-keys", "web-snapshot"] {
-                cap = cap.permission(format!("allow-{cmd}"));
-            }
-            app.add_capability(cap)?;
-
-            // the default menu, plus a Shell menu with the two browser
-            // reloads: Cmd-R re-reads the page, Cmd-Shift-R first fetches
-            // the page and its scripts and styles past the cache. The
-            // editor claims no Cmd-R chord, so the accelerator reaches the
-            // menu.
-            let menu = Menu::default(app.handle())?;
-            let reload = MenuItem::with_id(app, "reload", "Reload", true, Some("CmdOrCtrl+R"))?;
-            let hard_reload = MenuItem::with_id(
-                app,
-                "hard-reload",
-                "Hard Reload",
-                true,
-                Some("CmdOrCtrl+Shift+R"),
-            )?;
-            let shell_menu = Submenu::with_items(app, "Shell", true, &[&reload, &hard_reload])?;
-            menu.append(&shell_menu)?;
-            app.set_menu(menu)?;
-            app.on_menu_event(|handle, event| {
-                // get_webview, not get_webview_window: once a web view is
-                // its child, main is a window holding several webviews
-                let Some(w) = handle.get_webview("main") else { return };
-                match event.id().as_ref() {
-                    "reload" => {
-                        let _ = w.eval("location.reload()");
-                    }
-                    "hard-reload" => {
-                        let _ = w.eval(HARD_RELOAD_JS);
-                    }
-                    _ => {}
-                }
-            });
-
             let handle = app.handle().clone();
+            shell::open_window(&handle, None)?;
+            shell::rebuild_menu(&handle)?;
+            shell::start_probes(&handle);
 
             // wait for the daemon, then send the splash window to it
             std::thread::spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(60);
+                // a dev daemon compiles before it answers: give it three minutes
+                let deadline = Instant::now() + Duration::from_secs(180);
 
                 while Instant::now() < deadline {
                     if daemon_up(&host, port) {
@@ -546,11 +589,8 @@ fn main() {
                         if let Some(w) = handle.get_webview("main") {
                             let _ = w.eval(&format!("location.replace({url:?})"));
                         }
-                        // wear the daemon's logo, so each daemon's shell
-                        // tells itself apart in the Dock and Cmd-Tab
-                        if let Some(png) = http_get(&host, port, "/logo/icon.png") {
-                            let _ = handle.run_on_main_thread(move || set_dock_icon(&png));
-                        }
+                        // the daemon's logo and name for the Dock and the menu
+                        shell::probe(&handle);
                         return;
                     }
                     std::thread::sleep(Duration::from_millis(300));

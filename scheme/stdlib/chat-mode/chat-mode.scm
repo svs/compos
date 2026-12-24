@@ -602,13 +602,10 @@
 
 (define (chat-log-file? path)
   ;; #t when PATH is a .chat file in a chat log directory: the chats of a
-  ;; group, else the legacy directory
+  ;; group, open or killed, else the legacy directory
   (let ((dir (string-join (reverse (cdr (reverse (string-split path "/")))) "/")))
     (and (string-suffix? ".chat" path)
-         (or (equal? dir (chat-log-legacy-dir))
-             (and (find (lambda (g) (equal? dir (string-append (group-home-dir g) "/chats")))
-                        (group-ids))
-                  #t)))))
+         (and (member dir (chat-log-dirs)) #t))))
 
 (define (chat-keep-log-file! c path)
   ;; a chat read back from its log goes on writing that file, not a new one,

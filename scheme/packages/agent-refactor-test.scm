@@ -144,6 +144,21 @@
             '("/tmp/zz-agent-one.chat" "/tmp/zz-agent-two.chat")
             "live and open logs stay out before the limit applies"))))))
 
+(deftest 'agent-archive-keeps-the-chats-of-a-killed-group
+  "a killed group's transcripts stay in the archive and read back as logs"
+  (lambda ()
+    (let* ((id (group-record-create! "zz-archive-gone"))
+           (dir (string-append (group-home-dir id) "/chats"))
+           (path (string-append dir "/zz-archive-gone.chat")))
+      (make-directory! dir)
+      (write-file! path "### You\nhello\n")
+      (group-record-delete! id)
+      (let ((files (chat-log-files)) (newest (chat-log-files-newest)) (log? (chat-log-file? path)))
+        (delete-file-path! path #t)
+        (check-true! (member path files) "the archive lists the transcript")
+        (check-true! (member path newest) "the newest-first archive lists it too")
+        (check-true! log? "the transcript still counts as a chat log")))))
+
 (deftest 'agent-eval-tool-title-uses-the-form-head
   "an eval-scheme call titles by the head of its code, not the tool name"
   (lambda ()

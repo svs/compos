@@ -137,3 +137,11 @@
       (check-false! (compos-menu-act! "bogus:nope") "unknown prefix returns false")
       (for-each (lambda (b) (when (buffer-known? b) (buffer-kill! b))) (list b1 b2))
       (group-record-delete! g))))
+
+(deftest 'menu-bar-tree-holds-each-title-with-its-menu
+  "the tree for the system menu bar has the titles of the bar, each with the items of its menu"
+  (lambda ()
+    (let ((tree (menu-bar-tree)))
+      (check-equal! (map car tree) (map car (menu-bar-titles)) "one row for each title, in order")
+      (check-equal! (map cadr tree) (map cadr (menu-bar-titles)) "the labels of the titles")
+      (check-equal! (caddr (assoc "file" tree)) (menu-bar-menu "file") "the items of the menu"))))

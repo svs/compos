@@ -8,16 +8,7 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "title": "compos",
-        "url": "splash.html",
-        "width": 1280,
-        "height": 860,
-        "minWidth": 480,
-        "minHeight": 320
-      }
-    ],
+    "windows": [],
     "security": {
       "csp": null
     }

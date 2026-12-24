@@ -1,7 +1,8 @@
 // The native web view's commands, named so a capability can grant them
 // to the editor page, which the daemon serves from a remote origin.
 const COMMANDS: &[&str] = &["web_show", "web_hide", "web_close", "web_reset", "web_go", "web_set_cookies",
-    "web_eval", "web_eval_async", "web_navigate", "web_settle", "web_click", "web_keys", "web_snapshot"];
+    "web_eval", "web_popups", "web_eval_async", "web_navigate", "web_settle", "web_click", "web_keys", "web_snapshot",
+    "menu_set"];
 
 fn main() {
     tauri_build::try_build(

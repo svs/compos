@@ -833,6 +833,8 @@
   // each view on its window's rect, hides it while a window or a popup
   // covers it, and closes it with the window. In a browser tab the page is
   // an iframe, as before.
+  // the desktop shell draws the menu bar as the system menu bar
+  if (window.__TAURI__ && window.__TAURI__.core) document.documentElement.classList.add("native-shell");
   window.nativeWeb = (() => {
     const tauri = window.__TAURI__ && window.__TAURI__.core;
     const views = new Map(); // host id -> { hook, last }
@@ -1026,6 +1028,8 @@
     };
     const ops = {
       views: async () => [...views.entries()].map(([id, v]) => ({ id, buffer: v.hook.el.dataset.buffer, url: v.hook.el.dataset.url })),
+      // the windows pages opened (a sign-in); drive one with 'view LABEL
+      popups: async () => (await tauri.invoke("web_popups")).map(([id, url]) => ({ id, url })),
       read: async (id) => evalIn(id, READ_JS),
       eval: async (id, a) => evalIn(id, a.js),
       click: async (id, a) => clickAt(id, a),
@@ -1055,7 +1059,7 @@
       const fn = ops[msg.op];
       if (!fn) throw new Error(`unknown op ${msg.op}`);
       const a = msg.args || {};
-      return fn(msg.op === "views" ? null : viewFor(a), a);
+      return fn(msg.op === "views" || msg.op === "popups" ? null : viewFor(a), a);
     };
 
     return {
@@ -3382,6 +3386,15 @@
         this.handleEvent("native-web-cookies", ({ json }) => {
           if (window.nativeWeb) window.nativeWeb.setCookies(JSON.parse(json));
         });
+        // the desktop shell: the page sends the menu-bar tree to the system
+        // menu bar, and a chosen item comes back here to run
+        this.handleEvent("native-menu", ({ menus }) => {
+          const tauri = window.__TAURI__ && window.__TAURI__.core;
+          if (tauri) tauri.invoke("menu_set", { menus }).catch((e) => console.warn("native menu:", e));
+        });
+        window.addEventListener("compos-native-menu", (e) => {
+          if (typeof e.detail === "string") this.pushEvent("app_menu_act", { id: e.detail });
+        }, { signal });
         // browser use: Scheme asks, the shell does it, the answer goes back
         this.handleEvent("native-web-op", ({ json }) => {
           if (window.nativeWeb) window.nativeWeb.op(JSON.parse(json), (r) => this.pushEvent("native_web_reply", r));

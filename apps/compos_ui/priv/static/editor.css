@@ -1569,6 +1569,8 @@ body.unfocused .window.active .cursor {
    plain text; the open one and the one under the pointer take the
    selection ground. */
 .ml-menubar { display: flex; align-items: stretch; flex: 0 1 auto; min-width: 0; overflow: hidden; }
+/* the desktop shell shows these menus in the system menu bar */
+html.native-shell .ml-menubar { display: none; }
 .ml-menu-title {
   display: inline-flex; align-items: center;
   padding: 0 .6em; white-space: nowrap; cursor: default;

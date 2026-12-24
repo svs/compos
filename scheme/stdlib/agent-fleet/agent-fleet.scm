@@ -382,6 +382,8 @@
   (or (not chat-list-hide-attached)
       (and (assoc "attached" (list-filters buf)) #t)
       (and (assoc "hidden" (list-filters buf)) #t)))
+(public! 'chats-show-attached? "(chats-show-attached? BUF) -- #t when chat list BUF also shows chats attached to a buffer or a task: hiding is off, or its attached or hidden filter is on")
+(catalog-meta! 'function "chats-show-attached?" 'domain 'chat 'effects '(read))
 
 (define (chats-alert-name b)
   (string-append

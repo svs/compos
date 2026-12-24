@@ -88,8 +88,11 @@ impl Loads {
 
 pub type SharedLoads = Arc<Loads>;
 
+/// ID names a web view of a window (web-N), or a popup a page opened
+/// (popup-N), which is driven by its own label.
 fn view(app: &AppHandle, id: &str) -> Result<Webview, String> {
-    app.get_webview(&crate::web_label(id))
+    let label = if id.starts_with("popup-") { id.to_string() } else { crate::web_label(id) };
+    app.get_webview(&label)
         .ok_or_else(|| format!("no native view {id}"))
 }
 
@@ -109,6 +112,17 @@ async fn on_wk<T: Send + 'static>(
     })
     .await
     .map_err(crate::err)?
+}
+
+/// The popups pages opened, still open: (label, url) each.
+#[tauri::command]
+pub async fn web_popups(app: AppHandle) -> Result<Vec<(String, String)>, String> {
+    Ok(app
+        .webviews()
+        .into_iter()
+        .filter(|(l, _)| l.starts_with("popup-"))
+        .map(|(l, w)| (l, w.url().map(|u| u.to_string()).unwrap_or_default()))
+        .collect())
 }
 
 /// Evaluate JS in view ID; answers its value as JSON text.

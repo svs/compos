@@ -442,3 +442,12 @@
 (public! 'menu-bar-leader? "(menu-bar-leader? BUF) -- #t when SPC in BUF leads the menu bar")
 (public! 'menu-bar-titles "(menu-bar-titles [BUF]) -- the menu bar's ((ID LABEL KEY) ...): groups, the global menus, then the menu of BUF's mode; KEY follows SPC")
 (public! 'menu-bar-menu "(menu-bar-menu ID [BUF]) -- the items of the menu-bar menu ID, in the tree compos-menu-items uses")
+
+;; the whole menu bar in one answer, ((ID LABEL ITEMS) ...): the desktop
+;; shell draws it as the system menu bar, which cannot ask for a menu
+;; when it opens
+(define (menu-bar-tree &optional buf)
+  (map (lambda (row) (list (car row) (cadr row) (menu-bar-menu (car row) buf)))
+       (menu-bar-titles buf)))
+
+(public! 'menu-bar-tree "(menu-bar-tree [BUF]) -- every menu-bar menu as ((ID LABEL ITEMS) ...), for the desktop shell's system menu bar")

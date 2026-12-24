@@ -1138,12 +1138,19 @@
            (filter (lambda (name) (string-suffix? ".chat" name))
                    (list-dir dir)))))
 
+;; Every folder that can hold a log. The disk names them, not the group
+;; records: a killed group leaves its folder, and its chats stay readable.
+(define (chat-log-dirs)
+  (let ((homes (string-append (compos-home) "/groups")))
+    (cons (chat-log-legacy-dir)
+          (filter file-exists?
+                  ;; list-dir names a directory with its slash
+                  (map (lambda (name) (string-append homes "/" name "chats"))
+                       (filter (lambda (name) (string-suffix? "/" name))
+                               (if (file-exists? homes) (list-dir homes) '())))))))
+
 (define (chat-log-files)
-  (apply append
-    (map chat-log-files-in
-         (cons (chat-log-legacy-dir)
-               (map (lambda (g) (string-append (group-home-dir g) "/chats"))
-                    (group-ids))))))
+  (apply append (map chat-log-files-in (chat-log-dirs))))
 
 (effects! '(read))
 (public! 'chat-log-files
@@ -1158,8 +1165,7 @@
   ;; cost ~30 ms on each draw of the chat list, so the answer is kept until
   ;; a folder's own date moves: that is a log added or removed. A log an
   ;; open chat appends to keeps its old place here until then.
-  (let* ((dirs (cons (chat-log-legacy-dir)
-                     (map (lambda (g) (string-append (group-home-dir g) "/chats")) (group-ids))))
+  (let* ((dirs (chat-log-dirs))
          (key (map (lambda (d) (list d (and (file-exists? d) (file-mtime d)))) dirs)))
     (if (and *chat-log-files-newest* (equal? (car *chat-log-files-newest*) key))
         (cadr *chat-log-files-newest*)

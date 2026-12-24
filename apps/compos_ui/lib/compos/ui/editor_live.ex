@@ -80,6 +80,7 @@ defmodule Compos.Ui.EditorLive do
           tabs: @no_tabs,
           tabs_key: nil,
           app_menu: nil,
+          native_shell: get_connect_params(socket)["native_web"] == true,
           wk_timer: nil,
           wk_shown: false,
           wk_pending: [],
@@ -396,7 +397,8 @@ defmodule Compos.Ui.EditorLive do
       Compos.Core.Session.call_named("compos-menu-act!", [id])
     end)
 
-    {:noreply, socket |> assign(app_menu: nil, menu_open: nil) |> drain() |> refresh()}
+    # a native menu item can change what the menus hold: send them again
+    {:noreply, socket |> assign(app_menu: nil, menu_open: nil, native_menu_key: nil) |> drain() |> refresh()}
   end
 
   def handle_event("notice_click", %{"seq" => seq}, socket) when is_binary(seq) do
@@ -1015,6 +1017,7 @@ defmodule Compos.Ui.EditorLive do
       )
       |> menu_bar_request(state)
       |> menu_bar_leading(state)
+      |> native_menu(state)
 
     # a command left text for this client's OS clipboard (copy-buffer-link)
     socket =
@@ -2061,6 +2064,37 @@ defmodule Compos.Ui.EditorLive do
     )
   rescue
     _ -> assign(socket, menu_armed: false, menu_leading: false)
+  end
+
+  # In the desktop shell the menu bar is the system menu bar. The system
+  # menu cannot ask for its items when it opens, so the page gets the whole
+  # tree again when the selected buffer or the groups change.
+  defp native_menu(socket, state) do
+    key = {active_buffer(state), socket.assigns[:tabs_key]}
+
+    cond do
+      not Map.get(socket.assigns, :native_shell, false) -> socket
+      key == Map.get(socket.assigns, :native_menu_key) -> socket
+      true ->
+        socket
+        |> assign(native_menu_key: key)
+        |> push_event("native-menu", %{menus: fetch_menu_tree(socket.assigns[:frame], elem(key, 0))})
+    end
+  end
+
+  defp fetch_menu_tree(nil, _buf), do: []
+
+  defp fetch_menu_tree(fid, buf) do
+    case Input.run(fid, fn -> Compos.Core.Session.call_named("menu-bar-tree", [buf]) end) do
+      {:ok, rows} when is_list(rows) ->
+        for [id, label, items] <- rows,
+            do: %{id: to_string(id), label: to_string(label), items: parse_menu_items(items)}
+
+      _ ->
+        []
+    end
+  rescue
+    _ -> []
   end
 
   defp fetch_menu_bar_menu(nil, _id, _buf), do: nil

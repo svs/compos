@@ -1622,6 +1622,8 @@
   "(subagent-parent CHAT) -> the durable slug of the chat that spawned CHAT, or #f; CHAT is a buffer name or a slug")
 (public! 'subagent-children
   "(subagent-children CHAT) -> the slugs of the chats CHAT spawned, newest last")
+(public! 'subagent-slot-of
+  "(subagent-slot-of SLUG) -> (GROUP SLOT) for the slot of the chats SLUG spawned, or #f; SLUG is an agent slug")
 (public! 'subagent-gone?
   "(subagent-gone? CHAT) -> #t when CHAT spawned children and CHAT itself has been killed")
 (public! 'subagent-record!
@@ -1630,6 +1632,7 @@
   "(subagent-cache-rebuild! CHAT) - put CHAT's subagent-parent and subagent-children locals back from the store")
 (catalog-meta! 'function "subagent-parent" 'domain 'chat 'effects '(read))
 (catalog-meta! 'function "subagent-children" 'domain 'chat 'effects '(read))
+(catalog-meta! 'function "subagent-slot-of" 'domain 'chat 'effects '(read))
 (catalog-meta! 'function "subagent-gone?" 'domain 'chat 'effects '(read))
 (catalog-meta! 'function "subagent-record!" 'domain 'chat 'effects '(write))
 (catalog-meta! 'function "subagent-cache-rebuild!" 'domain 'chat 'effects '(write))

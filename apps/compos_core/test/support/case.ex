@@ -104,10 +104,12 @@ defmodule Compos.TestHelpers do
   end
 
   @doc "Press one key or a list of keys through KeyDispatch, the path the GUI takes."
-  def press(keys), do: Enum.each(List.wrap(keys), &KeyDispatch.handle_key/1)
+  # a key press is the user's, as a connected frame's is (Compos.Core.HumanHand)
+  def press(keys), do: Compos.Core.Principal.with(:user, fn -> Enum.each(List.wrap(keys), &KeyDispatch.handle_key/1) end)
 
   @doc "Press the keys on FRAME."
-  def press(frame, keys), do: Enum.each(List.wrap(keys), &KeyDispatch.handle_key(frame, &1))
+  def press(frame, keys),
+    do: Compos.Core.Principal.with(:user, fn -> Enum.each(List.wrap(keys), &KeyDispatch.handle_key(frame, &1)) end)
 
   @doc "Type a string, one self-inserting key per grapheme."
   def type(text), do: text |> String.graphemes() |> press()

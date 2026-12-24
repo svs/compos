@@ -180,8 +180,8 @@ defmodule Compos.PermissionTest do
       assert eventually(fn -> match?(%{status: :needs_attention}, Agent.info(slug_of("*chat:a1*"))) end)
 
       # answering twice: the second is silently ignored, not an error
-      assert :ok = Agent.respond_permission(slug_of("*chat:a1*"), 5, "ok")
-      assert :ok = Agent.respond_permission(slug_of("*chat:a1*"), 5, "ok")
+      assert :ok = Compos.Core.Principal.with(:user, fn -> Agent.respond_permission(slug_of("*chat:a1*"), 5, "ok") end)
+      assert :ok = Compos.Core.Principal.with(:user, fn -> Agent.respond_permission(slug_of("*chat:a1*"), 5, "ok") end)
       assert eventually(fn -> Buffer.text("*chat:a1*") =~ "after" end)
 
       # a fresh request, then kill the thread: the backend is answered

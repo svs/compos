@@ -186,6 +186,8 @@ defmodule Compos.PrincipalTest do
         ~r/Principal\.put\(principal\)/,
         ~r/Principal\.put\(st\.principal\)/,
         ~r/Principal\.put_agent\(slug\)/,
+        # an agent's event handler: the editor's policy hand for that chat
+        ~r/Principal\.put_policy\(slug\)/,
         ~r/Principal\.with\(principal, /,
         ~r/Principal\.bind\(principal, /,
         # host bookkeeping names its own source, a constant in the code
@@ -199,7 +201,7 @@ defmodule Compos.PrincipalTest do
         for file <- Path.wildcard(Path.join(apps, "*/lib/**/*.ex")),
             not String.ends_with?(file, "core/principal.ex"),
             {line, n} <- file |> File.read!() |> String.split("\n") |> Enum.with_index(1),
-            line =~ ~r/Principal\.(put|with|bind|put_agent)\(/,
+            line =~ ~r/Principal\.(put|with|bind|put_agent|put_policy)\(/,
             not Enum.any?(allowed, &(line =~ &1)),
             not (line =~ "Principal.put(:user)" and Enum.any?(user_entry, &String.ends_with?(file, &1))),
             do: "#{Path.relative_to(file, apps)}:#{n}: #{String.trim(line)}"

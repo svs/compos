@@ -87,7 +87,7 @@ defmodule Compos.SteeringTest do
 
     # the turn ends; the queue pops in order and the texts become normal
     # user lines — nothing stays queued
-    assert Agent.respond_permission(slug, 3, "opt-allow") == :ok
+    assert Compos.Core.Principal.with(:user, fn -> Agent.respond_permission(slug, 3, "opt-allow") end) == :ok
     assert eventually(fn -> queued_texts(buf) == [] end)
     assert eventually(fn -> match?(%{status: :idle, queued: 0}, Agent.info(slug)) end)
     assert Buffer.text(buf) =~ ">>> you: steer me please"

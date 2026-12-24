@@ -200,24 +200,26 @@
           (set! security-gate-on-error saved-error)
           (buffer-kill! buf))))))
 
-;;; --- a parent answers for its child --------------------------------------------
+;;; --- the human hand ------------------------------------------------------------
+;;; Only the user answers a card (Elixir refuses anyone else: HumanHand,
+;;; tested in human_hand_test.exs). Here: no parent is woken to answer for a
+;;; child, an answer names the lock of the card it answers, and the gates
+;;; refuse an agent's eval that reaches for the hand.
 
-(define (t--pm-family verdict options thunk)
+(define (t--pm-family options thunk)
   (let ((child "*zz-pm-child*") (parent "*zz-pm-parent*") (wakes '()) (replies '())
         (saved (map (lambda (n) (list n (symbol-value n)))
-                    '(agent-buf agent-info subagent-parent subagent-live-buffer subagent-slug permit?
+                    '(agent-buf agent-info subagent-parent subagent-live-buffer
                       agent-wake! agent-permission-respond! agent-render! agent-block-push! agent-mark))))
     (test-buffer! child "")
     (test-buffer! parent "")
     (for-each (lambda (b) (set-symbol-value! (car b) (cadr b)))
       (list (list 'agent-buf (lambda (s) (cond ((equal? s "zz-kid") child) ((equal? s "zz-mum") parent) (else #f))))
-            (list 'agent-info (lambda (s) (list 'permission (list 'rpc-id 7 'title "zz-call" 'options options))))
+            (list 'agent-info (lambda (s) (list 'permission (list 'rpc-id 7 'title "zz-call" 'options options 'hash "h-now"))))
             (list 'subagent-parent (lambda (s) (and (equal? s "zz-kid") "zz-mum")))
             (list 'subagent-live-buffer (lambda (s) (if (equal? s "zz-mum") parent child)))
-            (list 'subagent-slug (lambda (s) s))
-            (list 'permit? (lambda (buf title kind raw) (if (equal? buf parent) verdict 'ask)))
             (list 'agent-wake! (lambda (buf source text) (set! wakes (cons (list buf text) wakes))))
-            (list 'agent-permission-respond! (lambda (s rpc opt) (set! replies (cons (list s rpc opt) replies))))
+            (list 'agent-permission-respond! (lambda (s rpc opt . hash) (set! replies (cons (append (list s rpc opt) hash) replies))))
             (list 'agent-render! (lambda (s text face) 0))
             (list 'agent-block-push! (lambda (buf start end kind data) #t))
             (list 'agent-mark (lambda (s) 0))))
@@ -228,46 +230,62 @@
       (check-equal! out 'ran "the family ran to its end"))))
 
 (define t--pm-options '(("a" "Always" "allow_always") ("o" "Once" "allow_once") ("n" "No" "reject_once")))
-(define t--pm-event '(type permission rpc-id 7 title "zz-call" kind "zz-kind" raw "{}"))
+(define t--pm-event '(type permission rpc-id 7 title "zz-call" kind "zz-kind" raw "{}" hash "h-shown"))
 
-(define (t--pm-answer who answer)
-  (ignore-errors
-    (lambda () (with-edit-author (string-append "agent:" who)
-                 (lambda () (child-permission-answer! "zz-kid" 7 answer))))))
-
-(deftest 'a-parent-allows-once-what-it-could-run-itself
-  "the parent is woken with the call, and its answer takes the once option"
+(deftest 'a-childs-card-wakes-no-parent
+  "the request is kept for the user, and no parent is asked to answer it"
   (lambda ()
-    (t--pm-family 'allow-always t--pm-options
+    (t--pm-family t--pm-options
       (lambda (child parent seen)
         (permission-ask-parent! "zz-kid" t--pm-event)
-        (check-equal! (map car (car (seen))) (list parent) "the parent hears the request")
-        (check-false! (t--pm-answer "zz-other" 'allow) "another chat is refused")
-        (check-false! (t--pm-answer "zz-kid" 'allow) "and so is the child itself")
-        (check-equal! (cadr (seen)) '() "neither answered")
-        (check-equal! (t--pm-answer "zz-mum" 'allow) 'allow "the parent answers")
-        (check-equal! (cadr (seen)) '(("zz-kid" 7 "o")) "once, never always")))))
+        (check-equal! (car (seen)) '() "no parent is woken")
+        (check-equal! (plist-get (car (buffer-local-value 'permission-asks child)) 'rpc-id) 7
+                      "the request is kept"))))))
 
-(deftest 'a-parent-cannot-allow-what-it-must-ask-for
-  "the user's rules hold through a child; the parent may still refuse"
+(deftest 'an-answer-names-the-lock-of-the-card-it-answers
+  "the user's answer carries the hash the chat showed; the policy's, the hash of its own event"
   (lambda ()
-    (t--pm-family 'ask t--pm-options
+    (t--pm-family t--pm-options
       (lambda (child parent seen)
-        (permission-ask-parent! "zz-kid" t--pm-event)
-        (check-equal! (car (seen)) '() "the parent is not woken")
-        (check-false! (t--pm-answer "zz-mum" 'allow) "and cannot allow")
-        (check-equal! (cadr (seen)) '() "nothing was answered")
-        (check-equal! (t--pm-answer "zz-mum" 'deny) 'deny "it can deny")
-        (check-equal! (cadr (seen)) '(("zz-kid" 7 "n")) "with the once option")))))
+        ;; nothing shown yet: the pending card's own lock
+        (agent-answer-permission! "zz-kid" "allow_once" "allow")
+        (check-equal! (car (cadr (seen))) '("zz-kid" 7 "o" "h-now") "the pending card's lock")
+        ;; the chat showed the card: the lock it showed, so a changed card is refused
+        (permission-note-shown! child t--pm-event)
+        (agent-answer-permission! "zz-kid" "reject_once" "reject")
+        (check-equal! (car (cadr (seen))) '("zz-kid" 7 "n" "h-shown") "the lock it showed")
+        ;; the policy answers the card it was given
+        (agent-answer-permission! "zz-kid" "allow_always" "allow"
+          (list 'rpc-id 9 'options t--pm-options 'hash "h-ev" 'title "zz"))
+        (check-equal! (car (cadr (seen))) '("zz-kid" 9 "a" "h-ev") "the policy's own card")
+        ;; a card with no lock (a thread from before it) answers as before
+        (agent-answer-permission! "zz-kid" "allow_once" "allow" (list 'rpc-id 3 'options t--pm-options))
+        (check-equal! (car (cadr (seen))) '("zz-kid" 3 "o") "no lock, no hash")))))
 
-(deftest 'a-parent-cannot-grant-always-for-a-child
-  "a request with no once option stays with the user"
+(deftest 'the-gates-refuse-an-eval-that-reaches-for-the-human-hand
+  "a card or question answer, a rule, the stance, a permission setting or a forged card is refused; a quoted name is not a call"
   (lambda ()
-    (t--pm-family 'allow-always '(("a" "Always" "allow_always"))
-      (lambda (child parent seen)
-        (permission-ask-parent! "zz-kid" t--pm-event)
-        (check-false! (t--pm-answer "zz-mum" 'allow) "always is the user's answer")
-        (check-equal! (cadr (seen)) '() "nothing was granted")))))
+    (for-each
+      (lambda (code)
+        (check-true! (and (permission-hand-hit "eval-scheme" code) #t) code)
+        (check-equal! (permit? #f "eval-scheme" "tool" code) 'reject (string-append "permit? " code)))
+      (list "(agent-permission-respond! \"zz\" 7 \"allow_always\")"
+            "(agent-question-respond! \"zz\" 7 \"yes\")"
+            "(task-spawn (lambda () (agent-answer-permission! \"zz\" \"allow_once\" \"allow\")))"
+            "(run-command \"agent-permission-allow\")"
+            "(permission-rule-add! '(function \"smtp-send!\") 'global 'allow)"
+            "(chat-permission-mode-set! \"*zz*\" 'auto)"
+            "(customize-save! 'agent-sandbox #f)"
+            "(set! *permission-default-mode* 'auto)"
+            "(map agent-permission-respond! xs)"
+            "(agent-block-push! \"zz\" '(type permission rpc-id 7))"))
+    (for-each
+      (lambda (code) (check-false! (permission-hand-hit "eval-scheme" code) code))
+      (list "(describe-function 'agent-permission-respond!)"
+            "(buffer-replace! \"b\" \"agent-permission-respond!\" \"x\")"
+            "(agent-block-push! buf 0 4 \"meta\" '())"
+            "(+ 1 2)"))
+    (check-false! (permission-hand-hit "Read" "(agent-permission-respond! 1 2 3)") "only an eval is read as code")))
 
 (deftest 'security-gate-preserves-human-intent-exempts-local-dev-and-extracts-sink-target
   "listener wakes never evict human prompts, chat-record fallback works, local dev commands stay fast-path, jj adds no taint, and sink target extracts the inner call"

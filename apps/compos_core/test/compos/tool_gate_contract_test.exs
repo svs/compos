@@ -96,7 +96,7 @@ defmodule Compos.ToolGateContractTest do
     start_turn("eval-scheme", @mark)
 
     {slug, id} = pending_permission()
-    assert :ok = Agent.respond_permission(slug, id, "deny")
+    assert :ok = as_user(fn -> Agent.respond_permission(slug, id, "deny") end)
 
     assert {"permission denied: denied", true} = tool_result()
     assert eval!("zz-gate-ran") == "no"
@@ -107,12 +107,15 @@ defmodule Compos.ToolGateContractTest do
     start_turn("eval-scheme", @mark)
 
     {slug, id} = pending_permission()
-    assert :ok = Agent.respond_permission(slug, id, "allow")
+    assert :ok = as_user(fn -> Agent.respond_permission(slug, id, "allow") end)
 
     # the gate let it through to the tool: no denial reached the model
     assert {result, false} = tool_result()
     refute result =~ "permission denied"
   end
+
+  # a card is the user's to answer (Compos.Core.HumanHand)
+  defp as_user(fun), do: Compos.Core.Principal.with(:user, fun)
 
   # 15 s: a killed chat's last events can hold the next chat's lane for seconds
   defp pending_permission(tries \\ 300) do
@@ -147,7 +150,7 @@ defmodule Compos.ToolGateContractTest do
 
     {slug, id} = pending_permission()
     assert eval!("zz-gate-ran") == "no"
-    assert :ok = Agent.respond_permission(slug, id, "deny")
+    assert :ok = as_user(fn -> Agent.respond_permission(slug, id, "deny") end)
 
     assert {"permission denied: denied", true} = tool_result()
     assert eval!("zz-gate-ran") == "no"

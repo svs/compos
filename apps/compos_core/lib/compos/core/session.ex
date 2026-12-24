@@ -1563,13 +1563,24 @@ defmodule Compos.Core.Session do
             {:error, _} -> false
           end
         end,
+      # the human hand: the user, or the chat's own policy handler, answers;
+      # an agent, its tasks and timers, and any other chat are refused in
+      # Elixir (HumanHand). HASH locks the answer to the card it was given for.
       {"agent-permission-respond!",
-       "(agent-permission-respond! SLUG RPC-ID OPTION-ID) — answer a pending permission request."} =>
-        fn [slug, rpc_id, option_id] ->
+       "(agent-permission-respond! SLUG RPC-ID OPTION-ID [HASH]) — answer a pending permission request; only the user (or the chat's own policy) may, and HASH answers only the card that still shows that act."} =>
+        fn [slug, rpc_id, option_id | rest] ->
           option = if option_id in [false, :void], do: nil, else: s(option_id)
 
-          case Compos.Core.Agent.respond_permission(s(slug), rpc_id, option) do
+          hash =
+            case rest do
+              [h] when is_binary(h) and h != "" -> h
+              _ -> nil
+            end
+
+          case Compos.Core.Agent.respond_permission(s(slug), rpc_id, option, hash) do
             :ok -> :void
+            {:error, {:not_user, who}} -> raise_scheme("agent-permission-respond!: only the user answers a card, not " <> who)
+            {:error, :card_changed} -> raise_scheme("agent-permission-respond!: the card changed since it was shown; look at it again")
             {:error, r} -> raise_scheme("agent-permission-respond!: #{inspect(r)}")
           end
         end,
@@ -1605,6 +1616,7 @@ defmodule Compos.Core.Session do
                                                                                                 ] ->
         case Compos.Core.Agent.respond_question(s(slug), question_id, to_string(answer)) do
           :ok -> :void
+          {:error, {:not_user, who}} -> raise_scheme("agent-question-respond!: only the user answers a question, not " <> who)
           {:error, r} -> raise_scheme("agent-question-respond!: #{inspect(r)}")
         end
       end,
@@ -1671,7 +1683,10 @@ defmodule Compos.Core.Session do
                       {:sym, "title"},
                       p.title,
                       {:sym, "options"},
-                      Enum.map(p.options, fn {oid, name, kind} -> [oid, name, kind] end)
+                      Enum.map(p.options, fn {oid, name, kind} -> [oid, name, kind] end),
+                      # the card's lock (HumanHand): #f on a thread from before it
+                      {:sym, "hash"},
+                      Map.get(p, :hash) || false
                     ]
                 end
 

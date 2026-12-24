@@ -317,12 +317,14 @@
               (apply-verdict!
                 (lambda (v reason)
                   (cond
+                    ;; the policy answers this card, E, by its own lock: this
+                    ;; handler holds the chat's policy hand (HumanHand)
                     ((equal? v 'allow)
-                     (agent-answer-permission! slug "allow_once" "allow"))
+                     (agent-answer-permission! slug "allow_once" "allow" e))
                     ((equal? v 'allow-always)
-                     (agent-answer-permission! slug "allow_always" "allow"))
+                     (agent-answer-permission! slug "allow_always" "allow" e))
                     ((member v '(reject deny))
-                     (agent-answer-permission! slug "reject_once" "reject")
+                     (agent-answer-permission! slug "reject_once" "reject" e)
                      (cond
                        ((and (string? reason) (not (equal? reason "")))
                         (let ((start (agent-render! slug
@@ -340,6 +342,7 @@
                     ;; same answer C-c C-y or C-c C-n would give
                     ((buffer-relation buf 'inline)
                      (buffer-set-local! buf 'permission-asked (list title kind raw))
+                     (permission-note-shown! buf e)
                      (y-or-n (string-append "Allow " title "?")
                        (lambda () (agent-answer-permission! slug "allow_always" "allow"))
                        (lambda () (agent-answer-permission! slug "reject_once" "reject"))))
@@ -350,6 +353,8 @@
                       ;; writes its rule where its call waits (mcp-proxy--grant!).
                       (buffer-set-local! buf 'permission-asked (list title kind raw))
                       (buffer-set-local! buf 'permission-asked-editor (and (plist-get e 'editor) #t))
+                      ;; the lock the user's answer names: what this card showed
+                      (permission-note-shown! buf e)
                       ;; only a real ask waits on the user — an auto-answered
                       ;; request must never claim it
                       (chat-activity! buf "needs permission")

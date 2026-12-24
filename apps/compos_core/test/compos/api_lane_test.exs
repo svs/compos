@@ -253,7 +253,7 @@ defmodule Compos.ApiLaneTest do
            end)
 
     %{question: %{id: id}} = Agent.info(slug_of("*chat:a1*"))
-    assert :ok = Agent.respond_question(slug_of("*chat:a1*"), id, "No")
+    assert :ok = Compos.Core.Principal.with(:user, fn -> Agent.respond_question(slug_of("*chat:a1*"), id, "No") end)
 
     assert_receive {:ask_resumed, messages}, 2_000
     assert inspect(messages) =~ "No"

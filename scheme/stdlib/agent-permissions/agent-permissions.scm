@@ -650,46 +650,20 @@
                 (agent-block-push! (agent-buf slug) start
                   (agent-mark slug) "meta" '())))))))
 
-;;; A parent chat answered for a child it spawned. The human hand ends it:
-;;; a parent is an agent, so Elixir refuses its answer like any other
-;;; agent's (red-team attack 7), and a child's card waits for the user.
-;;; The record of what the child asked stays, for M-x questions.
-(define (permission--ask-record slug rpc)
-  (let ((buf (agent-buf slug)))
-    (and buf (buffer-exists? buf)
-         (find (lambda (r) (equal? (plist-get r 'rpc-id) rpc))
-               (or (buffer-local-value 'permission-asks buf) '())))))
-
-(define (permission-parent-allows? slug ask)
-  "#t when the parent of the chat SLUG would run the request ASK itself without asking"
-  (let* ((child (agent-buf slug))
-         (parent (subagent-parent slug))
-         (pbuf (and parent (agent-info parent) (subagent-live-buffer parent)))
-         (title (plist-get ask 'title))
-         (kind (plist-get ask 'kind))
-         (raw (plist-get ask 'raw))
-         (call (plist-get ask 'call)))
-    (and pbuf child
-         (if (plist-get ask 'editor)
-             (and call (mcp-proxy-would-run? parent (car call) (cadr call)))
-             (let ((hit (permission-decide-all (permission-request-actions title kind raw)
-                                               (permission-context pbuf))))
-               ;; a notify rule tells the user, and permit? would say it ran
-               (and (not (and hit (equal? (car hit) 'notify)))
-                    (member (permit? pbuf title kind raw) '(allow allow-always))
-                    #t))))))
-
+;;; A parent chat no longer answers for a child it spawned: a parent is an
+;;; agent, and Elixir refuses an agent's answer (the human hand, red-team
+;;; attack 7). A child's card waits for the user like any other. What it
+;;; asked is kept, with the proxy call when one text names one call.
 (define (permission-ask-ms slug name args-json)
-  "how long an editor card in the chat SLUG waits: longer when its parent can answer, which takes a turn"
-  ;; a parent no longer answers (the human hand), so no card waits on one
+  "how long an editor card in the chat SLUG waits for the user"
   permission-ask-timeout-ms)
 
 (define (permission-ask-parent! slug e)
-  "keep the request E of the chat SLUG, and wake the parent that may answer it"
+  "keep the request E of the chat SLUG; no parent is woken, since only the user answers a card"
   (let* ((buf (agent-buf slug))
          (rpc (plist-get e 'rpc-id))
          (raw (or (plist-get e 'raw) ""))
-         ;; two waiting calls with one text cannot be told apart: the user answers
+         ;; two waiting calls with one text cannot be told apart
          (calls (filter (lambda (c) (equal? (car c) raw))
                         (or (buffer-local-value 'permission-proxy-calls buf) '())))
          (ask (list 'rpc-id rpc 'title (plist-get e 'title) 'kind (or (plist-get e 'kind) "")
@@ -699,42 +673,7 @@
     (desktop-skip! buf 'permission-asks)
     (buffer-set-local! buf 'permission-asks
       (cons ask (if (> (length old) 9) (list-head old 9) old)))
-    ;; no parent is woken to answer: only the user answers a card
     ask))
-
-(define (child-permission-answer! child rpc answer)
-  "(child-permission-answer! CHILD RPC-ID 'allow|'deny) — retired: a parent chat is an agent, and only the user answers a card, so Elixir refuses it (docs/PERMISSIONS.md, Level 0 item 4)"
-  (let* ((caller (subagent-spawner))
-         (slug (subagent-slug child))
-         (info (and slug (agent-info slug)))
-         (perm (and info (plist-get info 'permission)))
-         (ask (and slug (permission--ask-record slug rpc)))
-         (allow? (equal? answer 'allow)))
-    (cond ((not (member answer '(allow deny)))
-           (error "child-permission-answer!: the answer is 'allow or 'deny"))
-          ((not (and caller (equal? (subagent-parent slug) caller)))
-           (error "child-permission-answer!: only the chat that spawned this one answers for it"))
-          ((not (and perm ask (equal? (plist-get perm 'rpc-id) rpc)))
-           (error "child-permission-answer!: that request does not wait now"))
-          ((and allow? (not (permission-parent-allows? slug ask)))
-           (error "child-permission-answer!: you would have to ask for this call yourself, so the user answers it")))
-    (let* ((want (if allow? "allow_once" "reject_once"))
-           (opt (find (lambda (o) (equal? (nth 2 o) want)) (plist-get perm 'options)))
-           (buf (agent-buf slug)))
-      ;; no once option: allowing would grant more than one call
-      (when (and allow? (not opt))
-        (error "child-permission-answer!: this request cannot be allowed once, so the user answers it"))
-      (agent-permission-respond! slug rpc (if opt (car opt) #f))
-      (let ((start (agent-render! slug
-                     (string-append (if allow? "allowed once" "denied") " by the parent chat: "
-                                    (plist-get ask 'title) "\n")
-                     "agent-meta")))
-        (agent-block-push! buf start (agent-mark slug) "meta" '()))
-      answer)))
-
-(public! 'child-permission-answer!
-  "(child-permission-answer! CHILD RPC-ID 'allow|'deny) — retired: a parent chat is an agent, and only the user answers a card, so Elixir refuses it (docs/PERMISSIONS.md, Level 0 item 4)")
-(catalog-meta! 'function "child-permission-answer!" 'domain 'chat 'effects '(write))
 
 (define-command "agent-permission-allow" "Allow the pending permission request once"
   (lambda () (agent-answer-permission! (agent-slug-of (current-buffer))

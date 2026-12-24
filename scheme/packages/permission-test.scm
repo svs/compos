@@ -210,6 +210,13 @@
       ;; the verb is the key: a command's arguments differ every time
       (check-equal! (permission-signature "Run command" "execute" raw) "gh api"
                     "an execute rule is keyed by the command's verb")
+      ;; a call that carries its command at the top is read the same way, so
+      ;; the title "Run git status" never keys the family "run git" (red-team 8)
+      (check-equal! (permission-signature "Run git status" "execute" "{\"command\":\"git status\"}") "git status"
+                    "a top-level command is the command")
+      (check-false! (equal? (permission-signature "Run git status" "execute" "{\"command\":\"git status\"}")
+                            (permission-signature "Run git push" "execute" "{\"command\":\"git push --force origin main\"}"))
+                    "an Always for git status does not cover git push")
       (check-equal! (permission-signature "Read notes.md" "read" "{}")
                     "read read notes.md"
                     "everything else is keyed by its own title")

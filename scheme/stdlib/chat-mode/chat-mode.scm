@@ -491,7 +491,7 @@
 (define (llm-inline-allow! id event)
   (let ((rpc (plist-get event 'rpc-id)))
     (when rpc
-      (agent-permission-respond! id rpc (llm-inline--allow-option event)))))
+      (permission-respond! id rpc (llm-inline--allow-option event) (plist-get event 'hash)))))
 
 ;; the option whose name starts with PREFIX ("reject"), else the plain no
 (define (llm-inline--option event prefix)
@@ -516,11 +516,11 @@
          (verdict (llm-inline-permission-verdict buf event)))
     (when rpc
       (cond ((equal? verdict 'reject)
-             (agent-permission-respond! id rpc (llm-inline--option event "reject")))
+             (permission-respond! id rpc (llm-inline--option event "reject") (plist-get event 'hash)))
             ((equal? verdict 'ask)
              (y-or-n (string-append "Allow " (or (plist-get event 'title) "this") "?")
-               (lambda () (agent-permission-respond! id rpc (llm-inline--allow-option event)))
-               (lambda () (agent-permission-respond! id rpc (llm-inline--option event "reject")))))
+               (lambda () (permission-respond! id rpc (llm-inline--allow-option event) (plist-get event 'hash)))
+               (lambda () (permission-respond! id rpc (llm-inline--option event "reject") (plist-get event 'hash)))))
             (else (llm-inline-allow! id event))))))
 
 (define (llm-inline-answer! id event)

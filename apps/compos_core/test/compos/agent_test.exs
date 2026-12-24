@@ -2087,11 +2087,11 @@ defmodule Compos.AgentTest do
     assert eventually(fn -> match?(%{permission: %{rpc_id: 81}}, Agent.info(slug)) end)
 
     # the second answer comes first; the first request stays pending
-    Agent.respond_permission(slug, 82, "ok")
+    Compos.Core.Principal.with(:user, fn -> Agent.respond_permission(slug, 82, "ok") end)
     assert_receive {:frame, %{"id" => 82, "result" => _}}, 1_000
     assert %{status: :needs_attention, permission: %{rpc_id: 81}} = Agent.info(slug)
 
-    Agent.respond_permission(slug, 81, "ok")
+    Compos.Core.Principal.with(:user, fn -> Agent.respond_permission(slug, 81, "ok") end)
     assert_receive {:frame, %{"id" => 81, "result" => _}}, 1_000
     assert eventually(fn -> match?(%{status: :running, permission: nil}, Agent.info(slug)) end)
   end
@@ -2172,7 +2172,7 @@ defmodule Compos.AgentTest do
            end)
 
     # Answering the question explicitly resolves the tool and keeps the answered card.
-    assert :ok = Agent.respond_question(slug, qid, "Use the existing checkout")
+    assert :ok = Compos.Core.Principal.with(:user, fn -> Agent.respond_question(slug, qid, "Use the existing checkout") end)
     assert Task.await(task, 1_000) == {:ok, "Use the existing checkout"}
     assert %{status: :running, permission: nil, question: nil} = Agent.info(slug)
 

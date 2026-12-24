@@ -2715,6 +2715,11 @@ a command's stamp is the stamp of the procedure it binds"
 (define (mcp-proxy--verdict slug name args-json raw)
   "allow, allow-always, ask or a refusal for one proxied call of the chat SLUG"
   (cond
+    ;; the human hand: no rule lets an agent answer a card or change what
+    ;; asks (agent-permissions.scm, permission-hand-hit)
+    ((and (equal? name "eval-scheme") (boundp 'permission-hand-hit)
+          (permission-hand-hit name (mcp-proxy--code args-json)))
+     'reject)
     ;; the rule engine: every rule, at every scope
     ((mcp-proxy--engine-verdict slug name args-json raw))
     (else (mcp-proxy--shell-ask name args-json

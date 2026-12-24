@@ -19,6 +19,8 @@ How far you can trust an agent is a core differentiator for compos. Agents are p
 7. **Task grants persist across daemon restarts (Q2/7).** Task-scoped grants survive restarts and end only when the task closes or is revoked.
 8. **`coder` network stays open as today (Q3/7).** Keep outbound network allowed by default in `coder` (while enforcing OS read-denies on secrets, removing `~/.compos`/`~/.docker` writes, and supporting explicit `network` restrictions on tighter bundles like `reader`).
 9. **Live compos hot-reload stays as today (Q4/7).** Agents granted compos-repo write access keep live hot-reload as today; Scheme Rooms still isolate runtime `define`/`set!`/hooks/keymaps, and unauthorized chats cannot write to compos or `init.scm`.
+10. **Both LLM presets and MCP tool presets name a permission bundle (Q6/7).** Both `M-x ai` LLM presets and `mcp.scm` tool presets reference a named permission bundle (composed via intersection, never widening a group's ceiling).
+11. **Default Watcher backend is `tiered` with a `local-work` autonomy ceiling (Q7/7).** New groups use `tiered` (`deterministic` -> fast `decide` -> deep `watcher-agent` -> human card) and default to a local-work ceiling (repo edits, sandboxed builds/tests, local commits, local drafts; no push, send, or spend until the user widens the group's ceiling).
 
 ---
 
@@ -489,7 +491,7 @@ Mark your answers here before we spin up the orchestrator chat:
    > Your answer: **Decided -- Allow scoped + budgeted human messages** (a bundle or Watcher ceiling can pre-grant bounded replies to named domains/contacts; unknown or unbudgeted targets still pop a human card).
 
 6. **LLM presets and tool presets (`t-261211-210337-877`):** With permission bundles replacing stances, should both LLM presets (`M-x ai`) and MCP tool presets simply reference a named permission bundle?
-   > Your answer:
+   > Your answer: **Decided -- Both LLM presets (`M-x ai`) and MCP tool presets name a permission bundle** (resolves `t-261211-210337-877`).
 
 7. **Default Watcher backend and group autonomy ceiling:** Should autonomous groups default to `tiered` (`deterministic` -> fast `decide` -> deep `watcher-agent`), and what should a newly created group's default Watcher ceiling allow autonomously (for example, local repo + tests + drafts, or also scoped git push / internal messages)?
-   > Your answer:
+   > Your answer: **Decided -- `tiered` backend + `local-work` ceiling** (repo edits, sandboxed builds/tests, local commits, local drafts; push, external sends, and spend stay human-only until the user widens that group's ceiling).

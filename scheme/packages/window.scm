@@ -1720,10 +1720,10 @@
   (lambda () (focus-move-safe! 'previous)))
 (define-command "next-pane" "Select the next pane"
   (lambda () (focus-move-safe! 'next)))
-(define-command "focus-left" "Select the pane to the left, across the columns"
+(define-command "focus-left" "Select the window to the left, across the columns and the sidebar"
   (lambda () (focus-move-safe! 'left)))
 
-(define-command "focus-right" "Select the pane to the right, across the columns"
+(define-command "focus-right" "Select the window to the right, across the columns and the sidebar"
   (lambda () (focus-move-safe! 'right)))
 
 (define-command "focus-up" "Select the window above"
@@ -1752,8 +1752,9 @@
   (lambda () (panes--shift-window! 'down)))
 (for-each
   (lambda (name) (catalog-meta! 'command name 'domain 'windows 'effects '(write display)))
-  '("previous-pane" "next-pane" "focus-up" "focus-down"
-    "window-previous-pane" "window-next-pane"))
+  '("previous-pane" "next-pane" "focus-left" "focus-right" "focus-up" "focus-down"
+    "window-previous-pane" "window-next-pane"
+    "window-pane-above" "window-pane-below"))
 
 (define-command "window-eat" "Eat the neighboring pane and take its space"
   (lambda () (window-eat!)))

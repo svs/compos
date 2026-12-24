@@ -80,6 +80,37 @@
          (equal? (frame-local 'sidebar-group) (sidebar--group))
          w)))
 
+;; Persist per-frame sidebar state across restarts so (sidebar-window) still
+;; recognizes a restored sidebar window and focus-left/right can reach it.
+(define (sidebar--state-save)
+  (map (lambda (frame)
+         (list frame
+               (frame-local-in frame 'sidebar-window)
+               (frame-local-in frame 'sidebar-group)
+               (or (frame-local-in frame 'sidebars) '())))
+       (frame-list)))
+
+(define (sidebar--state-restore! saved)
+  (for-each (lambda (frame)
+              (set-frame-local-in! frame 'sidebar-window #f)
+              (set-frame-local-in! frame 'sidebar-group #f)
+              (set-frame-local-in! frame 'sidebars '()))
+            (frame-list))
+  (for-each (lambda (entry)
+              (when (and (pair? entry) (member (car entry) (frame-list))
+                         (>= (length entry) 4))
+                (let ((f (car entry))
+                      (w (list-ref entry 1))
+                      (g (list-ref entry 2))
+                      (sb (list-ref entry 3)))
+                  (set-frame-local-in! f 'sidebar-window w)
+                  (set-frame-local-in! f 'sidebar-group g)
+                  (set-frame-local-in! f 'sidebars (or sb '())))))
+            (or saved '())))
+
+(when (boundp 'persist-global!)
+  (persist-global! 'sidebar-state sidebar--state-save sidebar--state-restore!))
+
 ;; The arrange item for this group's sidebar, for panes--draw! to include in
 ;; its single window-arrange! pass: the live sidebar window id, or (ID BUF)
 ;; when this group remembers an open sidebar not yet on screen.

@@ -40,11 +40,18 @@
                   "editing-state-map is gone")))
 
 (deftest 'focus-keeps-the-movement-state
-  "a focus command after a landing does not enter the editing state"
+  "directional focus and window commands keep the movement state so repeated focus motion crosses editable buffers"
   (lambda ()
     (t--es-setup!)
-    (editing--after-command! "focus-up")
-    (check-equal! (editing-state? t--es-a) #f "focus changes no state")))
+    (for-each (lambda (cmd)
+                (check-equal! (editing--window-command? cmd) #t
+                              (string-append cmd " is a window command"))
+                (editing--after-command! cmd)
+                (check-equal! (editing-state? t--es-a) #f
+                              (string-append cmd " keeps the movement state")))
+              '("focus-left" "focus-right" "focus-up" "focus-down"
+                "previous-pane" "next-pane"
+                "window-pane-above" "window-pane-below"))))
 
 ;; C-x 3 then a Cmd-arrow must move the focus: a window command is a
 ;; landing. The catalog domain says which commands are window commands.

@@ -1623,21 +1623,38 @@
 (define (focus-move! dir)
   "The focus goes to the pane DIR; at the edge it goes to the sidebar on
    that edge (sidebar.scm), else a message. From the sidebar, the way
-   back goes to the pane next to it."
+   back goes to the adjacent column (returning to sidebar-return when it
+   sits there)."
   (let* ((side (and (boundp 'sidebar-window) (sidebar-window)))
-         (edge (and side (if (equal? sidebar-side "right") 'right 'left))))
+         (edge (and side (if (equal? sidebar-side "right") 'right 'left)))
+         (side-dir (cond ((equal? dir 'previous) 'left)
+                         ((equal? dir 'next) 'right)
+                         (else dir))))
     (if (and side (equal? (active-window) side))
-        (if (and (member dir '(left right)) (not (equal? dir edge)))
-            (let* ((l (panes--ensure-layout!)) (ids (panes-pane-ids l)))
-              (when (pair? ids)
-                (panes--focus! (panes-set-focus l (if (equal? edge 'left) (car ids) (car (reverse ids)))))
+        (if (and (member side-dir '(left right)) (not (equal? side-dir edge)))
+            (let* ((l (panes--ensure-layout!))
+                   (cols (panes-columns l))
+                   (adj-col (and (pair? cols)
+                                 (map (lambda (p) (plist-get p 'id))
+                                      (if (equal? edge 'left) (car cols) (car (reverse cols))))))
+                   (back (and (boundp 'sidebar--return-window) (sidebar--return-window)))
+                   (back-pane (and back
+                                   (let ((k (panes-key-of-handle l back)))
+                                     (or (and k (panes-pane-of l k))
+                                         (panes--empty-pane-of back)))))
+                   (target (cond ((and back-pane adj-col (member back-pane adj-col)) back-pane)
+                                 ((pair? adj-col) (car adj-col))
+                                 (else #f))))
+              (when target
+                (panes--focus! (panes-set-focus l target))
                 (chat-snap-to-input!)))
             (message (string-append "No window " (symbol->string dir))))
         (let* ((l (panes--ensure-layout!)) (to (panes--pane-toward l dir)))
           (cond (to (panes--focus! (panes-set-focus l to)) (chat-snap-to-input!))
-                ((and side (equal? dir edge))
+                ((and side (equal? side-dir edge))
                  (set-frame-local! 'sidebar-return (active-window))
-                 (select-window! side))
+                 (select-window! side)
+                 (chat-snap-to-input!))
                 (else (message (string-append "No window " (symbol->string dir)))))))))
 
 (define (focus-move-safe! dir) (focus-move! dir))

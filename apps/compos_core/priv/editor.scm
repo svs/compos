@@ -7275,8 +7275,9 @@
 ;; The directional commands are window commands by name, so a
 ;; redefinition that loses their catalog domain still counts as a landing.
 (define *direction-command-names*
-  '("previous-pane" "next-pane" "focus-up" "focus-down"
+  '("previous-pane" "next-pane" "focus-left" "focus-right" "focus-up" "focus-down"
     "window-previous-pane" "window-next-pane"
+    "window-pane-above" "window-pane-below"
     "buffer-previous-pane" "buffer-next-pane"))
 
 (define (editing--window-command? cmd)

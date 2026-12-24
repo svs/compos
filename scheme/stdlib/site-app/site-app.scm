@@ -2627,9 +2627,7 @@
   'modes '(site-app-detail-mode))
 
 (mode-keys! "site-app-detail-mode"
-  (list (list "TAB" "site-app-detail-tab-next")
-        (list "S-TAB" "site-app-detail-tab-prev")
-        ;; as on the list beside it
+  (list ;; as on the list beside it
         (list "M-<right>" "site-app-detail-tab-next")
         (list "M-<left>" "site-app-detail-tab-prev")
         ;; the tabs across the top, as every app's
@@ -2778,9 +2776,6 @@
                             (list "[" "site-app-filter-prev")
                             (list "]" "site-app-filter-next")
                             (list "g" "site-app-refresh")
-                            ;; the page beside the list, part by part, without leaving the row
-                            (list "M-<down>" "site-app-detail-anchor-next")
-                            (list "M-<up>" "site-app-detail-anchor-prev")
                             ;; the status tabs, as a page's M-arrows step its tabs
                             (list "M-<right>" "site-app-filter-next")
                             (list "M-<left>" "site-app-filter-prev")

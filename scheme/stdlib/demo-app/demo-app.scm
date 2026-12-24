@@ -68,6 +68,19 @@
 (define demo-app-groupings '("none" "state" "room"))
 
 (define (demo-app--group-by buf) (or (buffer-local-value 'demo-app-group buf) "none"))
+(define (demo-app--tab buf) (or (buffer-local-value 'demo-app-tab buf) "all"))
+
+(define (demo-app--tab-plants buf)
+  (let ((tab (demo-app--tab buf)))
+    (cond ((equal? tab "thirsty") (filter (lambda (p) (<= (demo-app--due p) 0)) (demo-app-plants)))
+          ((equal? tab "starred") (filter (lambda (p) (plist-get p 'starred)) (demo-app-plants)))
+          (else (demo-app-plants)))))
+
+(define (demo-app--header-tabs buf)
+  (let ((cur (demo-app--tab buf)))
+    (list (list "demo-app-tab-all" "All" (equal? cur "all") "a")
+          (list "demo-app-tab-thirsty" "Thirsty" (equal? cur "thirsty") "t")
+          (list "demo-app-tab-starred" "Starred" (equal? cur "starred") "s"))))
 (define (demo-app--sep? p) (equal? (plist-get p 'kind) "sep"))
 
 (define (demo-app--section buf p)
@@ -90,12 +103,13 @@
 
 (define (demo-app--rows buf)
   "the plants in the chosen order, under a section row each when grouped"
-  (let* ((by (lambda (p) (demo-app--section buf p)))
-         (secs (sort (demo-app--uniq (map by (demo-app-plants)))))
+  (let* ((plants (demo-app--tab-plants buf))
+         (by (lambda (p) (demo-app--section buf p)))
+         (secs (sort (demo-app--uniq (map by plants))))
          (grouped? (not (equal? (demo-app--group-by buf) "none"))))
     (apply append
       (map (lambda (sec)
-             (let* ((in (filter (lambda (p) (equal? (by p) sec)) (demo-app-plants)))
+             (let* ((in (filter (lambda (p) (equal? (by p) sec)) plants))
                     (up (map caddr (sort (map (lambda (p) (list (demo-app--sort-key buf p) (plist-get p 'name) p)) in))))
                     (rows (if (list-sort-desc? buf) (reverse up) up))
                     (label (if (equal? (demo-app--group-by buf) "state") (substring sec 2 (string-length sec)) sec)))
@@ -175,6 +189,8 @@
     'section? (lambda (buf p) (demo-app--sep? p))
     'separator? (lambda (buf p) (demo-app--sep? p))
     'preview (lambda (buf p) (demo-app-show-detail! p))
+    ;; header tabs wire ←/→ arrows and SPC <letter> automatically via header-tabs!
+    'header-tabs demo-app--header-tabs
     'title (lambda (buf) (string-append "House plants   by " (list-sort-by buf)
                                         (if (equal? (demo-app--group-by buf) "none") ""
                                             (string-append " · in " (demo-app--group-by buf)))))
@@ -234,11 +250,9 @@
 (effects! '(write))
 (define (demo-app--render-page! buf p)
   (buffer-set-read-only! buf #f)
-  (anchor-page! buf (demo-app--page-blocks p))
-  ;; every page draws its keymap, the same card the listing draws
-  (buffer-set-local! buf 'footer-line-blocks
-    (list (component 'ui/keys-bar
-            (list 'main (demo-app--keys-card '(("C-`" "next page") ("M-RET" "keep") ("w" "watch")))))))
+  ;; anchor-page! sets blocks, anchors, anchor-mode, and the keys footer in one call
+  (anchor-page! buf (demo-app--page-blocks p)
+    'keys (demo-app--keys-card '(("TAB" "anchors") ("C-`" "next page") ("M-RET" "keep") ("w" "watch"))))
   (buffer-set-read-only! buf #t))
 
 (define (demo-app--claim! buf role)
@@ -318,6 +332,19 @@
   (lambda () (demo-app--act demo-app-star! "star changed")))
 (define-command "demo-app-snooze" "Put the plant's next watering off a day"
   (lambda () (demo-app--act demo-app-snooze! "snoozed a day")))
+(define (demo-app--set-tab! tab)
+  (let ((buf (demo-app--listing)))
+    (when (buffer-known? buf)
+      (buffer-set-local! buf 'demo-app-tab tab)
+      (list-refresh! buf))))
+
+(define-command "demo-app-tab-all" "Show all plants"
+  (lambda () (demo-app--set-tab! "all")) 'modes '(demo-app-mode))
+(define-command "demo-app-tab-thirsty" "Show thirsty plants"
+  (lambda () (demo-app--set-tab! "thirsty")) 'modes '(demo-app-mode))
+(define-command "demo-app-tab-starred" "Show starred plants"
+  (lambda () (demo-app--set-tab! "starred")) 'modes '(demo-app-mode))
+
 (define-command "demo-app-refresh" "Redraw the plants and this page"
   (lambda ()
     (let ((l (demo-app--listing)))

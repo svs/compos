@@ -123,7 +123,7 @@
               (when (sidebar-window) (sidebar-close!))
               (let ((pg (string-append "*questions:" qid "*")))
                 (when (buffer-known? pg) (buffer-kill! pg)))
-              (ignore-errors (lambda () (todo-delete! qid)))
+              (ignore-errors (lambda () (notifications-resolve! (questions--page qid)) (questions--close! qid "test over")))
               (for-each (lambda (x) (when (buffer-known? x) (buffer-kill! x))) (list a b c)))))))))
 
 (deftest 'questions-prompts-anchor-to-their-window

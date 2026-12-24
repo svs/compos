@@ -269,7 +269,7 @@ A spec is (CMD DOC) for a live global lookup, or (KEY CMD DOC) for a fixed/mode 
             ("chat-new" "Start a fresh chat in this group")
             ("group-next-mode-buffer" "Cycle through chats in this group")
             ("chat-toggle-view" "Toggle rendered vs source chat view")
-            ("M-<up> / M-<down>" "chat-select-block" "Step through component cards in a chat")
+            ("M-p / M-n" "chat-previous-block" "Step through messages and component cards in a chat")
             ("M-RET" "chat-card-action" "Run the default action on a chat card"))
           'tips
           '("Press a in this Help Guide to ask the help agent to walk you through any command live."))

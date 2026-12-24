@@ -2285,13 +2285,19 @@
                          ((and (pair? r) (equal? (car r) 'command)) (list "command" (cadr r)))
                          (else (list "none")))))
          (r (keymap--lookup-here seq)))
-    (cond ((not (equal? r 'none)) (answer r))
+    (cond ((and (pair? r)
+                (equal? (car r) 'command)
+                (equal? (cadr r) "self-insert-command")
+                (boundp 'detail-forward-dispatch)
+                (detail-forward-dispatch seq)))
+          ((not (equal? r 'none)) (answer r))
           ;; ESC after a prefix cancels it, as C-g would; ESC that starts a
           ;; sequence is Meta (ESC f runs M-f)
           ((and (pair? seq) (pair? (cdr seq)) (equal? (car (reverse seq)) "ESC")) (list "command" "keyboard-quit"))
           ;; a lone unbound ESC pends as Meta for the next key
           ((and (pair? seq) (null? (cdr seq)) (equal? (car seq) "ESC")) (list "prefix"))
           ((keymap--esc-meta seq) (answer (keymap--lookup-here (keymap--esc-meta seq))))
+          ((and (boundp 'detail-forward-dispatch) (detail-forward-dispatch seq)))
           (else (keymap--undefined)))))
 
 ;; A buffer can take the keys no map binds: its 'undefined-key-command runs,
@@ -5098,7 +5104,8 @@
 (define (boot-user-config!)
   (for-each (lambda (file)
               (when (file-exists? (string-append (compos-config-dir) "/" file))
-                (builtin-load file)))
+                (load-times--timed (string->symbol file) file 'user
+                  (lambda () (builtin-load file)))))
             user-config-files)
   (origin! 'user))
 
@@ -5138,6 +5145,62 @@
         ((eq? (car lst) x) (cdr lst))
         (else (cons (car lst) (load--drop-first x (cdr lst))))))
 
+;; Load times. Every file the loader evaluates leaves a row (NAME PATH MS
+;; SELF ORIGIN): MS spans the whole load, SELF leaves out the files it
+;; loaded in turn. The Session logs the slowest at the end of each boot, so
+;; a slow boot names its cause. *load-times--open* is the stack of child
+;; time of the loads in progress.
+(define *load-times* '())
+(define *load-times--open* '())
+(define *load-times--top* 0)
+(define load-times-max 600)
+
+;; The Session notes each bootstrap file (editor.scm, init.scm) after it
+;; ran; the files those loaded are already rows, so its own time leaves out
+;; the top-level loads that finished since the last note.
+(define (load-time-note! name path ms origin . _)
+  (let ((self (- ms *load-times--top*)))
+    (set! *load-times--top* 0)
+    (load-times--add! name path ms self origin)))
+
+(define (load-times--add! name path ms self origin)
+  (begin
+    (set! *load-times*
+          (let ((rows (cons (list name path ms (max 0 self) origin) *load-times*)))
+            (if (> (length rows) load-times-max) (list-head rows load-times-max) rows)))))
+
+(define (load-times--timed name path origin thunk)
+  (let ((t0 (monotonic-ms)))
+    (set! *load-times--open* (cons 0 *load-times--open*))
+    (unwind-protect
+      thunk
+      (lambda ()
+        (let* ((ms (- (monotonic-ms) t0))
+               (child (if (pair? *load-times--open*) (car *load-times--open*) 0))
+               (outer (if (pair? *load-times--open*) (cdr *load-times--open*) '())))
+          (set! *load-times--open*
+                (if (pair? outer) (cons (+ (car outer) ms) (cdr outer)) outer))
+          (unless (pair? outer) (set! *load-times--top* (+ *load-times--top* ms)))
+          (load-times--add! name path ms (- ms child) origin))))))
+
+(define (load-times)
+  "the load of every file, slowest own time first: (NAME PATH MS SELF ORIGIN)"
+  (map cadr (reverse (sort (map (lambda (r) (list (list-ref r 3) r)) *load-times*)))))
+
+(define (load-times-report n)
+  "the N files that cost the most own time, and the total, as one log line"
+  (let* ((rows (load-times))
+         (total (apply + (map (lambda (r) (list-ref r 3)) rows)))
+         (top (if (> (length rows) n) (list-head rows n) rows)))
+    (string-append
+     "load times: " (number->string (length rows)) " files, "
+     (number->string total) "ms own; slowest: "
+     (string-join (map (lambda (r)
+                         (string-append (value->string (car r)) " "
+                                        (number->string (list-ref r 3)) "ms"))
+                       top)
+                  ", "))))
+
 (define (load name)
   (let ((path (locate-library name)))
     (unless path
@@ -5155,7 +5218,9 @@
       ;; the stamps go back whether the file loads or raises: a file that
       ;; raised must not leave the loader naming it as the package
       (let ((result (unwind-protect
-                      (lambda () (builtin-load path))
+                      (lambda ()
+                        (load-times--timed feature path (load--origin path)
+                          (lambda () (builtin-load path))))
                       (lambda ()
                         ;; pop this load's own entry, not the chain it saw:
                         ;; two loads in different tasks interleave, and
@@ -7241,6 +7306,9 @@
 (define (editing-neutral-command? cmd)
   (if (and (string? cmd) (member cmd *editing-neutral-commands*)) #t #f))
 
+;; Scrolling the other window does not change whether the user is editing this one.
+(editing-neutral-commands! '("scroll-other-window" "scroll-other-window-down"))
+
 (define (editing--after-command! &optional cmd)
   (let ((buf (current-buffer))
         (cmd (or cmd (editing--command-name)))
@@ -7722,9 +7790,9 @@
 (global-set-key "C-c C-a" "app-preview")
 (global-set-key "C-c C-r" "app-reload")
 (global-set-key "C-M-v" "scroll-other-window")
-;; the other window, without leaving this one — the reference page beside
-;; the work is the case this exists for. org-mode keeps M-<up>/M-<down>
-;; for its subtrees: a buffer-local key wins over a global one.
+(global-set-key "C-M-S-v" "scroll-other-window-down")
+;; The other window, without leaving this one: M-<down> and M-<up> scroll or
+;; step anchors in the other window everywhere, and buffer modes leave them free.
 (global-set-key "M-<down>" "scroll-other-window")
 (global-set-key "M-<up>" "scroll-other-window-down")
 (global-set-key "C-v" "scroll-up-command")

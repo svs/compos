@@ -1774,7 +1774,7 @@ open, one button per option and Other…; answered, the answer under it"
     "When the agent asks for permission: `C-c C-y` allows, `C-c C-a` always allows, `C-c C-n` denies. `C-c p` cycles the chat's permission mode.\n\n"
     "## Reading\n\n"
     "- `M->` goes to the newest message and keeps to it, `M-<` to the first.\n"
-    "- `M-<up>` and `M-<down>` step through the messages. `TAB` folds tool output.\n"
+    "- `M-p` and `M-n` step through the messages. `TAB` folds tool output. `M-<up>` and `M-<down>` scroll the linked or other window.\n"
     "- `M-u` and `M-d` scroll the window that shows the buffer the chat opened last.\n"
     "- `M-RET` runs the default action of a component; `C-c C-o` chooses one.\n"
     "- `C-c C-v` switches between the rich and the plain transcript.\n\n"
@@ -2006,20 +2006,21 @@ open, one button per option and Other…; answered, the answer under it"
   'modes '(chat-mode))
 
 ;; The bottom is home, as at a shell prompt: there the view follows new
-;; output. M-<up> leaves it for the history, a block at a time, and so
+;; output. M-p leaves it for the history, a block at a time, and so
 ;; does the reader's own scroll; while away the view stays put and the
-;; transcript shows a history pill. Typing, M->, M-<down> past the newest
-;; block, or a scroll back to the end, comes home again.
-(define-key "chat-mode-map" "M-<up>" "chat-previous-block")
-(define-key "chat-mode-map" "M-<down>" "chat-next-block")
+;; transcript shows a history pill. Typing, M->, M-n past the newest
+;; block, or a scroll back to the end, comes home again. M-<up> and M-<down>
+;; stay free for scroll-other-window (which prefers this chat's linked buffer).
+(define-key "chat-mode-map" "M-p" "chat-previous-block")
+(define-key "chat-mode-map" "M-n" "chat-next-block")
 ;; a chat that spawned chats, or was spawned by one, walks that family
 ;; (switch.scm)
 (define-key "chat-mode-map" "M-S-<up>" "window-previous-child-chat")
 (define-key "chat-mode-map" "M-S-<down>" "window-next-child-chat")
 
 ;;; The linked buffer: the last buffer this chat showed in another window.
-;;; M-u and M-d scroll the window that shows it, and the focus stays in
-;;; the chat. Without one, they scroll the other window.
+;;; Registered with scroll-other-window so M-<up> and M-<down> scroll or
+;;; step anchors in it without leaving the chat.
 (domain! 'chat)
 (effects! '(write display))
 
@@ -2044,66 +2045,26 @@ open, one button per option and Other…; answered, the answer under it"
                   (car (car ws)))
                  (else (loop (cdr ws))))))))
 
-;; M-u/M-d in a chat: a page with anchors (a mail thread's messages, an
-;; app page's parts) steps to the previous or next one; past the last, or
-;; on a page without anchors, the window scrolls a page.
-(define (chat--step-linked-anchor! win sign)
-  (let* ((buf (window-buffer win))
-         (as (anchor-list buf))
-         (pos (window-point win))
-         (hit (if (> sign 0)
-                  (let loop ((l as))
-                    (cond ((null? l) #f)
-                          ((> (anchor-start (car l)) pos) (car l))
-                          (else (loop (cdr l)))))
-                  (let loop ((l as) (best #f))
-                    (cond ((null? l) best)
-                          ((< (anchor-start (car l)) pos) (loop (cdr l) (car l)))
-                          (else best))))))
-    (and hit
-         (begin
-           (window-set-point! win (anchor-start hit))
-           ;; the page scrolls to, and marks, the buffer's anchor at point
-           (buffer-goto! buf (anchor-start hit))
-           (anchor-sync! buf)
-           (message (let ((d (anchor-data hit)))
-                      (or (and (pair? d) (plist-get d 'title)) (anchor-name hit))))
-           #t))))
-
-(define (chat--scroll-target)
-  ;; the buffer this chat opened, else the window used last, else the next one
-  (or (chat-linked-window)
-      (let* ((me (active-window))
-             (here (window-buffer me))
-             (wins (window-list))
-             (win-of (lambda (buf)
-                       (let loop ((ws wins))
-                         (cond ((null? ws) #f)
-                               ((and (equal? (cadr (car ws)) buf)
-                                     (not (equal? (car (car ws)) me)))
-                                (car (car ws)))
-                               (else (loop (cdr ws))))))))
+(define (chat--scroll-target me)
+  ;; the buffer this chat opened, else the other window used last
+  (let* ((here (window-buffer me))
+         (wins (window-list))
+         (win-of (lambda (buf)
+                   (let loop ((ws wins))
+                     (cond ((null? ws) #f)
+                           ((and (equal? (cadr (car ws)) buf)
+                                 (not (equal? (car (car ws)) me)))
+                            (car (car ws)))
+                           (else (loop (cdr ws))))))))
+    (or (chat-linked-window here)
         (let loop ((bs (get-visible-buffers)))
           (cond ((null? bs) #f)
                 ((equal? (car bs) here) (loop (cdr bs)))
                 ((win-of (car bs)))
-                (else (loop (cdr bs))))))
-      (scroll-other-window-target)))
+                (else (loop (cdr bs))))))))
 
-(define (chat-scroll-linked! sign)
-  (let ((win (chat--scroll-target)))
-    (cond ((not win) (message "No other window"))
-          ((chat--step-linked-anchor! win sign))
-          (else (scroll-window! win (* sign (window-page-rows win)))))))
-
-(define-command "chat-scroll-linked-up" "Scroll up the window that shows the buffer this chat opened last"
-  (lambda () (chat-scroll-linked! -1))
-  'modes '(chat-mode))
-(define-command "chat-scroll-linked-down" "Scroll down the window that shows the buffer this chat opened last"
-  (lambda () (chat-scroll-linked! 1))
-  'modes '(chat-mode))
-(define-key "chat-mode-map" "M-u" "chat-scroll-linked-up")
-(define-key "chat-mode-map" "M-d" "chat-scroll-linked-down")
+(when (boundp 'register-scroll-other-window-target!)
+  (register-scroll-other-window-target! "chat-mode" chat--scroll-target))
 
 (advice-add! 'display-buffer 'around 'chat-link
   (lambda (next name &rest more)

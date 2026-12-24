@@ -12,6 +12,9 @@
 
 (define phone-list-max 200)
 
+;; the chats of any group that lead the chat list, for a quick way back
+(define phone-recent-max 5)
+
 (define (phone--terms q)
   (filter (lambda (s) (not (equal? s "")))
           (string-split (string-downcase (string-trim (or q ""))) " ")))
@@ -58,11 +61,12 @@
           (else ""))))
 
 (define (phone-chats q cur)
-  "((SECTION ((NAME TITLE SUB CURRENT? STATE ACTIVITY) ...)) ...): every chat, this group's
-   first, then the others, each part the starred chats first and then the most
+  "((SECTION ((NAME TITLE SUB CURRENT? STATE ACTIVITY) ...)) ...): every chat. The
+   last few you used lead, whatever their group, without CUR: the first row is the
+   chat you came from. Then this group's, then the others, each part the starred chats first and then the most
    recent. A starred chat's TITLE opens with a star. SUB is the chat's group and its state; STATE is the state alone and
    ACTIVITY \"working\", \"asking\" or \"\". Q narrows
-   by words."
+   by words, and then no part is for the last used."
   (let* ((terms (phone--terms q))
          (here (frame-group))
          (chats (chat-list))
@@ -70,7 +74,11 @@
          (seen (map car recent))
          (rest (map (lambda (c) (list c (buffer-group c)))
                     (filter (lambda (c) (not (member c seen))) chats)))
-         (all (let ((every (append recent rest)))
+         (last (if (null? terms)
+                   (let ((others (remove (lambda (r) (equal? (car r) cur)) recent)))
+                     (take others (min phone-recent-max (length others))))
+                   '()))
+         (all (let ((every (remove (lambda (r) (member r last)) (append recent rest))))
                 (append (filter (lambda (r) (chat-starred? (car r))) every)
                         (remove (lambda (r) (chat-starred? (car r))) every))))
          (here? (lambda (r) (and here (equal? (cadr r) here))))
@@ -87,7 +95,8 @@
                         (phone--chat-activity name state)))))
          (keep (lambda (rs) (filter (lambda (x) (phone--match? terms (cadr x) (caddr x))) (map row rs)))))
     (filter (lambda (s) (pair? (cadr s)))
-            (list (list (if here (phone--group-label here) "chats") (keep (filter here? all)))
+            (list (list "recent" (keep last))
+                  (list (if here (phone--group-label here) "chats") (keep (filter here? all)))
                   (list (if here "other groups" "chats") (keep (filter (lambda (r) (not (here? r))) all)))))))
 
 (define (phone-buffers q cur)
@@ -149,13 +158,17 @@
 
 (effects! '(write display))
 
-(define (phone-attach!)
+(define (phone-attach! &optional at)
   "The phone's frame keeps one window, whatever its group's layout is,
-   and it is in a group: the most recent one when it has none."
+   and it is in a group: the most recent one when it has none. AT is the
+   buffer the phone showed last: a new frame, after a long time away or a
+   restart, opens there."
   (set-frame-local! 'phone #t)
   (unless (frame-group)
-    (let ((ids (group-ids-mru)))
-      (when (pair? ids) (switch-to-group! (car ids)))))
+    (when (and (string? at) (buffer-known? at)) (phone-show! at))
+    (unless (frame-group)
+      (let ((ids (group-ids-mru)))
+        (when (pair? ids) (switch-to-group! (car ids))))))
   (unless (equal? (panes-frame-layout) 'single)
     (panes-frame-layout-set! 'single))
   #t)
@@ -296,13 +309,13 @@
        (chat-send-queued-now! chat)))
 
 (public! 'phone-view "(phone-view BUF) -> (GROUP-LABEL CHAT? STARRED? LLM LIST): what the phone's header shows for BUF")
-(public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT? STATE ACTIVITY) ...)) ...): every chat, this group's first, then the others, most recent first, narrowed by the words of Q")
+(public! 'phone-chats "(phone-chats Q CUR) -> ((SECTION ((NAME TITLE SUB CURRENT? STATE ACTIVITY) ...)) ...): every chat: the last few used of any group, then this group's, then the others, most recent first, narrowed by the words of Q")
 (public! 'phone-buffers "(phone-buffers Q CUR) -> ((SECTION ROWS) ...): the buffers that are not chats, this group's first")
 (public! 'phone-groups "(phone-groups Q) -> ((ID LABEL SUB CURRENT?) ...): the groups, most recent first")
 (public! 'phone-apps "(phone-apps Q) -> ((GROUP ((ENTRY NAME DOC CURRENT?) ...))): the apps open in this group, narrowed by the words of Q")
 (for-each (lambda (n) (catalog-meta! 'function n 'domain 'interaction 'effects '(read)))
           '("phone-view" "phone-chats" "phone-buffers" "phone-groups" "phone-apps"))
-(public! 'phone-attach! "(phone-attach!) -> the phone's frame keeps one window and is in a group")
+(public! 'phone-attach! "(phone-attach! [AT]) -> the phone's frame keeps one window and is in a group; a new frame opens at the buffer AT")
 (public! 'phone-show! "(phone-show! NAME) -> show buffer NAME on the phone, in its own group")
 (public! 'phone-close-detail! "(phone-close-detail! BUF) -> show the list the page BUF was opened from; BUF stays open")
 (public! 'phone-back! "(phone-back! BUF TARGET) -> Back from BUF: to its list when it is a list's page, else to TARGET")

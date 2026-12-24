@@ -221,12 +221,31 @@
 ;; the window the other-window scroll moves: the float when it shows
 ;; and is not where you are (the card beside your work), else the next
 ;; window
+;; Modes that track a companion window (such as chat-mode's linked buffer)
+;; register a (lambda (win) -> target-win-or-#f) here.
+(define *scroll-other-window-targets* '())
+
+(domain! 'windows)
+(effects! '(write))
+(define (register-scroll-other-window-target! mode fn)
+  (set! *scroll-other-window-targets*
+    (alist-put *scroll-other-window-targets* mode fn)))
+(public! 'register-scroll-other-window-target!
+  "(register-scroll-other-window-target! MODE FN) — prefer (FN WIN) as the scroll-other-window target while WIN shows a buffer in MODE")
+
+(domain! 'files)
+(effects! '(read))
 (define (scroll-other-window-target)
   (let* ((me (active-window))
+         (buf (window-buffer me))
          (wins (window-list))
+         (mode (and buf (buffer-local-value 'mode-name buf)))
+         (resolver (and mode (alist-get *scroll-other-window-targets* mode)))
+         (custom (and (procedure? resolver) (resolver me)))
          ;; a list scrolls the page it opened beside it, wherever that sits
-         (detail (detail-window (window-buffer me))))
+         (detail (detail-window buf)))
     (or (and (float-open?) (not (equal? (float-window) me)) (float-window))
+        custom
         detail
         (and (pair? (cdr wins))
              (let loop ((ws wins))
@@ -251,15 +270,15 @@
 
 (define (scroll-other-window-page! sign)
   (let ((target (scroll-other-window-target)))
-    (if target
-        (scroll-window! target (* sign (window-page-rows target)))
-        (message "No other window"))))
+    (cond ((not target) (message "No other window"))
+          ((and (boundp 'anchor-step-window!) (anchor-step-window! target sign)) #t)
+          (else (scroll-window! target (* sign (window-page-rows target)))))))
 
-(define-command "scroll-other-window" "Scroll the next window up nearly a full screen"
+(define-command "scroll-other-window" "Scroll the other window down, or step to its next anchor in anchor-mode"
   (lambda () (scroll-other-window-page! 1)))
 
 (define-command "scroll-other-window-down"
-  "Scroll the next window down nearly a full screen"
+  "Scroll the other window up, or step to its previous anchor in anchor-mode"
   (lambda () (scroll-other-window-page! -1)))
 
 (domain! 'unknown)

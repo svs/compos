@@ -1530,9 +1530,33 @@
                          (and (> (length tab) 2) (caddr tab))))))
           (tab-bars-every buf))))))
 
+(define (imenu--anchor-rows buf base)
+  ;; Every declared anchor of BUF stays reachable through imenu, even when
+  ;; the buffer defines a custom imenu-index-function.
+  (if (not (and (boundp 'anchor-list) (pair? (anchor-list buf))))
+      '()
+      (let ((seen-lines (map car base))
+            (seen-names (map (lambda (r) (string-trim (caddr r))) base)))
+        (filter (lambda (r) r)
+          (map (lambda (a)
+                 (let* ((name (anchor-name a))
+                        (start (anchor-start a))
+                        (line (with-current-buffer buf (lambda () (line-number-at-pos start))))
+                        (data (let ((d (anchor-data a))) (and (pair? d) (symbol? (car d)) d)))
+                        (kind (or (and data (plist-get data 'kind)) "anchor"))
+                        (doc (or (and data (plist-get data 'doc)) "")))
+                   (and (not (member line seen-lines))
+                        (not (member (string-trim name) seen-names))
+                        (list line kind name doc
+                              (lambda ()
+                                (with-current-buffer buf
+                                  (lambda () (anchor-goto! buf name))))))))
+               (anchor-list buf))))))
+
 (define (imenu-rows buf)
-  (let ((base (imenu--own-rows buf)))
-    (append base (imenu--tab-rows buf base))))
+  (let* ((base (imenu--own-rows buf))
+         (with-anchors (append base (imenu--anchor-rows buf base))))
+    (append with-anchors (imenu--tab-rows buf with-anchors))))
 
 (define (imenu--own-rows buf)
   ;; a mode can own the index: the buffer-local imenu-index-function names a

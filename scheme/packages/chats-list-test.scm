@@ -410,6 +410,27 @@
     (when (buffer-known? "*zz-att-doc*") (buffer-kill! "*zz-att-doc*"))
     (chats-test-reset!)))
 
+(deftest 'closed-todo-and-waiting-chats-stay-in-the-list
+  "a chat whose todo is closed, or that waits on the user, is not put away"
+  (lambda ()
+    (chats-test-open! 'none 'name)
+    (buffer-set-local! "*zz-chats-b*" 'chat-id "chat:zz-att:1")
+    (with-stub 'chats-todo-index (lambda () '(("chat:zz-att:1" . #f)))
+      (lambda ()
+        (check-false! (chat-attached? "*zz-chats-b*") "a closed todo does not attach")
+        (check-equal! (chats-unattached '("*zz-chats-b*")) '("*zz-chats-b*") "a closed todo's chat shows")))
+    (with-stub 'chats-todo-index (lambda () '(("chat:zz-att:1" . #t)))
+      (lambda ()
+        (for-each
+          (lambda (state)
+            (with-stub 'chats-needs-of (lambda (b) state)
+              (lambda ()
+                (check-equal! (chats-unattached '("*zz-chats-b*")) '("*zz-chats-b*")
+                              "a waiting chat shows though its todo is open"))))
+          '(question permission))
+        (check-equal! (chats-unattached '("*zz-chats-b*")) '() "an idle chat of an open todo is put away")))
+    (chats-test-reset!)))
+
 (deftest 'todo-assigned-chats-are-filtered-out-as-attached
   "a chat assigned to a todo stays out of chat lists and chat-prompt until shown"
   (lambda ()

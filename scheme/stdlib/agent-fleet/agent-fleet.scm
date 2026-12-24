@@ -96,7 +96,8 @@
   'group 'chat)
 
 (defcustom 'chat-list-hide-attached #t
-  "Whether chat lists hide attached chats (companion/inline chats of a buffer and chats assigned to a todo) by default.
+  "Whether chat lists hide attached chats (companion/inline chats of a buffer and chats assigned to an open todo) by default.
+   A chat that waits on your answer or permission always shows.
    Press . (ibuffer-toggle-hidden) or run chats-toggle-attached to show them in a list."
   'group 'chat)
 
@@ -350,15 +351,19 @@
              (and i (cadr i))))
        #t))
 
+;; the todo index holds closed tasks too, for the icon; only an open one attaches
+(define (chats--todo-open? id idx)
+  (let ((hit (and (string? id) (assoc id idx))))
+    (and hit (cdr hit) #t)))
+
 (define (chat-attached? b)
   (and (string? b)
        (buffer-known? b)
        (or (chats--rels-attached? (buffer-local-value 'relations b))
-           (let ((id (buffer-local-value 'chat-id b)))
-             (and (string? id) (assoc id (chats-todo-index)))))
+           (chats--todo-open? (buffer-local-value 'chat-id b) (chats-todo-index)))
        #t))
 
-(public! 'chat-attached? "(chat-attached? BUF) -- #t when chat BUF is attached to a buffer (companion or inline) or to a task")
+(public! 'chat-attached? "(chat-attached? BUF) -- #t when chat BUF is attached to a buffer (companion or inline) or to an open task")
 (catalog-meta! 'function "chat-attached?" 'domain 'chat 'effects '(read))
 
 (define (chats-unattached names)
@@ -368,14 +373,12 @@
              (by-name (cadr (buffer-rows (list 'names names 'hidden #t 'context-only #t 'fields '(attached chat-id))))))
         (filter (lambda (name)
                   (let ((r (assoc name by-name)))
-                    (if r
-                        (let ((att (nth 1 r))
-                              (cid (nth 2 r)))
-                          (not (or att
-                                   (and (string? cid) (assoc cid todo-idx)))))
-                        #t)))
+                    (or (not r)
+                        (not (or (nth 1 r) (chats--todo-open? (nth 2 r) todo-idx)))
+                        ;; a chat that waits on the user is never put away
+                        (and (member (chats-needs-of name) '(question permission)) #t))))
                 names))))
-(public! 'chats-unattached "(chats-unattached NAMES) -- the chat buffer names in NAMES that are attached to no buffer and no task")
+(public! 'chats-unattached "(chats-unattached NAMES) -- the chat buffer names in NAMES that are attached to no buffer and no open task, and those that wait on the user")
 (catalog-meta! 'function "chats-unattached" 'domain 'chat 'effects '(read))
 
 (define (chats-show-attached? buf)

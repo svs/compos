@@ -229,10 +229,32 @@ pub async fn web_settle(
 }
 
 #[cfg(target_os = "macos")]
+pub use native::own_scripts;
+
 mod native {
     use objc2::rc::Retained;
     use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
     use objc2_foundation::{NSPoint, NSProcessInfo, NSString};
+
+    /// Make SOURCE the view's only script. Tauri and wry add their own to
+    /// every page (__TAURI_INTERNALS__, isTauri, the plugins'), unremovable
+    /// from the page, and a page that looks for them knows it is no Safari.
+    /// A view of compos's own pages needs them; a web page's view does not.
+    pub unsafe fn own_scripts(wk: *mut std::ffi::c_void, source: &str) {
+        use objc2::{MainThreadMarker, MainThreadOnly};
+        use objc2_web_kit::{WKUserScript, WKUserScriptInjectionTime, WKWebView};
+        let Some(mtm) = MainThreadMarker::new() else { return };
+        let wv: &WKWebView = &*(wk as *const WKWebView);
+        let ucc = wv.configuration().userContentController();
+        ucc.removeAllUserScripts();
+        let s = WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+            WKUserScript::alloc(mtm),
+            &NSString::from_str(source),
+            WKUserScriptInjectionTime::AtDocumentStart,
+            false,
+        );
+        ucc.addUserScript(&s);
+    }
 
     pub unsafe fn parts(wk: *mut std::ffi::c_void) -> Result<(&'static NSView, Retained<NSWindow>), String> {
         let v: &NSView = &*(wk as *const NSView);

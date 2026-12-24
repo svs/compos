@@ -210,36 +210,66 @@ fn err<E: std::fmt::Display>(e: E) -> String {
 /// C-g in a web view gives the keyboard back to the editor. The page has no
 /// IPC, so it asks by navigating to a scheme the shell catches and cancels.
 const RELEASE_SCHEME: &str = "compos-release";
+/// What every page compos opens runs first: look like Safari. The shell's own
+/// globals go, a call compos wraps reads as native code (mask), and the
+/// window.safari Safari has is there. STEALTH_HEAD opens a scope that a body
+/// (WEB_INIT_JS, POPUP_INIT_JS) and STEALTH_TAIL close; see stealth().
+const STEALTH_HEAD: &str = r#"(() => {
+  for (const k of ["__TAURI__", "__TAURI_IIFE__", "__TAURI_PLUGIN_DIALOG__", "__TAURI_INTERNALS__",
+                   "__TAURI_METADATA__", "__TAURI_EVENT_PLUGIN_INTERNALS__"]) {
+    try { delete window[k]; } catch (_) {}
+  }
+  const shown = new WeakMap();
+  const str = Function.prototype.toString;
+  const toString = function toString() { return shown.has(this) ? shown.get(this) : str.call(this); };
+  shown.set(toString, str.call(str));
+  Object.defineProperty(Function.prototype, "toString", { value: toString, configurable: true, writable: true });
+  const mask = (w, o) => {
+    shown.set(w, str.call(o));
+    Object.defineProperty(w, "name", { value: o.name, configurable: true });
+    Object.defineProperty(w, "length", { value: o.length, configurable: true });
+    return w;
+  };
+  if (!("safari" in window)) {
+    const pushNotification = { permission: () => ({ permission: "default" }), requestPermission: () => {} };
+    window.safari = { pushNotification };
+  }
+"#;
+const STEALTH_TAIL: &str = "\n})();\n";
+
+fn stealth(body: &str) -> String {
+    format!("{STEALTH_HEAD}{body}{STEALTH_TAIL}")
+}
+
 const WEB_INIT_JS: &str = r#"
-// browser use: count the page's requests in flight, so "settled" means
-// no request pending and no DOM change for a moment (drive.rs, app.js)
-(() => {
-  const net = (window.__composNet = { n: 0, on: new Set() });
+  // browser use: count the page's requests in flight, so "settled" means
+  // no request pending and no DOM change for a moment (drive.rs, app.js)
+  const net = { n: 0, on: new Set() };
+  Object.defineProperty(window, "__composNet", { value: net, configurable: true });
   const tell = () => net.on.forEach((f) => f());
   const up = () => { net.n++; tell(); };
   const down = () => { net.n = Math.max(0, net.n - 1); tell(); };
   const f = window.fetch;
-  if (f) window.fetch = function (...a) { up(); return f.apply(this, a).finally(down); };
+  if (f) window.fetch = mask(function (...a) { up(); return f.apply(this, a).finally(down); }, f);
   const send = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.send = function (...a) {
+  XMLHttpRequest.prototype.send = mask(function (...a) {
     up();
     this.addEventListener("loadend", down, { once: true });
     return send.apply(this, a);
-  };
+  }, send);
   // a page that changes its address itself (pushState) tells the waiters too
   for (const k of ["pushState", "replaceState"]) {
-    const h = history[k];
-    history[k] = function (...a) { const r = h.apply(this, a); tell(); return r; };
+    const h = History.prototype[k];
+    History.prototype[k] = mask(function (...a) { const r = h.apply(this, a); tell(); return r; }, h);
   }
   window.addEventListener("popstate", tell);
-})();
-window.addEventListener("keydown", (e) => {
-  if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "g" || e.key === "G")) {
-    e.preventDefault();
-    e.stopPropagation();
-    location.href = "compos-release://focus";
-  }
-}, true);
+  window.addEventListener("keydown", (e) => {
+    if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "g" || e.key === "G")) {
+      e.preventDefault();
+      e.stopPropagation();
+      location.href = "compos-release://focus";
+    }
+  }, true);
 "#;
 
 /// The editor window OWNER takes the keyboard back from its web views.
@@ -262,11 +292,12 @@ static POPUPS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::
 /// page's title, linked to its opener. WebKit leaves window.close() to the
 /// app, which wry ignores; the page's close comes as compos-close:// instead,
 /// so a sign-in page that is done closes its window.
-const POPUP_INIT_JS: &str = r#"(() => {
-  const close = () => { location.href = "compos-close://window"; };
+const POPUP_INIT_JS: &str = r#"
+  const shut = window.close;
+  const close = mask(function () { location.href = "compos-close://window"; }, shut);
   try { Object.defineProperty(window, "close", { value: close, configurable: true, writable: true }); }
   catch (_) { window.close = close; }
-})();"#;
+"#;
 
 fn open_popup(
     app: &tauri::AppHandle,
@@ -281,7 +312,6 @@ fn open_popup(
     let built = tauri::WebviewWindowBuilder::new(app, label, WebviewUrl::External(blank))
         .window_features(features)
         .user_agent(SAFARI_UA)
-        .initialization_script(POPUP_INIT_JS)
         .on_navigation(move |u| {
             if u.scheme() != "compos-close" {
                 return true;
@@ -301,7 +331,10 @@ fn open_popup(
         })
         .build();
     match built {
-        Ok(window) => tauri::webview::NewWindowResponse::Create { window },
+        Ok(window) => {
+            let _ = window.with_webview(|p| unsafe { drive::own_scripts(p.inner(), &stealth(POPUP_INIT_JS)) });
+            tauri::webview::NewWindowResponse::Create { window }
+        }
         Err(_) => tauri::webview::NewWindowResponse::Deny,
     }
 }
@@ -369,9 +402,10 @@ async fn web_show(
     let handle = app.clone();
     let loads = app.state::<drive::SharedLoads>().inner().clone();
     let popups = app.clone();
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
+    // made blank, so the page loads only once its scripts are compos's alone
+    let blank: tauri::Url = "about:blank".parse().unwrap();
+    let builder = WebviewBuilder::new(&label, WebviewUrl::External(blank))
         .user_agent(SAFARI_UA)
-        .initialization_script(WEB_INIT_JS)
         // a page's window.open (a Google sign-in, a share dialog) is a real
         // window linked to the page, so the popup can answer its opener
         .on_new_window(move |url, features| open_popup(&popups, &url, features))
@@ -380,7 +414,9 @@ async fn web_show(
             tauri::webview::PageLoadEvent::Started => loads.started(wv.label()),
             tauri::webview::PageLoadEvent::Finished => {
                 loads.finished(wv.label());
-                page_loaded(&wv, payload.url().to_string());
+                if payload.url().as_str() != "about:blank" {
+                    page_loaded(&wv, payload.url().to_string());
+                }
             }
         })
         .on_navigation(move |u| {
@@ -391,7 +427,14 @@ async fn web_show(
                 true
             }
         });
-    window.add_child(builder, pos, size).map_err(err)?;
+    let child = window.add_child(builder, pos, size).map_err(err)?;
+    let nav = child.clone();
+    child
+        .with_webview(move |p| {
+            unsafe { drive::own_scripts(p.inner(), &stealth(WEB_INIT_JS)) };
+            let _ = nav.navigate(parsed);
+        })
+        .map_err(err)?;
     views.0.lock().unwrap().insert(label, (url, owner));
     Ok(())
 }

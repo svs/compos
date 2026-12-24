@@ -27,7 +27,26 @@
   <div class="card">
     <div class="name">compos</div>
     <div class="status dot" id="status">starting the editor daemon</div>
+    <div class="status" id="address"></div>
   </div>
+  <script>
+    // the shell names the daemon this window waits for (shell.rs open_window)
+    (() => {
+      const d = window.__composSplash;
+      if (!d) return;
+      document.title = d.name;
+      document.querySelector(".name").textContent = d.name;
+      document.getElementById("status").textContent =
+        d.starting ? "starting the " + d.name + " daemon" : "connecting to the " + d.name + " daemon";
+      document.getElementById("address").textContent = d.address;
+      window.composSplashFailed = () => {
+        const s = document.getElementById("status");
+        s.classList.remove("dot");
+        s.textContent = "the " + d.name + " daemon does not answer at " + d.address;
+        document.getElementById("address").textContent = d.starting ? "read " + d.log : "";
+      };
+    })();
+  </script>
   <!-- the shell (Rust) polls the daemon and navigates this window there;
        this page is purely the waiting room -->
 

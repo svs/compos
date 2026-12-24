@@ -70,6 +70,9 @@ pub enum PageItem {
 pub struct Shell {
     /// the daemon the shell started with (COMPOS_URL)
     pub start: String,
+    /// the shell started that daemon itself; its log file
+    starting: bool,
+    log: String,
     pub daemons: Mutex<Vec<Daemon>>,
     /// editor window label -> the URL of its daemon
     pub windows: Mutex<HashMap<String, String>>,
@@ -85,9 +88,11 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn new(start: String) -> Self {
+    pub fn new(start: String, starting: bool, log: String) -> Self {
         Shell {
             start,
+            starting,
+            log,
             daemons: Mutex::new(Vec::new()),
             windows: Mutex::new(HashMap::new()),
             menus: Mutex::new(HashMap::new()),
@@ -210,6 +215,11 @@ pub fn daemon_name(app: &AppHandle, url: &str) -> String {
         .iter()
         .find(|d| daemon_key(&d.url) == key)
         .map(|d| d.name.clone())
+        .or_else(|| {
+            // before the first probe: the name the daemon list gives it
+            let start = app.state::<Shell>().start.clone();
+            known_daemons(&start).into_iter().find(|(_, u)| daemon_key(u) == key).map(|(n, _)| n)
+        })
         .unwrap_or_else(|| {
             let (host, port) = crate::host_port(url);
             format!("{host}:{port}")
@@ -270,7 +280,16 @@ pub fn open_window(app: &AppHandle, url: Option<&str>) -> Result<String, String>
     };
     shell.windows.lock().unwrap().insert(label.clone(), daemon.clone());
     let titles = app.clone();
+    let (host, port) = crate::host_port(&daemon);
+    // the splash names the daemon it waits for (ui/splash.html)
+    let splash = serde_json::json!({
+        "name": daemon_name(app, &daemon),
+        "address": format!("{host}:{port}"),
+        "starting": url.is_none() && shell.starting,
+        "log": shell.log,
+    });
     WebviewWindowBuilder::new(app, &label, target)
+        .initialization_script(format!("window.__composSplash = {splash};"))
         .title(daemon_name(app, &daemon))
         .inner_size(1280.0, 860.0)
         .min_inner_size(480.0, 320.0)

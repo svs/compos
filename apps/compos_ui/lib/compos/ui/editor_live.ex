@@ -2796,7 +2796,7 @@ defmodule Compos.Ui.EditorLive do
       <% else %>
       <.dynamic_tag tag_name={block_root(Map.get(@node, :text_root)).tag}
         {block_root(Map.get(@node, :text_root)).attrs}
-        class={"buf #{if @node.client_scroll?, do: "client-scroll"}"}
+        class={"buf #{if Map.get(@node, :client_scroll?, false), do: "client-scroll"}"}
         style={@node.style}
         data-ctop={@node.ctop}
         data-manual={to_string(@node.manual)}

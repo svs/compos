@@ -543,7 +543,8 @@ fn main() {
     let (host, port) = host_port(&url);
     let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]");
 
-    if loopback && !daemon_up(&host, port) {
+    let starting = loopback && !daemon_up(&host, port);
+    if starting {
         spawn_daemon();
     }
 
@@ -564,7 +565,7 @@ fn main() {
         })
         .manage(WebViews::default())
         .manage(drive::SharedLoads::default())
-        .manage(shell::Shell::new(url.clone()))
+        .manage(shell::Shell::new(url.clone(), starting, format!("{}/daemon.log", home_dir())))
         .invoke_handler(tauri::generate_handler![
             web_show,
             web_hide,
@@ -641,9 +642,7 @@ fn main() {
 
                 if let Some(w) = handle.get_webview("main") {
                     let _ = w.eval(
-                        "var s = document.getElementById('status'); \
-                         if (s) { s.textContent = 'daemon did not come up — check ~/.local/state/compos/daemon.log'; \
-                                  s.classList.remove('dot'); }",
+                        "window.composSplashFailed && window.composSplashFailed()",
                     );
                 }
             });

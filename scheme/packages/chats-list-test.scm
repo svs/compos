@@ -180,7 +180,7 @@
     (chats-test-reset!)))
 
 (deftest 'the-resting-list-is-flat-and-most-recent-first
-  "at rest the list stands in sections, one per group, most recently used first inside each"
+  "at rest the list stands in sections, one per state, most recently used first inside each"
   (lambda ()
     (chats-test-reset!)
     (chats-test-chat! "*zz-chats-a*" #f)
@@ -188,12 +188,12 @@
     (chats-test-chat! "*zz-chats-c*" #f)
     (run-command "chat-list")
     (set! *chat-list* (chat-list-buffer))
-    (check-equal! (ibuffer-grouping *chat-list*) 'group "a chat belongs to the work it was opened for")
+    (check-equal! (ibuffer-grouping *chat-list*) 'needs "what a chat needs of you comes first")
     (check-equal! (ibuffer-sort *chat-list*) 'recent "most recently used first")
     (list-set-filters! *chat-list* (list (list "match" "zz-chats-")))
     (list-refresh! *chat-list*)
-    (check-equal! (chats-test-heading-labels) '("ungrouped")
-                  "a chat in no group sits under the one section that says so")
+    (check-equal! (chats-test-heading-labels) '("Idle")
+                  "chats that never ran sit under Idle")
     (check-equal! (length (chats-test-names)) 3 "every chat is a row of its own")
     (chats-test-reset!)))
 
@@ -224,6 +224,9 @@
     (chats-test-open! 'group 'name)
     (chats-test-log! "*zz-chats-a*" "zz-chats-a" 100)
     (chats-test-log! "*zz-chats-b*" "zz-chats-b" 5000)
+    ;; a row reads the locals its list was last drawn with; forget them. A
+    ;; redraw would leave these transcripts in the archived rows of later tests
+    (set-symbol-value! '*ibuffer-row-locals* '())
     (check-equal! (ibuffer-row-size "*zz-chats-b*") 5000 "the row reads the file's own bytes")
     (check-equal! (ibuffer-size-label "*zz-chats-b*") "4.9k" "and writes them the way dired does")
     (check-equal! (ibuffer-row-size "*zz-chats-c*") #f "no transcript yet is no size")

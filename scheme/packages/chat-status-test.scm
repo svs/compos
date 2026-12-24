@@ -148,6 +148,8 @@
   "parses plain, markdown-wrapped, and underscore goal statuses and rejects unknown words"
   (lambda ()
     (check-equal! (chat-summary--parse-status "STATUS: success - Done.") '(success "Done.") "plain")
+    (check-equal! (chat-summary--parse-status "STATUS: done - The doc is open; the model is undecided")
+                  '(done "The doc is open; the model is undecided") "done is a status of its own")
     (check-equal! (chat-summary--parse-status "**STATUS:** **needs_you** - Waiting for choice")
                   '(needs-you "Waiting for choice") "markdown and underscore")
     (check-equal! (chat-summary--parse-status "- STATUS: blocked — quota exhausted")
@@ -307,4 +309,33 @@
                 (let ((card (chat-view--status-block b)))
                   (check-contains! (plist-get card 'class) "ag-status-tone-success" "card shows success")
                   (check-contains! (value->string card) "chat-archive" "card offers Archive button")))))) 
+        (lambda () (t--cs-kill! b))))))
+
+(deftest 'done-is-the-request-and-success-is-the-goal
+  "a finished request shows DONE with the goal still open: no Archive, and no auto-close"
+  (lambda ()
+    (let ((b (t--cs-buf "*zz-cs-done*")) (closed #f)
+          (prompt (chat-summary--turn-prompt "the turn" "Fix the login")))
+      (unwind-protect
+        (lambda ()
+          (check-contains! prompt "original goal is the first real request" "the judge is told what the goal is")
+          (check-contains! prompt "done: the latest request" "and that a finished request is only done")
+          (buffer-set-local! b 'chat-goal-status 'done)
+          (buffer-set-local! b 'chat-goal-why "the doc is open; the model is undecided")
+          (let ((card (chat-view--status-block b)))
+            (check-contains! (plist-get card 'class) "ag-status-tone-done" "its own tone")
+            (check-false! (string-contains? (format "~s" card) "chat-archive") "no Archive button"))
+          (set! *chat-row-status-memo* (list #f #f))
+          (check-equal! (chats-goal-label b) "done" "the list says done")
+          (buffer-set-local! b 'chat-auto-close-armed #t)
+          (with-stubs
+            (list (list 'agent-slug-of (lambda (x) "zz-kid")) (list 'agent-status (lambda (s) 'idle))
+                  (list 'subagent-parent (lambda (s) "zz-mum")) (list 'window-showing (lambda (x) #f))
+                  (list 'chat-done--holds (lambda args '())) (list 'chat-log-save! (lambda (x) #t))
+                  (list 'notifications-resolve! (lambda (x) #t)) (list 'agents-archive! (lambda (x) (set! closed x))))
+            (lambda ()
+              (chat-auto-close--status! b 'done "a step")
+              (check-false! closed "done does not close a spawned chat")
+              (chat-auto-close--status! b 'success "the goal")
+              (check-equal! closed b "success does"))))
         (lambda () (t--cs-kill! b))))))

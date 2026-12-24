@@ -1605,9 +1605,11 @@
 (define (chat-summary--turn-prompt passage &optional goal topic done-earlier)
   (string-append
     "You write one entry of a work log for a chat between a person and a"
-    " coding agent, and you judge where the chat stands against the latest"
-    " request and goal. Below is the chat's goal, what earlier turns already"
-    " finished, then the latest turn.\n"
+    " coding agent, and you judge where the chat stands against its original"
+    " goal. Below is GOAL, what the person asked for in order, then what"
+    " earlier turns already finished, then the latest turn. The original goal"
+    " is the first real request in GOAL: a greeting is not one, and later"
+    " requests follow it up but do not replace it.\n"
     "Answer with exactly four lines and nothing else.\n"
     "TITLE: three to six words naming the subject (files, features, people).\n"
     "DESC: what the agent did and what came of it, in past tense, as one or"
@@ -1616,23 +1618,25 @@
     " give the answer. If it asks the person something or is waiting, say"
     " what for. Do not start with The agent, The assistant or The user;"
     " start with the verb, e.g. Added X to Y; the picker now shows Z.\n"
-    "STATUS: one word, a dash, and a reason of at most ten words. Judge"
-    " whether the latest request is satisfied, using DONE EARLIER so you"
-    " never treat already-finished work as still pending. If the person"
-    " asked a question or status check and the assistant answered it, that"
-    " is success even when other work in the chat is separate or uncommitted."
-    " The word is one of:\n"
+    "STATUS: one word, a dash, and a reason of at most ten words. Use DONE"
+    " EARLIER so you never treat already-finished work as still pending."
+    " Finishing the latest request is done. Reaching the original goal is"
+    " success. They are not the same. The word is one of:\n"
     "  working: ONLY when the assistant left the latest request visibly"
     " unfinished (stopped mid-step, promised a next action it has not run,"
     " or is still executing a multi-step build), not blocked and not waiting"
     " on the person.\n"
-    "  success: the latest request is finished or answered.\n"
+    "  success: the original goal itself is reached, and nothing the person"
+    " asked for along the way is still open. The reason says what reached it.\n"
+    "  done: the latest request is finished or answered, but the original"
+    " goal is not reached, is still being discussed, or you cannot tell. An"
+    " answered question or a finished step is done. The reason says what the"
+    " goal still lacks.\n"
     "  blocked: the goal cannot move forward because of an error, failure,"
     " or missing access the agent cannot fix.\n"
     "  needs-you: the agent's last message asks the person a question, or for"
-    " a choice, an approval or a review, and waits for their answer. Work"
-    " it finished and reports is success, even when it offers optional next"
-    " steps.\n"
+    " a choice, an approval or a review, even when it also reports finished"
+    " work. A next step it only mentions, without asking, is not a question.\n"
     "  idle: the chat has no concrete goal yet, only greetings or small talk.\n"
     "TOPIC: SAME when the latest request goes on with the current topic;"
     " otherwise three to six words naming the new subject, as a section"
@@ -1682,10 +1686,11 @@
                         (chat-summary--first-ask buf))))
           (and ask (chat-summary--clip ask 800))))))
 
-(define chat-goal-statuses '(working success blocked needs-you idle))
+;; done is the latest request; success is the chat's original goal
+(define chat-goal-statuses '(working done success blocked needs-you idle))
 
 ;; STATUS: WORD - REASON, from the card writer's answer. A word outside
-;; the five is no status: the turn keeps its line and judges nothing.
+;; these is no status: the turn keeps its line and judges nothing.
 (define (chat-summary--strip-md s)
   (string-trim (re-replace "^[*_`#\\s-]+" (string-trim s) "")))
 
@@ -2045,7 +2050,7 @@
 (public! 'chat-summary-hook
   "chat-summary-hook — runs (BUF KIND TEXT) when a chat's title or running summary lands; KIND is 'title or 'summary")
 (public! 'chat-status-hook
-  "chat-status-hook — runs (BUF STATUS WHY) when a turn's summary judges the chat's goal; STATUS is working, success, blocked, needs-you or idle")
+  "chat-status-hook — runs (BUF STATUS WHY) when a turn's summary judges the chat's goal; STATUS is working, done (the latest request), success (the original goal), blocked, needs-you or idle")
 
 (effects! '(read))
 (public! 'chat-goal-status

@@ -63,6 +63,7 @@
 (morg-show-source :requires (run-block) :api 1)
 (morg-tangle :requires () :api 1)
 (occur :requires (tabulated-list) :api 1)
+(orchestrator :requires (subagents) :api 1)
 (pane-menu :requires (panes-mode emacs-names) :api 1)
 (pane-overview :requires (panes-mode) :api 1)
 (image-view :requires (file-view) :api 1)

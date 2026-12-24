@@ -2073,7 +2073,8 @@ An agent that calls it becomes the chat's parent: the chat's answers wake it."
                   "That stops it and archives its chat with its history. Leave one that is stuck or asks something.\n\n"
                   "4. Then reply once: " (or (plist-get opts 'report) "a table of id, your call, why in one line")
                   ". After it, list the subagents you left open.")
-                (list 'title title 'model (plist-get opts 'model))))))
+                (list 'title title 'model (plist-get opts 'model)
+                      'minor-modes (if (mode-get "orchestrator-mode" 'setup) '("orchestrator-mode") '()))))))
 
 (define (bulk-handover! job-id)
   (let* ((job (assoc job-id *bulk-jobs*))
@@ -2215,6 +2216,9 @@ An agent that calls it becomes the chat's parent: the chat's answers wake it."
       (let ((pm (plist-get opts 'permission-mode)))
         (when pm (buffer-set-local! buf 'chat-permission-mode pm)))))
     (chat-task-init! buf name)
+    ;; 'minor-modes: the session freezes its prompt when it opens, so a mode
+    ;; that adds a prompt section goes on before the attach
+    (for-each (lambda (m) (enable-minor-mode! buf m)) (or (plist-get opts 'minor-modes) '()))
     ;; 'bundle NAME picks the preset; else the group's, else the default
     (let* ((bundle (or (llm-bundle-resolve (plist-get opts 'bundle))
                        (llm-chat-bundle (or (buffer-group buf) spawner-group))))
@@ -2230,6 +2234,9 @@ An agent that calls it becomes the chat's parent: the chat's answers wake it."
         (with-current-buffer buf
           (lambda ()
             (set-mode! want-mode)
+            ;; a major mode change can drop them
+            (for-each (lambda (m) (unless (minor-mode-on? buf m) (enable-minor-mode! buf m)))
+                      (or (plist-get opts 'minor-modes) '()))
             (end-of-buffer!))))
       ;; a chat born with its title keeps it: the titler and chat-title
       ;; leave a chat with inhibit-retitle alone

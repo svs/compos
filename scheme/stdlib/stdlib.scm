@@ -84,6 +84,8 @@
     (notifications)
     (agent-fleet)
     (subagents)
+    ;; a chat that runs other chats: its board of children and its rules
+    (orchestrator)
     (workflows)
     (self-healing)
     (help-chat)

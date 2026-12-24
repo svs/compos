@@ -29,6 +29,7 @@ Every key in the global map, except the keys that insert their own character. A 
 | `C-M-<right>` | `popper-move-right` | Move the popup to the right edge of the frame |
 | `C-M-<up>` | `popper-move-up` | Move the popup to the top edge of the frame |
 | `C-M-=` | `content-scale-increase` | Show more of this buffer: one content level in |
+| `C-M-S-v` | `scroll-other-window-down` | Scroll the other window up, or step to its previous anchor in anchor-mode |
 | `C-M-_` | `undo-redo` | Redo the last change undo took back |
 | `` C-M-` `` | `popper-toggle-type` | Make this popup an ordinary buffer, or make this buffer a popup |
 | `C-M-b` | `backward-sexp` | Move backward across one balanced expression |
@@ -36,7 +37,7 @@ Every key in the global map, except the keys that insert their own character. A 
 | `C-M-f` | `forward-sexp` | Move forward across one balanced expression |
 | `C-M-i` | `completion-at-point` | Perform completion on the text around point |
 | `C-M-u` | `backward-up-list` | Move backward out of one level of parentheses |
-| `C-M-v` | `scroll-other-window` | Scroll the next window up nearly a full screen |
+| `C-M-v` | `scroll-other-window` | Scroll the other window down, or step to its next anchor in anchor-mode |
 | `C-RET` | `llm-send-buffer` | Send this document to the LLM and stream its reply below the block at point; with C-u, choose where the reply goes |
 | `C-SPC` | `set-mark-command` | Set the mark where point is; with a prefix, go back to the previous mark |
 | `C-_` | `text-scale-decrease` | Make this buffer's text smaller |
@@ -55,18 +56,19 @@ Every key in the global map, except the keys that insert their own character. A 
 | `C-c a m` | `mcp-hub` | List every MCP server: status, tools, presets |
 | `C-c a n` | `agent-open` | Prompt for a task and spawn a new agent thread |
 | `C-c b` | `llm-configure` | LLM setup |
-| `C-c c` | `llm-companion-open` | Toggle between a buffer and its own chat |
+| `C-c c` | `llm-companion-open` | Open this document's own chat, starting one when it has none; with a region, the region is the chat's only context |
 | `C-c d` | `group-describe` | Ask the LLM to write this group's description |
-| `C-c e` | `llm-rewrite` | Rewrite the region; keep drafts as options and iterate with the passage's conversation |
+| `C-c e` | `writing-rewrite` | Instant rewrite on region or paragraph, or insert at point on a blank line |
 | `C-c g` | `group-add` | Put the selected buffers, else this buffer, in a group |
 | `C-c h` | `help-chat` | Pull the help chat into this group and show it; in it, go back |
-| `C-c l` | `copy-buffer-link` | Copy an compos:// link to this buffer and line to the clipboard |
+| `C-c i` | `writing-insert` | Send an instruction to the companion chat and insert the result at point |
+| `C-c l` | `copy-buffer-link` | Copy a link with this machine's host, port, buffer, and line to the clipboard |
 | `C-c m` | `llm-set-model` | Choose the model for C-RET and this buffer's chat |
-| `C-c n` | `chat-new` | Start a new chat buffer; with a prefix, hand a task to a new chat in a group and stay here |
+| `C-c n` | `chat-new-here` | Start a new chat in the selected window, whatever mode that window is for |
 | `C-c q` | `llm-ask` | Ask the LLM from anywhere via the minibuffer |
 | `C-c r` | `chat-send-region` | Add the region to the chat buffer as context |
 | `C-c s` | `scratch-buffer` | Toggle between this buffer and its plain scratch buffer |
-| `C-c w` | `chat-companion` | Deprecated: toggle between a work buffer and its group chat; `C-c c` opens the buffer's own chat |
+| `C-c w` | `writing-menu` | Open the composable writing companion menu |
 | `C-d` | `delete-char` | Delete the character after point |
 | `C-e` | `end-of-line` | Move point to the end of the line |
 | `C-f` | `forward-char` | Move point one character forward |
@@ -77,6 +79,7 @@ Every key in the global map, except the keys that insert their own character. A 
 | `C-h a` | `apropos` | Search the whole editor by words or intent; literal hits rank before cached semantic hits |
 | `C-h b` | `describe-bindings` | Show every key binding, this buffer's first |
 | `C-h e` | `view-messages` | Display the structured \*Messages\* buffer |
+| `C-h g` | `help-guide` | Open the compos Help Guide: live context, doc cheat sheets, animations, and compos help agent |
 | `C-h h` | `how-do-i` | Pick a task and read how to do it; an empty answer lists every task |
 | `C-h k` | `describe-key` | Show what one key does: press the key, read its page |
 | `C-h m` | `describe-mode` | Show this buffer's mode, its keys and what they do |
@@ -173,7 +176,7 @@ Every key in the global map, except the keys that insert their own character. A 
 | `DEL` | `delete-backward-char` | Delete the character before point |
 | `ESC` | `keyboard-quit` | Quit the current operation: cancel the prompt, close the dashboard, or clear the mark |
 | `M-%` | `query-replace` | Replace literal text with confirmation |
-| `M-,` | `lsp-pop-marker` | Return to where the last jump started |
+| `M-,` | `definition-back` | Return to where the last jump started |
 | `M--` | `negative-argument` | Negate the next command's prefix argument |
 | `M-.` | `goto-thing-at-point` | Follow the address at point, else go to the definition |
 | `M-/` | `completion-at-point` | Perform completion on the text around point |
@@ -189,12 +192,12 @@ Every key in the global map, except the keys that insert their own character. A 
 | `M-9` | `digit-argument` | Add a digit to the next command's prefix argument |
 | `M-:` | `eval-expression` | Evaluate a Scheme expression from the minibuffer |
 | `M-<` | `beginning-of-buffer` | Move point to the beginning of the buffer |
-| `M-<down>` | `scroll-other-window` | Scroll the next window up nearly a full screen |
+| `M-<down>` | `scroll-other-window` | Scroll the other window down, or step to its next anchor in anchor-mode |
 | `M-<left>` | `backward-word` | Move point backward one word |
 | `M-<right>` | `forward-word` | Move point forward one word |
-| `M-<up>` | `scroll-other-window-down` | Scroll the next window down nearly a full screen |
+| `M-<up>` | `scroll-other-window-down` | Scroll the other window up, or step to its previous anchor in anchor-mode |
 | `M->` | `end-of-buffer` | Move point to the end of the buffer |
-| `M-?` | `contextual-help` | Describe what is here: the name at point, this buffer, its mode and its keys |
+| `M-?` | `help-guide` | Open the compos Help Guide: live context, doc cheat sheets, animations, and compos help agent |
 | `M-DEL` | `backward-kill-word` | Kill characters backward to the start of a word |
 | `M-S-<left>` | `group-tab-left` | Switch to the group shown immediately to the left in the top bar |
 | `M-S-<right>` | `group-tab-right` | Switch to the group shown immediately to the right in the top bar |
@@ -209,9 +212,11 @@ Every key in the global map, except the keys that insert their own character. A 
 | `M-m` | `back-to-indentation` | Move point to the first non-space on this line |
 | `M-o` | `llm-companion-open` | Open this document's own chat, starting one when it has none; with a region, the region is the chat's only context |
 | `M-s t` | `occur-ts` | Show tree-sitter query captures for this buffer |
+| `M-s-0` | `sidebar-select` | Go into the sidebar, or back to the window you came from |
+| `M-s-b` | `sidebar-toggle` | Close the sidebar, or open it again on the buffer it showed last |
 | `M-v` | `scroll-down-command` | Scroll text downward nearly a full screen |
 | `M-w` | `copy-region-as-kill` | Save the region as if killed, but don't kill it |
-| `M-x` | `execute-extended-command` | Run a command by name, with its keybinding and doc alongside |
+| `M-x` | `execute-extended-command` | Run a command by name; on mobile, show tabs for apps and commands |
 | `M-y` | `yank-pop` | Replace just-yanked text with an earlier kill |
 | `M-\|` | `llm-pipe-region` | Pipe the region through the LLM into \*llm\* |
 | `RET` | `preview-newline` | Insert one newline in a rendered page |

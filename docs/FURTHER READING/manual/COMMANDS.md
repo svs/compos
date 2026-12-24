@@ -20,13 +20,14 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `buffer-set-tab-color` |  | Give this buffer, or the buffer of the list row at point, a tab color; lists show its row in it |
 | `bury-buffer` |  | Put this buffer at the end of the buffer list; its window shows the one before |
 | `chat-load-config` |  | Run this group's chat hooks on this chat again |
-| `copy-buffer-link` | `C-c l` | Copy an compos:// link to this buffer and line to the clipboard |
+| `copy-buffer-link` | `C-c l` | Copy a link with this machine's host, port, buffer, and line to the clipboard |
 | `daemon-connect` |  | Connect to the compos at an address, such as vidura or user@host, and list it in M-x daemons |
 | `find-file` | `C-x C-f` | Visit a file, prompting with filename completion |
 | `frame-isolate` |  | Toggle whether this frame shows only its own groups and wears its own theme |
 | `frame-rename` |  | Name this frame; an empty name gives it back its id |
 | `frame-switch` | `C-x f` | Switch to another frame: type to narrow, RET selects |
 | `group-add` | `C-c g` | Put the selected buffers, else this buffer, in a group |
+| `group-clear` |  | Kill every buffer in the current group and keep the group, its panes left empty |
 | `group-config` |  | Open this group's group.scm |
 | `group-cwd` |  | Set this group's working directory, and move its buffers there |
 | `group-describe` | `C-c d` | Ask the LLM to write this group's description |
@@ -52,6 +53,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `group-take` |  | Move a group another frame keeps into this frame |
 | `groups` |  | Open the groups list: every buffer group as a board, to switch, describe, set noise |
 | `ibuffer` | `C-x C-b` | List buffers by group in a buffer |
+| `ibuffer-companion` |  | Go to the chat of the buffer at point or of each marked buffer |
 | `ibuffer-do-sort-by-alphabetic` |  | Order the rows of a section by name |
 | `ibuffer-do-sort-by-recency` |  | Order the rows of a section by last use |
 | `ibuffer-filter-by-content` |  | Keep the buffers whose text matches a regexp; a sleeping file is searched with ripgrep |
@@ -66,8 +68,8 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `ibuffer-filter-by-visiting-file` |  | Keep the buffers that visit a file |
 | `ibuffer-filter-disable` |  | Drop every filter |
 | `ibuffer-group-kill` |  | Kill the group at point: every member, then the group itself |
-| `ibuffer-kill` |  | Kill the marked buffers, the row at point, or the shown buffers of the heading at point |
-| `ibuffer-narrow-group` |  | Narrow this list to the group at point |
+| `ibuffer-kill` |  | Kill the marked buffers or the row at point; on the heading of a group, ask, then kill the group |
+| `ibuffer-narrow-group` |  | Narrow this list to the section at point |
 | `ibuffer-negate-filter` |  | Turn the newest filter into its opposite |
 | `ibuffer-next` |  | Move down to the next buffer |
 | `ibuffer-next-group` |  | Move to the next group in this buffer list |
@@ -90,8 +92,8 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `ibuffer-toggle-pretty` |  | Toggle this list's formatting and report redraw milliseconds |
 | `ibuffer-toggle-preview` |  | Toggle automatic previews in this listing |
 | `ibuffer-toggle-sorting-mode` |  | Cycle the order inside a section: name, recent, size |
-| `ibuffer-visit` |  | Enter the selected buffer's group and show it; on a heading, open the section |
-| `ibuffer-widen-group` |  | Show every group, keeping the text filter |
+| `ibuffer-visit` |  | Enter the selected buffer's group and show it; on a folded heading unfold it, on an open heading narrow to it |
+| `ibuffer-widen-group` |  | Show every section, keeping other filters |
 | `listing-preview-dismiss` |  | Dismiss the peek; keep focus in its list |
 | `listing-preview-open-other` |  | Open the selected preview in another work window |
 | `mode-kill` |  | Kill every buffer of one major mode; the current buffer's mode is the default |
@@ -120,6 +122,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `switch-toggle-groups` |  | Show groups and projects; again shows buffers |
 | `switch-visit` |  | Visit the selected row; with no match, found a group named the narrowing |
 | `switch-window-buffer` | `C-x C-t` | Choose another buffer from this window's title |
+| `switch-window-mode-buffer` |  | Choose another buffer of this mode from this window, the ones Cmd-[ and Cmd-] walk |
 | `unbury-buffer` |  | Switch to the last buffer in the buffer list |
 | `widen` | `C-x n w` | Show the complete current buffer |
 
@@ -154,7 +157,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `chat-abort` |  | Stop the reply in flight in this chat |
 | `chat-adopt` |  | Make this chat the companion of a chosen buffer |
 | `chat-compact` |  | Summarize this chat's older turns, keeping the recent ones |
-| `chat-companion` | | Deprecated: toggle between a work buffer and its group chat |
+| `chat-companion` |  | Deprecated: the same as llm-companion-open, the buffer's own chat; a group has no chat of its own |
 | `chat-companion-ask` | `C-c RET` | Ask this buffer's own chat about it without leaving it |
 | `chat-component-actions` |  | Choose an action of the component M-up/M-down stepped to, else of the newest one |
 | `chat-component-default` |  | Run the default action of the component M-up/M-down stepped to, else of the newest one |
@@ -164,13 +167,16 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `chat-delete-backward` |  | Delete backward, but never into the transcript |
 | `chat-delete-forward` |  | Delete forward, but never the input marker |
 | `chat-dismiss` |  | Hide this chat, optionally send a final instruction; it closes when the agent says it is done |
-| `chat-finder` |  | Find chats by a keyword in their content |
+| `chat-eval-block` |  | Evaluate Scheme from a chat: the region, the text selected in the browser, or the Scheme block at point |
+| `chat-finder` |  | Find a chat by what was said in it: its summaries first, then its whole transcript |
 | `chat-goto-todo-at-point` |  | Show the task the chat at point works as its own page; with several, ask which |
 | `chat-heal` |  | Repair this chat's record: drop tool calls and results that lost their other half |
+| `chat-help` |  | How to talk to an agent chat: sending, the queue, steering and the keys |
 | `chat-history-next` |  | Recall the next thing you typed at a prompt |
 | `chat-history-previous` |  | Recall the previous thing you typed at a prompt |
 | `chat-list` | `C-x C-c` | Switch to a chat, by its name or by a word somebody said in it |
-| `chat-new` | `C-c n` | Start a new chat buffer; with a prefix, hand a task to a new chat in a group and stay here |
+| `chat-new` |  | Start a new chat buffer; with a prefix, hand a task to a new chat in a group and stay here |
+| `chat-new-here` | `C-c n` | Start a new chat in the selected window, whatever mode that window is for |
 | `chat-next-block` |  | Show the next block of this chat at the top; past the newest, follow the bottom |
 | `chat-open-children` |  | Read the archived children of this chat back, under it |
 | `chat-previous-block` |  | Show the previous block of this chat at the top |
@@ -181,8 +187,6 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `chat-restore` |  | Restore a locally archived conversation |
 | `chat-retitle` |  | Title this chat again; a blank title asks the model |
 | `chat-retitle-at-point` |  | Title the chat at point again; a blank title asks the model |
-| `chat-scroll-linked-down` |  | Scroll down the window that shows the buffer this chat opened last |
-| `chat-scroll-linked-up` |  | Scroll up the window that shows the buffer this chat opened last |
 | `chat-send-new` |  | Send the input to a new chat in this group; this chat keeps its conversation |
 | `chat-send-next` |  | Send the input as the next message, ahead of the queue |
 | `chat-send-region` | `C-c r` | Add the region to the chat buffer as context |
@@ -217,8 +221,9 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `chats-show-archived` |  | Show only the archived chats in the chat list, or the live ones again |
 | `chats-start-all` |  | Start every chat whose runtime was stopped |
 | `chats-stop-all` |  | Stop every chat runtime and keep the transcripts |
+| `chats-toggle-attached` |  | Show the attached chats in this list too, or put them away |
 | `chats-watch` |  | Watch the chats: one list, the busiest first, kept up as they change |
-| `group-chat` |  | Show or create the current group's primary chat |
+| `group-chat` |  | Show the chat of the current group's main work buffer |
 | `group-home` |  | Open Dired at the current group's home directory |
 | `help-chat` | `C-c h` | Pull the help chat into this group and show it; in it, go back |
 | `help-chat-mode` |  | Toggle the help chat's teaching prompt |
@@ -233,6 +238,8 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `llm-set-preset-once` |  | Enable a tool preset for the next turn of this LLM session only |
 | `llm-unset-preset` |  | Disable a tool preset for this LLM session |
 | `mcp-status` |  | Show MCP server connections |
+| `orchestrator-mode` |  | Toggle the board of child chats and the orchestrator's rules in this chat |
+| `orchestrator-next-child` |  | Show this chat's next open child chat, the ones that need you first |
 | `permissions` |  | Open every rule that decides what an agent may do |
 | `permissions-add` |  | Add a rule, such as: ask function todo-handover! in group |
 | `permissions-cycle` |  | Give the rule at point its next answer: allow, notify, ask, deny |
@@ -266,22 +273,16 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 |---|---|---|
 | `code-agent-mode` |  | Toggle the coding preset and prompts for this chat |
 | `code-mode` |  | Toggle the agent coding workspace in this buffer |
+| `definition-back` | `M-,` | Return to where the last jump started |
 | `definition-go` |  | Go to the definition the other window shows |
 | `definition-show` |  | Show the definition of the name at point in the other window; run again to go there; a link there is followed |
+| `diagnostics-list` |  | List the problems in every open buffer |
+| `diagnostics-refresh` |  | Refresh the diagnostics list |
+| `diagnostics-visit` |  | Visit the diagnostic on this row |
 | `imenu` | `s-i` | Jump to a definition in this buffer; an index of more than one kind has a tab for each |
 | `list-flag-D` |  | Flag the entry at point with D |
-| `lsp-diag-refresh` |  | Refresh the diagnostics list |
-| `lsp-diag-visit` |  | Visit the diagnostic on this row |
-| `lsp-diagnostics-list` |  | Show diagnostics as a list |
-| `lsp-hover` |  | Echo the type or documentation at point |
-| `lsp-mode` |  | Toggle the language server for this buffer |
-| `lsp-next-diagnostic` |  | Move to the next diagnostic |
-| `lsp-pop-marker` | `M-,` | Return to where the last jump started |
-| `lsp-prev-diagnostic` |  | Move to the previous diagnostic |
-| `lsp-ref-visit` |  | Visit the reference on this row |
-| `lsp-references` |  | List the references to the symbol at point |
-| `lsp-show-diagnostic` |  | Echo the diagnostic at point |
-| `lsp-status` |  | Echo every language-server connection |
+| `next-diagnostic` |  | Move to the next problem in this buffer |
+| `previous-diagnostic` |  | Move to the previous problem in this buffer |
 | `repl` |  | Open a new Scheme REPL buffer |
 | `scheme-doc` |  | Echo the doc of the scheme name at point |
 | `scheme-goto-definition` |  | Go to the definition of the scheme name at point, or follow the link there |
@@ -303,6 +304,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `scheme-repl-self-insert` |  | Type at the prompt, wherever point stands |
 | `scheme-repl-send-defun` |  | Run the definition at point in the Scheme REPL you used last |
 | `scheme-repl-up` |  | Walk back through the history, or move up inside the form |
+| `show-diagnostic` |  | Echo the problem at point |
 | `worktree-cancel` |  | Cancel and remove this clean task worktree |
 | `worktree-chat` |  | Jump to the chat that owns this worktree |
 | `worktree-diff` |  | Diff this worktree against the primary branch |
@@ -344,6 +346,8 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `vscode-focus-window-9` |  | Go to window 9, counting left to right |
 | `vscode-llm-advanced` |  | Change every part of this chat's LLM setup, the connectors last |
 | `vscode-mode` |  | Toggle the VSCode keys for the palette, files and windows |
+| `vscode-split-right` |  | Split the window in two, side by side; Cmd-\| drops the new pane again |
+| `vscode-split-right-undo` |  | Drop the pane the last Cmd-\ made, with its windows; the rightmost column when there is none |
 
 ## content-scale
 
@@ -434,9 +438,10 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `pdf-previous-page` |  | Show the previous PDF page |
 | `pdf-refresh` |  | Reload PDF metadata and the current page |
 | `pdf-toggle-dark` |  | Change between the normal and dark PDF page |
+| `pdf-zoom-fit` |  | Fit the whole PDF page inside the buffer |
 | `pdf-zoom-in` |  | Increase the PDF page size |
 | `pdf-zoom-out` |  | Decrease the PDF page size |
-| `pdf-zoom-reset` |  | Reset the PDF page size |
+| `pdf-zoom-reset` |  | Reset the PDF page size to the default |
 
 ## edit
 
@@ -604,8 +609,8 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `quit-window` |  | Kill this buffer and go back |
 | `read-only-mode` | `C-x C-q` | Toggle whether this buffer refuses edits |
 | `save-buffer` | `C-x C-s` | Save the current buffer to its file |
-| `scroll-other-window` | `C-M-v` | Scroll the next window up nearly a full screen |
-| `scroll-other-window-down` | `M-<up>` | Scroll the next window down nearly a full screen |
+| `scroll-other-window` | `C-M-v` | Scroll the other window down, or step to its next anchor in anchor-mode |
+| `scroll-other-window-down` | `M-<up>` | Scroll the other window up, or step to its previous anchor in anchor-mode |
 | `tts-training` |  | Record voice samples and hear them cloned |
 | `tts-training-delete` |  | Delete the sample at point and its takes |
 | `tts-training-engine` |  | Step the engine: Pocket TTS, Chatterbox, both |
@@ -753,7 +758,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | Command | Key | What it does |
 |---|---|---|
 | `apropos-filter` |  | On an apropos page, show one kind of hits: commands, keys, functions, modes |
-| `contextual-help` | `M-?` | Describe what is here: the name at point, this buffer, its mode and its keys |
+| `contextual-help` |  | Describe what is here: the name at point, this buffer, its mode and its keys |
 | `describe-bindings` | `C-h b` | Show every key binding, this buffer's first |
 | `describe-buffer-locals` |  | Show this buffer's local variables and their values |
 | `describe-key` | `C-h k` | Show what one key does: press the key, read its page |
@@ -771,15 +776,18 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `goto-thing-at-point` | `M-.` | Follow the address at point, else go to the definition |
 | `insert-file-link` |  | Choose a file and insert a link to it at point, relative to this buffer's directory, in the mode's link syntax |
 | `keyboard-quit` | `C-g` | Quit the current operation: cancel the prompt, close the dashboard, or clear the mark |
-| `list-cycle-grouping` |  | Cycle through the grouping mechanisms declared by this list |
+| `list-cycle-grouping` |  | Cycle through the grouping mechanisms declared by this list; with C-u pick one directly |
 | `list-cycle-sorting` |  | Sort by the next column; pressed twice at once, turn the order round |
 | `list-facets` |  | Narrow this list by a facet (group, project, status) from the tabs when the list has them, else search as / does |
 | `list-filter` |  | Search this list: keep the rows whose name or content matches what you type. / is the search key on every list |
-| `list-filter-pop` |  | Drop the most recent filter on this list |
+| `list-filter-pop` |  | Drop the most recent filter on this list; with C-u drop every filter |
 | `list-mark-all` |  | Mark every row this list shows; again unmarks them |
+| `list-narrow-section` |  | Narrow this list to the section at point, keeping other filters |
 | `list-next` |  | Move to the next row of this list |
 | `list-page-down` |  | Move a screen down this list; a paged list draws its next page |
+| `list-pick-grouping` |  | Pick how this list groups its rows |
 | `list-prev` |  | Move to the previous row of this list |
+| `list-widen-section` |  | Show every section in this list, keeping other filters |
 | `minibuffer-cancel` |  | Cancel the minibuffer prompt |
 | `minibuffer-complete` |  | Fold the row or section at hand, else complete the input |
 | `minibuffer-confirm` |  | Accept the selected minibuffer candidate |
@@ -801,10 +809,28 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `notifications` |  | Show the notices that need you, newest first |
 | `notifications-clear` |  | Take every notice off the screen |
 | `notifications-done` |  | Mark the notice at point done: it leaves the list and the bell |
+| `notifications-fold` |  | Fold every notice in the corner to one line, or unfold them all |
 | `notifications-refresh` |  | Redraw the notices |
 | `notifications-toggle-all` |  | Show every notice that passed, or only the open ones |
 | `notifications-visit` |  | Go where the notice at point points |
 | `previous-history-element` |  | Put the previous history item in the minibuffer |
+| `questions` |  | Every question an agent has for you, each with the context to answer it |
+| `questions-answer` |  | Write your own answer to this question |
+| `questions-chat` |  | Go to the chat that asked |
+| `questions-drop` |  | Drop this question: it no longer needs an answer |
+| `questions-open-task` |  | Open the task this question is about |
+| `questions-pick-1` |  | Answer with option 1 |
+| `questions-pick-2` |  | Answer with option 2 |
+| `questions-pick-3` |  | Answer with option 3 |
+| `questions-pick-4` |  | Answer with option 4 |
+| `questions-pick-5` |  | Answer with option 5 |
+| `questions-pick-6` |  | Answer with option 6 |
+| `questions-pick-7` |  | Answer with option 7 |
+| `questions-pick-8` |  | Answer with option 8 |
+| `questions-pick-9` |  | Answer with option 9 |
+| `questions-refresh` |  | Read the questions and this page again |
+| `questions-toggle-answered` |  | Show the questions you answered, or the open ones |
+| `questions-visit` |  | Show this question's page, and the chat that asked it where it asked; the focus stays |
 | `self-insert-command` | `!` | Insert the character you typed |
 | `transient-cancel-one` |  | Exit this transient, and tell it to change nothing |
 | `transient-column-left` |  | Select the same row in the column to the left |
@@ -838,6 +864,13 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | Command | Key | What it does |
 |---|---|---|
 | `help-for-help` | `C-h ?` | List every help command with its key, and every task |
+| `help-guide` | `M-?` | Open the compos Help Guide: live context, doc cheat sheets, animations, and compos help agent |
+| `help-guide-apropos` |  | Search commands, functions, modes, and settings by words (C-h a) |
+| `help-guide-ask-agent` |  | Summon the compos help agent into this group with your M-? context and current topic |
+| `help-guide-describe-key` |  | Press any key to see what command runs it (C-h k) |
+| `help-guide-open-doc` |  | Open the full Markdown documentation chapter for the current topic |
+| `help-guide-refresh` |  | Refresh the Help Guide listing and current cheat sheet |
+| `help-guide-tutorial` |  | Open the interactive learn-by-doing tutorial (C-h t) |
 | `help-with-tutorial` | `C-h t` | Open the Compos tutorial at the step you are on |
 | `how-do-i` | `C-h h` | Pick a task and read how to do it; an empty answer lists every task |
 | `tutorial` |  | Open the Compos tutorial: practice, a slide that teaches, and the lesson to read |
@@ -882,6 +915,8 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `ai-scroll-line-down` |  | Scroll the page three lines down |
 | `ai-scroll-line-up` |  | Scroll the page three lines up |
 | `ai-sign-in` |  | Sign in to the connector on this row in a terminal |
+| `ai-sub-next` |  | Show the next sub tab of this tab: chat setup, presets, prompts; all its default, presets, connectors, models |
+| `ai-sub-prev` |  | Show the previous sub tab of this tab |
 | `ai-test` |  | Test the connector on this row with a short message, and time the reply |
 | `ai-toggle` |  | Turn the prompt section on this row on or off in the chat |
 | `ai-tools` |  | Turn a tool or MCP server on or off for the chat, this group, or the Compos default |
@@ -920,7 +955,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `llm-configure` | `C-c b` | LLM setup |
 | `llm-mode` |  | Toggle in-buffer LLM interaction and response formatting |
 | `llm-prompt-sections` |  | Select the prompt sections, then apply them together |
-| `llm-rewrite` | `C-c e` | Rewrite the region; keep drafts as options and iterate with the passage's conversation |
+| `llm-rewrite` |  | Rewrite the region; keep drafts as options and iterate with the passage's conversation |
 | `llm-rewrite-cancel` |  | End this passage's rewrite: drop the waiting diff and the selection, keep the text |
 | `llm-rewrite-iterate` |  | Ask for another version through the passage's conversation; blank follows its notes |
 | `llm-rewrite-keep-option` |  | Save the waiting rewrite into the passage's options block |
@@ -945,6 +980,15 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `models-uninstall` |  | Uninstall the model on this line from the host |
 | `models-unserve` |  | Stop the daemon this line's host is |
 | `narrow-context-also` | `C-x n N` | Narrow the view and the LLM context to the same region or Morg section |
+
+## mail
+
+| Command | Key | What it does |
+|---|---|---|
+| `smtp-flush-queue` |  | Retry all queued outbound SMTP messages now |
+| `smtp-start` |  | Start the built-in SMTP server |
+| `smtp-status` |  | Show the status of the built-in SMTP server and queue |
+| `smtp-stop` |  | Stop the built-in SMTP server |
 
 ## mcp
 
@@ -1012,7 +1056,6 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 
 | Command | Key | What it does |
 |---|---|---|
-| `apropos-components` |  | Search UI components by words |
 | `backward-char` | `C-b` | Move point one character backward |
 | `beginning-of-line` | `C-a` | Move point to the beginning of the line |
 | `buffer-rename` |  | Rename the current buffer without changing its file |
@@ -1027,6 +1070,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `code-browse-prev` |  | Move to the previous node at this level |
 | `code-browse-toggle-fold` |  | Fold or unfold the node at point |
 | `code-goto-definition` |  | Go to the definition of the symbol at point, or follow the link there |
+| `code-health` |  | Show where the Elixir and Scheme code is tangled, as a map |
 | `compile` |  | Run a build command in the project without waiting; its errors become places to visit |
 | `completion-accept` |  | Insert the selected completion at point |
 | `completion-at-point` | `M-/` | Perform completion on the text around point |
@@ -1034,7 +1078,6 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `completion-next` |  | Select the next completion candidate |
 | `completion-prev` |  | Select the previous completion candidate |
 | `completion-quit` |  | Dismiss the completion popup |
-| `component-gallery` |  | Show every registered UI component and its props |
 | `customize` |  | Pick a customizable variable, set it, and save |
 | `customize-save-variable` |  | Set a variable and save it for future sessions |
 | `customize-set-variable` |  | Set a variable for this session only |
@@ -1073,18 +1116,13 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `insert-char` | `C-x 8 RET` | Insert a character by its code point, typed in hex (3bb, U+03BB) or #d955; a prefix N inserts it N times |
 | `insert-file` | `C-x i` | Insert the contents of a file at point; the buffer keeps its own file |
 | `kill-line` | `C-k` | Kill text from point to end of line |
-| `list-cycle-view` |  | Cycle this list's view: rendered, bare text, and the source under it |
 | `list-execute` |  | Run the flags in this list |
-| `list-keys-toggle` |  | Grow this list's keys card into the whole keymap, or fold it back |
+| `list-keys-toggle` |  | Cycle this list's keys card: two lines, a little more, the whole map, and back |
 | `list-mark` |  | Mark the entry at point |
-| `list-revert` |  | Fetch this list's rows again and redraw |
-| `list-tab-next` |  | Show the next tab of this list |
-| `list-tab-prev` |  | Show the previous tab of this list |
 | `list-tabs` |  | Show the browser's open tabs in a buffer |
 | `list-toggle-all-children` |  | Fold every row that has rows under it, or unfold them all |
 | `list-toggle-children` |  | Fold or unfold the rows under this row, or under its parent |
-| `list-toggle-detail` |  | Turn this list's detail on or off |
-| `list-toggle-mark` |  | Mark the entry at point, or unmark a marked one |
+| `list-toggle-mark` |  | Mark the entry at point, or on a section heading mark every row in that section |
 | `list-unmark` |  | Unmark the entry at point |
 | `list-unmark-all` |  | Drop every mark and flag in this list |
 | `load-file` |  | Load a Scheme file into the live session |
@@ -1112,19 +1150,14 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `prompt-editor` |  | List the sections of this chat's system prompt, with the presets' prompts |
 | `quoted-insert` | `C-q` | Read the next key and insert its character, a control character included, N times |
 | `recompile` |  | Run the last compilation again, in its directory |
+| `rex` |  | Open Rex: the sessions and blocks of your Rex servers, a terminal per block |
+| `rex-add-host` |  | Reach the Rex server on another machine over ssh: it gets a tab in the Rex list |
+| `rex-agent` |  | Start an agent in this group's Rex session, with the group's MCP servers |
+| `rex-group-mcp` |  | Choose the MCP servers this group's agents get: RET adds or takes away the one chosen |
+| `rex-next-waiting` |  | Show the next Rex block that waits for you: blocked, failed or done |
+| `rex-shell` |  | Choose a Rex shell, or start a new one, with a tab per Rex session; with C-u, a new shell at once |
 | `site-chat-tab` |  | Go back to the browser tab this site chat was opened from |
 | `switch-to-tab` |  | Pick a browser tab and bring it to the front |
-| `tabs-key-1` |  | Take the tab of the row at point keyed 1 |
-| `tabs-key-2` |  | Take the tab of the row at point keyed 2 |
-| `tabs-key-3` |  | Take the tab of the row at point keyed 3 |
-| `tabs-key-4` |  | Take the tab of the row at point keyed 4 |
-| `tabs-key-5` |  | Take the tab of the row at point keyed 5 |
-| `tabs-key-6` |  | Take the tab of the row at point keyed 6 |
-| `tabs-key-7` |  | Take the tab of the row at point keyed 7 |
-| `tabs-key-8` |  | Take the tab of the row at point keyed 8 |
-| `tabs-key-9` |  | Take the tab of the row at point keyed 9 |
-| `tabs-next` |  | Take the next tab of the row at point |
-| `tabs-prev` |  | Take the previous tab of the row at point |
 | `text-scale-decrease` | `C-_` | Make this buffer's text smaller |
 | `text-scale-increase` | `C-+` | Make this buffer's text larger |
 | `text-scale-reset` | `s-)` | Give this buffer the normal text size |
@@ -1155,15 +1188,22 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `reload-file` |  | Reload a Scheme package into the live session |
 | `reload-scheme` |  | Rebind every Elixir primitive in the live session |
 
+## permissions
+
+| Command | Key | What it does |
+|---|---|---|
+| `security-log` |  | Show the security gate audit log (\*security-log\*) |
+
 ## processes
 
 | Command | Key | What it does |
 |---|---|---|
 | `comint-shell` |  | Open this group's text-buffer shell; with C-u, a new one |
-| `execute-extended-command` | `M-x` | Run a command by name, with its keybinding and doc alongside |
+| `execute-extended-command` | `M-x` | Run a command by name; on mobile, show tabs for apps and commands |
 | `newline-or-send` |  | Send input to the process, or insert a newline |
 | `opencode` |  | Open OpenCode for this group; with C-u, choose a group |
 | `shell` |  | Open this group's raw PTY shell; with C-u, a new one |
+| `shell-command` |  | Run a shell command in this buffer's directory and show its output |
 | `tail-file` |  | Follow a file as it grows (local or /ssh: remote) |
 | `tail-filter` |  | Show only the lines that hold some text; empty shows every line |
 | `tail-filter-clear` |  | Show every line again |
@@ -1230,6 +1270,8 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `build-info` |  | Say which compos runs: version and commit, or the checkout's jj change and git commit |
 | `compos-check-update` |  | Look for a newer compos release now |
 | `compos-home` |  | Open the Compos home page: setup until it is done, then the welcome page |
+| `compos-hot-deploy` |  | Ship the committed changes to release-hot-deploy-host without a release: Scheme live, Elixir compiled there, page files copied |
+| `compos-hot-patch-peer` |  | Ship newly committed Scheme changes to release-hot-deploy-host without restarting it |
 | `compos-update` |  | Update the stable compos to the newest release: its Scheme alone when only Scheme changed, else the executable and a restart. Its first boot moves the packages to the commits the release vouches for |
 | `cron-list` |  | List the cron jobs |
 | `cron-refresh` |  | Redraw the job list |
@@ -1257,6 +1299,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `events-refresh` |  | Redraw the event log |
 | `events-show` |  | Show the whole event at point beside the list |
 | `events-topic` |  | Show only one topic family of the event log |
+| `exec-path-from-shell` |  | Read PATH again from your login shell, so that agents find new programs |
 | `group-sandbox` |  | Choose the sandbox for this group's chats: on, off, or as every chat |
 | `messages-clear` |  | Clear the \*Messages\* log |
 | `messages-filter-group` |  | Filter \*Messages\* by source group |
@@ -1345,7 +1388,31 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 
 | Command | Key | What it does |
 |---|---|---|
+| `apropos-components` |  | Search UI components by words |
 | `buffer-switcher` |  | About this buffer: its info, its log, or how much of its transcript to show |
+| `component-gallery` |  | Show every registered UI component and its props |
+| `header-tabs-key` |  | Take the header tab matching the pressed leader key |
+| `header-tabs-next` |  | Take the next tab of this buffer's header tab bar |
+| `header-tabs-prev` |  | Take the previous tab of this buffer's header tab bar |
+| `list-cycle-view` |  | Cycle this list's view: rendered, bare text, and the source under it |
+| `list-revert` |  | Fetch this list's rows again and redraw |
+| `list-tab-next` |  | Show the next tab of this list |
+| `list-tab-prev` |  | Show the previous tab of this list |
+| `list-toggle-detail` |  | Turn this list's detail on or off |
+| `list-view-next` |  | Move to the next row of the ui/list-view at point |
+| `list-view-open` |  | Open or activate the row at point in the ui/list-view |
+| `list-view-prev` |  | Move to the previous row of the ui/list-view at point |
+| `menu-bar-mode` |  | Show or hide the menu bar across the top of the frame |
+| `menu-bar-open` |  | Open the first menu of the menu bar; the arrow keys and RET walk it |
+| `menu-bar-open-buffers` |  | Open the buffers menu of the menu bar |
+| `menu-bar-open-chats` |  | Open the chats menu of the menu bar |
+| `menu-bar-open-edit` |  | Open the edit menu of the menu bar |
+| `menu-bar-open-file` |  | Open the file menu of the menu bar |
+| `menu-bar-open-groups` |  | Open the groups menu of the menu bar |
+| `menu-bar-open-help` |  | Open the help menu of the menu bar |
+| `menu-bar-open-layouts` |  | Open the layouts menu of the menu bar |
+| `menu-bar-open-mode` |  | Open the mode menu of the menu bar |
+| `menu-bar-open-tools` |  | Open the tools menu of the menu bar |
 | `modeline-expand` | `C-x ?` | Toggle this buffer's expanded modeline panel |
 | `preview-font-toggle` |  | Switch rendered preview pages between serif and monospace |
 | `preview-mode` | `C-c C-v` | Toggle rendered preview of the current buffer |
@@ -1366,6 +1433,17 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `tab-bars-index-4` |  | Show tab 4 of the list's tab bar |
 | `tab-bars-index-5` |  | Show tab 5 of the list's tab bar |
 | `tab-bars-pick` |  | Show any tab of the list or the page beside it by name: the minibuffer's tabs are the tab bars, and typing filters across all of them |
+| `tabs-key-1` |  | Take the tab of the row at point keyed 1 |
+| `tabs-key-2` |  | Take the tab of the row at point keyed 2 |
+| `tabs-key-3` |  | Take the tab of the row at point keyed 3 |
+| `tabs-key-4` |  | Take the tab of the row at point keyed 4 |
+| `tabs-key-5` |  | Take the tab of the row at point keyed 5 |
+| `tabs-key-6` |  | Take the tab of the row at point keyed 6 |
+| `tabs-key-7` |  | Take the tab of the row at point keyed 7 |
+| `tabs-key-8` |  | Take the tab of the row at point keyed 8 |
+| `tabs-key-9` |  | Take the tab of the row at point keyed 9 |
+| `tabs-next` |  | Take the next tab of the row at point |
+| `tabs-prev` |  | Take the previous tab of the row at point |
 
 ## web
 
@@ -1386,6 +1464,11 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `buffer-next-pane` |  | Move this buffer to the neighboring pane and reveal its previous buffer |
 | `buffer-pop` |  | Move this buffer to a second window of its mode, beside this one; ibuffer's split action moves the marked buffers |
 | `buffer-previous-pane` |  | Move this buffer to the neighboring pane and reveal its previous buffer |
+| `canvas-overview` |  | Open the fullscreen spatial HTML-in-Canvas overview of visible panes, hidden panes, window stacks, and buffers |
+| `canvas-overview-enter` |  | Exit overview into the focused pane |
+| `canvas-overview-mode` |  | Open the spatial canvas overview in its own \*canvas-overview\* buffer |
+| `canvas-overview-quit` |  | Close the spatial canvas overview |
+| `canvas-overview-refresh` |  | Refresh the spatial canvas overview |
 | `caret-browsing-mode` |  | Toggle the text cursor while reading a dismissible buffer |
 | `column-add` |  | Add an empty column at the right edge; you stay where you are |
 | `column-remove` |  | Hide the rightmost column with its windows; pane-restore brings each pane back |
@@ -1394,6 +1477,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `debug-window-movements` |  | Show the last ten changes of this frame's windows, newest first |
 | `delete-other-windows` | `C-x 1` | Make the selected window the only one |
 | `delete-window` | `C-x 0` | Delete the selected window |
+| `detail-forward-command` |  | Run the detail buffer's binding for this key without leaving the index |
 | `detail-keep` |  | Keep this detail: it takes a name of its own, and the next row opens a new one |
 | `detail-next` |  | Walk the details opened from this list, most recently used first |
 | `detail-previous` |  | Walk the details opened from this list, the other way |
@@ -1414,6 +1498,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `mode-consolidate` |  | Gather every buffer of this pane's major mode into this pane |
 | `next-pane` |  | Select the next pane |
 | `other-window` | `C-x o` | Select another window in cyclic order |
+| `overview` |  | Open the fullscreen spatial HTML-in-Canvas overview of visible panes, hidden panes, window stacks, and buffers |
 | `pane-add` |  | Add an empty pane beside this one, or under it when it is taller than wide or the row is full; you stay where you are |
 | `pane-card` |  | Bring up the empty pane's card over this pane: actions, layouts and the next step |
 | `pane-card-back` |  | Close the card: the pane shows what it showed before |
@@ -1424,7 +1509,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `pane-card-ret` |  | Keep the layout on show, else do the card's next step |
 | `pane-clear` |  | Empty this pane: its windows wait behind the pane beside it, and Take window (b) brings one back |
 | `pane-home-back` |  | Go back to what this pane showed before its home page |
-| `pane-home-new-chat` |  | Start a new chat, or set up a model first when none can answer |
+| `pane-home-new-chat` |  | Start a new chat, or set up a model first when none can answer; from an empty pane or its card the chat opens in that pane |
 | `pane-home-next` |  | Do the next step the pane card shows |
 | `pane-home-refresh` |  | Draw the home page again |
 | `pane-menu` |  | A home page for this pane: actions, layouts with previews, next steps and tutorials |
@@ -1488,6 +1573,13 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `popper-toggle-type` | `` C-M-` `` | Make this popup an ordinary buffer, or make this buffer a popup |
 | `previous-pane` |  | Select the previous pane |
 | `reset-layout` |  | Arrange the frame the way this buffer's mode asks |
+| `sidebar-narrower` |  | Make the sidebar narrower |
+| `sidebar-next-buffer` |  | Show the next buffer the sidebar holds; in the sidebar, Cmd-] does it |
+| `sidebar-previous-buffer` |  | Show the previous buffer the sidebar holds; in the sidebar, Cmd-[ does it |
+| `sidebar-select` | `M-s-0` | Go into the sidebar, or back to the window you came from |
+| `sidebar-toggle` | `M-s-b` | Close the sidebar, or open it again on the buffer it showed last |
+| `sidebar-toggle-type` |  | Put this buffer in the sidebar, or make the sidebar's buffer an ordinary one |
+| `sidebar-wider` |  | Make the sidebar wider |
 | `split-window-below` | `C-x 2` | Split the window in two, one above the other |
 | `split-window-right` | `C-x 3` | Split the window in two, side by side |
 | `switch-window` | `C-x j` | Pick a window of this frame by name and go to it |
@@ -1505,6 +1597,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `window-layout-single` |  | One window |
 | `window-layout-two-chat` |  | Two equal panes and a narrow chat |
 | `window-layout-two-pane` |  | Two panes, the first two thirds |
+| `window-narrower` |  | Make this window narrower: its pane, or the sidebar |
 | `window-next-buffer` |  | Show the next buffer down this window's stack; hold Shift to keep walking |
 | `window-next-child-chat` |  | Show the next of this chat's parent and child chats; hold Alt to keep walking. Without any, show the next block |
 | `window-next-mode-buffer` | `s-]` | Show the next buffer of this mode down this window's stack; hold Cmd to keep walking |
@@ -1515,12 +1608,15 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `window-previous-pane` | `S-<left>` | Move this window to the front of the previous pane with its complete buffer stack |
 | `window-rename` |  | Give this window a name; an empty name goes back to the default |
 | `window-walk-end` |  | End a walk of the window's stack: the next walk starts on top again |
+| `window-wider` |  | Make this window wider: its pane, or the sidebar |
 | `windows-list-close` |  | Close the window on this line |
 | `windows-list-consolidate` |  | Give every major mode one window, from the window on this line; visible panes keep their modes |
+| `windows-list-narrower` |  | Make the window on this line narrower: its pane, or the sidebar |
 | `windows-list-refresh` |  | Redraw the window list |
 | `windows-list-rename` |  | Name the window on this line |
 | `windows-list-ring` |  | List the windows of this frame's ring in one flat list, on screen and waiting |
 | `windows-list-visit` |  | Show the window on this line in the list's pane |
+| `windows-list-wider` |  | Make the window on this line wider: its pane, or the sidebar |
 | `winner-next` | `C-c <right>` | Go forward again to the pane arrangement winner-previous left (layout-redo) |
 | `winner-previous` | `C-c <left>` | Put back the previous pane arrangement; the windows keep the buffers they show now (layout-undo) |
 | `winner-redo` |  | Go forward again to the pane arrangement winner-undo left (layout-redo) |
@@ -1554,18 +1650,21 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `morg-todo` |  | Cycle the TODO state of the heading or checkbox at point |
 | `morg-widen` |  | Show the complete Morg document |
 | `todo` | `C-x t` | Show the todo list of the group you are in |
-| `todo-accept` |  | Mark the task todo: triage it, approve it from review, or reopen it |
+| `todo-accept` |  | Mark the task todo: triage it, approve it from review, carry on once a blocked one is answered, or reopen it |
 | `todo-actions` |  | Act on the task at point: change its state, edit it, open its chat or file |
 | `todo-add-note` |  | Add a note to the task |
 | `todo-assign` |  | Hand the task, or each marked task, to a new chat in the group that filed it, else the group you are in; one task goes to its chat in the chat pane, the chat it already has when it has one; C-u asks for the group |
 | `todo-cycle-priority` |  | Cycle the task's priority: A, B, C, none |
-| `todo-detail-accept` |  | Mark the task todo: triage it, approve it from review, or reopen it; on Children, the sub-task at point |
+| `todo-detail-accept` |  | Mark the task todo: triage it, approve it from review, say a blocked one is answered, or reopen it; on Children, the sub-task at point |
 | `todo-detail-add-note` |  | Add a note to the task; on Children, the sub-task at point |
 | `todo-detail-agent` |  | Go to the agent working this task; start one in the group that filed it, else the group you are in, when none is live |
 | `todo-detail-cancel` |  | Cancel the task; on Children, the sub-task at point |
+| `todo-detail-child-view-next` |  | Show the sub-tasks of the next state: open, blocked, inbox, waiting, closed, all |
+| `todo-detail-child-view-prev` |  | Show the sub-tasks of the previous state |
 | `todo-detail-cycle-priority` |  | Cycle the task's priority: A, B, C, none; on Children, the sub-task at point |
 | `todo-detail-done` |  | Mark the task done; on Children, the sub-task at point |
 | `todo-detail-filter` |  | Search the todo list from a task's page, as / does on the list |
+| `todo-detail-fold-all` |  | Fold every sub-task that has its own on Children; when any is folded, unfold them all |
 | `todo-detail-inbox` |  | Send the task back to the inbox, to triage again; on Children, the sub-task at point |
 | `todo-detail-new-subtask` |  | File a new sub-task under this task |
 | `todo-detail-open-child` |  | Show the sub-task at point as its own page |
@@ -1580,9 +1679,10 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `todo-detail-tab-next` |  | Show the next tab of the task: overview, children, log |
 | `todo-detail-tab-overview` |  | Show the task's status, notes and details |
 | `todo-detail-tab-prev` |  | Show the previous tab of the task |
+| `todo-detail-toggle-fold` |  | Fold or unfold the sub-tasks under the one at point on Children, or under its parent, as TAB does on a list |
 | `todo-detail-toggle-urgent` |  | Mark the task time-sensitive, or not; on Children, the sub-task at point |
 | `todo-detail-visit` |  | Open the task's file at its heading |
-| `todo-detail-wait` |  | Park the task as waiting; on Children, the sub-task at point |
+| `todo-detail-wait` |  | Park the task as waiting, until a time (2d, 4h) or a whatsapp, email or event; on Children, the sub-task at point |
 | `todo-dismiss` |  | Dismiss the task: close its page and the chats that work it; the state stays |
 | `todo-filter-by-assignee` |  | Keep the tasks of one assignee |
 | `todo-filter-by-content` |  | Keep the tasks whose title or notes have the text |
@@ -1600,13 +1700,13 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `todo-mark-doing` |  | Mark the task in progress, and open its chat; marked tasks only change state |
 | `todo-mark-done` |  | Mark the task done |
 | `todo-mark-inbox` |  | Send the task back to the inbox, to triage again |
-| `todo-mark-waiting` |  | Park the task as waiting |
+| `todo-mark-waiting` |  | Park the task as waiting, until a time (2d, 4h) or a whatsapp, email or event |
 | `todo-negate-filter` |  | Turn the newest filter into its opposite |
 | `todo-new` | `C-x C-t n` | File a new task, then show the list and the task's page beside it; RET files it in this group, C-RET asks for the group first; s starts it and opens its chat |
 | `todo-new-pick-group` |  | In the New Todo prompt, file the title in a group you choose |
 | `todo-new-subtask` |  | File a new sub-task under the task at point |
 | `todo-next-sort` |  | Cycle the order: status, urgency, deadline, created, active |
-| `todo-next-view` |  | Show the next status tab: open, inbox, waiting, closed, all |
+| `todo-next-view` |  | Show the next status tab: open, blocked, inbox, waiting, closed, all |
 | `todo-or-filter` |  | Join the two newest filters: keep a task either one keeps |
 | `todo-prev-view` |  | Show the previous status tab |
 | `todo-reap-chats` |  | Close every chat whose task is done or in the inbox; keep a chat an open task still uses, a running chat and the chat you are on |
@@ -1614,7 +1714,39 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `todo-set-deadline` |  | Set the task's deadline: YYYY-MM-DD, today, tomorrow, +3d, 2w |
 | `todo-set-project` |  | Move the task, or the marked tasks, to another project; a new name makes a new project |
 | `todo-show` |  | Show the task as its own page beside the list |
+| `todo-toggle-attached` |  | Show the attached tasks in this list too, or put them away |
 | `todo-toggle-urgent` |  | Mark the task time-sensitive, or not |
 | `todo-visit` |  | Open the task's file at its heading |
 | `write` |  | Enter the writing workspace |
+| `writing-context-add` |  | Pin active region excerpt or add current buffer reference to the writing context bag |
+| `writing-context-add-buffer` |  | Pick a buffer reference to add to the writing context bag |
+| `writing-context-add-file` |  | Pick a file reference to add to the writing context bag |
+| `writing-context-clear` |  | Clear all items from the writing context bag |
+| `writing-do-clearer` |  | Rewrite clearer and more direct |
+| `writing-do-continue` |  | Continue drafting below |
+| `writing-do-critique` |  | Critique passage in \*writing\* side buffer |
+| `writing-do-custom` |  | Run a custom instruction on the selected input |
+| `writing-do-grammar` |  | Fix grammar and spelling only |
+| `writing-do-notes` |  | Fill bracketed [notes] in place |
+| `writing-do-plain` |  | Rewrite in plain language |
+| `writing-do-shorter` |  | Tighten into fewer words |
+| `writing-do-vivid` |  | Make prose concrete and vivid |
+| `writing-insert` | `C-c i` | Send an instruction to the companion chat and insert the result at point |
+| `writing-menu` | `C-c w` | Open the composable writing companion menu |
+| `writing-menu-cycle-input` |  | Choose writing input scope in the minibuffer |
+| `writing-menu-cycle-sink` |  | Choose writing output destination in the minibuffer |
+| `writing-menu-pick-input` |  | Choose writing input scope in the minibuffer |
+| `writing-menu-pick-model` |  | Choose model override for writing menu in the minibuffer |
+| `writing-menu-pick-sink` |  | Choose writing output destination in the minibuffer |
+| `writing-menu-toggle-surrounding` |  | Toggle surrounding prose in prompt (off preserves cache) |
 | `writing-mode` |  | Toggle writing mode in the current buffer |
+| `writing-rewrite` | `C-c e` | Instant rewrite on region or paragraph, or insert at point on a blank line |
+| `writing-rewrite-accept` |  | Accept the pending inline rewrite at point |
+| `writing-rewrite-edit` |  | Release the candidate into the buffer as your own prose to edit |
+| `writing-rewrite-iterate` |  | Ask the companion chat for another draft with optional feedback |
+| `writing-rewrite-next-draft` |  | Show the next saved draft for the pending rewrite |
+| `writing-rewrite-prev-draft` |  | Show the previous saved draft for the pending rewrite |
+| `writing-rewrite-reject` |  | Reject or cancel the pending inline rewrite at point |
+| `writing-rewrite-show-chat` |  | Open this document's companion chat in the other window |
+| `writing-rewrite-toggle-diff` |  | Toggle word-level diff on the pending rewrite at point |
+| `writing-rewrite-toggle-original` |  | Toggle between candidate and original text for the pending rewrite |

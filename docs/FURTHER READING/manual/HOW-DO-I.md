@@ -36,7 +36,7 @@ Press `C-h k` (`describe-key`), then press the key. A page opens. It names the c
 
 ### How do I get help about what is here?
 
-Press `M-?` (`contextual-help`). The page describes the name at point, this buffer, its mode, and its keys.
+Press `M-x contextual-help`. The page describes the name at point, this buffer, its mode, and its keys.
 
 In a list (buffers, files, chats, mail), press `?` to show the keys of the list.
 
@@ -168,13 +168,13 @@ Press `C-x C-g R` (`group-rename`) to give the current group a new name. `C-x C-
 
 ### How do I ask the agent about my work?
 
-Press `C-c c` (`llm-companion-open`). This buffer's own chat opens. Type your question after the prompt and press `RET` (`agent-send`).
+Press `M-o` (`llm-companion-open`). This buffer's own chat opens; press it again to come back. Type your question after the prompt and press `RET` (`agent-send`).
 
 The agent can read the buffer, so you do not paste it. `C-c RET` (`chat-companion-ask`) asks the chat without leaving the buffer you are in.
 
 ### How do I start a new chat?
 
-Press `C-c n` (`chat-new`). With a prefix argument, it asks which group the chat belongs to.
+Press `M-x chat-new`. With a prefix argument, it asks which group the chat belongs to.
 
 `C-x C-c` (`chat-list`) lists every chat, and finds a chat by a word that somebody said in it.
 

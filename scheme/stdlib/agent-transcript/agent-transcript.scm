@@ -1517,6 +1517,9 @@
                        (list "working" "WORKING" (or why "Goal not reached yet.")
                              (list (chat-view--button "ag-btn ag-status-btn" "chat-continue" "Continue"))
                              "Next: click Continue or type your next instruction below."))
+                      ((eq? goal 'done)
+                       (list "done" "DONE" (or why "The last request is finished.")
+                             '() "Next: the chat's goal is still open. Type what comes next below."))
                       ((eq? goal 'success)
                        (list "success" "SUCCESS" (or why "Goal reached.")
                              (list (chat-view--button "ag-btn ag-status-btn" "chat-archive" "Archive"))
@@ -1628,6 +1631,8 @@ open, one button per option and Other…; answered, the answer under it"
     ;; when the transcript has a last summary block, the status block sits
     ;; inside it; otherwise fall back to showing it above the input
     (if (and status-card (not attached?)) (list status-card) '())
+    ;; what a mode keeps above the input: chat-panel-set!
+    (map cadr (or (buffer-local-value 'chat-panels buf) '()))
     ;; the row is always there, blank when idle: it hides during a tool
     ;; call and comes back for thinking, and a row that comes and goes
     ;; moves the input up and down under the reader
@@ -1697,6 +1702,21 @@ open, one button per option and Other…; answered, the answer under it"
   (when (and (buffer-exists? buf) (chat-rich-view? buf))
     (morg-when-visible! buf 'chat-view (lambda () (chat-view--sync-now! buf)))))
 
+(define (chat-panel-set! buf name node)
+  "keep NODE, a view node, above the input of chat BUF under NAME, a string; #f takes it away"
+  (let* ((old (or (buffer-local-value 'chat-panels buf) '()))
+         (rest (filter (lambda (p) (not (equal? (car p) name))) old))
+         (new (if node (append rest (list (list name node))) rest)))
+    (unless (equal? old new)
+      ;; drawn from live state, so a restart draws it again
+      (desktop-skip! buf 'chat-panels)
+      (buffer-set-local! buf 'chat-panels new)
+      (chat-view-sync! buf))
+    node))
+
+(public! 'chat-panel-set!
+  "(chat-panel-set! CHAT NAME NODE) - keep the view node NODE above the input of CHAT under NAME; #f takes it away")
+
 (define (chat-view--sync-now! buf)
   (when (and (buffer-exists? buf) (chat-rich-view? buf))
     (let* ((raw (agent-blocks buf))
@@ -1715,6 +1735,7 @@ open, one button per option and Other…; answered, the answer under it"
                       'goal-why (buffer-local-value 'chat-goal-why buf)
                       'observing (and (boundp 'chat-observing) (chat-observing buf))
                       'has-questions (pair? (or (buffer-local-value 'chat-questions buf) '()))
+                      'panels (buffer-local-value 'chat-panels buf)
                       'window-bytes chat-view-window-bytes))
            (m (chat-view--memo buf)))
       (unless (and m (equal? (nth 0 m) raw)
@@ -1846,6 +1867,7 @@ open, one button per option and Other…; answered, the answer under it"
   color: var(--window-bg, var(--paper, #ffffff));
 }
 .ag-status-tone-success { --status-tone: var(--ok-fg, #2e6b45); }
+.ag-status-tone-done { --status-tone: var(--agent-meta-fg, #555555); }
 .ag-status-tone-working { --status-tone: var(--accent-fg, #26356b); }
 .ag-status-tone-needs-you { --status-tone: color-mix(in srgb, var(--warn-fg, #8a5300) 75%, var(--default-fg, #000000)); }
 .ag-status-tone-blocked { --status-tone: var(--alert-fg, var(--error-fg, #9b2c2c)); }

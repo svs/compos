@@ -1631,8 +1631,6 @@ open, one button per option and Other…; answered, the answer under it"
     ;; when the transcript has a last summary block, the status block sits
     ;; inside it; otherwise fall back to showing it above the input
     (if (and status-card (not attached?)) (list status-card) '())
-    ;; what a mode keeps above the input: chat-panel-set!
-    (map cadr (or (buffer-local-value 'chat-panels buf) '()))
     ;; the row is always there, blank when idle: it hides during a tool
     ;; call and comes back for thinking, and a row that comes and goes
     ;; moves the input up and down under the reader
@@ -1663,7 +1661,10 @@ open, one button per option and Other…; answered, the answer under it"
                   ;; the keys live on M-x chat-help, behind a small ?
                   ;; while a turn runs, the empty input says how to stop it
                   'hint (if (buffer-local-value 'chat-turn-active buf) "C-c C-c cancels" "")
-                  'after (list (chat-view--button "ag-help" "chat-cmd:chat-help" "?"))))))))
+                  'after (append
+                           ;; what a mode keeps in the input row: chat-panel-set!
+                           (map cadr (or (buffer-local-value 'chat-panels buf) '()))
+                           (list (chat-view--button "ag-help" "chat-cmd:chat-help" "?")))))))))
 
 (effects! '(write))
 
@@ -1703,7 +1704,7 @@ open, one button per option and Other…; answered, the answer under it"
     (morg-when-visible! buf 'chat-view (lambda () (chat-view--sync-now! buf)))))
 
 (define (chat-panel-set! buf name node)
-  "keep NODE, a view node, above the input of chat BUF under NAME, a string; #f takes it away"
+  "keep NODE, a view node, in the input row of chat BUF, before the ?, under NAME, a string; #f takes it away"
   (let* ((old (or (buffer-local-value 'chat-panels buf) '()))
          (rest (filter (lambda (p) (not (equal? (car p) name))) old))
          (new (if node (append rest (list (list name node))) rest)))
@@ -1715,7 +1716,7 @@ open, one button per option and Other…; answered, the answer under it"
     node))
 
 (public! 'chat-panel-set!
-  "(chat-panel-set! CHAT NAME NODE) - keep the view node NODE above the input of CHAT under NAME; #f takes it away")
+  "(chat-panel-set! CHAT NAME NODE) - keep the view node NODE in the input row of CHAT, before the ?, under NAME; #f takes it away")
 
 (define (chat-view--sync-now! buf)
   (when (and (buffer-exists? buf) (chat-rich-view? buf))

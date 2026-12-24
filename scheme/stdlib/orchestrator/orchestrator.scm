@@ -1,8 +1,8 @@
 ;;; orchestrator.scm --- orchestrator-mode: a chat that runs other chats.
 ;;;
 ;;; A minor mode on a normal chat. It adds two things: the standing rules of
-;;; an orchestrator, as the prompt section "orchestrator", and a board above
-;;; the input with one row per child chat. The rows come from the spawn edges
+;;; an orchestrator, as the prompt section "orchestrator", and a button beside
+;;; the ? of the input that slides out a board with one row per child chat. The rows come from the spawn edges
 ;;; that M-x subagents lists. The mode grants no permission.
 ;;;
 ;;; The bulk commands turn it on, and so does orchestrate-mode, which runs a
@@ -114,13 +114,42 @@
                         (string-append (number->string more) " more in M-x subagents")))
                 '())))))
 
+(define (orchestrator--open? chat)
+  (and (buffer-local-value 'orchestrator-open chat) #t))
+
+;; the button: how many children are open, and how many need you
+(define (orchestrator--button-text rows)
+  (let ((open (length (filter (lambda (r) (not (orchestrator--over? (cadr r)))) rows)))
+        (needs (length (filter (lambda (r) (= (orchestrator--rank (cadr r)) 0)) rows))))
+    (string-append "chats " (number->string open)
+                   (if (> needs 0) (string-append " · " (number->string needs) " need you") ""))))
+
+(define (orchestrator-panel chat)
+  "(orchestrator-panel CHAT) - the button in CHAT's input row, and the board card over it while it is open"
+  (let* ((rows (orchestrator-children chat))
+         (needs? (pair? (filter (lambda (r) (= (orchestrator--rank (cadr r)) 0)) rows))))
+    (list 'tag "c-group" 'class "orch-panel"
+          'children
+          (append
+            (list (list 'tag "button"
+                        'class (string-append "ag-help orch-button" (if needs? " orch-button-needs" ""))
+                        'click "orch-toggle"
+                        'attrs '(("title" "Child chats (C-c o)"))
+                        'text (orchestrator--button-text rows)))
+            (if (orchestrator--open? chat) (list (orchestrator-board chat)) '())))))
+
 (effects! '(write))
 
 (define (orchestrator-refresh! chat)
   "(orchestrator-refresh! CHAT) - draw CHAT's board again when it is in orchestrator-mode"
   (when (and (string? chat) (buffer-exists? chat) (minor-mode-on? chat "orchestrator-mode"))
-    (chat-panel-set! chat "orchestrator" (orchestrator-board chat))
+    (chat-panel-set! chat "orchestrator" (orchestrator-panel chat))
     #t))
+
+(define (orchestrator--open! chat open?)
+  (desktop-skip! chat 'orchestrator-open)
+  (buffer-set-local! chat 'orchestrator-open open?)
+  (orchestrator-refresh! chat))
 
 ;; what happens to a child shows on its parent's board
 (define (orchestrator--child-moved! slug)
@@ -147,17 +176,18 @@
 
 (define (orchestrator-mode--setup! buf)
   (prompt-part-set! buf "orchestrator" orchestrator-prompt)
-  (chat-panel-set! buf "orchestrator" (orchestrator-board buf)))
+  (chat-panel-set! buf "orchestrator" (orchestrator-panel buf)))
 
 (define (orchestrator-mode--teardown! buf)
   (prompt-part-remove! buf "orchestrator")
+  (buffer-set-local! buf 'orchestrator-open #f)
   (chat-panel-set! buf "orchestrator" #f))
 
 (register-minor-mode! "orchestrator-mode"
   orchestrator-mode--setup! orchestrator-mode--teardown!)
 
 (mode-doc! "orchestrator-mode"
-  "This chat runs other chats. A board above the input shows each child chat: its state, its name and its last line, the ones that need you first; click a name to show that chat. The chat's prompt gets the orchestrator's rules. The mode grants no permission.")
+  "This chat runs other chats. The button beside the ? of the input counts them; click it, or C-c o, and a card slides out with each child chat: its state, its name and its last line, the ones that need you first. Click a name to show that chat. The chat's prompt gets the orchestrator's rules. The mode grants no permission.")
 
 ;; a prompt already sent stays as it was until it is refreshed, so a toggle
 ;; by hand refreshes it; the bulk commands set the mode before the first send
@@ -187,9 +217,23 @@
 
 (add-hook! (list 'block-click 'orchestrator)
   (lambda (buf id)
-    (if (string-prefix? "orch-open:" id)
-        (begin (orchestrator--show! (substring-bytes id 10 (string-byte-length id))) #t)
-        #f)))
+    (cond ((equal? id "orch-toggle")
+           (orchestrator--open! buf (not (orchestrator--open? buf)))
+           #t)
+          ((string-prefix? "orch-open:" id)
+           (orchestrator--open! buf #f)
+           (orchestrator--show! (substring-bytes id 10 (string-byte-length id)))
+           #t)
+          (else #f))))
+
+(define-command "orchestrator-board" "Slide out the card of this chat's child chats, or put it away"
+  (lambda ()
+    (let ((buf (current-buffer)))
+      (if (minor-mode-on? buf "orchestrator-mode")
+          (orchestrator--open! buf (not (orchestrator--open? buf)))
+          (message "M-x orchestrator-mode first")))))
+
+(minor-mode-keys! "orchestrator-mode" '(("C-c o" "orchestrator-board")))
 
 (define-command "orchestrator-next-child" "Show this chat's next open child chat, the ones that need you first"
   (lambda ()
@@ -204,7 +248,20 @@
             (orchestrator--show! slug))))))
 
 (define-style! 'orchestrator-board "
-.orch-board { display: block; margin: 8px 0; padding: 6px 10px; border: 1px solid var(--border, color-mix(in srgb, currentColor 25%, transparent)); }
+.orch-panel { display: block; flex: none; align-self: center; line-height: 1; }
+.orch-button { white-space: nowrap; }
+.orch-button-needs { opacity: 1; color: var(--alert-fg, var(--error-fg, #9b2c2c)); font-weight: 600; }
+/* the input row is the positioned parent: the card stands on its top edge */
+.orch-board {
+  display: block; position: absolute; right: -1px; bottom: calc(100% + 6px); z-index: 5;
+  width: min(46em, calc(100% + 2px)); max-height: 40vh; overflow-y: auto; box-sizing: border-box;
+  padding: 8px 12px; line-height: 1.6; font-size: calc(var(--ag-base, 13px) * 0.92);
+  border: 1px solid var(--agent-card-border, rgba(0,0,0,0.14));
+  background: var(--window-bg, #ffffff); box-shadow: 0 4px 18px rgba(0,0,0,.18);
+  animation: orch-slide .16s ease-out;
+}
+@keyframes orch-slide { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .orch-board { animation: none; } }
 .orch-head { display: block; font-weight: 600; }
 .orch-row { display: grid; grid-template-columns: 6em minmax(0, 16em) minmax(0, 1fr); gap: 10px; align-items: baseline; }
 .orch-state, .orch-last { color: var(--agent-meta-fg, #555555); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

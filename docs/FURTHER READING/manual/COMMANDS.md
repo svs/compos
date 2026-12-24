@@ -238,6 +238,7 @@ Every command that has a docstring, by domain. `M-x NAME` runs a command. The ke
 | `llm-set-preset-once` |  | Enable a tool preset for the next turn of this LLM session only |
 | `llm-unset-preset` |  | Disable a tool preset for this LLM session |
 | `mcp-status` |  | Show MCP server connections |
+| `orchestrator-board` |  | Slide out the card of this chat's child chats, or put it away |
 | `orchestrator-mode` |  | Toggle the board of child chats and the orchestrator's rules in this chat |
 | `orchestrator-next-child` |  | Show this chat's next open child chat, the ones that need you first |
 | `permissions` |  | Open every rule that decides what an agent may do |

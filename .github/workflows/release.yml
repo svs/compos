@@ -256,8 +256,9 @@ jobs:
 
   # The svs/homebrew-compos tap: fill the formula template with this
   # release's version and checksums (the release API gives each asset's
-  # digest) and commit it as Formula/compos.rb. HOMEBREW_TAP_TOKEN is a
-  # token with contents:write on the tap; without it the job only warns.
+  # digest) and push it as Formula/compos.rb. HOMEBREW_TAP_DEPLOY_KEY is the
+  # private half of the tap's own write deploy key: it reaches no other repo.
+  # Without it the job only warns.
   homebrew:
     needs: release
     runs-on: ubuntu-latest
@@ -266,9 +267,9 @@ jobs:
       - name: Update the tap
         env:
           GH_TOKEN: ${{ github.token }}
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
         run: |
-          [ -n "$TAP_TOKEN" ] || { echo "::warning::no HOMEBREW_TAP_TOKEN: the tap keeps its old formula"; exit 0; }
+          [ -n "$TAP_KEY" ] || { echo "::warning::no HOMEBREW_TAP_DEPLOY_KEY: the tap keeps its old formula"; exit 0; }
           ver="${GITHUB_REF_NAME#v}"
           sha() {
             d=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
@@ -281,9 +282,14 @@ jobs:
               -e "s/@SHA_LINUX@/$lin/g" -e "s/@SHA_LINUX_ARM@/$arm/g" \
               packaging/homebrew/compos.rb.in > compos.rb
           if grep -q @ compos.rb; then echo "unfilled placeholder"; exit 1; fi
-          path=repos/svs/homebrew-compos/contents/Formula/compos.rb
-          old=$(GH_TOKEN="$TAP_TOKEN" gh api "$path" --jq .sha 2>/dev/null || true)
-          GH_TOKEN="$TAP_TOKEN" gh api -X PUT "$path" \
-            -f message="compos $ver" \
-            -f content="$(base64 -w0 compos.rb)" \
-            ${old:+-f sha="$old"}
+          (umask 077; printf '%s\n' "$TAP_KEY" > "$RUNNER_TEMP/tap_key")
+          # GitHub's own list of its host keys, over https
+          gh api meta --jq '.ssh_keys[] | "github.com " + .' > "$RUNNER_TEMP/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $RUNNER_TEMP/tap_key -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/known_hosts"
+          git clone --depth 1 git@github.com:svs/homebrew-compos.git "$RUNNER_TEMP/tap"
+          cp compos.rb "$RUNNER_TEMP/tap/Formula/compos.rb"
+          cd "$RUNNER_TEMP/tap"
+          git add Formula/compos.rb
+          if git diff --cached --quiet; then echo "the tap already has $ver"; exit 0; fi
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "compos $ver"
+          git push

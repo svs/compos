@@ -56,19 +56,24 @@ defmodule Compos.Rpc.McpServer do
         exit_on_close: false
       ])
 
-    {:ok, _} = Task.start_link(fn -> accept_loop(lsock) end)
+    {:ok, _} = Task.start_link(__MODULE__, :accept_loop, [lsock])
     Logger.info("compos mcp listening on #{path}")
     {:ok, %{lsock: lsock, path: path}}
   end
 
-  defp accept_loop(lsock) do
+  # The loop lives as long as the daemon. Each connection starts, and the
+  # loop repeats, through the module's exported functions, so both run the
+  # code a hot reload loaded. A local call or a closure stays in the version
+  # the daemon booted with: new agents then ran without their principal.
+  @doc false
+  def accept_loop(lsock) do
     case :gen_tcp.accept(lsock) do
       {:ok, sock} ->
         {:ok, pid} =
-          Task.Supervisor.start_child(Compos.Rpc.ConnSupervisor, fn -> serve(sock) end)
+          Task.Supervisor.start_child(Compos.Rpc.ConnSupervisor, __MODULE__, :serve, [sock])
 
         :gen_tcp.controlling_process(sock, pid)
-        accept_loop(lsock)
+        __MODULE__.accept_loop(lsock)
 
       {:error, :closed} ->
         :ok
@@ -77,7 +82,8 @@ defmodule Compos.Rpc.McpServer do
 
   # --- one connection = one agent session --------------------------------------
 
-  defp serve(sock) do
+  @doc false
+  def serve(sock) do
     case recv_line(sock, "") do
       {:ok, slug, rest} ->
         conn = self()

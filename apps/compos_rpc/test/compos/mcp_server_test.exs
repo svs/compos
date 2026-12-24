@@ -97,7 +97,11 @@ defmodule Compos.McpServerTest do
            end)
 
     %{question: %{id: question_id}} = Compos.Core.Agent.info(slug)
-    assert :ok = Compos.Core.Agent.respond_question(slug, question_id, "Show diff")
+
+    assert :ok =
+             Compos.Core.Principal.with(:user, fn ->
+               Compos.Core.Agent.respond_question(slug, question_id, "Show diff")
+             end)
 
     assert %{"id" => 5, "result" => %{"content" => [%{"text" => "Show diff"}]}} = recv(port)
 
@@ -161,6 +165,118 @@ defmodule Compos.McpServerTest do
 
     {:ok, reply} = recv_all(sock, "")
     assert %{"id" => 1, "result" => %{"content" => [%{"text" => "300000"}]}} = Jason.decode!(reply)
+  end
+
+  describe "who a socket call acts for" do
+    test "an agent's eval-scheme and eval-scheme-read act for that agent, on the audit log too" do
+      slug = "mcp-principal-#{System.unique_integer([:positive])}"
+      sock = mcp_connect(slug)
+
+      # tools/list first: it tells the server which tools are reads, and a
+      # read runs in a process of its own
+      assert %{"result" => %{"tools" => _}} = call(sock, "tools/list", %{})
+
+      for tool <- ["eval-scheme", "eval-scheme-read"] do
+        assert tool_text(sock, tool, "(current-principal)") == ~s("agent:#{slug}")
+      end
+
+      var = "MCP_PRINCIPAL_#{System.unique_integer([:positive])}"
+      tool_text(sock, "eval-scheme", ~s{(getenv "#{var}")})
+      assert [row] = audit_rows(&(&1.target == var))
+      assert row.principal == {:agent, slug}
+      assert row.chat == slug
+
+      # the read tool's own rows: the lane verdict and the eval primitive
+      mark = "mcp-read-#{System.unique_integer([:positive])}"
+      tool_text(sock, "eval-scheme-read", ~s{(string-length "#{mark}")})
+      rows = audit_rows(&(is_binary(&1.target) and &1.target =~ mark))
+      assert rows != []
+      assert Enum.uniq(Enum.map(rows, &{&1.principal, &1.chat})) == [{{:agent, slug}, slug}]
+
+      :gen_tcp.close(sock)
+    end
+
+    test "a connection that names no agent, and the CLI socket, act for nobody" do
+      sock = mcp_connect("")
+      assert tool_text(sock, "eval-scheme", "(current-principal)") == ~s("nobody")
+      :gen_tcp.close(sock)
+
+      sock = connect(Compos.Rpc.Server.default_socket_path())
+      assert %{"result" => ~s("nobody")} = call(sock, "eval", %{code: "(current-principal)"})
+      :gen_tcp.close(sock)
+    end
+
+    # The accept loops start at boot. They once kept the boot version of
+    # their module after a hot reload, so agents ran without a principal.
+    test "a connection made after a hot reload runs the reloaded code" do
+      # each reloaded version answers ping in its own way
+      reloaded(Compos.Rpc.McpServer, "reply(st, id, %{})", ~s|reply(st, id, %{v: "new"})|, fn ->
+        sock = mcp_connect("reload-agent")
+        assert %{"result" => %{"v" => "new"}} = call(sock, "ping", %{})
+        :gen_tcp.close(sock)
+      end)
+
+      reloaded(Compos.Rpc.Server, ~s("pong"), ~s("new pong"), fn ->
+        sock = connect(Compos.Rpc.Server.default_socket_path())
+        assert %{"result" => "new pong"} = call(sock, "ping", %{})
+        :gen_tcp.close(sock)
+      end)
+    end
+  end
+
+  # run FUN with MOD hot-reloaded from its source, OLD replaced by NEW,
+  # and load the real version again after it
+  defp reloaded(mod, old, new, fun) do
+    {^mod, beam, file} = :code.get_object_code(mod)
+    path = to_string(mod.module_info(:compile)[:source])
+    source = File.read!(path)
+    assert String.contains?(source, old)
+
+    # the compile loads the new version; the running one becomes the old
+    ExUnit.CaptureIO.capture_io(:stderr, fn ->
+      [{^mod, _}] = source |> String.replace(old, new) |> Code.compile_string(path)
+    end)
+
+    try do
+      fun.()
+    after
+      :code.purge(mod)
+      {:module, ^mod} = :code.load_binary(mod, file, beam)
+    end
+  end
+
+  defp audit_rows(fun),
+    do: Compos.Core.Door.Audit.recent(nil, Compos.Core.Door.Audit.cap()) |> Enum.filter(fun)
+
+  defp connect(path) do
+    opts = [:binary, active: false, packet: :raw]
+    {:ok, sock} = :gen_tcp.connect({:local, String.to_charlist(path)}, 0, opts, 5_000)
+    sock
+  end
+
+  # the first line names the agent, as the shim sends it
+  defp mcp_connect(slug) do
+    sock = connect(Compos.Rpc.McpServer.default_socket_path())
+    :ok = :gen_tcp.send(sock, slug <> "\n")
+    sock
+  end
+
+  defp call(sock, method, params) do
+    msg = %{jsonrpc: "2.0", id: 1, method: method, params: params}
+    :ok = :gen_tcp.send(sock, Jason.encode!(msg) <> "\n")
+    sock |> recv_frame("") |> Jason.decode!()
+  end
+
+  defp tool_text(sock, tool, code) do
+    params = %{name: tool, arguments: %{code: code}}
+    %{"result" => %{"content" => [%{"text" => text}]}} = call(sock, "tools/call", params)
+    text
+  end
+
+  defp recv_frame(sock, acc) do
+    {:ok, chunk} = :gen_tcp.recv(sock, 0, 15_000)
+    acc = acc <> chunk
+    if String.ends_with?(acc, "\n"), do: acc, else: recv_frame(sock, acc)
   end
 
   # the server closes after it answers the last call; read until it does

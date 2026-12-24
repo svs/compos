@@ -210,6 +210,31 @@ defmodule Compos.PrincipalTest do
     end
   end
 
+  describe "the MCP tool lane" do
+    # what Compos.Rpc.McpServer evaluates for a tools/call; its own socket
+    # path is covered in compos_rpc's mcp_server_test.exs
+    test "eval-scheme and eval-scheme-read act for the principal the host holds" do
+      for tool <- ["eval-scheme", "eval-scheme-read"] do
+        assert mcp_as(@agent, tool, "pt-agent-a") == ~s("agent:pt-agent-a")
+      end
+    end
+
+    test "the author a call names gives it no principal" do
+      for tool <- ["eval-scheme", "eval-scheme-read"] do
+        assert mcp_as(@agent, tool, "pt-agent-b") == ~s("agent:pt-agent-a")
+        assert mcp_as(nil, tool, "pt-agent-b") == ~s("nobody")
+      end
+    end
+  end
+
+  defp mcp_as(principal, tool, author) do
+    args = Base.encode64(Jason.encode!(%{code: "(current-principal)"}))
+    code = ~s{(mcp-proxy-call "#{tool}" "#{args}" "agent:#{author}")}
+    run = fn -> Session.eval(code, nil, 30_000, {:rpc, self()}) end
+    {:ok, b64} = if principal, do: Principal.with(principal, run), else: run.()
+    b64 |> String.trim("\"") |> Base.decode64!()
+  end
+
   describe "spawned work inherits the exact owner" do
     test "nested Scheme tasks" do
       code = ~s{(task-await (task-spawn (lambda ()

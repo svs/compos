@@ -107,6 +107,21 @@ defmodule Compos.DoorTest do
       assert is_binary(row.args_hash)
     end
 
+    test "an MCP eval-scheme and eval-scheme-read name their chat on every row" do
+      for tool <- ["eval-scheme", "eval-scheme-read"] do
+        mark = "door-mcp-#{tool}-#{System.unique_integer([:positive])}"
+        args = Base.encode64(Jason.encode!(%{code: ~s{(string-length "#{mark}")}}))
+        eval_as(@agent, ~s{(mcp-proxy-call "#{tool}" "#{args}" "agent:#{@slug}")})
+
+        rows =
+          Audit.recent(nil, Audit.cap())
+          |> Enum.filter(&(is_binary(&1.target) and &1.target =~ mark))
+
+        assert Enum.any?(rows, &(&1.lane == "mcp" and &1.primitive == tool)), tool
+        assert Enum.uniq(Enum.map(rows, &{&1.principal, &1.chat})) == [{@agent, @slug}], tool
+      end
+    end
+
     test "the user's calls leave no row" do
       eval!(~s{(getenv "DOOR_TEST_USER")})
       assert rows_for("DOOR_TEST_USER") == []

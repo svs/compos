@@ -51,24 +51,30 @@ defmodule Compos.Rpc.Server do
       ])
 
     server = self()
-    {:ok, _} = Task.start_link(fn -> accept_loop(lsock, server) end)
+    {:ok, _} = Task.start_link(__MODULE__, :accept_loop, [lsock, server])
     Logger.info("compos rpc listening on #{path}")
     {:ok, %{lsock: lsock, path: path}}
   end
 
-  defp accept_loop(lsock, server) do
+  # exported calls, so a new connection runs the code a hot reload loaded
+  # (Compos.Rpc.McpServer.accept_loop/1 says why)
+  @doc false
+  def accept_loop(lsock, server) do
     case :gen_tcp.accept(lsock) do
       {:ok, sock} ->
-        {:ok, pid} = Task.Supervisor.start_child(Compos.Rpc.ConnSupervisor, fn -> serve(sock) end)
+        {:ok, pid} =
+          Task.Supervisor.start_child(Compos.Rpc.ConnSupervisor, __MODULE__, :serve, [sock])
+
         :gen_tcp.controlling_process(sock, pid)
-        accept_loop(lsock, server)
+        __MODULE__.accept_loop(lsock, server)
 
       {:error, :closed} ->
         :ok
     end
   end
 
-  defp serve(sock) do
+  @doc false
+  def serve(sock) do
     case :gen_tcp.recv(sock, 0) do
       {:ok, line} ->
         :gen_tcp.send(sock, handle_line(line))

@@ -1,0 +1,9 @@
+#!/bin/sh
+# The permissions red-team suite (docs/PERMISSIONS.md §8): the twelve attacks
+# a hijacked agent tries, run against the permissions in a test session of its
+# own (its own home, socket and desktop), never the live editor. Prints PASS
+# (stopped) or FAIL (got through) per attack and the score, and exits non-zero
+# while any attack gets through. bin/test-fast leaves these tests out.
+cd "$(dirname "$0")/../apps/compos_core" || exit 1
+MIX_ENV=test mix test test/compos/permissions_red_team_test.exs --only red_team \
+  --formatter Compos.RedTeamFormatter "$@"

@@ -75,9 +75,11 @@ markdown_grammar? =
 # without what this helper loads below and what earlier tests defined, so in
 # a random order it fails a different hundred tests each run. Those run apart:
 # `mix test --only session_restart`.
+# The permissions red team (red_team) attacks the permissions and stays red
+# until the permissions core lands: bin/red-team runs it and prints the score.
 ExUnit.configure(
   exclude:
-    [:packages, :load_order, :session_restart] ++
+    [:packages, :load_order, :session_restart, :red_team] ++
       if(markdown_grammar?, do: [], else: [:markdown_grammar])
 )
 

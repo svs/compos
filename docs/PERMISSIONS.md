@@ -15,6 +15,10 @@ How far you can trust an agent is a core differentiator for compos. Agents are p
 3. **Three-level core leaning on Scheme lanes, effects, transparent sandboxing, and handover-able permission bundles.**
 4. **Max autonomy paired with hijack protection via Group Orchestrators and a pluggable Watcher Security Daemon.** Each group runs autonomously under a Group Orchestrator and a user-set autonomy ceiling; a clean-context, pluggable Watcher daemon approves goal-aligned escalations inside that ceiling and stops hijacks, while high-stakes acts above the ceiling remain human-only.
 5. **Scoped + budgeted human messages allowed (Q5/7).** A bundle or Watcher autonomy ceiling may pre-grant bounded messages to named domains/contacts; unbudgeted or unknown recipients still require a human card.
+6. **Per-group default bundle, fallback `coder` (Q1/7).** Each group chooses its default bundle; groups without one start chats in `coder`.
+7. **Task grants persist across daemon restarts (Q2/7).** Task-scoped grants survive restarts and end only when the task closes or is revoked.
+8. **`coder` network stays open as today (Q3/7).** Keep outbound network allowed by default in `coder` (while enforcing OS read-denies on secrets, removing `~/.compos`/`~/.docker` writes, and supporting explicit `network` restrictions on tighter bundles like `reader`).
+9. **Live compos hot-reload stays as today (Q4/7).** Agents granted compos-repo write access keep live hot-reload as today; Scheme Rooms still isolate runtime `define`/`set!`/hooks/keymaps, and unauthorized chats cannot write to compos or `init.scm`.
 
 ---
 
@@ -469,16 +473,16 @@ Each step ships alone, keeps `bin/test-fast` green, and is tested in an isolated
 Mark your answers here before we spin up the orchestrator chat:
 
 1. **Default bundle for a new chat:** Should a new chat start in `coder` (project rw, `net: none`, no send/push/spend), `reader`, or a per-group default bundle?
-   > Your answer:
+   > Your answer: **Decided -- Per-group default (fallback: `coder`)**.
 
 2. **Grant lifetime and restarts:** Should task-scoped grants survive a daemon restart (expiring only when the task closes), or reset on restart?
-   > Your answer:
+   > Your answer: **Decided -- Survive restart until task closes**.
 
 3. **Network default for `coder` bundle:** `none` (ask card on first host needed), `localhost`, or a small allowlist (e.g., `hex.pm`, `crates.io`, `registry.npmjs.org`, `github.com`)?
-   > Your answer:
+   > Your answer: **Decided -- Keep as it is now** (outbound network allowed in `coder` by default; tighter bundles like `reader` still restrict network, and OS sandbox still denies reading secrets and writing `~/.compos`/`~/.docker`).
 
 4. **Live compos self-editing after Step 4:** When developing compos itself, should an agent's edits always load into an isolated room/test daemon and promote via a card, or should there be an explicit `compos-dev` bundle you hand over for a task?
-   > Your answer:
+   > Your answer: **Decided -- Keep as it is now** (authorized compos-repo edits keep live hot-reload as today; Scheme Rooms still isolate runtime `define`/`set!`/hooks/keymaps per agent lane).
 
 5. **Messaging people:** Can a bundle ever pre-grant messaging another person (e.g., `5 emails to *@riffle.com`), or must every outbound message to a human show a card?
    > Your answer: **Decided -- Allow scoped + budgeted human messages** (a bundle or Watcher ceiling can pre-grant bounded replies to named domains/contacts; unknown or unbudgeted targets still pop a human card).

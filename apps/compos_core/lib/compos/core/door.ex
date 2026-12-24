@@ -68,6 +68,8 @@ defmodule Compos.Core.Door do
         builtin-split-window! split-root! delete-window-id! builtin-delete-window-id! make-frame!
         delete-frame! raw-delete-frame! select-frame! client-push! client-select! client-slide!
         window-arrange! window--set-stack!)},
+    # reads whose names look like more
+    {{:read, []}, ~w(alist-delete ts-installed-grammars mcp-tool-specs)},
     {{:write, []},
      ~w(buffer-create raw-buffer-create newline git-stage-file git-stage-patch run-command
         key-run-command dispatch-keys)}
@@ -242,28 +244,43 @@ defmodule Compos.Core.Door do
 
   # what one name reaches when a checked body names it
   defp name_reach(global, store, name, stamps, memo) do
-    case stamps do
-      %{^name => fx} ->
-        {if(hard_words?(fx), do: {MapSet.new(), MapSet.new([name])}, else: @empty), memo}
+    case memo do
+      %{^name => r} ->
+        {r, memo}
 
       _ ->
-        case memo do
-          %{^name => r} ->
-            {r, memo}
+        memo = Map.put(memo, name, @empty)
 
-          _ ->
-            memo = Map.put(memo, name, @empty)
+        {r, memo} =
+          case Env.fetch(store, global, name) do
+            # a primitive is what the door's table says, whatever its stamp
+            {:ok, {:builtin, _, _} = v} ->
+              value_reach(global, store, v, stamps, memo)
 
-            {r, memo} =
-              case Env.fetch(store, global, name) do
-                {:ok, v} -> value_reach(global, store, v, stamps, memo)
-                :error -> {@empty, memo}
+            {:ok, v} ->
+              cond do
+                not callable?(v) -> {@empty, memo}
+                is_map_key(stamps, name) -> {stamped_reach(name, stamps[name]), memo}
+                true -> value_reach(global, store, v, stamps, memo)
               end
 
-            {r, Map.put(memo, name, r)}
-        end
+            :error ->
+              {@empty, memo}
+          end
+
+        {r, Map.put(memo, name, r)}
     end
   end
+
+  # a stamped callee is taken at its stamp: its own row holds it to it
+  defp stamped_reach(name, fx),
+    do: if(hard_words?(fx), do: {MapSet.new(), MapSet.new([name])}, else: @empty)
+
+  # a variable that holds data is read, never called
+  defp callable?({:closure, _, _, _}), do: true
+  defp callable?({:interposed, _, _}), do: true
+  defp callable?({:builtin, _, _}), do: true
+  defp callable?(_), do: false
 
   defp value_reach(_global, _store, {:builtin, prim, _fun}, _stamps, memo),
     do: {if(hard?(effect(prim)), do: {MapSet.new([prim]), MapSet.new()}, else: @empty), memo}

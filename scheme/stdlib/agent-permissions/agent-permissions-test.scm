@@ -240,7 +240,7 @@
         (permission-ask-parent! "zz-kid" t--pm-event)
         (check-equal! (car (seen)) '() "no parent is woken")
         (check-equal! (plist-get (car (buffer-local-value 'permission-asks child)) 'rpc-id) 7
-                      "the request is kept"))))))
+                      "the request is kept")))))
 
 (deftest 'an-answer-names-the-lock-of-the-card-it-answers
   "the user's answer carries the hash the chat showed; the policy's, the hash of its own event"

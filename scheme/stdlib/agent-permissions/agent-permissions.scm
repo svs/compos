@@ -485,6 +485,9 @@
                  (caddr r)))
          rows)))
 
+(public! 'primitive-effect
+  "(primitive-effect NAME) -> (LEVEL MODIFIER ...): the authoritative effect of an Elixir primitive, as (\"write\" \"execute\") or (\"read\"); no Scheme call changes it")
+(catalog-meta! 'function "primitive-effect" 'domain 'permissions 'effects '(read))
 (public! 'permissions-stamp-check
   "(permissions-stamp-check) -> ((NAME STAMP ((PRIMITIVE EFFECT) ...)) ...): every function stamped pure or read whose body reaches an Elixir primitive that writes, runs, goes out or spends")
 (catalog-meta! 'function "permissions-stamp-check" 'domain 'permissions 'effects '(read))

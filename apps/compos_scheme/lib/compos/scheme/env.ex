@@ -18,6 +18,12 @@ defmodule Compos.Scheme.Env do
       writes through to ETS at once — a global define is visible to
       every lane mid-eval.
 
+  A room (`new_room/3`) is a frame whose parent is the root frame and which
+  is marked by a `{{:room, ref}, id}` row. Code evaluated in it reads the
+  root through it, and its `define` and `set!` stop there: a `set!` of a
+  root name binds a copy in the room. Library functions close over the root,
+  so what they set is still shared. `Compos.Core.Room` gives each agent one.
+
   ETS rows: `{{:frame, ref}, parent}` and `{{:var, ref, name}, val}` —
   one binding per row, so two lanes writing different names in one frame
   never clobber each other. Closures capture a frame ref, not a
@@ -95,6 +101,46 @@ defmodule Compos.Scheme.Env do
     case local do
       %{^ref => {_vars, parent}} -> parent == nil
       _ -> shared_parent(tid, ref) == nil
+    end
+  end
+
+  @doc """
+  Create a room named ID over the root frame PARENT, in the shared tier, and
+  answer its ref. The mark lives as long as the frame: a closure that
+  outlives its room's owner still cannot write past it.
+  """
+  def new_room(%__MODULE__{tid: tid}, parent, id) do
+    ref = :erlang.unique_integer([:positive])
+    :ets.insert(tid, [{{:frame, ref}, parent}, {{:room, ref}, id}])
+    ref
+  end
+
+  @doc "True when REF is a live room."
+  def room?(%__MODULE__{tid: tid}, ref), do: :ets.member(tid, {:room, ref})
+
+  @doc "The id of the room a frame that VALUE captures is in, as {:ok, id}, or nil."
+  def room_of(%__MODULE__{} = store, value) do
+    value |> closure_refs([]) |> Enum.uniq() |> Enum.find_value(&room_above(store, &1))
+  end
+
+  defp room_above(_store, nil), do: nil
+
+  defp room_above(%__MODULE__{tid: tid, local: local} = store, ref) do
+    case local do
+      %{^ref => {_vars, parent}} ->
+        room_above(store, parent)
+
+      _ ->
+        case :ets.lookup(tid, {:room, ref}) do
+          [{_, id}] ->
+            {:ok, id}
+
+          [] ->
+            case :ets.lookup(tid, {:frame, ref}) do
+              [{_, parent}] -> room_above(store, parent)
+              [] -> nil
+            end
+        end
     end
   end
 
@@ -383,6 +429,10 @@ defmodule Compos.Scheme.Env do
           :ets.member(tid, {:var, ref, name}) ->
             define(store, ref, name, val)
 
+          # a room copies on write: the shared binding stays as it is
+          room?(store, ref) and match?({:ok, _}, fetch(store, ref, name)) ->
+            define(store, ref, name, val)
+
           (p = shared_parent(tid, ref)) != nil ->
             set!(store, p, name, val)
 
@@ -637,6 +687,7 @@ defmodule Compos.Scheme.Env do
   @doc "Delete a shared frame and all its bindings (one key range)."
   def drop_frame(%__MODULE__{tid: tid}, ref) do
     :ets.delete(tid, {:frame, ref})
+    :ets.delete(tid, {:room, ref})
     :ets.match_delete(tid, {{:var, ref, :_}, :_})
     :ok
   end

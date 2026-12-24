@@ -69,7 +69,8 @@ Almost every operation runs inside this wall. It builds directly on compos's BEA
    - `Compos.Scheme.Env` already splits process-local frames from the shared ETS table.
    - Agent lanes run inside a **room**: a private writable overlay over a read-only view of the shared root environment.
    - Any `define`, `set!`, hook, keymap, or advice an agent evaluates stays inside its room. It cannot overwrite functions, hooks, or settings that run in `:ui` or in other agents.
-   - Editing compos source, packages, or `init.scm` does not hot-reload into `:ui` directly. Agent edits load into a room or isolated test editor and enter the live root only when you approve a promotion card.
+   - Built in `Compos.Core.Room` (Step 4). The room is the global scope of the code an agent evaluates; library functions the agent calls close over the root and work on the shared editor. The shared hooks, commands and named bindings refuse a function that comes from a room. The permission policy reads the root, so a name an agent defines never answers for the gate.
+   - A saved edit of compos source, a package or `init.scm` still hot-reloads into the root (section 9, question 4). Writing such a file is the permission; there is no promotion card.
 
 3. **Elixir primitive doors (not Scheme stamps).**
    - Every Elixir primitive with power (`prims.ex`, `mcp/prims.ex`, `browser/prims.ex`, `db/prims.ex`, shell, HTTP, filesystem, secret store, buffer write/kill) declares its authoritative capability class and effect in Elixir and calls one host door function before executing.

@@ -1384,7 +1384,9 @@
                       (not (equal? (function-source f) src))))
                 fns))
       fns))
+;; a hook of the shared editor never holds a function from an agent's room
 (define (add-hook! hook fn &optional at-end local)
+  (when (boundp 'room-guard) (room-guard fn "add-hook!"))
   (cond ((pair? hook)
          (registry-register! (list 'hook (car hook)) (cadr hook) fn))
         (local
@@ -7944,6 +7946,10 @@
 (catalog-meta! 'function "current-principal" 'domain 'system 'effects '(read))
 (public! 'principal-unowned "(principal-unowned) — calls that reached a lane with no principal, as ((LANE LABEL COUNT) ...)")
 (catalog-meta! 'function "principal-unowned" 'domain 'diagnostics 'effects '(read))
+(public! 'room-names "(room-names [SLUG]) — the names agent SLUG's own code has bound in its room; the calling agent's by default")
+(catalog-meta! 'function "room-names" 'domain 'system 'effects '(read))
+(public! 'room-guard "(room-guard VALUE WHAT) — VALUE, or an error naming WHAT when VALUE is a function from an agent's room")
+(catalog-meta! 'function "room-guard" 'domain 'system 'effects '(read))
 (effects! '(read))
 (public! 'buffer-path "(buffer-path NAME) -> file path or #f")
 (public! 'buffer-modified? "(buffer-modified? NAME) -> unsaved changes?")

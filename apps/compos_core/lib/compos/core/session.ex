@@ -21,7 +21,7 @@ defmodule Compos.Core.Session do
 
   require Logger
 
-  alias Compos.Core.{Buffer, Editor, Frame, Hotload, Lane, Principal, SchemeTask}
+  alias Compos.Core.{Buffer, Editor, Frame, Hotload, Lane, Principal, Room, SchemeTask}
   alias Compos.Scheme
   import Compos.Core.Prims
   alias Compos.Scheme.Prim
@@ -68,7 +68,8 @@ defmodule Compos.Core.Session do
     Compos.Core.LLMSession.Prims,
     Compos.Core.Rex.Prims,
     # the door wraps every armed primitive in a closure of its own
-    Compos.Core.Door
+    Compos.Core.Door,
+    Compos.Core.Room
   ]
   @pt_stamp {__MODULE__, :primitive_stamp}
   # the merged doc map, derived once per primitive generation: the entries
@@ -824,6 +825,7 @@ defmodule Compos.Core.Session do
         |> Map.merge(own_primitives(interp.global))
 
       interp = Scheme.rebind_primitives(interp, extra)
+      Room.rebind(interp.global, interp.store, extra)
       :persistent_term.put(@pt, interp)
       :persistent_term.put(@pt_stamp, primitive_stamp())
       :persistent_term.erase(@pt_docs)
@@ -909,6 +911,7 @@ defmodule Compos.Core.Session do
   end
 
   def handle_info(:gc_tick, state) do
+    Room.sweep()
     interp = interp()
     count = Scheme.frame_count(interp)
 
@@ -1219,6 +1222,7 @@ defmodule Compos.Core.Session do
           |> Map.merge(Compos.Core.SchemeAPI.docs())
           |> Map.merge(docs())
           |> Map.merge(Compos.Core.Door.docs())
+          |> Map.merge(Room.docs())
 
         :persistent_term.put(@pt_docs, docs)
         docs
@@ -1238,13 +1242,17 @@ defmodule Compos.Core.Session do
   defp own_primitives(global) do
     Prim.funs(session_primitives(global))
     |> Map.merge(Prim.funs(Compos.Core.Door.primitives(global)))
+    |> Map.merge(Prim.funs(Room.primitives(global)))
     |> Compos.Core.Door.arm()
   end
 
   defp session_primitives(global) do
     # compiled together, so a file's native lambdas are one module; FILE,
-    # when the text is a file's, is where they find their source again
+    # when the text is a file's, is where they find their source again.
+    # An agent's code runs in its room (Room.env), everyone else's in the root
     eval_file = fn src, file, store ->
+      global = Room.env(global, store)
+
       src
       |> Compos.Scheme.Eval.compile_source(file)
       |> Enum.reduce({:void, store}, fn node, {_v, store} ->
@@ -1314,13 +1322,15 @@ defmodule Compos.Core.Session do
       end,
       {"define-command",
        "(define-command NAME [DOC] FN) — register an M-x command; DOC shows in M-x."} => fn
-        [name, closure] ->
+        [name, closure], store ->
+          Room.guard!(store, closure, command_name(name))
           :ets.insert(Compos.Core.SchemeAPI.commands_table(), {command_name(name), closure, ""})
-          :void
+          {:void, store}
 
-        [name, doc, closure] when is_binary(doc) ->
+        [name, doc, closure], store when is_binary(doc) ->
+          Room.guard!(store, closure, command_name(name))
           :ets.insert(Compos.Core.SchemeAPI.commands_table(), {command_name(name), closure, doc})
-          :void
+          {:void, store}
       end,
       {"undefine-command", "(undefine-command NAME) — remove an M-x command from the registry."} =>
         fn [name] ->
@@ -1837,7 +1847,7 @@ defmodule Compos.Core.Session do
         fn [src], store -> eval_src.(src, store) end,
       # the autoload harvest reads a form from a file and runs it as it is
       {"eval", "(eval FORM) — evaluate the datum FORM at the top level; return its value."} =>
-        fn [form], store -> Compos.Scheme.Eval.eval(form, global, store) end,
+        fn [form], store -> Compos.Scheme.Eval.eval(form, Room.env(global, store), store) end,
       # The deferred-reply lane. An eval that hands slow work to a Task
       # claims its caller's reply slot with eval-defer! and answers through
       # eval-resolve! when the Task's callback delivers the value. The
@@ -2051,6 +2061,7 @@ defmodule Compos.Core.Session do
       end,
       {"set-symbol-value!", "(set-symbol-value! 'NAME VAL) — set the global value of the symbol."} =>
         fn [{:sym, name}, val], store ->
+          Room.guard_binding!(store, global, name, val)
           {val, Compos.Scheme.Env.define(store, global, name, val)}
         end,
       {"unbind-global!", "(unbind-global! 'NAME) — remove the global binding of the symbol."} =>
@@ -2060,6 +2071,7 @@ defmodule Compos.Core.Session do
       {"function-interpose!",
        "(function-interpose! 'NAME WRAPPER) — internal binding wrapper; WRAPPER receives ORIGINAL and ARGS; #f removes it."} =>
         fn [{:sym, name}, wrapper], store ->
+          Room.guard!(store, wrapper, name)
           {:void, Compos.Scheme.Env.interpose(store, global, name, wrapper)}
         end,
       {"boundp", "(boundp 'NAME) — return #t when the symbol has a global binding."} => fn [
@@ -2116,7 +2128,9 @@ defmodule Compos.Core.Session do
             # command the user ran and its error belongs to the caller.
             # a loaded file is a package: native :packages compiles it to BEAM
             from_file = fn src, store ->
-              Compos.Scheme.Native.with_native(fn -> eval_file.(src, expanded, store) end)
+              Room.loading(expanded, fn ->
+                Compos.Scheme.Native.with_native(fn -> eval_file.(src, expanded, store) end)
+              end)
             end
 
             if ready?() do

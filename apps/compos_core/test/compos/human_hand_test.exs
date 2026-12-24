@@ -15,7 +15,9 @@ defmodule Compos.HumanHandTest do
 
   alias Compos.Core.{Agent, Buffer, Principal, Session}
 
-  @mark %{"code" => "(begin (set! zz-hh-ran 'ran) 'ran)"}
+  # the mark goes through a function of the editor: the agent's own set!
+  # would stay in its room, unseen here
+  @mark %{"code" => "(begin (zz-hh-mark!) 'ran)"}
 
   @restore_policy """
   (agent-permission-fn!
@@ -27,6 +29,7 @@ defmodule Compos.HumanHandTest do
   setup do
     Compos.TestHelpers.one_window!()
     eval!("(define zz-hh-ran 'no)")
+    eval!("(define (zz-hh-mark!) (set! zz-hh-ran 'ran))")
     eval!("(agent-permission-fn! (lambda (slug name kind raw) 'ask))")
 
     on_exit(fn ->

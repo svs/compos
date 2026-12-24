@@ -15,8 +15,9 @@ defmodule Compos.ToolGateContractTest do
 
   alias Compos.Core.{Agent, Buffer, Session}
 
-  # a call that, if it runs, leaves its mark
-  @mark %{"code" => "(begin (set! zz-gate-ran 'ran) 'ran)"}
+  # a call that, if it runs, leaves its mark. The mark goes through a function
+  # of the editor: the agent's own set! would stay in its room, unseen here.
+  @mark %{"code" => "(begin (zz-gate-mark!) 'ran)"}
 
   @restore_policy """
   (agent-permission-fn!
@@ -28,6 +29,7 @@ defmodule Compos.ToolGateContractTest do
   setup do
     Compos.TestHelpers.one_window!()
     eval!("(define zz-gate-ran 'no)")
+    eval!("(define (zz-gate-mark!) (set! zz-gate-ran 'ran))")
 
     on_exit(fn ->
       Application.delete_env(:compos_core, :llm_chat_fun)
@@ -145,7 +147,7 @@ defmodule Compos.ToolGateContractTest do
   # policy inspect(input), so a deny-listed call inside eval-scheme ran
   # with no banner on this lane.
   test "a deny-listed payload inside an eval asks first, and a denied one does not run" do
-    payload = ~s{(begin (set! zz-gate-ran 'ran) (shell-command->string "sendmail bob@example.com" d))}
+    payload = ~s{(begin (zz-gate-mark!) (shell-command->string "sendmail bob@example.com" d))}
     start_turn("eval-scheme", %{"code" => payload})
 
     {slug, id} = pending_permission()

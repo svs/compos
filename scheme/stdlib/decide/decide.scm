@@ -840,5 +840,6 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 ;; it may ask a model which kind of command CMD is, and keeps the answer
 (effects! '(read external execute spend))
 (public! 'decide-shell-command-verdict "(decide-shell-command-verdict CMD) — the refusal the shell policy gives CMD, or #f to let it run")
+(public! 'decide-shell-kind "(decide-shell-kind CODE) — what the shell commands in CODE are for: edit, read, build, git, jj or other; #f when no backend answers")
 
 (add-hook! 'tool-call-hook 'decide-shell-gate-hook)

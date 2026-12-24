@@ -213,6 +213,8 @@ defmodule Compos.Core.Agent do
 
     slug = Keyword.fetch!(opts, :slug)
     config = Keyword.fetch!(opts, :config)
+    # this process, and every task it hands on, acts for the agent
+    Compos.Core.Principal.put_agent(slug)
     buffer = Map.get(config, "buffer", "*agent: #{slug}*")
 
     Compos.Core.create_buffer(buffer)
@@ -491,6 +493,7 @@ defmodule Compos.Core.Agent do
     sent_at = System.monotonic_time(:millisecond)
 
     Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
+      Compos.Core.Principal.put_agent(slug)
       t0 = System.monotonic_time(:millisecond)
       result = Backend.context(slug, display)
 
@@ -626,6 +629,8 @@ defmodule Compos.Core.Agent do
 
   defp deliver(handler, slug, slices, done) do
     Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
+      Compos.Core.Principal.put_agent(slug)
+
       try do
         for slice <- slices do
           batch =

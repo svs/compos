@@ -83,7 +83,12 @@ defmodule Compos.Rpc.McpServer do
         conn = self()
         spawn_link(fn -> read_input(sock, conn, rest) end)
         {slug, surface} = first_line(slug)
-        st = %{sock: sock, slug: slug, surface: surface, effects: %{}}
+        # every eval this connection makes acts for the agent the shim
+        # named: held here in Elixir, out of reach of the code it runs. A
+        # connection that names none holds nothing and runs as :nobody.
+        principal = if slug, do: {:agent, slug}, else: nil
+        if principal, do: Compos.Core.Principal.put(principal)
+        st = %{sock: sock, slug: slug, surface: surface, effects: %{}, principal: principal}
         schedule(st, 0, [], false)
         :gen_tcp.close(sock)
 
@@ -198,6 +203,8 @@ defmodule Compos.Rpc.McpServer do
     conn = self()
 
     Task.start(fn ->
+      if st[:principal], do: Compos.Core.Principal.put(st.principal)
+
       try do
         handle(st, message)
       after

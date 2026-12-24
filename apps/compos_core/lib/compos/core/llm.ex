@@ -68,8 +68,12 @@ defmodule Compos.Core.LLM do
   # on_error gets the error text; without one the error goes to *Messages*
   def complete(prompt, requested_model, callback, on_error \\ nil)
       when is_binary(requested_model) and is_function(callback, 1) do
+    # the callback acts for whoever asked; a Task does not inherit it
+    principal = Compos.Core.Principal.held()
+
     {:ok, _} =
       Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
+        if principal, do: Compos.Core.Principal.put(principal)
         # an exit inside the request (a lane timeout on the key lookup, a
         # killed pool) must reach the caller: a silent death leaves every
         # callback waiting forever
@@ -111,8 +115,14 @@ defmodule Compos.Core.LLM do
   """
   def complete_tools(prompt, system, specs, dispatcher, callback, opts \\ [])
       when is_function(callback, 1) do
+    # every tool the loop runs acts for whoever started it: the caller's
+    # held principal, never opts[:slug], which is data the caller wrote
+    principal = Compos.Core.Principal.held()
+
     {:ok, _} =
       Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
+        if principal, do: Compos.Core.Principal.put(principal)
+
         case run_tool_loop([%{role: "user", content: prompt}], system, specs, dispatcher, opts) do
           {:ok, text, usage, _stop} ->
             deliver_usage(usage, opts[:model] || model(), opts[:on_usage])

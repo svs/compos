@@ -30,6 +30,9 @@ defmodule Compos.Ui.EditorLive do
     # ids get a fresh frame. The id rides the payload as data-frame —
     # there is no separate frame event (S13).
     if connected?(socket) do
+      # a connected frame is the human at the keyboard: everything this
+      # process asks the editor for acts for the user
+      Compos.Core.Principal.put(:user)
       requested = get_connect_params(socket)["frame"]
       {:ok, fid} = Compos.Core.Editor.attach_frame(requested)
       Events.subscribe_frame(fid)

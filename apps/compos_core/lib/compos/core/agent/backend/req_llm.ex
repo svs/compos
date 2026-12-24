@@ -89,6 +89,8 @@ defmodule Compos.Core.Agent.Backend.ReqLLM do
 
     task =
       Task.Supervisor.async_nolink(Compos.Core.TaskSupervisor, fn ->
+        # the turn's tools act for the agent; the slug is the Agent's own
+        Compos.Core.Principal.put_agent(slug)
         run_turn(me, slug, model, state.effort, text, context)
       end)
 

@@ -43,6 +43,11 @@ defmodule Compos.Core.SchemeTask do
            fn args, store -> Compos.Scheme.Eval.with_call_gate(gate, fn -> Compos.Scheme.Eval.apply_fn(inner, args, store) end) end}
       end
 
+    # the task acts for whoever spawned it, never for more: the spawning
+    # process's host-held principal, or OPTS' :principal from Elixir
+    label = Keyword.get(opts, :label, "Scheme task")
+    principal = Compos.Core.Principal.capture(opts, :scheme_task, label)
+
     spec = %{
       id: {__MODULE__, id},
       start:
@@ -50,7 +55,7 @@ defmodule Compos.Core.SchemeTask do
          [
            {ref, closure, args, Session.interp(), Keyword.get(opts, :fid, Frame.current()),
             Keyword.get(opts, :buffer, Frame.buffer_context()), root, Keyword.get(opts, :owner),
-            Keyword.get(opts, :label, "Scheme task")}
+            label, principal}
          ]},
       restart: :temporary
     }
@@ -86,7 +91,7 @@ defmodule Compos.Core.SchemeTask do
   end
 
   def start_link(args) do
-    {ref, _closure, _args, _interp, _fid, _buffer, _root, _owner, _label} = args
+    {ref, _closure, _args, _interp, _fid, _buffer, _root, _owner, _label, _principal} = args
 
     GenServer.start_link(__MODULE__, args, name: {:via, Registry, {@registry, ref.id}})
   end
@@ -151,8 +156,11 @@ defmodule Compos.Core.SchemeTask do
   def task_ref?(_), do: false
 
   @impl true
-  def init({ref, closure, args, interp, fid, buffer, root, owner, label}) do
+  def init({ref, closure, args, interp, fid, buffer, root, owner, label, principal}) do
     SchemeHeap.apply_to_self()
+    # held for the task's whole life: what it spawns, schedules, or calls
+    # back inherits it
+    Compos.Core.Principal.put(principal)
     # vm-processes names a running task by its thunk
     Process.set_label(label)
     owner_monitor = if is_pid(owner), do: Process.monitor(owner), else: nil

@@ -51,6 +51,8 @@ defmodule Compos.Ui.MobileLive do
       )
 
     if connected?(socket) do
+      # the phone's frame is the human too: see EditorLive.mount
+      Compos.Core.Principal.put(:user)
       {:ok, fid} = Editor.attach_frame(get_connect_params(socket)["frame"])
       Events.subscribe_frame(fid)
       Input.run(fid, fn -> Session.call_named("frame-attached!", []) end)

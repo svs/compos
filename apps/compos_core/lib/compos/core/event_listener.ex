@@ -378,7 +378,8 @@ defmodule Compos.Core.EventListener do
         end
       end,
       state.spec.timeout_ms + 5_000,
-      "listener " <> id
+      "listener " <> id,
+      principal: Map.get(state.spec, :principal)
     )
   end
 

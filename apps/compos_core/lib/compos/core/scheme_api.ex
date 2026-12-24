@@ -3444,10 +3444,15 @@ defmodule Compos.Core.SchemeAPI do
     fid = Compos.Core.Frame.current()
     buffer = Compos.Core.Frame.buffer_context()
     lane = Compos.Core.Lane.current() || :ui
+    # the work and its callback act for whoever asked: a Task starts with
+    # an empty process dictionary, so the principal is handed on here
+    principal = Compos.Core.Principal.held()
 
     watch_id = Process.get(:compos_watch_listener)
 
     case Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
+           if principal, do: Compos.Core.Principal.put(principal)
+
            try do
              value = work.()
              Compos.Core.Session.apply_callback(callback, [value], fid, lane, buffer)

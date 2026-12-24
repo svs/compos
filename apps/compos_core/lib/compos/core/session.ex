@@ -21,7 +21,7 @@ defmodule Compos.Core.Session do
 
   require Logger
 
-  alias Compos.Core.{Buffer, Editor, Frame, Hotload, Lane, SchemeTask}
+  alias Compos.Core.{Buffer, Editor, Frame, Hotload, Lane, Principal, SchemeTask}
   alias Compos.Scheme
   import Compos.Core.Prims
   alias Compos.Scheme.Prim
@@ -875,7 +875,10 @@ defmodule Compos.Core.Session do
         # the lane is free to run this callback.
         # the label names the key, so a slow callback shows in telemetry by name
         {:debounce, name} = key
-        Lane.cast(debounce_lane(ctx), fn _from -> exec_debounce(key, generation) end, "debounce " <> name)
+
+        Lane.cast(debounce_lane(ctx), fn _from -> exec_debounce(key, generation) end, "debounce " <> name,
+          principal: debounce_principal(ctx)
+        )
 
       _ ->
         :ok
@@ -939,12 +942,19 @@ defmodule Compos.Core.Session do
 
   # a debounce stores the frame, buffer, and lane that asked; earlier shapes
   # omit lane or buffer and fall back to :ui
+  defp debounce_ctx({:ctx, fid, buffer, _lane, _principal}), do: {fid, buffer}
   defp debounce_ctx({:ctx, fid, buffer, _lane}), do: {fid, buffer}
   defp debounce_ctx({:ctx, fid, buffer}), do: {fid, buffer}
   defp debounce_ctx(fid), do: {fid, nil}
 
+  defp debounce_lane({:ctx, _fid, _buffer, lane, _principal}), do: lane || :ui
   defp debounce_lane({:ctx, _fid, _buffer, lane}), do: lane || :ui
   defp debounce_lane(_), do: :ui
+
+  # the timer fires for whoever set it: the principal debounce! held. An
+  # older ctx carries none, and the fire runs as :nobody (counted unowned).
+  defp debounce_principal({:ctx, _fid, _buffer, _lane, principal}), do: principal
+  defp debounce_principal(_), do: nil
 
   defp debounce_target_lane do
     case Lane.current() do
@@ -1810,6 +1820,8 @@ defmodule Compos.Core.Session do
             from ->
               token = make_ref()
               Roots.put({:eval_pending, token}, from)
+              # who deferred: the reply belongs to them, whoever resolves it
+              Roots.put({:eval_pending_principal, token}, Principal.current())
               Process.put(:eval_deferred, token)
               token
           end
@@ -1818,12 +1830,25 @@ defmodule Compos.Core.Session do
        "(eval-resolve! TOKEN VALUE) — answer the deferred eval named by TOKEN with VALUE."} =>
         fn [token, value] ->
           # take is one step: two resolves never both answer the caller
+          owner = Roots.take({:eval_pending_principal, token})
+
           case Roots.take({:eval_pending, token}) do
             nil ->
               # already resolved, or the caller gave up: nobody to answer
               :void
 
             from ->
+              # step 1 refuses nothing: a resolve for another principal is
+              # logged, so a lost hand-off shows before it is enforced
+              resolver = Principal.current()
+
+              if owner && owner != resolver do
+                Logger.info(
+                  "eval-resolve!: deferred by #{Principal.to_text(owner)}, " <>
+                    "resolved by #{Principal.to_text(resolver)}"
+                )
+              end
+
               GenServer.reply(from, {:ok, Scheme.print(value)})
               :void
           end
@@ -1863,6 +1888,17 @@ defmodule Compos.Core.Session do
        "(call-gate-armed?) — #t when this process runs under a call gate"} => fn [] ->
         Compos.Scheme.Eval.current_call_gate() != nil
       end,
+      # The host-held principal of this process (Compos.Core.Principal):
+      # read-only. No primitive sets it; with-edit-author names an author,
+      # never a principal.
+      {"current-principal",
+       "(current-principal) — who this call acts for: \"user\", \"agent:SLUG\", \"system:SOURCE\" or \"nobody\". Host-held; no Scheme call can set it."} =>
+        fn [] -> Principal.to_text(Principal.current()) end,
+      {"principal-unowned",
+       "(principal-unowned) — calls that reached a lane with no principal, as ((LANE LABEL COUNT) ...), most first."} =>
+        fn [] ->
+          Enum.map(Principal.unowned(), fn {kind, label, n} -> [inspect(kind), label, n] end)
+        end,
       {"current-edit-author",
        "(current-edit-author) — the caller process's edit author string, or #f"} => fn [] ->
         Process.get(:compos_edit_author) || false
@@ -2270,7 +2306,7 @@ defmodule Compos.Core.Session do
           Roots.put(
             key,
             {generation, timer, callback, arg,
-             {:ctx, Frame.current(), Frame.buffer_context(), debounce_target_lane()}}
+             {:ctx, Frame.current(), Frame.buffer_context(), debounce_target_lane(), Principal.held()}}
           )
           :void
         end,
@@ -2443,8 +2479,11 @@ defmodule Compos.Core.Session do
         fid = Frame.current()
         buffer = Frame.buffer_context()
         lane = Lane.current() || :ui
+        # the callback acts for whoever called task-run!, not for the Task
+        principal = Principal.held()
 
         case Task.Supervisor.start_child(Compos.Core.TaskSupervisor, fn ->
+               if principal, do: Principal.put(principal)
                result = SchemeTask.await(task, timeout)
 
                args =

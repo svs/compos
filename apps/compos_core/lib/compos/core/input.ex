@@ -29,6 +29,14 @@ defmodule Compos.Core.Input do
   def run(fun) when is_function(fun, 0), do: run(nil, fun)
 
   def run(fid, fun) when is_function(fun, 0) do
+    # the event acts for whoever sent it, not for this queue: a LiveView
+    # holds :user; anything else hands on what it holds, or nothing
+    fun =
+      case Compos.Core.Principal.held() do
+        nil -> fun
+        principal -> Compos.Core.Principal.bind(principal, fun)
+      end
+
     case GenServer.call(__MODULE__, {:input, fid, fun}, :infinity) do
       {:ok, value} -> value
       {:caught, kind, reason, stack} -> :erlang.raise(kind, reason, stack)

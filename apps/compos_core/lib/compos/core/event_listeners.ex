@@ -102,6 +102,11 @@ defmodule Compos.Core.EventListeners do
         spec
       end
 
+    # the handler runs for whoever started the listener: the caller's
+    # host-held principal, stored with the spec so it survives a restart.
+    # Never taken from SPEC: a spec is data a caller can write.
+    spec = Map.put(spec, :principal, Compos.Core.Principal.held())
+
     case Log.get_listener(id) do
       nil ->
         cursor = Map.get(spec, :since) || Log.seq()

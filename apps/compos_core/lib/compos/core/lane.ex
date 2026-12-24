@@ -21,7 +21,7 @@ defmodule Compos.Core.Lane do
 
   require Logger
 
-  alias Compos.Core.SchemeHeap
+  alias Compos.Core.{Principal, SchemeHeap}
 
   @registry Compos.Core.LaneRegistry
   @supervisor Compos.Core.LaneSupervisor
@@ -29,6 +29,14 @@ defmodule Compos.Core.Lane do
 
   @doc "The lane key of the running worker, or nil outside a lane."
   def current, do: Process.get(:compos_scheme_lane)
+
+  # The job runs holding the principal its caller held (Principal.capture),
+  # or OPTS' :principal: a lane key names a queue, not who acts. A caller
+  # with neither runs the job as :nobody, counted as unowned.
+  defp owned(fun, key, label, opts) do
+    principal = Principal.capture(opts, key, label)
+    fn from -> Principal.with(principal, fn -> fun.(from) end) end
+  end
 
   @doc """
   Run FUN in the lane named by KEY and return its reply. FUN receives the
@@ -44,6 +52,7 @@ defmodule Compos.Core.Lane do
   def run(key, fun, timeout \\ 30_000, label \\ "", opts \\ []) do
     logical_key = key
     priority = normalize_priority(Keyword.get(opts, :priority, :normal))
+    fun = owned(fun, key, label, opts)
 
     if current() == key do
       {:reply, value} = fun.(nil)
@@ -133,9 +142,10 @@ defmodule Compos.Core.Lane do
     @jobs_table
   end
 
-  @doc "Run FUN in the lane without waiting; the reply is discarded."
-  def cast(key, fun, label \\ "") do
+  @doc "Run FUN in the lane without waiting; the reply is discarded. OPTS: `:principal`."
+  def cast(key, fun, label \\ "", opts \\ []) do
     logical_key = key
+    fun = owned(fun, key, label, opts)
     enqueued_at = System.monotonic_time(:millisecond)
 
     GenServer.cast(

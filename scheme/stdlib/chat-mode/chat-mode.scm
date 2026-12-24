@@ -505,10 +505,10 @@
 ;; document has no pane for a card, so an ask is a y-or-n question in the
 ;; minibuffer, and a refusal is silent, as the deny-list intends.
 (define (llm-inline-permission-verdict buf event)
-  (permit? buf
-           (or (plist-get event 'title) "")
-           (or (plist-get event 'kind) "")
-           (or (plist-get event 'raw) "")))
+  (permit-in 'chat buf
+             (or (plist-get event 'title) "")
+             (or (plist-get event 'kind) "")
+             (or (plist-get event 'raw) "")))
 
 (define (llm-inline-permission! id event)
   (let* ((buf (llm-inline--doc id))

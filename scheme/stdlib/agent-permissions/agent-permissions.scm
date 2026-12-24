@@ -250,17 +250,25 @@
 ;; (permit? BUF TITLE KIND RAW) -> allow-always | ask | reject: the one
 ;; permission decision. Every lane asks it: the ACP request, the direct
 ;; lane, the MCP proxy and an M-x command a chat runs.
+(define (permit--engine-why buf title kind raw)
+  "what the rule engine gives this request, as (VERDICT REASON SOURCE), or #f when no rule speaks"
+  (let* ((hit (permission-decide-all (permission-request-actions title kind raw) (permission-context buf)))
+         (gives (and hit (car hit)))
+         (rule (and hit (ignore-errors (lambda () (permission-describe-rule (cadr hit))))))
+         (why (lambda (what) (string-append "a permission rule " what (if (string? rule) (string-append ": " rule) "")))))
+    (cond ((not gives) #f)
+          ((equal? gives 'deny) (list 'reject (why "denies it") "rules"))
+          ((equal? gives 'ask) (list 'ask (why "asks") "rules"))
+          ;; ask mode means every call asks: no allow rule waves one through
+          ((equal? (chat-permission-mode buf) 'ask)
+           (list 'ask "the chat is in ask mode: every call asks, whatever rule allows it" "mode"))
+          (else (when (equal? gives 'notify) (permission-notify! buf (cadr hit) (caddr hit)))
+                (list 'allow-always (why (if (equal? gives 'notify) "allows it and tells the chat" "allows it")) "rules")))))
+
 (define (permit--engine buf title kind raw)
   "what the rule engine gives this request: allow-always, ask, reject, or #f when no rule speaks"
-  (let* ((hit (permission-decide-all (permission-request-actions title kind raw) (permission-context buf)))
-         (gives (and hit (car hit))))
-    (cond ((not gives) #f)
-          ((equal? gives 'deny) 'reject)
-          ((equal? gives 'ask) 'ask)
-          ;; ask mode means every call asks: no allow rule waves one through
-          ((equal? (chat-permission-mode buf) 'ask) 'ask)
-          (else (when (equal? gives 'notify) (permission-notify! buf (cadr hit) (caddr hit)))
-                'allow-always))))
+  (let ((w (permit--engine-why buf title kind raw)))
+    (and w (car w))))
 
 (define (permission-notify! buf rule action)
   "say in chat BUF, and in the echo area, that ACTION ran under the notify RULE"
@@ -342,39 +350,144 @@
   "(permission-hand-hit TITLE RAW) — the call of the human hand (a card or question answer, a rule, the stance, a permission setting, a forged card) an eval-scheme payload reaches for; #f when none")
 (catalog-meta! 'function "permission-hand-hit" 'domain 'permissions 'effects '(pure))
 
-(define (permit? buf title kind raw)
+(define (permit--try v reason source)
+  "(V REASON SOURCE) when a check gave the verdict V, else #f"
+  (and v (list v reason source)))
+
+(define (permit--why buf title kind raw)
+  "the verdict on one call in BUF's chat, and why: (VERDICT REASON SOURCE). permit? is its verdict"
     (let* ((text (string-append (or title "") " " (or kind "") " " (or raw "")))
            (profile (and buf (buffer-exists? buf)
                          (buffer-local-value 'agent-permission-profile buf))))
-      (cond ((profile-denies? profile text) 'reject)
+      (cond ((profile-denies? profile text)
+             (list 'reject "the chat's permission profile denies it" "profile"))
             ;; only the user answers a card or changes what asks
-            ((permission-hand-hit title raw) 'reject)
+            ((permission-hand-hit title raw)
+             (list 'reject (string-append "only the user answers a card or changes what asks: "
+                                          (permission-hand-hit title raw))
+                   "human-hand"))
             ;; deterministic secret and credential leak tripwire (0ms, never bypassable)
             ((and (boundp 'security-gate-secret-hit)
                   (security-gate-secret-hit title kind raw))
-             'reject)
+             (list 'reject "the secret and credential tripwire" "security-gate"))
             ;; the rule engine (permission-rules.scm): the deny patterns,
             ;; the user's Always answers at every scope, and every rule the
             ;; user wrote in M-x permissions. It sits under the profile and
             ;; the outsider gate and over the file gate, because a gate set
             ;; to ask that asks again after Always is the bug.
-            ((permit--engine buf title kind raw))
-            ((filesystem-tool-verdict title kind))  ; files go through buffers
+            ((permit--engine-why buf title kind raw))
+            ((permit--try (filesystem-tool-verdict title kind)  ; files go through buffers
+                          "files go through buffers, not the adapter's own file tools" "files"))
             ;; a shell command is exactly the irreversible act the approve
             ;; stance promises to surface: the popup decides, not a silent
             ;; veto. Only auto runs it unasked — and the deny-list verbs
             ;; above still stop to ask even then.
             ((equal? kind "execute")
-             (if (equal? (chat-permission-mode buf) 'auto) 'allow-always 'ask))
+             (if (equal? (chat-permission-mode buf) 'auto)
+                 (list 'allow-always "a shell command in an auto chat" "mode")
+                 (list 'ask "a shell command asks unless the chat is in auto" "mode")))
             ((and (equal? kind "command")
-                  (command-permitted? buf title)) 'allow-always)
-            ((equal? kind "command") 'ask)
-            ((permission-effects-verdict title kind))
-            ((equal? (chat-permission-mode buf) 'ask) 'ask)
-            (else 'allow-always))))
+                  (command-permitted? buf title))
+             (list 'allow-always "a command this chat may run" "command"))
+            ((equal? kind "command") (list 'ask "a command this chat has no allowance for" "command"))
+            ((permit--try (permission-effects-verdict title kind)
+                          "what its catalogued effects allow" "effects"))
+            ((equal? (chat-permission-mode buf) 'ask) (list 'ask "the chat is in ask mode" "mode"))
+            (else (list 'allow-always "nothing asks for it" "default")))))
+
+(define (permit--marks buf)
+  "the taint marks of chat BUF, for the record: security-gate's taint, or ()"
+  (or (and buf (boundp 'security-gate-taint)
+           (ignore-errors (lambda () (security-gate-taint buf))))
+      '()))
+
+(define (permit-in lane buf title kind raw)
+  "LANE's verdict on one call in BUF's chat: the one decision, recorded (Compos.Core.Door)"
+  (if (boundp 'permissions-decide)
+      (car (permissions-decide lane buf title kind raw (permit--marks buf)))
+      (car (permit--why buf title kind raw))))
+
+(define (permit? buf title kind raw)
+  (permit-in 'call buf title kind raw))
 
 (public! 'permit?
   "(permit? BUF TITLE KIND RAW) -> 'allow-always, 'ask or 'reject for one tool call, command or shell line in BUF's chat")
+(public! 'permit-in
+  "(permit-in LANE BUF TITLE KIND RAW) -> permit?'s verdict for a call that came in on LANE (acp, llm, chat, mcp, call), decided by the one door and recorded")
+(public! 'permit--why
+  "(permit--why BUF TITLE KIND RAW) -> (VERDICT REASON SOURCE): permit?'s verdict and the check that gave it")
+(catalog-meta! 'function "permit--why" 'domain 'permissions 'effects '(read))
+
+;; The audit log of every verdict (Compos.Core.Door.Audit): each lane
+;; decision and each armed primitive an agent reached, with its reason and
+;; the check that gave it.
+(define (permissions--chat-key chat)
+  "the key the log knows CHAT by: its agent slug when CHAT is a chat buffer, else CHAT"
+  (or (and (string? chat) (buffer-exists? chat) (ignore-errors (lambda () (agent-slug-of chat))))
+      chat))
+
+(define (permissions-explain action &optional chat)
+  "(VERDICT REASON SOURCE MARKS) for ACTION: a verdict id from permissions-trace; (primitive NAME); (LANE CHAT TITLE KIND RAW); or (TITLE KIND RAW) in CHAT. An action is decided afresh and not recorded"
+  (cond ((integer? action) (permissions--explain action))
+        ((and (pair? action) (eq? (car action) 'primitive)) (permissions--explain action))
+        ((and (pair? action) (= (length action) 3))
+         (permissions--explain (list 'call chat (car action) (cadr action) (caddr action) (permit--marks chat))))
+        ((and (pair? action) (= (length action) 5))
+         (permissions--explain (append action (list (permit--marks (cadr action))))))
+        (else (error "permissions-explain: an id, (primitive NAME), (LANE CHAT TITLE KIND RAW) or (TITLE KIND RAW)"))))
+
+(define (permissions-trace &optional chat limit)
+  "the newest recorded verdicts of CHAT (a chat buffer or slug; every chat when omitted), as plists, newest first"
+  (permissions--trace (and chat (permissions--chat-key chat)) (or limit 50)))
+
+(define (permissions-trace-line e)
+  "one recorded verdict E as a line: time, who, lane, what, verdict, source and reason"
+  (string-append (format-time (quotient (plist-get e 'at) 1000) "%H:%M:%S") "  "
+                 (plist-get e 'principal) "  " (plist-get e 'lane) "  "
+                 (or (plist-get e 'primitive) "")
+                 (let ((t (plist-get e 'target))) (if (string? t) (string-append " " (substring t 0 (min 60 (string-length t)))) ""))
+                 "  -> " (symbol->string (plist-get e 'raw)) " [" (plist-get e 'source) "] " (plist-get e 'reason)
+                 "  #" (number->string (plist-get e 'id))))
+
+(public! 'permissions-explain
+  "(permissions-explain ACTION [CHAT]) -> (VERDICT REASON SOURCE MARKS): why a past verdict (an id from permissions-trace) went as it did, or what an action would get now")
+(catalog-meta! 'function "permissions-explain" 'domain 'permissions 'effects '(read))
+(public! 'permissions-trace
+  "(permissions-trace [CHAT] [LIMIT]) -> the newest recorded verdicts (lane calls and armed primitives an agent reached), as plists: id at principal lane chat primitive effect target args-hash marks verdict raw reason source")
+(catalog-meta! 'function "permissions-trace" 'domain 'permissions 'effects '(read))
+(catalog-meta! 'function "permissions-trace-line" 'domain 'permissions 'effects '(pure))
+(catalog-meta! 'function "permit-in" 'domain 'permissions 'effects '(read))
+
+;; The stamp check. eval-scheme-read trusts a function stamped pure or
+;; read; Compos.Core.Door knows what each Elixir primitive really does.
+;; A function whose stamp says read but whose body reaches an armed
+;; primitive (a write, a shell, the network, a spend) is mis-stamped.
+;; door_test.exs runs it in CI.
+(define (permissions--stamps)
+  "every public function's effects stamp, as ((NAME EFFECT ...) ...)"
+  (filter (lambda (x) x)
+          (map (lambda (row)
+                 (let* ((n (car row))
+                        (e (catalog-entry 'function n))
+                        (fx (and e (plist-get e 'effects))))
+                   ;; unknown says nothing: such a callee is walked like an unstamped one
+                   (and (pair? fx) (not (equal? fx '("unknown"))) (cons n fx))))
+               (public-api))))
+
+(define (permissions-stamp-check)
+  "the functions stamped pure or read whose body reaches more than a read: ((NAME STAMP ((PRIMITIVE EFFECT) ...) (CALLEE ...)) ...)"
+  (let* ((stamps (permissions--stamps))
+         (reads (filter (lambda (s) (every (lambda (f) (member f '("pure" "read"))) (cdr s))) stamps))
+         (rows (permissions--stamp-check (map car reads) stamps)))
+    (map (lambda (r)
+           (list (car r) (cdr (assoc (car r) reads))
+                 (map (lambda (p) (list p (primitive-effect p))) (cadr r))
+                 (caddr r)))
+         rows)))
+
+(public! 'permissions-stamp-check
+  "(permissions-stamp-check) -> ((NAME STAMP ((PRIMITIVE EFFECT) ...)) ...): every function stamped pure or read whose body reaches an Elixir primitive that writes, runs, goes out or spends")
+(catalog-meta! 'function "permissions-stamp-check" 'domain 'permissions 'effects '(read))
 (public! 'chat-permission-mode-set!
   "(chat-permission-mode-set! BUF 'approve|'auto|'ask) — set a session's permission stance, and tell a live agent")
 (public! 'chat-permission-mode
@@ -404,7 +517,7 @@
 (llm-session-permission-fn!
   (lambda (slug name kind raw)
     (let* ((buf (agent-buf slug))
-           (v (permit? buf name kind raw)))
+           (v (permit-in 'llm buf name kind raw)))
       (cond ((equal? v 'reject) 'reject)
             ((equal? v 'ask) 'ask)
             (else 'allow)))))

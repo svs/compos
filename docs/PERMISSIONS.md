@@ -14,6 +14,7 @@ How far you can trust an agent is a core differentiator for compos. Agents are p
 2. **Everything goes through compos (hard-sealed, zero side doors).** All ACP native tools (shell, file read/write/edit, web fetch/search, native subagents, ACP `fs/*` and `terminal/*` capabilities) and all raw shell paths are shut down. Every model connector acts exclusively through compos's MCP/tool door and Elixir primitives, with the adapter subprocess itself OS-sealed so nothing can happen behind compos's back. Every action is therefore 100% legible to compos's audit log and security agents.
 3. **Three-level core leaning on Scheme lanes, effects, transparent sandboxing, and handover-able permission bundles.**
 4. **Max autonomy paired with hijack protection via Group Orchestrators and a pluggable Watcher Security Daemon.** Each group runs autonomously under a Group Orchestrator and a user-set autonomy ceiling; a clean-context, pluggable Watcher daemon approves goal-aligned escalations inside that ceiling and stops hijacks, while high-stakes acts above the ceiling remain human-only.
+5. **Scoped + budgeted human messages allowed (Q5/7).** A bundle or Watcher autonomy ceiling may pre-grant bounded messages to named domains/contacts; unbudgeted or unknown recipients still require a human card.
 
 ---
 
@@ -480,7 +481,7 @@ Mark your answers here before we spin up the orchestrator chat:
    > Your answer:
 
 5. **Messaging people:** Can a bundle ever pre-grant messaging another person (e.g., `5 emails to *@riffle.com`), or must every outbound message to a human show a card?
-   > Your answer:
+   > Your answer: **Decided -- Allow scoped + budgeted human messages** (a bundle or Watcher ceiling can pre-grant bounded replies to named domains/contacts; unknown or unbudgeted targets still pop a human card).
 
 6. **LLM presets and tool presets (`t-261211-210337-877`):** With permission bundles replacing stances, should both LLM presets (`M-x ai`) and MCP tool presets simply reference a named permission bundle?
    > Your answer:

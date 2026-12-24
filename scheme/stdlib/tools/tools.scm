@@ -2712,21 +2712,53 @@ a command's stamp is the stamp of the procedure it binds"
                (base64-encode (security-gate-refusal reason))))))))
     'pending))
 
-(define (mcp-proxy--verdict slug name args-json raw)
-  "allow, allow-always, ask or a refusal for one proxied call of the chat SLUG"
+(define (mcp-proxy--verdict-why slug name args-json raw)
+  "(VERDICT REASON SOURCE) for one proxied call of the chat SLUG, past the shell and secret checks"
   (cond
     ;; the human hand: no rule lets an agent answer a card or change what
     ;; asks (agent-permissions.scm, permission-hand-hit)
     ((and (equal? name "eval-scheme") (boundp 'permission-hand-hit)
           (permission-hand-hit name (mcp-proxy--code args-json)))
-     'reject)
+     (list 'reject (string-append "only the user answers a card or changes what asks: "
+                                  (permission-hand-hit name (mcp-proxy--code args-json)))
+           "human-hand"))
     ;; the rule engine: every rule, at every scope
-    ((mcp-proxy--engine-verdict slug name args-json raw))
-    (else (mcp-proxy--shell-ask name args-json
-            (permit? #f name "tool"
-                     (or (and (equal? name "eval-scheme")
-                              (mcp-proxy--code args-json))
-                         raw))))))
+    ((let ((v (mcp-proxy--engine-verdict slug name args-json raw)))
+       (and v (list v "a permission rule on the proxied call" "rules"))))
+    (else
+     (let* ((why (permit--why #f name "tool"
+                              (or (and (equal? name "eval-scheme")
+                                       (mcp-proxy--code args-json))
+                                  raw)))
+            (v (mcp-proxy--shell-ask name args-json (car why))))
+       (if (equal? v (car why))
+           why
+           (list v "a shell command inside an eval asks, even when the call is allowed" "decide-shell"))))))
+
+(define (mcp-proxy--verdict slug name args-json raw)
+  "allow, allow-always, ask or a refusal for one proxied call of the chat SLUG"
+  (car (mcp-proxy--verdict-why slug name args-json raw)))
+
+(define (mcp-proxy--why slug name args-json raw)
+  "(VERDICT REASON SOURCE) for one proxied call of the chat SLUG: the MCP lane's whole policy"
+  (let ((code (and (equal? name "eval-scheme") (mcp-proxy--code args-json))))
+    (cond
+      ((and code (boundp (quote decide-shell-read-answer)) (decide-shell-read-answer code))
+       (list 'deny "a shell read the editor answers in Scheme instead of running it" "decide-shell"))
+      ((mcp-proxy--shell-refusal name args-json slug)
+       (list 'deny "the shell gate refuses this kind of command" "decide-shell"))
+      ((and (boundp (quote security-gate-secret-hit))
+            (security-gate-secret-hit name "tool" (or code raw)))
+       (list 'deny "the secret and credential tripwire" "security-gate"))
+      (else (mcp-proxy--verdict-why slug name args-json raw)))))
+
+(define (mcp-proxy--decide slug name args-json raw denied?)
+  "the MCP lane's verdict, decided by the one door and recorded; DENIED? is the proxy's own shell and secret checks"
+  (if (boundp 'permissions-decide)
+      (let ((buf (and slug (agent-info slug) (agent-buf slug))))
+        (car (permissions-decide 'mcp slug name args-json raw
+                                 (if (boundp 'permit--marks) (permit--marks buf) '()))))
+      (if denied? 'deny (mcp-proxy--verdict slug name args-json raw))))
 
 (define (mcp-proxy-would-run? slug name args-json)
   "#t when the chat SLUG could make this call unasked. A notify rule answers #f: it tells the user, and this only looks"
@@ -2759,9 +2791,7 @@ a command's stamp is the stamp of the procedure it binds"
          (secret-hit (and (not answer) (not refusal)
                           (boundp (quote security-gate-secret-hit))
                           (security-gate-secret-hit name "tool" payload)))
-         (verdict (if (or answer refusal secret-hit)
-                      'deny
-                      (mcp-proxy--verdict slug name args-json raw))))
+         (verdict (mcp-proxy--decide slug name args-json raw (or answer refusal secret-hit))))
     (cond
       (answer (base64-encode answer))
       (refusal (base64-encode refusal))

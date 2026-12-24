@@ -66,7 +66,9 @@ defmodule Compos.Core.Session do
     Compos.Core.SmtpServer.Prims,
     Compos.Core.Conn.Prims,
     Compos.Core.LLMSession.Prims,
-    Compos.Core.Rex.Prims
+    Compos.Core.Rex.Prims,
+    # the door wraps every armed primitive in a closure of its own
+    Compos.Core.Door
   ]
   @pt_stamp {__MODULE__, :primitive_stamp}
   # the merged doc map, derived once per primitive generation: the entries
@@ -480,11 +482,18 @@ defmodule Compos.Core.Session do
 
     interp =
       Compos.Scheme.Env.unpublished(fn ->
-        interp = Scheme.new(primitives: Compos.Core.SchemeAPI.primitives())
+        # every armed primitive passes the door (Compos.Core.Door), the
+        # interpreter's own builtins too: apply, map and eval reach them
+        interp =
+          Scheme.new(
+            primitives:
+              Compos.Core.Door.arm(Map.merge(Compos.Scheme.Builtins.all(), Compos.Core.SchemeAPI.primitives()))
+          )
+
         # this process created the environment table, so a crash here would
         # destroy it; hand it to the table owner instead
         Compos.Core.SchemeTables.adopt(interp.store.tid)
-        interp = Scheme.register(interp, Prim.funs(session_primitives(interp.global)))
+        interp = Scheme.register(interp, own_primitives(interp.global))
         load_stdlib!(interp)
       end)
 
@@ -809,10 +818,10 @@ defmodule Compos.Core.Session do
       # A register also puts the raw primitive back over the Scheme wrapper
       # that editor.scm defines for the same name.
       extra =
-        Map.merge(
-          Compos.Core.SchemeAPI.primitives(),
-          Prim.funs(session_primitives(interp.global))
-        )
+        Compos.Scheme.Builtins.all()
+        |> Map.merge(Compos.Core.SchemeAPI.primitives())
+        |> Compos.Core.Door.arm()
+        |> Map.merge(own_primitives(interp.global))
 
       interp = Scheme.rebind_primitives(interp, extra)
       :persistent_term.put(@pt, interp)
@@ -1209,6 +1218,7 @@ defmodule Compos.Core.Session do
           Compos.Scheme.Builtins.docs()
           |> Map.merge(Compos.Core.SchemeAPI.docs())
           |> Map.merge(docs())
+          |> Map.merge(Compos.Core.Door.docs())
 
         :persistent_term.put(@pt_docs, docs)
         docs
@@ -1223,6 +1233,13 @@ defmodule Compos.Core.Session do
   registers. Format: a call signature, then " — ", then one sentence.
   """
   def docs, do: Prim.docs(session_primitives(nil))
+
+  # Session's primitives and the door's, armed
+  defp own_primitives(global) do
+    Prim.funs(session_primitives(global))
+    |> Map.merge(Prim.funs(Compos.Core.Door.primitives(global)))
+    |> Compos.Core.Door.arm()
+  end
 
   defp session_primitives(global) do
     # compiled together, so a file's native lambdas are one module; FILE,

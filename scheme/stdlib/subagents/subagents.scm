@@ -329,6 +329,8 @@
   "(subagents-edges) - (CHILD PARENT STATE) for every spawn edge, read from the relation, so a killed parent still lists its children")
 (public! 'subagents-last-line
   "(subagents-last-line CHILD) - the last line the child chat says, clipped; empty when its buffer is gone")
+(public! 'subagents-chat-buffer
+  "(subagents-chat-buffer SLUG) - the live buffer of the chat SLUG, or #f when it has none")
 (public! 'subagents-open!
   "(subagents-open!) - open the *subagents* table: one row per spawn edge")
 (catalog-meta! 'function "subagents-open!" 'domain 'chat 'effects '(read display))

@@ -95,6 +95,11 @@ defmodule Compos.Core.SchemeTables do
   defp table_options(:compos_messages),
     do: [:named_table, :public, :ordered_set, read_concurrency: true, write_concurrency: true]
 
+  # the permissions audit log (Compos.Core.Door.Audit): ordered by id, so the
+  # oldest event drops first
+  defp table_options(:compos_permissions_audit),
+    do: [:named_table, :public, :ordered_set, write_concurrency: true]
+
   defp table_options(_table), do: [:named_table, :public, :set, read_concurrency: true]
 
   defp create_table(table) do

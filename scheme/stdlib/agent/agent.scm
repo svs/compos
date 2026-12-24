@@ -312,7 +312,7 @@
               (verdict (if (plist-get e 'editor)
                            'ask
                            (or (report-errors (string-append "permit? " title)
-                                 (lambda () (permit? buf title kind raw)))
+                                 (lambda () (permit-in 'acp buf title kind raw)))
                                'ask)))
               (apply-verdict!
                 (lambda (v reason)

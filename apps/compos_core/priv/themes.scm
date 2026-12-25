@@ -2769,14 +2769,22 @@ c-list.semantic-list { padding: 0 4px; }
     ":root:root { --surface-chrome: "
     (if light? "var(--default-bg)" "var(--window-inactive-bg)") "; }\n"
     (if light? ":root:root { --r-sm: 8px; --r-md: 8px; }\n" "")
-    ".ml-tab { border-radius: var(--r-sm); }\n"
-    ".ml-tab-on, .ml-tab-on:hover {\n"
+    ".echo-bar .ml-tab { border-radius: var(--r-sm); }\n"
+    ".echo-bar .ml-tab-on, .echo-bar .ml-tab-on:hover {\n"
     "  color: var(--modeline-active-fg);\n"
     "  background: var(--modeline-bg);\n"
     "  border-color: var(--border-bg);\n"
     "  border-radius: var(--r-sm);\n"
     "}\n"
-    ".window.active { border-color: "
+    ;; the mode line: Blender's header strip, the active one raised. The
+    ;; selectors outrank the base rules they replace.
+    ".editor-root .window .modeline, .editor-root .window.active .modeline {\n"
+    "  background: var(--modeline-bg); color: var(--modeline-fg);\n"
+    "}\n"
+    ".editor-root .window.active .modeline {\n"
+    "  background: var(--modeline-active-bg); color: var(--modeline-active-fg);\n"
+    "}\n"
+    ".windows .window.active { border-color: "
     (if light? "rgba(0, 0, 0, 0.35)" "rgba(255, 255, 255, 0.16)") "; }\n"))
 
 (define-theme-skin! "graphite" (graphite-theme-skin #f))

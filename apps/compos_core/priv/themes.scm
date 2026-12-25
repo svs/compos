@@ -618,6 +618,197 @@
           'shadow "0 14px 40px rgba(0, 0, 0, 0.7)"
           'shadow-deep "0 22px 60px rgba(0, 0, 0, 0.7)")))
 
+;; graphite: the Blender 5.3 dark. Every surface and state colour comes
+;; from Blender's default theme (release/datafiles/userdef/
+;; userdef_default_theme.c; the extraction is design-notes/
+;; blender-5.3-default-theme.json). The faces follow paper's shape, so a
+;; face paper sets is never left to the previous theme's colour.
+(define-theme "graphite"
+  (list
+    (list 'ts-keyword 'fg "#e6d573")
+    (list 'ts-function 'fg "#e62e67")
+    (list 'ts-string 'fg "#ff734d")
+    (list 'ts-comment 'fg "#939393")
+    (list 'ts-number 'fg "#48d9e6")
+    (list 'ts-constant 'fg "#48d9e6")
+    (list 'ts-type 'fg "#9c73e6")
+    (list 'ts-module 'fg "#9c73e6")
+    (list 'ts-operator 'fg "#b8b8b8")
+    (list 'ts-punctuation 'fg "#b8b8b8")
+    (list 'ts-tag 'fg "#e62e67")
+    (list 'ts-attribute 'fg "#d68a4a")
+    (list 'ts-variable 'fg "#e6e6e6")
+    (list 'ts-property 'fg "#d68a4a")
+    (list 'ts-escape 'fg "#48d9e6")
+    ;; the grounds are Blender's: the canvas the windows stand on, the
+    ;; editor background, the file-browser card, the header strip and
+    ;; the raised panel
+    (list 'default 'bg "#161616" 'fg "#e6e6e6")
+    (list 'window 'bg "#1d1d1d")
+    (list 'paper 'bg "#282828")
+    (list 'body 'fg "#cccccc")
+    (list 'border-soft 'bg "#2d2d2d")
+    (list 'window-inactive 'bg "#181818")
+    (list 'modeline 'bg "#303030" 'fg "#cccccc")
+    (list 'modeline-active 'bg "#3d3d3d" 'fg "#ffffff")
+    (list 'cursor 'bg "#71a8ff")
+    ;; the two selection blues: the region is the light preset's, so a
+    ;; search match and a selection never read as one
+    (list 'region 'bg "#5680c2" 'fg "#ffffff")
+    (list 'accent 'fg "#71a8ff")
+    (list 'link 'fg "#71a8ff" 'decoration "underline")
+    (list 'llm-response 'fg "#e6e6e6")
+    (list 'llm-prompt 'inherit 'llm-response)
+    (list 'diff-block 'fg "#d68a4a" 'style "italic")
+    (list 'diff-block-source 'fg "#939393" 'style "italic")
+    (list 'dim 'fg "#989898")
+    (list 'select 'bg "#4772b3")
+    ;; Blender has no row under point; this band stands off the window
+    ;; the way theme-test asks (more than 75 of channel distance)
+    (list 'hl-line 'bg "#373737")
+    (list 'linenum 'fg "#777777")
+    (list 'border 'bg "#3d3d3d")
+    (list 'warn 'fg "#d9a441")
+    (list 'faint 'fg "#8a8a8a")
+    (list 'ok 'fg "#95d600")
+    (list 'alert 'fg "#ff4d84")
+    (list 'isearch 'bg "#4772b3" 'fg "#ffffff")
+    (list 'lazy-highlight 'fg "#e6d573" 'bg "#1d1d1d")
+    (list 'org-level-1 'fg "#ffffff" 'weight "700")
+    (list 'org-level-2 'fg "#71a8ff" 'weight "600")
+    (list 'org-level-3 'fg "#e6d573" 'weight "600")
+    (list 'org-level-4 'fg "#b47aff" 'weight "600")
+    ;; the group scale: Blender's axis and keyframe colours, one per slot
+    (list 'group-color-1 'fg "#e87d0d")
+    (list 'group-color-2 'fg "#2890ff")
+    (list 'group-color-3 'fg "#8bdc00")
+    (list 'group-color-4 'fg "#ff3352")
+    (list 'group-color-5 'fg "#b47aff")
+    (list 'group-color-6 'fg "#e6d573")
+    (list 'org-todo 'fg "#ff4d84" 'weight "700")
+    (list 'org-done 'fg "#95d600" 'decoration "line-through")
+    (list 'org-priority 'fg "#d9a441" 'weight "600")
+    (list 'org-date 'fg "#71a8ff" 'style "italic")
+    (list 'org-tag 'fg "#989898")
+    (list 'org-checkbox 'fg "#71a8ff" 'weight "600")
+    (list 'org-cookie 'fg "#d9a441")
+    (list 'org-meta 'fg "#939393")
+    (list 'fold-marker 'fg "#939393")
+    ;; the mail faces: the index columns and the show-view header
+    (list 'nm-date 'fg "#989898")
+    (list 'nm-author 'fg "#71a8ff" 'weight "400" 'style "italic")
+    (list 'nm-tags 'fg "#d68a4a")
+    (list 'nm-subject 'fg "#e6e6e6")
+    (list 'nm-marked 'fg "#ff4d84")
+    (list 'nm-hdr 'fg "#71a8ff")
+    (list 'nm-sep 'fg "#777777")
+    ;; the agent faces: the chat reads as text, your own turn as a blue
+    ;; wash, the machinery as greys
+    (list 'agent-you 'bg "rgba(113, 168, 255, 0.12)" 'fg "#e6e6e6")
+    (list 'agent-meta 'fg "#989898")
+    (list 'agent-thought 'fg "#939393")
+    (list 'diff-file 'fg "#71a8ff" 'weight "600")
+    (list 'diff-hunk 'fg "#d68a4a")
+    (list 'diff-add 'fg "#95d600" 'bg "rgba(149, 214, 0, 0.10)")
+    (list 'diff-del 'fg "#ff4d84" 'bg "rgba(255, 77, 132, 0.10)")
+    (list 'diff-add-word 'bg "rgba(149, 214, 0, 0.30)")
+    (list 'diff-del-word 'bg "rgba(255, 77, 132, 0.28)")
+    (list 'code-scope 'bg "rgba(113, 168, 255, 0.10)")
+    ;; Blender's chrome: a 2px editor border, flat widgets, a shadow only
+    ;; on what floats
+    (list 'chrome 'gap "2px" 'radius "4px"
+          'border "1px solid #3d3d3d"
+          'shadow "none"
+          'shadow-deep "0 10px 30px rgba(0, 0, 0, 0.5)")))
+
+;; graphite-light: Blender's light preset (Blender_Light_5.3.xml). The
+;; syntax colours are Blender's, darkened to pass 4.5:1 on the window.
+(define-theme "graphite-light"
+  (list
+    (list 'ts-keyword 'fg "#7a6a00")
+    (list 'ts-function 'fg "#b3134a")
+    (list 'ts-string 'fg "#b8421c")
+    (list 'ts-comment 'fg "#6a6a6a")
+    (list 'ts-number 'fg "#0b6e7a")
+    (list 'ts-constant 'fg "#0b6e7a")
+    (list 'ts-type 'fg "#5a36a8")
+    (list 'ts-module 'fg "#5a36a8")
+    (list 'ts-operator 'fg "#3a3a3a")
+    (list 'ts-punctuation 'fg "#3a3a3a")
+    (list 'ts-tag 'fg "#b3134a")
+    (list 'ts-attribute 'fg "#8a4f22")
+    (list 'ts-variable 'fg "#1a1a1a")
+    (list 'ts-property 'fg "#8a4f22")
+    (list 'ts-escape 'fg "#0b6e7a")
+    (list 'default 'bg "#c0c0c0" 'fg "#1a1a1a")
+    (list 'window 'bg "#f2f2f2")
+    (list 'paper 'bg "#e6e6e6")
+    (list 'body 'fg "#303030")
+    (list 'border-soft 'bg "#c4c4c4")
+    (list 'window-inactive 'bg "#e4e4e4")
+    (list 'modeline 'bg "#dbdbdb" 'fg "#303030")
+    (list 'modeline-active 'bg "#e4e4e4" 'fg "#000000")
+    (list 'cursor 'bg "#2f7cd6")
+    (list 'region 'bg "#5680c2" 'fg "#ffffff")
+    (list 'accent 'fg "#2f7cd6")
+    (list 'link 'fg "#2f7cd6" 'decoration "underline")
+    (list 'llm-response 'fg "#1a1a1a")
+    (list 'llm-prompt 'inherit 'llm-response)
+    (list 'diff-block 'fg "#8a4f22" 'style "italic")
+    (list 'diff-block-source 'fg "#6a6a6a" 'style "italic")
+    (list 'dim 'fg "#5a5a5a")
+    (list 'select 'bg "#668ccc")
+    (list 'hl-line 'bg "#d8d8d8")
+    (list 'linenum 'fg "#8a8a8a")
+    (list 'border 'bg "#b3b3b3")
+    (list 'warn 'fg "#8a5a00")
+    (list 'faint 'fg "#666666")
+    (list 'ok 'fg "#3f7a00")
+    (list 'alert 'fg "#c2104a")
+    (list 'isearch 'bg "#668ccc" 'fg "#ffffff")
+    (list 'lazy-highlight 'fg "#7a6a00" 'bg "#f2f2f2")
+    (list 'org-level-1 'fg "#000000" 'weight "700")
+    (list 'org-level-2 'fg "#2f7cd6" 'weight "600")
+    (list 'org-level-3 'fg "#7a6a00" 'weight "600")
+    (list 'org-level-4 'fg "#5a36a8" 'weight "600")
+    ;; the group scale: Blender's axes, darkened to read as text on white
+    (list 'group-color-1 'fg "#b35c00")
+    (list 'group-color-2 'fg "#1a66c2")
+    (list 'group-color-3 'fg "#4f8a00")
+    (list 'group-color-4 'fg "#c21036")
+    (list 'group-color-5 'fg "#7a4fd0")
+    (list 'group-color-6 'fg "#8a7400")
+    (list 'org-todo 'fg "#c2104a" 'weight "700")
+    (list 'org-done 'fg "#3f7a00" 'decoration "line-through")
+    (list 'org-priority 'fg "#8a5a00" 'weight "600")
+    (list 'org-date 'fg "#2f7cd6" 'style "italic")
+    (list 'org-tag 'fg "#5a5a5a")
+    (list 'org-checkbox 'fg "#2f7cd6" 'weight "600")
+    (list 'org-cookie 'fg "#8a5a00")
+    (list 'org-meta 'fg "#6a6a6a")
+    (list 'fold-marker 'fg "#6a6a6a")
+    (list 'nm-date 'fg "#5a5a5a")
+    (list 'nm-author 'fg "#2f7cd6" 'weight "400" 'style "italic")
+    (list 'nm-tags 'fg "#8a4f22")
+    (list 'nm-subject 'fg "#1a1a1a")
+    (list 'nm-marked 'fg "#c2104a")
+    (list 'nm-hdr 'fg "#2f7cd6")
+    (list 'nm-sep 'fg "#8a8a8a")
+    (list 'agent-you 'bg "rgba(47, 124, 214, 0.12)" 'fg "#1a1a1a")
+    (list 'agent-meta 'fg "#5a5a5a")
+    (list 'agent-thought 'fg "#6a6a6a")
+    (list 'diff-file 'fg "#2f7cd6" 'weight "600")
+    (list 'diff-hunk 'fg "#8a4f22")
+    (list 'diff-add 'fg "#3f7a00" 'bg "rgba(63, 122, 0, 0.10)")
+    (list 'diff-del 'fg "#c2104a" 'bg "rgba(194, 16, 74, 0.10)")
+    (list 'diff-add-word 'bg "rgba(63, 122, 0, 0.28)")
+    (list 'diff-del-word 'bg "rgba(194, 16, 74, 0.26)")
+    (list 'code-scope 'bg "rgba(47, 124, 214, 0.08)")
+    (list 'chrome 'gap "2px" 'radius "8px"
+          'border "1px solid #b3b3b3"
+          'shadow "none"
+          'shadow-deep "0 10px 30px rgba(0, 0, 0, 0.2)")))
+
 ;; tokyo-night's base: the old compos-dark, which the block below extends
 (define-theme "tokyo-night"
   (list
@@ -2270,7 +2461,7 @@
 ;; background, as theme-dark? reads the theme on screen. Every theme has a
 ;; canonical light and dark variant: define-theme-pair! names them for a
 ;; family (paper and paper-night). A theme in no pair is its own variant
-;; for its brightness; paper and paper-night stand in for the other.
+;; for its brightness; graphite-light and graphite stand in for the other.
 (define (theme-named-dark? name)
   (let* ((spec (assoc 'default (theme-faces name)))
          (bg (and spec (plist-get (cdr spec) 'bg))))
@@ -2566,6 +2757,31 @@ c-list.semantic-list { padding: 0 4px; }
 (define-theme-skin! "emacs" emacs-theme-skin)
 (define-theme-skin! "emacs-dark" emacs-theme-skin))
 
+;; The graphite skins: the chrome Blender draws that no face owns yet.
+;; The top bar and the status bar take the window-inactive ground (the
+;; dark theme's #181818, Blender's topbar; the light theme's menu back),
+;; the active group tab becomes a Blender tab (the modeline ground, full
+;; strength ink), and the active window wears Blender's white-at-16
+;; outline. The light theme also widens the widget radii, as Blender's
+;; light preset does. Every colour comes from a face variable.
+(define (graphite-theme-skin light?)
+  (string-append
+    ":root:root { --surface-chrome: "
+    (if light? "var(--default-bg)" "var(--window-inactive-bg)") "; }\n"
+    (if light? ":root:root { --r-sm: 8px; --r-md: 8px; }\n" "")
+    ".ml-tab { border-radius: var(--r-sm); }\n"
+    ".ml-tab-on, .ml-tab-on:hover {\n"
+    "  color: var(--modeline-active-fg);\n"
+    "  background: var(--modeline-bg);\n"
+    "  border-color: var(--border-bg);\n"
+    "  border-radius: var(--r-sm);\n"
+    "}\n"
+    ".window.active { border-color: "
+    (if light? "rgba(0, 0, 0, 0.35)" "rgba(255, 255, 255, 0.16)") "; }\n"))
+
+(define-theme-skin! "graphite" (graphite-theme-skin #f))
+(define-theme-skin! "graphite-light" (graphite-theme-skin #t))
+
 (define (define-theme-pair! light dark)
   (set! *theme-pairs*
         (cons (cons light dark)
@@ -2577,15 +2793,17 @@ c-list.semantic-list { padding: 0 4px; }
 (define-theme-pair! "compos" "compos-dark")
 (define-theme-pair! "dos" "dos-dark")
 (define-theme-pair! "emacs" "emacs-dark")
+(define-theme-pair! "graphite-light" "graphite")
 
 ;; the canonical light (DARK? #f) or dark (DARK? #t) theme of NAME: its
-;; pair, else NAME itself when it already is that, else paper or paper-night
+;; pair, else NAME itself when it already is that, else the design
+;; default pair, graphite-light or graphite
 (define (theme-variant name dark?)
   (let ((pair (find (lambda (p) (or (equal? (car p) name) (equal? (cdr p) name))) *theme-pairs*)))
     (cond (pair (if dark? (cdr pair) (car pair)))
           ((and name (assoc name *themes*) (eq? (theme--dark? name) dark?)) name)
-          (dark? "paper-night")
-          (else "paper"))))
+          (dark? "graphite")
+          (else "graphite-light"))))
 
 ;; (TO . FROM): the last brightness switch. Switching back from TO goes to
 ;; FROM, so a theme with no pair is not lost on a round trip.
@@ -2642,10 +2860,11 @@ c-list.semantic-list { padding: 0 4px; }
           (message (string-append "Kept theme " (or before *current-theme* ""))))))))
 
 ;;; boot: reapply the persisted theme choice (written by load-theme).
-;;; A home with no choice yet boots into the design's warm dark.
+;;; A home with no choice yet boots into the design default, Blender's
+;;; dark. A light system report moves it to graphite-light.
 (if (file-exists? (theme-file))
     (load (theme-file))
-    (theme-apply! "paper-night"))
+    (theme-apply! "graphite"))
 
 (category! 'faces)
 (public! 'load-theme "(load-theme NAME) — switch color theme (persists)")
@@ -2679,7 +2898,7 @@ c-list.semantic-list { padding: 0 4px; }
           '("face-attribute" "face-list" "style-css"))
 (public! 'theme-names "(theme-names) -> the names of every defined theme, in registry order")
 (public! 'define-theme-pair! "(define-theme-pair! LIGHT DARK) — the canonical light and dark themes of one family")
-(public! 'theme-variant "(theme-variant NAME DARK?) -> NAME's canonical dark (DARK? #t) or light theme: its pair, else NAME when it already is that, else paper or paper-night")
+(public! 'theme-variant "(theme-variant NAME DARK?) -> NAME's canonical dark (DARK? #t) or light theme: its pair, else NAME when it already is that, else graphite-light or graphite")
 (public! 'theme-brightness! "(theme-brightness! DARK?) — load the current theme's canonical dark or light variant, quietly when it already is one")
 (catalog-meta! 'function "define-theme-pair!" 'domain 'faces 'effects '(write))
 (catalog-meta! 'function "theme-variant" 'domain 'faces 'effects '(read))

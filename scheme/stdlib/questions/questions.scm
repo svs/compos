@@ -36,10 +36,12 @@
 (define *questions-detail-mode* "question-mode")
 (define *questions-blocked* "Blocked on your answer: ")
 (define *questions-live* "live:")
+(define *questions-your-choice* "Your choice")
 
 ;; (KEY COMMAND LABEL [TONE]): both keymaps, both key cards and the action bar
 (define questions-verbs
-  '(("a" "questions-answer" "Write an answer" "good")
+  '(("y" "questions-your-choice" "Your choice")
+    ("a" "questions-answer" "Write an answer" "good")
     ("o" "questions-open-task" "Open the task")
     ("M-o" "questions-chat" "Open the chat")
     ("x" "questions-drop" "No longer needed" "bad")
@@ -76,6 +78,8 @@
             (string-append acc "…")
             (loop (cdr ws) (string-append acc " " (car ws)))))))
 (define (questions--blank? s) (or (not (string? s)) (equal? (string-trim s) "")))
+(define (questions--has-your-choice? labels)
+  (and (find (lambda (l) (equal? (string-downcase (string-trim l)) "your choice")) labels) #t))
 
 (define (questions--option s)
   "'Label | what happens' as (LABEL EFFECT)"
@@ -227,7 +231,7 @@
 
 (define (questions-open)
   "(questions-open) -- every open question for the user as plists, the one due first on top"
-  (filter (lambda (q) (not (member (plist-get q 'id) *questions-sending*))) (questions--open-all)))
+  (filter (lambda (q) (not (assoc (plist-get q 'id) *questions-sending*))) (questions--open-all)))
 
 (define (questions-answered)
   "(questions-answered) -- every question that was answered or dropped, the newest first"
@@ -242,10 +246,20 @@
   (or (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-open))
       (find (lambda (q) (equal? (plist-get q 'id) id)) (questions-answered))))
 
+(define (questions--page-record id)
+  "the question record for detail page ID: in-flight sending state, open, answered, or a recent non-filed answer"
+  (let ((sending (alist-get *questions-sending* id)))
+    (or (and sending
+             (let ((q (find (lambda (x) (equal? (plist-get x 'id) id)) (questions--open-all))))
+               (and q (plist-put (plist-put (plist-put q 'open #f) 'sending #t) 'answer sending))))
+        (questions-get id)
+        (alist-get *questions-recent-answers* id))))
+
 (define (questions--due q)
   "the deadline, or the day of the answer, as (WORD TONE)"
   (let* ((d (plist-get q 'due)) (now (format-time (current-time) "%Y-%m-%d %H:%M")) (today (substring now 0 10)))
-    (cond ((not (plist-get q 'open))
+    (cond ((plist-get q 'sending) (list "sending" "warn"))
+          ((not (plist-get q 'open))
            (let ((a (plist-get q 'answered))) (list (if (>= (string-length (or a "")) 10) (substring a 5 10) "answered") "good")))
           ((not d) (list "when you can" "dim"))
           ((string<? d (if (> (string-length d) 10) now today)) (list "overdue" "bad"))
@@ -353,7 +367,7 @@
     'doc (string-append
            "Every question an agent has for you, the one due first on top. Moving the point shows the question's page beside the list: "
            "the suggestion, the options, the facts, the WhatsApp thread, the files and the task. "
-           "RET opens the question and the chat that asked it, at the place it asked. 1 to 9 take that option (RET sends it, or add words first), a writes your own answer, o opens the task, M-o the chat that asked, "
+           "RET opens the question and the chat that asked it, at the place it asked. 1 to 9 take that option (RET sends it, or add words first), y answers Your choice, a writes your own answer, o opens the task, M-o the chat that asked, "
            "x drops a question you no longer need, v shows the answered ones or the open ones, g reads again. "
            "/ narrows, w watches, q quits. The same keys work on the page.")
     'buffer "*questions*"
@@ -397,7 +411,7 @@
 ;;; ------------------------------------------------------------- page
 (define-mode *questions-detail-mode* (lambda () (buffer-set-read-only! (current-buffer) #t)))
 (mode-keys! *questions-detail-mode* (append (questions--key-table) '(("RET" "questions-visit"))))
-(mode-doc! *questions-detail-mode* "One question and all you need to answer it. 1 to 9 take an option, a writes your own answer, o opens the task, M-o the chat that asked, x drops the question, v shows the answered ones or the open ones in the list, g reads again; C-` walks the pages you opened, M-RET keeps this one.")
+(mode-doc! *questions-detail-mode* "One question and all you need to answer it. 1 to 9 take an option, y answers Your choice, a writes your own answer, o opens the task, M-o the chat that asked, x drops the question, v shows the answered ones or the open ones in the list, g reads again; C-` walks the pages you opened, M-RET keeps this one.")
 (detail-name! *questions-detail-mode* (lambda (buf) (string-append "*" (or (buffer-local-value 'questions-name buf) buf) "*")))
 (app-detail-keys! *questions-mode* *questions-detail-mode*)
 (app-watch-define! *questions-mode*)
@@ -467,12 +481,19 @@
                                   (if (questions--blank? (plist-get q 'created)) '()
                                       (list '("c-sep" "  ·  ") (list "c-dim" (string-append "asked " (plist-get q 'created)))))
                                   (if (plist-get q 'about) (list '("c-sep" "  ·  ") (list "c-dim" (plist-get q 'about))) '()))))
-            ;; the answers are the page's only buttons; the verbs are in the keys bar, as on a todo's page
-            (component 'ui/actions
-              (list 'class "questions-options"
-                    'actions (append (map (lambda (o n) (list (questions--pick-command n) (questions--label (car o)) (number->string n) "good"))
-                                          (take-n opts 9) (take-n questions--digits (min 9 (length opts))))
-                                     (list (list "questions-answer" "Other" "a"))))))
+            )
+      ;; the answers are the page's only buttons; the verbs are in the keys bar, as on a todo's page
+      (if (plist-get q 'open)
+          (list (component 'ui/actions
+                  (list 'class "questions-options"
+                        'actions (append (map (lambda (o n) (list (questions--pick-command n) (questions--label (car o)) (number->string n) "good"))
+                                              (take-n opts 9) (take-n questions--digits (min 9 (length opts))))
+                                         (if (or (eq? (plist-get q 'kind) 'permission)
+                                                 (questions--has-your-choice? (map car opts)))
+                                             '()
+                                             (list (list "questions-your-choice" *questions-your-choice* "y")))
+                                         (list (list "questions-answer" "Other" "a"))))))
+          '())
       (if (plist-get q 'open) '()
           (list (questions--group "Your answer" (questions--md (plist-get q 'answer)))))
       (if (plist-get q 'suggest) (list (questions--group "Suggestion" (list (questions--line "c-prose" (plist-get q 'suggest))))) '())
@@ -590,6 +611,12 @@
   (questions--drop-stale-pages!)
   (for-each (lambda (b) (when (app-watching? b) (list-refresh! b)))
             (filter buffer-exists? (buffer-find (list 'modes (list *questions-mode*)))))
+  (for-each (lambda (b)
+              (when (app-watching? b)
+                (let* ((id (buffer-local-value 'questions-id b))
+                       (q (and id (questions--page-record id))))
+                  (when q (questions--render! b q)))))
+            (filter buffer-exists? (buffer-find (list 'modes (list *questions-detail-mode*)))))
   (when (boundp 'chats-question-index-invalidate!) (chats-question-index-invalidate!))
   ;; a compos whose agents-restate! takes no argument runs this file too (the stable one, hot-patched)
   (when (boundp 'agents-restate!)
@@ -630,7 +657,10 @@
              (or (and (plist-get q 'suggest) (string-append "Suggestion: " (plist-get q 'suggest))) (plist-get q 'about) (plist-get q 'client))
              (list 'buffer page 'question (plist-get q 'id) 'sticky #t
                    'actions (if (questions--live? q) '("Open chat")
-                                (append (map (lambda (o) (questions--short (car o) 60)) (questions--notice-options q)) '("Answer…")))))))
+                                (let ((opts (questions--notice-options q)))
+                                  (append (map (lambda (o) (questions--short (car o) 60)) opts)
+                                          (if (questions--has-your-choice? (map car opts)) '() (list *questions-your-choice*))
+                                          '("Answer…"))))))))
 
 (define (questions--unique-id! id title)
   "two todos filed in one second can share an id: give this one its own, or an answer lands on the other"
@@ -694,7 +724,8 @@
                           'by todo-user))
     (todo-done id text todo-user)))
 
-(define *questions-sending* '())
+(define *questions-sending* (if (boundp '*questions-sending*) *questions-sending* '()))
+(define *questions-recent-answers* (if (boundp '*questions-recent-answers*) *questions-recent-answers* '()))
 
 (define (questions--record-answer! q text)
   "keep the user's answer TEXT to Q with it and on its tasks, close it, and show it in the chat that asked; a permission answer goes to its agent"
@@ -728,6 +759,11 @@
                                                             (filter (lambda (l) (not (questions--blank? l))) (string-split said "\n")))))))
                          title)))
              (questions--close! new text))))
+    (unless (eq? kind 'filed)
+      (set! *questions-recent-answers*
+        (alist-put *questions-recent-answers* id
+          (plist-put (plist-put (plist-put q 'open #f) 'answer text)
+                     'answered (format-time (current-time) "%Y-%m-%d %H:%M")))))
     (notifications-resolve! (questions--page id))
     (questions-chat-sync! (plist-get q 'chat))))
 
@@ -745,15 +781,16 @@
   "(questions-answer-later! ID TEXT) -- like questions-answer!, but the question leaves the list now and its chat is woken in a task; when the chat cannot take the answer, nothing is kept and the question comes back"
   (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions--open-all))))
     (cond ((not q) "that question is already closed")
+          ((assoc id *questions-sending*) "sending to its chat")
           ((eq? (plist-get q 'kind) 'permission) (questions-answer! id text))
           (else
-           (set! *questions-sending* (cons id *questions-sending*))
+           (set! *questions-sending* (alist-put *questions-sending* id text))
            (questions--redraw!)
            (task-spawn
              (lambda ()
                (let ((ok (ignore-errors (lambda () (equal? (questions--tell! q text) "its chat has it")))))
                  (when ok (ignore-errors (lambda () (questions--record-answer! q text))))
-                 (set! *questions-sending* (filter (lambda (x) (not (equal? x id))) *questions-sending*))
+                 (set! *questions-sending* (alist-delete *questions-sending* id))
                  (questions--redraw!)
                  (unless ok
                    (message (string-append "The chat could not take your answer; the question is back: "
@@ -853,14 +890,18 @@
 (effects! '(read))
 (define (questions--at)
   (let ((id (buffer-local-value 'questions-id (current-buffer))))
-    (if id (questions-get id)
+    (if id (questions--page-record id)
         (let* ((l (questions--listing)) (q (and (buffer-known? l) (list-current l)))) (and q (not (questions--sep? q)) q)))))
 
 (effects! '(write display external spend))
 (define (questions--after!)
-  "after an answer the next question's page takes the pane"
+  "after an answer the next question's page takes the pane when the listing shows"
   (let ((l (questions--listing)))
-    (when (buffer-known? l) (list-refresh! l) (let ((n (list-current l))) (when n (questions-show! n))))))
+    (when (buffer-known? l)
+      (list-refresh! l)
+      (when (window-showing l)
+        (let ((n (list-current l)))
+          (when (and n (not (questions--sep? n))) (questions-show! n)))))))
 
 (define (questions--with fn)
   "run FN on the open question at hand"
@@ -891,6 +932,9 @@
                 (questions-chat-sync! (chat-stable-id! buf)))
                ((equal? n "open") (questions-visit! id))
                ((equal? n "answer") (questions--send! q #f #t buf))
+               ((equal? n "your-choice")
+                (message (string-append "Answered " *questions-your-choice* ": "
+                                        (questions-answer-later! id *questions-your-choice*))))
                (else
                 (let ((o (plist-get q 'options)) (i (string->number n)))
                   (when (and i (< i (length o)))
@@ -905,11 +949,16 @@
     (if (not q)
         (begin (notifications-resolve! (questions--page id)) (message "That question is closed"))
         (if (questions--live? q) (questions--open-chat! q)
-        (let ((opts (questions--notice-options q)))
-          (if (< n (length opts))
-              (let ((pick (car (list-ref opts n))))
-                (message (string-append "Answered " pick ": " (questions-answer-later! (plist-get q 'id) pick))))
-              (questions--send! q #f #t #f)))))))
+        (let* ((opts (questions--notice-options q))
+               (has-yc (questions--has-your-choice? (map car opts)))
+               (k (length opts)))
+          (cond ((< n k)
+                 (let ((pick (car (list-ref opts n))))
+                   (message (string-append "Answered " pick ": " (questions-answer-later! (plist-get q 'id) pick)))))
+                ((and (not has-yc) (= n k))
+                 (message (string-append "Answered " *questions-your-choice* ": " (questions-answer-later! (plist-get q 'id) *questions-your-choice*))))
+                (else
+                 (questions--send! q #f #t #f))))))))
 
 (for-each
   (lambda (n)
@@ -938,6 +987,13 @@
               (questions--at-question! q c))
             (when (and here (window-exists? here) (not (equal? (selected-window) here))) (select-window! here)))))))
 
+(define-command "questions-your-choice" "Answer with Your choice, letting the agent decide"
+  (lambda ()
+    (questions--with
+      (lambda (q)
+        (if (eq? (plist-get q 'kind) 'permission)
+            (message "A permission request: 1 allows it, 2 denies it")
+            (questions--send! q *questions-your-choice* #f #t))))))
 (define-command "questions-answer" "Write your own answer to this question"
   (lambda () (questions--with (lambda (q) (questions--send! q #f #f #t)))))
 (define-command "questions-open-task" "Open the task this question is about"

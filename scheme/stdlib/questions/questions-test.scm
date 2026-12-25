@@ -168,6 +168,10 @@
               (check-equal! (minibuffer-input) "Send" "option 1 button prefills option label")
               (check-equal! (plist-get (minibuffer-state) 'anchor) win "option 1 prompt anchors in the question window")
               (minibuffer-cancel!)
+              (check-true! (block-click-dispatch! page "questions-your-choice") "Your choice button click handled")
+              (check-equal! (minibuffer-input) "Your choice" "Your choice button prefills Your choice")
+              (check-equal! (plist-get (minibuffer-state) 'anchor) win "Your choice prompt anchors in the question window")
+              (minibuffer-cancel!)
               (check-true! (block-click-dispatch! page "questions-answer") "Other button click handled")
               (check-equal! (minibuffer-input) "" "Other button opens empty prompt")
               (check-equal! (plist-get (minibuffer-state) 'anchor) win "Other prompt anchors in the question window")
@@ -175,3 +179,89 @@
             (lambda ()
               (when (minibuffer-active?) (minibuffer-cancel!))
               (when (buffer-known? page) (buffer-kill! page)))))))))
+
+(deftest 'questions-detail-page-updates-on-answer
+  "an open question detail page redraws with the answer and drops action buttons when answered, and shows sending while in flight"
+  (lambda ()
+    (t--questions-in-group
+      (lambda (g)
+        (let* ((id (t--questions-ask g))
+               (q (questions-get id))
+               (page (questions--page! q))
+               (win (active-window))
+               (saved-buf (window-buffer win)))
+          (unwind-protect
+            (lambda ()
+              (window-set-buffer! win page)
+              (check-contains! (format "~s" (buffer-local-value 'render-blocks page)) "questions-your-choice" "open page has Your choice button")
+              (check-false! (string-contains? (buffer-text page) "Your answer") "open page has no answer section")
+
+              ;; in-flight sending state shows sending and drops buttons
+              (set! *questions-sending* (alist-put *questions-sending* id "Your choice"))
+              (questions--redraw!)
+              (check-contains! (buffer-text page) "Your answer" "sending page shows Your answer")
+              (check-contains! (buffer-text page) "Your choice" "sending page shows pending answer text")
+              (check-contains! (format "~s" (buffer-local-value 'render-blocks page)) "\"sending\"" "sending page shows sending badge")
+              (check-false! (string-contains? (format "~s" (buffer-local-value 'render-blocks page)) "questions-answer") "sending page hides answer buttons")
+
+              ;; failed send restores the open page
+              (set! *questions-sending* (alist-delete *questions-sending* id))
+              (questions--redraw!)
+              (check-contains! (format "~s" (buffer-local-value 'render-blocks page)) "questions-answer" "restored open page shows buttons again")
+
+              ;; final answer updates the visible detail page
+              (check-equal! (questions-answer! id "Send") "its chat has it" "answered")
+              (check-true! (buffer-known? page) "visible page stays open")
+              (check-contains! (buffer-text page) "Your answer" "answered page shows Your answer")
+              (check-contains! (buffer-text page) "Send" "answered page shows the recorded answer")
+              (check-false! (string-contains? (format "~s" (buffer-local-value 'render-blocks page)) "questions-answer") "answered page has no Other button")
+              (check-false! (string-contains? (format "~s" (buffer-local-value 'render-blocks page)) "questions-your-choice") "answered page has no Your choice button"))
+            (lambda ()
+              (set! *questions-sending* (alist-delete *questions-sending* id))
+              (when (and saved-buf (buffer-known? saved-buf)) (window-set-buffer! win saved-buf))
+              (when (buffer-known? page) (buffer-kill! page)))))))))
+
+(deftest 'questions-blocked-detail-page-updates-on-answer
+  "a blocked task question page updates to show the answer when answered"
+  (lambda ()
+    (t--questions-in-group
+      (lambda (g)
+        (let* ((id (todo-create "zz blocked page" (list 'group g 'state "doing")))
+               (_ (todo-block id "zz which branch?" "agent:zz"))
+               (q (questions-get id))
+               (page (questions--page! q))
+               (win (active-window))
+               (saved-buf (window-buffer win)))
+          (unwind-protect
+            (lambda ()
+              (window-set-buffer! win page)
+              (questions-answer! id "Your choice")
+              (check-contains! (buffer-text page) "Your answer" "blocked question page shows Your answer")
+              (check-contains! (buffer-text page) "Your choice" "blocked question page shows the answer")
+              (check-false! (string-contains? (format "~s" (buffer-local-value 'render-blocks page)) "questions-answer") "blocked question page hides buttons"))
+            (lambda ()
+              (set! *questions-recent-answers* (alist-delete *questions-recent-answers* id))
+              (when (and saved-buf (buffer-known? saved-buf)) (window-set-buffer! win saved-buf))
+              (when (buffer-known? page) (buffer-kill! page)))))))))
+
+(deftest 'questions-your-choice-on-notice-and-chat-card
+  "Your choice appears on notices and chat cards without duplicating an explicit Your choice option"
+  (lambda ()
+    (t--questions-in-group
+      (lambda (g)
+        (let* ((id (t--questions-ask g))
+               (notice-props (caddr (car t--questions-notices)))
+               (actions (plist-get notice-props 'actions))
+               (card (chat-view--filed-question (list 0 1 "filed-question" id "zz send it?" '("Send" "Leave") #f)))
+               (dup-id (questions-ask! "zz already yc?"
+                         (list 'group g 'chat "chat:zz:1" 'by "agent:zz"
+                               'options '(("Send" "go") ("Your choice" "you pick")))))
+               (dup-page (questions--page! (questions-get dup-id))))
+          (unwind-protect
+            (lambda ()
+              (check-equal! actions '("Send" "Leave" "Your choice" "Answer…") "notice includes Your choice before Answer…")
+              (check-contains! (format "~s" card) "chat-question:your-choice:" "chat card has Your choice click target")
+              (check-false! (string-contains? (format "~s" (buffer-local-value 'render-blocks dup-page)) "questions-your-choice")
+                            "no duplicate Your choice button when already in options"))
+            (lambda ()
+              (when (buffer-known? dup-page) (buffer-kill! dup-page)))))))))

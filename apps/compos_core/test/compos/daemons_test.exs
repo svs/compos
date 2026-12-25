@@ -69,6 +69,16 @@ defmodule Compos.DaemonsTest do
              "https://dev.example.test?daemon-switch=1"
   end
 
+  test "daemon-register! refreshes an open *daemons* buffer" do
+    eval!(~s{(run-command "daemons")})
+    assert Editor.current_buffer() == "*daemons*"
+    refute eval!(~s{(buffer-text "*daemons*")}) =~ "vidura@vidura"
+
+    eval!(~s{(daemon-register! "vidura@vidura" "http://vidura:4004" "vidura")})
+
+    assert eval!(~s{(buffer-text "*daemons*")}) =~ "vidura@vidura"
+  end
+
   test "a stopped worktree daemon starts before the tab switches" do
     workspace =
       Path.join(System.tmp_dir!(), "daemon-switch-#{System.unique_integer([:positive])}")

@@ -131,14 +131,47 @@ pub fn daemon_key(url: &str) -> (String, u16) {
     (if local { "local".to_string() } else { host }, port)
 }
 
-/// The daemons to offer: the start daemon, the local daemons in
-/// ~/.compos/daemons.json, then COMPOS_REMOTES ("name=url,name=url").
-/// One daemon under two URLs is listed once, under the start URL when it
-/// is the start daemon.
+fn expand_home(path: &str, home: &str) -> String {
+    if let Some(rest) = path.strip_prefix("~/") {
+        format!("{home}/{rest}")
+    } else {
+        path.to_string()
+    }
+}
+
+fn daemon_registry_path_from(registry: Option<&str>, xdg_state: Option<&str>, home: &str) -> String {
+    if let Some(path) = registry.map(str::trim).filter(|s| !s.is_empty()) {
+        return expand_home(path, home);
+    }
+    let state_base = xdg_state
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| expand_home(s, home))
+        .unwrap_or_else(|| format!("{home}/.local/state"));
+    format!("{state_base}/compos/daemons.json")
+}
+
+/// The shared daemon registry: COMPOS_DAEMON_REGISTRY, else
+/// $XDG_STATE_HOME/compos/daemons.json, else ~/.local/state/compos/daemons.json.
+fn daemon_registry_path() -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let registry = std::env::var("COMPOS_DAEMON_REGISTRY").ok();
+    let xdg_state = std::env::var("XDG_STATE_HOME").ok();
+    daemon_registry_path_from(registry.as_deref(), xdg_state.as_deref(), &home)
+}
+
+/// The daemons to offer: the start daemon, the entries in the shared daemon
+/// registry, then COMPOS_REMOTES ("name=url,name=url"). One daemon under two
+/// URLs is listed once, under the start URL when it is the start daemon.
 fn known_daemons(start: &str) -> Vec<(String, String)> {
+    let file = daemon_registry_path();
+    let remotes = std::env::var("COMPOS_REMOTES").ok();
+    known_daemons_from(start, &file, remotes.as_deref())
+}
+
+fn known_daemons_from(start: &str, registry_file: &str, remotes: Option<&str>) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = Vec::new();
-    let file = format!("{}/.compos/daemons.json", std::env::var("HOME").unwrap_or_default());
-    if let Ok(text) = std::fs::read_to_string(file) {
+    if let Ok(text) = std::fs::read_to_string(registry_file) {
         if let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(&text) {
             for d in list {
                 if let (Some(name), Some(url)) = (d["name"].as_str(), d["url"].as_str()) {
@@ -148,7 +181,7 @@ fn known_daemons(start: &str) -> Vec<(String, String)> {
             }
         }
     }
-    if let Ok(remotes) = std::env::var("COMPOS_REMOTES") {
+    if let Some(remotes) = remotes {
         for part in remotes.split(',') {
             if let Some((name, url)) = part.trim().split_once('=') {
                 rows.push((name.trim().to_string(), url.trim().to_string()));
@@ -585,5 +618,46 @@ pub fn on_menu(app: &AppHandle, id: &str) {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_path_prefers_env_then_xdg_then_local_state() {
+        assert_eq!(
+            daemon_registry_path_from(Some("~/custom/daemons.json"), Some("/xdg"), "/Users/test"),
+            "/Users/test/custom/daemons.json"
+        );
+        assert_eq!(
+            daemon_registry_path_from(None, Some("/var/state"), "/Users/test"),
+            "/var/state/compos/daemons.json"
+        );
+        assert_eq!(
+            daemon_registry_path_from(Some("  "), Some(""), "/Users/test"),
+            "/Users/test/.local/state/compos/daemons.json"
+        );
+    }
+
+    #[test]
+    fn known_daemons_reads_registry_entries_including_remotes() {
+        let path = std::env::temp_dir().join(format!("compos-shell-test-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"[{"name":"dev","url":"http://localhost:4104"},{"name":"vidura@vidura","url":"http://vidura:4004"}]
+"#,
+        )
+        .unwrap();
+        let list = known_daemons_from("http://localhost:4104", path.to_str().unwrap(), None);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            list,
+            vec![
+                ("dev".to_string(), "http://localhost:4104".to_string()),
+                ("vidura@vidura".to_string(), "http://vidura:4004".to_string()),
+            ]
+        );
     }
 }

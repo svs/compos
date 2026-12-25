@@ -53,6 +53,8 @@
                           'workspace-name (and old (plist-get old 'workspace-name))
                           'workspaces (or (and old (plist-get old 'workspaces)) '()))))
         (daemon--write! (cons entry (daemon--without url entries)))
+        (when (buffer-exists? *daemons-buffer*)
+          (list-refresh! *daemons-buffer*))
         entry)))
 
 (define (daemon--buffer-workspace buf)
@@ -360,11 +362,11 @@
     'total (lambda (buf) (length (daemon-registry-entries)))
     'no-marks #t
     'footer (lambda (buf)
-              '(("RET" "switch tab") ("/" "filter")
+              '(("RET" "switch tab") ("a" "add remote") ("/" "filter")
                 ("g" "refresh") ("q" "quit")))
     'key (lambda (buf entry) (plist-get entry 'url))
     'noun "daemon"
-    'keys '(("RET" "daemon-visit") ("g" "daemons-refresh")
+    'keys '(("RET" "daemon-visit") ("a" "daemon-connect") ("g" "daemons-refresh")
             ("q" "quit-window"))))
 
 (mode-icon! "sessions-mode" "")

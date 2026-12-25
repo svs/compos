@@ -226,3 +226,24 @@
       (buffer-kill! dt)
       (buffer-kill! ix)
       (when (and saved (buffer-exists? saved)) (switch-to-buffer! saved)))))
+
+(deftest 'detail-mode-adds-detail-view-class-and-padding-style
+  "detail-mode stamps detail-view on window-class without clobbering other classes, and detail CSS pads detail pages"
+  (lambda ()
+    (let ((buf "*zz-app-detail-pad*"))
+      (buffer-create buf)
+      (buffer-set-local! buf 'window-class "custom-pane")
+      (enable-minor-mode! buf "detail-mode")
+      (check-equal! (buffer-local-value 'window-class buf) "custom-pane detail-view"
+                    "enabling detail-mode appends detail-view")
+      (detail--set-live! buf #t)
+      (check-equal! (buffer-local-value 'window-class buf) "custom-pane detail-view detail-live"
+                    "detail-live preserves detail-view")
+      (disable-minor-mode! buf "detail-mode")
+      (check-equal! (buffer-local-value 'window-class buf) "custom-pane detail-live"
+                    "disabling detail-mode removes only detail-view")
+      (let ((css (style-css 'detail)))
+        (check-contains! css ".window.detail-view .blocks-view" "detail CSS pads block detail views")
+        (check-contains! css ".window.detail-view .blocks-scroll > .c-page" "detail CSS avoids double-padding ui/page")
+        (check-contains! css ".window.detail-view.no-nums .buf .line" "detail CSS pads plain-text detail buffers"))
+      (buffer-kill! buf))))

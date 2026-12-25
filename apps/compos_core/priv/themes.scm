@@ -2533,7 +2533,7 @@ c-headerline, c-headerline.dash-persistent,
 }
 /* a list starts at the window edge, as tabulated-list-mode does: no
    inset around the head or the rows */
-.blocks-scroll { padding: 0 0 4px; }
+.blocks-scroll:has(> .semantic-list, > .semantic-list-header, > .c-list-view, > .block-list-root > .semantic-list) { padding: 0 0 4px; }
 c-list.semantic-list { padding: 0 4px; }
 .semantic-list-header { padding: 0 7px; }
 /* the frame bar is a plain line, as the Emacs menu bar is */

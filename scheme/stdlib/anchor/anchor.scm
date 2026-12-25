@@ -253,6 +253,13 @@
 ;; anchors, anchor-mode on, so C-v, C-n, TAB and M-<down> move through it.
 ;; Point keeps its line across a redraw, so an answer landing does not
 ;; throw the reader back to the top.
+(define (anchor--page-root root)
+  (let* ((base (if (and (pair? root) (symbol? (car root))) root (list 'tag "c-buffer")))
+         (raw (or (plist-get base 'class) ""))
+         (parts (filter (lambda (c) (not (equal? c ""))) (string-split raw " ")))
+         (cls (if (member "anchor-page" parts) raw (string-join (append parts (list "anchor-page")) " "))))
+    (plist-put base 'class cls)))
+
 (define (anchor-page! buf blocks &rest opts)
   (let* ((page (anchor-page blocks))
          (text (car page))
@@ -262,6 +269,8 @@
          (old (and (buffer-exists? buf) (buffer-local-value 'render-blocks buf) (buffer-point buf))))
     (buffer-set-text! buf text #t)
     (buffer-set-local! buf 'render-mode "blocks")
+    (desktop-skip! buf 'render-root)
+    (buffer-set-local! buf 'render-root (anchor--page-root (buffer-local-value 'render-root buf)))
     (buffer-set-local! buf 'render-blocks blks)
     (anchor-set-blocks! buf text blks)
     (unless (minor-mode-on? buf "anchor-mode") (enable-minor-mode! buf "anchor-mode"))
@@ -589,6 +598,8 @@
 .anchor-current { border-radius: 2px; background-image: linear-gradient(color-mix(in srgb, var(--accent-fg) 12%, transparent), color-mix(in srgb, var(--accent-fg) 12%, transparent)); }
 .anchor-current .current:not(.anchor-current) { background-color: transparent; }
 .anchor-current:is(.c-prose, .c-bullet, .c-meta, .c-title, .c-row).current { background-color: transparent; }
+.blocks-view.anchor-page > .blocks-scroll { padding: var(--s9, 16px) var(--s11, 22px) var(--s14, 34px); }
+.blocks-view.anchor-page > .blocks-scroll > .c-page { padding: 0; }
 ")
 
 (define (anchor--block-span blk)

@@ -301,3 +301,23 @@
           (goto-char! 1)
           ((nth 4 cand))
           (check-equal! (buffer-point *t-anchor-buf*) 39 "jumping via the imenu anchor target lands on the anchor"))))))
+
+(deftest 'anchor-page!-marks-root-and-pads-page
+  "anchor-page! stamps anchor-page on render-root (preserving existing root attrs) and anchor CSS pads it without double-padding ui/page"
+  (lambda ()
+    (buffer-create *t-anchor-buf*)
+    (buffer-set-local! *t-anchor-buf* 'render-root '(tag "c-buffer" class "custom-view"))
+    (anchor-page! *t-anchor-buf* (t--anchor-page-blocks))
+    (let ((root (buffer-local-value 'render-root *t-anchor-buf*)))
+      (check-equal! (plist-get root 'class) "custom-view anchor-page"
+                    "anchor-page! appends anchor-page without clobbering existing root classes"))
+    ;; redraw is idempotent
+    (anchor-page! *t-anchor-buf* (t--anchor-page-blocks))
+    (let ((root (buffer-local-value 'render-root *t-anchor-buf*)))
+      (check-equal! (plist-get root 'class) "custom-view anchor-page"
+                    "redrawing does not duplicate anchor-page"))
+    (let ((css (style-css 'anchor)))
+      (check-contains! css ".blocks-view.anchor-page > .blocks-scroll" "anchor CSS pads anchor pages")
+      (check-contains! css ".blocks-view.anchor-page > .blocks-scroll > .c-page { padding: 0; }"
+                       "anchor CSS avoids double-padding ui/page"))
+    (buffer-kill! *t-anchor-buf*)))

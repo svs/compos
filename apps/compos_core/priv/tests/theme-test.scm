@@ -256,3 +256,17 @@
       '("paper" "compos" "paper-night" "compos-dark" "catppuccin-mocha" "tokyo-night"
         "zenburn" "ascii" "crt" "paperized" "brut" "maharaja"))
     (theme-test-restore!)))
+
+(deftest 'emacs-skin-scopes-zero-blocks-padding-to-lists
+  "emacs and emacs-dark zero .blocks-scroll padding for lists only, not detail pages"
+  (lambda ()
+    (for-each
+      (lambda (theme)
+        (theme-apply! theme)
+        (let ((css (style-css 'theme-skin)))
+          (check-contains! css ".blocks-scroll:has(> .semantic-list"
+                           (string-append theme " scopes list flush padding to list containers"))
+          (check-false! (string-contains? css ".blocks-scroll { padding: 0")
+                        (string-append theme " does not strip padding from all block buffers"))))
+      '("emacs" "emacs-dark"))
+    (theme-test-restore!)))

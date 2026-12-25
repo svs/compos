@@ -56,11 +56,14 @@
 (define (detail--classes buf)
   (filter (lambda (c) (not (equal? c ""))) (string-split (or (buffer-local-value 'window-class buf) "") " ")))
 
-(define (detail--set-live! buf on?)
+(define (detail--set-class! buf cls on?)
   (when (and buf (buffer-exists? buf))
-    (let* ((cs (filter (lambda (c) (not (equal? c "detail-live"))) (detail--classes buf)))
-           (cs (if on? (append cs (list "detail-live")) cs)))
+    (let* ((cs (filter (lambda (c) (not (equal? c cls))) (detail--classes buf)))
+           (cs (if on? (append cs (list cls)) cs)))
       (buffer-set-local! buf 'window-class (if (null? cs) #f (string-join cs " "))))))
+
+(define (detail--set-live! buf on?)
+  (detail--set-class! buf "detail-live" on?))
 
 (define (detail--beside owner)
   ;; the page on screen that OWNER, the selected window's buffer, opened
@@ -82,6 +85,18 @@
 (add-hook! 'post-command-hook 'detail--sync-live!)
 
 (define-style! 'detail "
+/* Detail pages keep breathing room around their content whether they
+   wrap blocks in ui/page, draw bare blocks, or render plain text. */
+.window.detail-view .blocks-view:not(.agent-view) > .blocks-scroll:not(:has(> .semantic-list, > .semantic-list-header, > .c-list-view, > .block-list-root > .semantic-list)) {
+  padding: var(--s9, 16px) var(--s11, 22px) var(--s14, 34px);
+}
+.window.detail-view .blocks-scroll > .c-page {
+  padding: 0;
+}
+.window.detail-view.no-nums .buf .line {
+  padding-left: var(--s11, 22px);
+  padding-right: var(--s11, 22px);
+}
 .window.inactive.detail-live {
   --text-strong: inherit; --text-body: inherit; --text-soft: inherit; --text-faint: inherit; --text-dim: inherit;
   --accent: inherit; --accent-wash: inherit; --ok: inherit; --warn: inherit; --edge: inherit;
@@ -133,8 +148,9 @@
                (not (buffer-local-value 'detail-kept name))
                (not (equal? (buffer-parent name) owner)))
       (buffer-child! owner name)))
-  (unless (minor-mode-on? name "detail-mode")
-    (enable-minor-mode! name "detail-mode"))
+  (if (minor-mode-on? name "detail-mode")
+      (detail--set-class! name "detail-view" #t)
+      (enable-minor-mode! name "detail-mode"))
   name)
 
 ;; show NAME in the window OWNER opens its rows into, keep that window for
@@ -329,7 +345,13 @@
 
 ;; the key is the detail's own, so it shadows the global binding only
 ;; while you stand in a detail, the way chat-mode shadows it in a chat
-(register-minor-mode! "detail-mode" (lambda (buf) #t) (lambda (buf) #t))
+(register-minor-mode! "detail-mode"
+  (lambda (buf) (detail--set-class! buf "detail-view" #t) #t)
+  (lambda (buf) (detail--set-class! buf "detail-view" #f) #t))
+(for-each (lambda (b)
+            (when (minor-mode-on? b "detail-mode")
+              (detail--set-class! b "detail-view" #t)))
+          (buffer-list))
 (minor-mode-keys! "detail-mode"
   '(("C-`" "detail-next") ("C-M-`" "detail-previous") ("M-RET" "detail-keep")
     ;; the list's own items, from here (index.scm)

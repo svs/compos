@@ -36,9 +36,31 @@
 @property --agent-thought-fg { syntax: '*'; inherits: true; initial-value: #8a8577; }
 @property --agent-permission-fg { syntax: '*'; inherits: true; initial-value: #a8741a; }
 @property --agent-queued-fg { syntax: '*'; inherits: true; initial-value: #9a958a; }
+
+/* The fonts the app ships, copied from Blender's datafiles/fonts: Inter
+   (SIL OFL) for the UI, DejaVu Sans Mono (Bitstream Vera license) for
+   text. Before this, the stacks named IBM Plex and Spectral, which most
+   machines do not have, so a new install fell to whatever the system
+   picked. swap: the text shows at once and re-renders when the file
+   arrives. */
+@font-face {
+  font-family: 'Inter';
+  src: url('/fonts/Inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'DejaVu Sans Mono';
+  src: url('/fonts/DejaVuSansMono.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 :root {
-  /* Plex draws the text; the Nerd Font draws the mode icons, which
-     live in the private-use area Plex leaves empty. Both are
+  /* DejaVu Sans Mono draws the text; the Nerd Font draws the mode icons,
+     which live in the private-use area DejaVu leaves empty. Both are
      monospace, so one icon still spends one cell. */
   /* Each stack is the fallback of a face variable, so the
      'mono, 'sans and 'serif faces choose the font from Scheme
@@ -53,11 +75,11 @@
      the theme picks now chooses the letters only. */
   --font-icons: 'Symbols Nerd Font Mono', 'JetBrainsMonoNL Nerd Font Mono',
                 'JetBrainsMono Nerd Font Mono', 'Hack Nerd Font Mono';
-  --font-mono: var(--mono-family, 'IBM Plex Mono'), var(--font-icons),
+  --font-mono: var(--mono-family, 'DejaVu Sans Mono'), var(--font-icons),
                ui-monospace, Menlo, monospace;
-  --font-sans: var(--sans-family, 'IBM Plex Sans'), var(--font-icons),
+  --font-sans: var(--sans-family, 'Inter'), var(--font-icons),
                system-ui, sans-serif;
-  --font-serif: var(--serif-family, Spectral), var(--font-icons), Georgia, serif;
+  --font-serif: var(--serif-family, 'Inter'), var(--font-icons), Georgia, serif;
 
   /* --- the design's token layer --------------------------------
      The Modern Emacs design names two layers: a base palette and
@@ -125,15 +147,15 @@
   --z-modal: 70;           /* the minibuffer modal layer */
   --z-frame-badge: 70;     /* the instance name over everything */
 
-  /* Compos has no curved lines. Every surface is square: chrome,
-     rows, panes, overlays, cards. The radius names stay so a rule
-     can still be expressive, and they all resolve to 0. */
+  /* Blender's widget geometry: roundness 0.2 * widget_unit for a widget,
+     0.5 for a scrollbar, a panel at half. The light preset rounds its
+     widgets twice as much; a theme skin widens --r-sm and --r-md. */
   --r-none: 0;
-  --r-xs: 0;
-  --r-sm: 0;
-  --r-md: 0;
-  --r-lg: 0;
-  --r-pane: 0;
+  --r-xs: 2px;
+  --r-sm: 4px;
+  --r-md: 4px;
+  --r-lg: 10px;
+  --r-pane: 4px;
   --border: 1px solid var(--edge);
   --border-soft: 1px solid var(--edge-soft);
   --border-dash: 1px dashed var(--edge);
@@ -141,30 +163,34 @@
   --edge-none: 2px solid transparent;
   --hair: 1px;
 
-  /* The chrome scale is deliberately narrow: five steps carry
-     every bar, list and label in the product. */
-  --fs-micro: 10px;
-  --fs-label: 11px;
-  --fs-meta: 11.5px;
+  /* The chrome scale follows Blender: 13px UI text, nothing under 12,
+     a 12px label at normal tracking. Buffer text is 14px (the default
+     face's size, appearance.scm). */
+  --fs-micro: 12px;
+  --fs-label: 12px;
+  --fs-meta: 12.5px;
   /* a list's rows and its key bar: one size, scaled by the window's text */
-  --list-size: 12.5px;
-  --fs-small: 12.5px;
+  --list-size: 13px;
+  --fs-small: 13px;
   --fs-code: 13px;
-  --fs-ui: 13.5px;
-  --fs-input: 14.5px;
-  --fs-body: 14.5px;
+  --fs-ui: 13px;
+  --fs-input: 14px;
+  --fs-body: 14px;
   --fs-lead: 15px;
   --fs-subhead: 19px;
   --fs-title: 30px;
 
-  --ls-label: 0.16em;
-  --ls-caps: 0.14em;
-  --ls-wide: 0.2em;
+  /* Blender tracks nothing on a label; the wide step stays for the
+     wordmark alone */
+  --ls-label: 0.02em;
+  --ls-caps: 0.03em;
+  --ls-wide: 0.06em;
   --ls-code: -0.1px;
   --ls-title: -0.4px;
 
   --lh-ui: 1.45;
-  --lh-code: 1.62;
+  /* a code row is Blender's widget unit: 20px at 14px text */
+  --lh-code: 1.45;
   --lh-prose: 1.55;
   --lh-title: 1.15;
 
@@ -194,6 +220,7 @@
   --chrome-py: 6px;
   --chrome-px: 12px;
   --bar-py: 4px;
+  --bar-h: 26px;          /* Blender's HEADERY: tabs, mode lines, echo rows */
   --mark-col: 20px;
   --glyph-col: 16px;
   --num-col: 30px;
@@ -1464,6 +1491,7 @@ body.unfocused .window.active .cursor {
 .modeline {
   display: flex; align-items: center; gap: var(--s9);
   padding: 3px var(--s7);
+  min-height: var(--bar-h);
   flex: none; min-width: 0; overflow: hidden;
   background: var(--surface-chrome);
   border-top: var(--border-soft);
@@ -1557,8 +1585,9 @@ body.unfocused .window.active .cursor {
 .echo-bar {
   order: -1;
   display: flex; align-items: center; gap: var(--s9);
-  /* one short line: the tabs set the height, the bar adds 3px */
-  padding: var(--s2) var(--chrome-px);
+  /* one short line at Blender's header height: the tabs are 26px and
+     the bar adds nothing */
+  padding: 0 var(--chrome-px);
   flex: none; min-width: 0; overflow: hidden;
   background: var(--surface-chrome);
   border-bottom: var(--border);
@@ -1852,10 +1881,10 @@ nav.app-menu, nav.app-menu .app-submenu { font-size: var(--fs-meta); line-height
   display: flex; align-items: center; flex-wrap: nowrap;
   /* One row, always: a message of more lines draws upward over the
      windows, as which-key does, and no window loses height. */
-  height: calc(1lh + var(--bar-py) + 5px + 1px);
+  height: calc(var(--bar-h) + 1px);
   position: relative; z-index: var(--z-echo);
   gap: var(--s4) var(--s9);
-  padding: var(--bar-py) var(--row-px) 5px;
+  padding: var(--bar-py) var(--row-px);
   flex: none; min-width: 0;
   background: var(--surface-sunken);
   border-top: var(--border);
@@ -1899,9 +1928,11 @@ nav.app-menu, nav.app-menu .app-submenu { font-size: var(--fs-meta); line-height
 }
 .ml-tab {
   cursor: default; white-space: nowrap;
+  display: inline-flex; align-items: center;
   font-size: var(--fs-label); font-weight: var(--fw-reg);
   letter-spacing: var(--ls-label); text-transform: uppercase;
   padding: 2px var(--s5);
+  min-height: var(--bar-h);
   color: var(--text-faint);
   background: transparent;
   border: 1px solid transparent;

@@ -1,9 +1,11 @@
 ;;; setup-wizard.scm --- first-run setup as a wizard: M-x setup.
 ;;;
-;;; The wizard is a block view with two steps. Step one chooses the model:
+;;; The wizard is a block view with five steps. A machine with no ready
+;;; connector opens on the start step: open a folder and edit, with no
+;;; model and no key. A machine that runs one opens on the model step:
 ;;; one card per connector, with a button that uses it, installs it, or
-;;; asks for a key. Step two starts the guide (onboarding.scm): a chat that
-;;; sees the screen and teaches one step at a time, beside a stage window.
+;;; asks for a key. The later steps choose the embedding service, the
+;;; decision model, and the browser extension.
 ;;;
 ;;; The step lives in a buffer local, so a restored wizard comes back on
 ;;; the step the user left. The mode setup draws the blocks from it.
@@ -89,12 +91,18 @@
 (define *setup-wizard-buffer* "*Setup*")
 
 (define *setup-wizard-steps*
-  '(("model" "Model") ("search" "Embeddings")
+  '(("start" "Start") ("model" "Model") ("search" "Embeddings")
     ("decide" "Decision") ("browser" "Browser")))
 
+;; The step a first run opens on: the model, when this machine already
+;; runs a connector; otherwise the start step, which teaches the work a
+;; user can do before any model is chosen.
+(define (setup-wizard--first-step)
+  (if (pair? (setup-inference-available)) "model" "start"))
+
 (define (setup-wizard-step buf)
-  (or (buffer-local-value 'setup-wizard-step buf) "model"))
-(public! 'setup-wizard-step "(setup-wizard-step BUF) -- the setup step BUF shows: model, search, decide or browser" 'system)
+  (or (buffer-local-value 'setup-wizard-step buf) "start"))
+(public! 'setup-wizard-step "(setup-wizard-step BUF) -- the setup step BUF shows: start, model, search, decide or browser" 'system)
 
 ;; The model cards: one card for each connector, with one button that
 ;; uses it, installs it, or asks for its key. ROW is (NAME KIND READY?
@@ -443,6 +451,25 @@
          (there (max 0 (min (- (length names) 1) (+ here delta)))))
     (list-ref names there)))
 
+(define (setup-wizard--start-blocks)
+  ;; the step a machine with no ready connector opens on: the work comes
+  ;; before the model, and no key is needed to do it
+  (append
+    (list (list 'tag "div" 'class "wizard-lede"
+                'text "You can work before any model is chosen. Open a folder, edit, save. The next step connects a model."))
+    (list (component 'wizard/choice
+            (list 'title "Open a folder and edit"
+                  'detail "C-x C-f opens a file or a folder. The files list beside this page. C-x C-s saves. C-g stops anything."
+                  'badge "no key needed" 'tone "plain"
+                  'actions (list (list "wizard:start-open" "Open a folder"))))
+          (component 'wizard/choice
+            (list 'title "Choose a model when you want one"
+                  'detail "A chat beside the work asks the model. The next step chooses it, and a hosted key is one paste."
+                  'badge "next step" 'tone "plain"
+                  'actions '())))
+    (list (component 'wizard/nav
+            (list 'next (list "wizard:next" "Choose a model ->" "n"))))))
+
 (define (setup-wizard-blocks buf)
   (let ((step (setup-wizard-step buf)))
     (list (list 'tag "div" 'class "wizard"
@@ -450,6 +477,7 @@
                 (cond ((equal? step "browser") (setup-wizard--browser-blocks))
                       ((equal? step "decide") (setup-wizard--decide-blocks buf))
                       ((equal? step "search") (setup-wizard--search-blocks))
+                      ((equal? step "start") (setup-wizard--start-blocks))
                       (else (setup-wizard--model-blocks)))))))
 
 (define (setup-wizard--put node key val)
@@ -557,7 +585,7 @@
       (setup-wizard-redraw! buf))))
 
 (mode-doc! "setup-wizard-mode"
-  "First-run setup in four steps. Step one chooses the model that new chats use: click a card's button to use, install, or add a key. Step two chooses the embedding service, OpenRouter or OpenAI, that lets apropos search by meaning. Step three sets up the decision model that decide asks: start laya or add a key, and t tests it. Step four connects the Chrome extension, and its button starts the tutorial. The steps are tabs: click one, or press left and right, to look over the steps; a tab chooses nothing. Up and down (or C-n, C-p, j, k) move the cursor over the rows of a step's table; RET runs the row's first action and 2 to 9 its others, as the row shows. n and p go to the next and the previous step, l starts the tutorial. Next asks for a model when none is chosen.")
+  "First-run setup in five steps. Step one is the start page a machine with no ready connector opens on: open a folder and edit, with no model and no key; a machine that already runs a connector starts on step two instead. Step two chooses the model that new chats use: click a card's button to use, install, or add a key. Step three chooses the embedding service, OpenRouter or OpenAI, that lets apropos search by meaning. Step four sets up the decision model that decide asks: start laya or add a key, and t tests it. Step five connects the Chrome extension, and its button starts the tutorial. The steps are tabs: click one, or press left and right, to look over the steps; a tab chooses nothing. Up and down (or C-n, C-p, j, k) move the cursor over the rows of a step's table; RET runs the row's first action and 2 to 9 its others, as the row shows. n and p go to the next and the previous step, l starts the tutorial. Next asks for a model when none is chosen.")
 
 ;;; --- actions -------------------------------------------------------------------
 
@@ -928,6 +956,7 @@
                (setup-wizard-redraw-open!)))))
      #t)
     ((equal? id "wizard:learn") (setup-open-learning-space!) #t)
+    ((equal? id "wizard:start-open") (run-command "find-file") #t)
     ((equal? id "wizard:connectors") (run-command "setup-wizard-connectors") #t)
     ((equal? id "wizard:rescan") (when (featurep 'laya) (laya-rescan!)) (setup-wizard--ollama-check!) (setup-wizard-redraw! buf) (message "Setup: scanned again") #t)
     (else (setup-model-card-click! buf id))))
@@ -951,7 +980,8 @@
 
 (define (setup-wizard! &optional step)
   (setup-choose-columns!)
-  (let ((buf *setup-wizard-buffer*))
+  (let* ((buf *setup-wizard-buffer*)
+         (step (or step (setup-wizard--first-step))))
     (unless (buffer-exists? buf)
       (buffer-create buf)
       (buffer-append! buf "Setup\n"))
@@ -973,7 +1003,7 @@
     (and chosen (member chosen (setup-inference-available)) #t)))
 
 (define (setup-welcome-here!)
-  (let ((buf *setup-buffer*))
+  (let ((buf "welcome"))
     (buffer-create buf)
     (buffer-set-read-only! buf #f)
     (setup--document-set! buf (setup-welcome-document))
@@ -989,7 +1019,7 @@
 (define (compos-home!)
   (if (setup-complete?)
       (setup-welcome-here!)
-      (setup-wizard! "model")))
+      (setup-wizard!)))
 
 ;; Start the onboarding over: the connector choice and the welcome marker
 ;; go, and the home page is the wizard again. Keys in secrets.scm stay:
@@ -1004,7 +1034,7 @@
     (delete-file-path! (setup-welcome-marker-path) #t))
   (setup-apply-default-connector!)
   (when (buffer-exists? *setup-wizard-buffer*)
-    (buffer-set-local! *setup-wizard-buffer* 'setup-wizard-step "model"))
+    (buffer-set-local! *setup-wizard-buffer* 'setup-wizard-step (setup-wizard--first-step)))
   (compos-home!)
   (message "Setup: reset. Choose a model to start again"))
 
@@ -1015,7 +1045,7 @@
   (lambda () (compos-home!)))
 
 (define-command "setup" "Set up Compos: choose a model and a search model, then learn with the guide"
-  (lambda () (setup-wizard! "model")))
+  (lambda () (setup-wizard!)))
 
 ;; The inference step is the wizard's first page: the scan as cards with
 ;; buttons, not a document to read.

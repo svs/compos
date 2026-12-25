@@ -94,8 +94,19 @@
       (setup-reset!)
       (check-equal! setup-default-connector "" "the choice is gone")
       (check-equal! (current-buffer) *setup-wizard-buffer* "the wizard shows")
-      (check-equal! (setup-wizard-step *setup-wizard-buffer*) "model" "on its first step")
+      (check-equal! (setup-wizard-step *setup-wizard-buffer*) (setup-wizard--first-step)
+                    "on the first step this machine opens on")
       (customize-save! 'setup-default-connector saved))))
+
+(deftest 'the-wizard-opens-on-the-start-step-without-a-connector
+  "the model step leads only when a connector is ready; otherwise the start step does"
+  (lambda ()
+    (with-stub 'setup-inference-available (lambda () '())
+      (lambda ()
+        (check-equal! (setup-wizard--first-step) "start" "no connector: the start step")))
+    (with-stub 'setup-inference-available (lambda () '("zz-connector"))
+      (lambda ()
+        (check-equal! (setup-wizard--first-step) "model" "a connector: the model step")))))
 
 (deftest 'setup-chooses-the-columns-layout
   "opening the wizard puts the frame in the columns layout"
@@ -121,5 +132,5 @@
       (split-window! 'h 0.5)
       (desktop-clear--finish '() (list buf))
       (check-equal! (length (window-list)) 1 "one window")
-      (check-true! (member (current-buffer) (list *setup-wizard-buffer* *setup-buffer*))
+      (check-true! (member (current-buffer) (list *setup-wizard-buffer* "welcome" *setup-buffer*))
                    "the home page"))))

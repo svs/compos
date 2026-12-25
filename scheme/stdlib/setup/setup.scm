@@ -487,9 +487,9 @@
           (enable-minor-mode! buf "preview-mode"))
         (display-buffer-other-window! buf))))
 
-(define (setup--show-document! title markdown)
+(define (setup--show-document! title markdown &optional name)
   (bot-show-document-other-window!
-    *setup-buffer* title markdown setup-bot-silent-mode))
+    (or name *setup-buffer*) title markdown setup-bot-silent-mode))
 
 ;;; --- guided setup -------------------------------------------------------------
 
@@ -634,46 +634,49 @@
 (define (setup-logo-path)
   (string-append (compos-priv-dir) "/images/compos-logo-small.png"))
 
-;; The first page a new user reads. It is a web page in the preview: a
-;; logo, a short promise, three doors, and three keys. Each door is a
-;; compos: link, so a click runs the setup command it names.
+;; The first page a new user reads. It is a web page in the preview: the
+;; logo, one promise, one job to do now, the setup door after it, and four
+;; keys. Each door is a compos: link, so a click runs the setup command it
+;; names. One real job comes first: a user without a model can still open,
+;; edit and save.
 (define (setup-welcome-document)
   (string-append
     "# Welcome to Compos\n\n"
     "![Compos](" (setup-logo-path) ")\n\n"
-    "**A composable computer for knowledge work.** An editor, a browser, "
-    "a mail client, and a place for agents: one program, one small set of keys.\n\n"
+    "**A composable computer for knowledge work.** Buffers, windows and agents. "
+    "Everything here is a buffer.\n\n"
     "---\n\n"
-    "## Start here\n\n"
-    (setup--table '("Go to" "What you get")
-      '(("**[Set up Compos →](compos:setup/wizard)**"
-         "Choose a model. Then a guide teaches you in a chat, starting with windows.")
-        ("**[Start the tutorial →](compos:training/tutorial)**"
-         "Learn by editing real text. `C-h t` resumes it at any time: hold Control and type `h`, release Control, then type `t`.")
-        ("**[Read the AI guide →](compos:setup/ai)**"
-         "Models, chats, agents, logins, and how to test a first reply.")))
-    "\n## Three keys to remember\n\n"
+    "## Do one job now\n\n"
+    (setup--table '("Step" "How")
+      '(("**[Open a folder ->](compos:setup/open)**"
+         "Press `C-x C-f` and choose a folder. Its files list beside this page.")
+        ("**[Open the folder's chat ->](compos:setup/chat)**"
+         "Press `C-c c` in the file you opened.")
+        ("**Ask one thing**"
+         "Type a question in the chat and press `RET`.")))
+    "\n## Connect the agent\n\n"
+    "**[Set up Compos ->](compos:setup/wizard)** chooses the model new chats use. "
+    "A key is not needed to open and edit files.\n\n"
+    "## Four keys\n\n"
     (setup--table '("Key" "What it does")
-      '(("`M-x`" "Run any command by name. Type a word: `file`, `group`, `mail`, `browse`.")
-        ("`C-g`" "Cancel anything. No key that you press is hard to undo.")
-        ("`C-h h`" "Find how to do a task. `C-h ?` lists every help command.")))
-    "\n## How it fits together\n\n"
-    (setup--table '("Idea" "Meaning")
-      '(("**Buffer**" "Holds text: a file, a chat, a mail thread, a web page, or command output.")
-        ("**Window**" "Shows a buffer. Windows split, and each window keeps its own point.")
-        ("**Group**" "The buffers for one task, with their layout. Switch to a group, and the task comes back.")))
-    "\n> **The agent works in your buffers.** A chat is a buffer, so it sits "
-    "beside the work it is about and reads the buffers you have open. "
-    "You do not paste context, and you do not leave your work.\n\n"
+      '(("`C-x C-f`" "Open a file or a folder.")
+        ("`C-x C-s`" "Save the buffer.")
+        ("`C-g`" "Stop anything. No key press is hard to undo.")
+        ("`M-x`" "Run any command by name.")))
+    "More keys: `C-h B` lists every binding.\n\n"
+    "## What everything is\n\n"
+    "- **Buffer** - holds text: a file, a chat, a mail thread, a web page, or command output.\n"
+    "- **Window** - shows a buffer. Windows split. Each window keeps its own point.\n"
+    "- **Group** - the buffers of one task, with their layout. Switch to a group, and the task comes back.\n\n"
+    "> **The agent works in your buffers.** A chat is a buffer, so it sits beside the work it is about.\n\n"
     "---\n\n"
-    "**Read next:** [M-x and the editor philosophy](compos:setup/keys) · "
-    "[Writing code with an agent](compos:setup/code) · "
-    "[Setup status](compos:setup/report)\n\n"
-    "Press `C-x C-f` to open a file when you want to start work.\n"))
+    "**Read next:** [Start the tutorial ->](compos:training/tutorial) - the tutorial opens beside the window. "
+    "[Read the AI guide ->](compos:setup/ai) - [M-x and the editor philosophy](compos:setup/keys) - "
+    "[Setup status](compos:setup/report)\n"))
 
 (define-command "setup-welcome" "Open the welcome page"
   (lambda ()
-    (setup--show-document! "Welcome to Compos" (setup-welcome-document))))
+    (setup--show-document! "Welcome to Compos" (setup-welcome-document) "welcome")))
 
 (define-command "setup-ai-guide" "Read the first-run AI setup guide"
   (lambda ()
@@ -906,6 +909,8 @@
 
 (define (setup--follow-link arg)
   (cond ((equal? arg "wizard") (run-command "setup"))
+        ((equal? arg "open") (run-command "find-file"))
+        ((equal? arg "chat") (run-command "llm-companion-open"))
         ((equal? arg "report") (run-command "setup-report"))
         ((equal? arg "welcome") (run-command "setup-welcome"))
         ((equal? arg "ai") (run-command "setup-ai-guide"))
@@ -916,6 +921,14 @@
         (else (message (string-append "Unknown setup link: " arg)))))
 
 (add-hook! (list 'preview-link "setup") setup--follow-link)
+
+;; The welcome page's tutorial door: compos:training/tutorial starts the
+;; tutorial, which opens beside the window (it had no handler, so the
+;; door said "No handler" when it was clicked)
+(add-hook! (list 'preview-link "training")
+  (lambda (arg)
+    (and (equal? arg "tutorial")
+         (begin (run-command "tutorial") #t))))
 
 (category! 'setup)
 (public! 'setup-secret-backends

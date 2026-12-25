@@ -28,6 +28,11 @@
 
 (defcustom 'questions-files-directory "~/"
   "The folder a question's File lines are relative to.")
+(defcustom 'questions-low-impact-wait-minutes 240
+  "Minutes to wait before a low-impact question auto-proceeds with its suggested action (default 240 = 4 hours). Set to 0 to disable auto-proceed.")
+(defcustom 'questions-impact-default-prompt
+  "## Question impact\n\nSet `'impact` on every `questions-ask!` call:\n\n- `low` -- Local, easily reversible, and low risk, with a clear `'suggest` the user is likely to accept (naming, minor defaults, internal structure, non-destructive cleanup). Waits 4 hours, then auto-approves with `'suggest`. Never use `low` unless `'suggest` states the exact action you will take.\n- `medium` -- Product, UX, or architecture trade-offs, unclear scope, public API or default changes, or anything with non-trivial rework if wrong. Waits for the user. This is the default when omitted.\n- `high` -- External side effects (email, WhatsApp, Slack, PRs, calendar), deploys, releases, merges, spending, security or permissions, or destructive and hard-to-reverse actions. Waits for the user and sorts to the top.\n\nWhen unsure between two levels, choose the higher one. Mode-specific rules below add to or override these defaults for their domain."
+  "Default guidance injected into every chat for deciding a question's impact level.")
 
 (effects! '(pure))
 
@@ -67,6 +72,20 @@
          (filter (lambda (l) (string-prefix? pre l)) (string-split (or notes "") "\n")))))
 (define (questions--value notes key)
   (let ((v (questions--values notes key))) (if (pair? v) (car v) #f)))
+(define (questions--parse-notes notes)
+  "parse every KEY: value line of NOTES in one pass as an alist ((KEY VALUES...) ...)"
+  (if (questions--blank? notes) '()
+      (let loop ((lines (string-split notes "\n")) (acc '()))
+        (if (null? lines)
+            (map (lambda (e) (list (car e) (reverse (cadr e)))) acc)
+            (let* ((l (car lines))
+                   (pos (string-index l ": ")))
+              (if (and pos (> pos 0))
+                  (let* ((k (substring l 0 pos))
+                         (v (string-trim (substring l (+ pos 2) (string-length l))))
+                         (prev (or (alist-get acc k) '())))
+                    (loop (cdr lines) (alist-put acc k (cons v prev))))
+                  (loop (cdr lines) acc)))))))
 
 (define (questions--one-line s) (string-trim (string-replace (format "~a" s) "\n" " ")))
 (define (questions--short s n) (if (> (string-length s) n) (string-append (substring s 0 (- n 1)) "…") s))
@@ -80,6 +99,31 @@
 (define (questions--blank? s) (or (not (string? s)) (equal? (string-trim s) "")))
 (define (questions--has-your-choice? labels)
   (and (find (lambda (l) (equal? (string-downcase (string-trim l)) "your choice")) labels) #t))
+(define (questions--normalize-impact v)
+  (let ((s (and v (string-downcase (string-trim (format "~a" v))))))
+    (and (member s '("low" "medium" "high")) s)))
+(define (questions--impact-rank q)
+  (let ((i (plist-get q 'impact)))
+    (cond ((equal? i "high") "0")
+          ((equal? i "low") "2")
+          (else "1"))))
+(define (questions--impact-severity level)
+  (cond ((equal? level "high") 3)
+        ((equal? level "medium") 2)
+        ((equal? level "low") 1)
+        (else 0)))
+(define (questions--suggested-answer q)
+  "the suggested action for Q: its suggest text, else its first option label, else #f"
+  (let ((s (plist-get q 'suggest))
+        (opts (plist-get q 'options)))
+    (cond ((not (questions--blank? s)) (string-trim s))
+          ((pair? opts) (string-trim (car (car opts))))
+          (else #f))))
+(define (questions--auto-time-label auto-at today)
+  (cond ((not (string? auto-at)) "")
+        ((and (>= (string-length auto-at) 16) (string-prefix? today auto-at)) (substring auto-at 11 16))
+        ((>= (string-length auto-at) 16) (substring auto-at 5 16))
+        (else auto-at)))
 
 (define (questions--option s)
   "'Label | what happens' as (LABEL EFFECT)"
@@ -106,6 +150,10 @@
               (many "WhatsApp" (plist-get props 'whatsapp))
               (many "Todo" (plist-get props 'todos))
               (many "File" (plist-get props 'files))
+              (one "Impact" (questions--normalize-impact (plist-get props 'impact)))
+              (one "Impact-note" (plist-get props 'impact-note))
+              (one "Source" (plist-get props 'source))
+              (one "Auto-at" (plist-get props 'auto-at))
               (one "Due" (plist-get props 'due))
               (one "Client" (plist-get props 'client))
               (one "Chat" (plist-get props 'chat))
@@ -115,11 +163,27 @@
 (effects! '(read))
 
 (define (questions--group-label g)
-  (or (and g (ignore-errors (lambda () (group-name g)))) ""))
+  (if (not g) ""
+      (let* ((cache (or (job-local 'questions-group-names) '()))
+             (hit (assoc g cache)))
+        (if hit (cadr hit)
+            (let ((name (or (ignore-errors (lambda () (group-name g))) "")))
+              (job-local-set! 'questions-group-names (alist-put cache g name))
+              name)))))
+
+(define (questions--now)
+  (or (job-local 'questions-now)
+      (let* ((now (format-time (current-time) "%Y-%m-%d %H:%M"))
+             (pair (list now (substring now 0 10))))
+        (job-local-set! 'questions-now pair)
+        pair)))
 
 (define (questions--record t)
   "todo T as a question"
   (let* ((n (plist-get t 'notes)) (f (questions--filed? t))
+         (fields (questions--parse-notes n))
+         (vals (lambda (k) (or (alist-get fields k) '())))
+         (val (lambda (k) (let ((v (alist-get fields k))) (and (pair? v) (car v)))))
          (status (or (plist-get t 'status) ""))
          (open? (not (member (plist-get t 'state) '("done" "cancelled"))))
          (a (plist-get t 'assignee)))
@@ -127,20 +191,25 @@
           'question (if f (plist-get t 'title)
                         (substring status (string-length *questions-blocked*) (string-length status)))
           'about (if f #f (plist-get t 'title))
-          'suggest (and f (questions--value n "Suggest"))
-          'options (if f (map questions--option (questions--values n "Option")) '())
-          'facts (if f (questions--values n "Fact") '())
-          'files (if f (questions--values n "File") '())
-          'whatsapp (if f (questions--values n "WhatsApp") '())
-          'todos (if f (questions--values n "Todo") '())
-          'due (and f (questions--value n "Due"))
-          'line (let ((v (and f (questions--value n "Line")))) (and v (string->number v)))
-          'chat (or (and f (questions--value n "Chat"))
+          'suggest (and f (val "Suggest"))
+          'options (if f (map questions--option (vals "Option")) '())
+          'facts (if f (vals "Fact") '())
+          'files (if f (vals "File") '())
+          'whatsapp (if f (vals "WhatsApp") '())
+          'todos (if f (vals "Todo") '())
+          'impact (and f (questions--normalize-impact (val "Impact")))
+          'impact-note (and f (val "Impact-note"))
+          'source (and f (val "Source"))
+          'auto-at (and f (val "Auto-at"))
+          'due (and f (val "Due"))
+          'line (let ((v (and f (val "Line"))))
+                  (and v (string->number v)))
+          'chat (or (and f (val "Chat"))
                     (and (string? a) (string-prefix? "chat:" a) a))
-          'answer (and (not open?) (or (questions--value n "Answer") status))
-          'answered (and (not open?) (or (questions--value n "Answered") ""))
+          'answer (and (not open?) (or (val "Answer") status))
+          'answered (and (not open?) (or (val "Answered") ""))
           'group (plist-get t 'group)
-          'client (or (and f (questions--value n "Client")) (questions--group-label (plist-get t 'group)))
+          'client (or (and f (val "Client")) (questions--group-label (plist-get t 'group)))
           'created (or (plist-get t 'created) ""))))
 
 (define (questions--asked-at b)
@@ -153,7 +222,7 @@
 
 (define (questions--when q)
   "the short time Q was asked: HH:MM today, else MM-DD"
-  (let ((c (or (plist-get q 'created) "")) (today (format-time (current-time) "%Y-%m-%d")))
+  (let ((c (or (plist-get q 'created) "")) (today (cadr (questions--now))))
     (cond ((< (string-length c) 16) "")
           ((string-prefix? today c) (substring c 11 16))
           (else (substring c 5 10)))))
@@ -165,16 +234,16 @@
           'question (let ((w (buffer-local-value 'chat-goal-why b)))
                       (if (questions--blank? w) (string-append (chats-title b) " waits on you") w))
           'about (chats-title b) 'suggest #f 'options '() 'facts '() 'files '() 'whatsapp '() 'todos '()
-          'due #f 'chat id 'buffer b 'answer #f 'answered #f
+          'impact #f 'auto-at #f 'due #f 'chat id 'buffer b 'answer #f 'answered #f
           'group (buffer-group b) 'client (questions--group-label (buffer-group b))
           'created (questions--asked-at b))))
 
-(define (questions--waiting-chats)
+(define (questions--waiting-chats &optional awake)
   "the chats whose last turn ended on a question for the user"
   (filter (lambda (b) (and (eq? (buffer-local-value 'chat-goal-status b) 'needs-you)
                            (not (buffer-local-value 'chat-turn-active b))
                            (string? (buffer-local-value 'chat-id b))))
-          (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t))))
+          (or awake (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t)))))
 
 (define *questions-permission* "permission:")
 
@@ -189,17 +258,25 @@
   (let ((p (find (lambda (blk) (equal? (nth 2 blk) "permission")) (agent-blocks b))))
     (and p (car p))))
 
-(define (questions--permission-record b)
+(define (questions--permission-record b &optional perm)
   "the permission request chat B waits on, as a question; its row goes to the card in the chat"
-  (let ((id (chat-stable-id! b)) (p (questions--pending-permission b)))
+  (let ((id (chat-stable-id! b)) (p (or perm (questions--pending-permission b))))
     (list 'id (string-append *questions-permission* id) 'kind 'permission 'todo #f 'open #t
           'question (string-append (chats-title b) " asks permission: " (or (plist-get p 'title) "a tool call"))
           'about (chats-title b) 'suggest #f
           'options '(("Allow once" "the call runs, this once") ("Deny" "the call is refused"))
           'facts '() 'files '() 'whatsapp '() 'todos '()
-          'due #f 'chat id 'buffer b 'pos (questions--permission-pos b) 'answer #f 'answered #f
+          'impact #f 'auto-at #f 'due #f 'chat id 'buffer b 'pos (questions--permission-pos b) 'answer #f 'answered #f
           'group (buffer-group b) 'client (questions--group-label (buffer-group b))
           'created (questions--asked-at b))))
+
+(define (questions--permission-records &optional awake)
+  "the permission requests awake chats wait on, reading each agent once"
+  (let loop ((bs (or awake (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t)))) (acc '()))
+    (if (null? bs) (reverse acc)
+        (let* ((b (car bs))
+               (p (and (string? (buffer-local-value 'chat-id b)) (questions--pending-permission b))))
+          (loop (cdr bs) (if p (cons (questions--permission-record b p) acc) acc))))))
 
 (define (questions--permission-chats)
   "the chats whose agent waits on a permission request"
@@ -224,10 +301,12 @@
   "every open question, the ones whose answer is on its way too"
   (let* ((kept (questions--todo-questions))
          (asked (map (lambda (q) (plist-get q 'chat)) kept))
+         (awake (buffer-find (list 'modes (mode-family "chat-mode") 'awake #t)))
          (live (filter (lambda (q) (not (member (plist-get q 'chat) asked)))
-                       (map questions--live-record (questions--waiting-chats)))))
-    (map caddr (sort (map (lambda (q) (list (or (plist-get q 'due) "9999") (plist-get q 'id) q))
-                          (append kept live (map questions--permission-record (questions--permission-chats))))))))
+                       (map questions--live-record (questions--waiting-chats awake)))))
+    (map (lambda (x) (nth 3 x))
+         (sort (map (lambda (q) (list (or (plist-get q 'due) "9999") (questions--impact-rank q) (plist-get q 'id) q))
+                    (append kept live (questions--permission-records awake)))))))
 
 (define (questions-open)
   "(questions-open) -- every open question for the user as plists, the one due first on top"
@@ -239,7 +318,7 @@
     (map caddr (sort (map (lambda (t) (let ((q (questions--record t)))
                                         (list (if (questions--blank? (plist-get q 'answered)) (plist-get q 'created) (plist-get q 'answered))
                                               (plist-get q 'id) q)))
-                          (filter questions--filed? (todo-list '(state ("done" "cancelled")))))))))
+                          (todo-list '(state ("done" "cancelled") tag "question")))))))
 
 (define (questions-get id)
   "(questions-get ID) -- the question ID, open or answered, or #f"
@@ -257,10 +336,14 @@
 
 (define (questions--due q)
   "the deadline, or the day of the answer, as (WORD TONE)"
-  (let* ((d (plist-get q 'due)) (now (format-time (current-time) "%Y-%m-%d %H:%M")) (today (substring now 0 10)))
+  (let* ((d (plist-get q 'due)) (nt (questions--now)) (now (car nt)) (today (cadr nt)))
     (cond ((plist-get q 'sending) (list "sending" "warn"))
           ((not (plist-get q 'open))
            (let ((a (plist-get q 'answered))) (list (if (>= (string-length (or a "")) 10) (substring a 5 10) "answered") "good")))
+          ((and (not d) (equal? (plist-get q 'impact) "low") (plist-get q 'auto-at) (questions--suggested-answer q))
+           (list (string-append "auto " (questions--auto-time-label (plist-get q 'auto-at) today)) "dim"))
+          ((and (not d) (equal? (plist-get q 'impact) "high"))
+           (list "high impact" "bad"))
           ((not d) (list "when you can" "dim"))
           ((string<? d (if (> (string-length d) 10) now today)) (list "overdue" "bad"))
           ((string-prefix? today d) (list (if (> (string-length d) 10) (string-append "today " (substring d 11 16)) "today") "bad"))
@@ -313,7 +396,11 @@
         ((not (plist-get q 'open)) (list "✓" "success"))
         (else (let ((s (assq (plist-get q 'kind) *questions-statuses*))) (if s (list (caddr s) (cadddr s)) (list "?" "link"))))))
 (define (questions--unique qs)
-  (reverse (fold (lambda (seen q) (if (find (lambda (o) (equal? (plist-get o 'id) (plist-get q 'id))) seen) seen (cons q seen))) '() qs)))
+  (let loop ((xs qs) (seen '()) (acc '()))
+    (if (null? xs) (reverse acc)
+        (let ((id (plist-get (car xs) 'id)))
+          (if (member id seen) (loop (cdr xs) seen acc)
+              (loop (cdr xs) (cons id seen) (cons (car xs) acc)))))))
 (define (questions--in-group? buf q)
   "#t when Q belongs to list BUF's group, the group tab's rows; a heading when its section has one"
   (if (questions--sep? q) (> (plist-get q 'n-group) 0) (equal? (plist-get q 'group) (buffer-group buf))))
@@ -322,6 +409,8 @@
   "every question in sections by status, each under a heading row that counts its section in both tabs; the tabs filter"
   (let* ((qs (questions--unique (if (questions--answered-view? buf) (questions-answered) (questions-open))))
          (g (buffer-group buf)))
+    (buffer-set-local! buf 'questions-sidebar-dues
+      (if (find (lambda (q) (not (equal? (car (questions--due q)) "when you can"))) qs) 'yes 'no))
     (apply append
       (map (lambda (s)
              (let* ((in (filter (lambda (q) (if (eq? (car s) 'other) (not (assq (plist-get q 'kind) *questions-statuses*)) (eq? (plist-get q 'kind) (car s)))) qs))
@@ -355,11 +444,12 @@
           (list (if done? "YOUR ANSWER" "ABOUT") (if done? 34 16) 'style 'dim))))
 (define (questions--listing) (list-mode-group-buffer *questions-mode*))
 (define (questions--list-imenu buf)
-  (filter (lambda (x) x) (map (lambda (q off)
-         (and (not (questions--sep? q))
-              (list (with-current-buffer buf (lambda () (line-number-at-pos off))) "question" (plist-get q 'question)
-                    (string-append (car (questions--due q)) " · " (plist-get q 'client)))))
-       (questions--rows buf) (list-offsets buf))))
+  (let ((rows (or (list-entries buf) (questions--rows buf))))
+    (filter (lambda (x) x) (map (lambda (q off)
+           (and (not (questions--sep? q))
+                (list (with-current-buffer buf (lambda () (line-number-at-pos off))) "question" (plist-get q 'question)
+                      (string-append (car (questions--due q)) " · " (plist-get q 'client)))))
+         rows (list-offsets buf)))))
 
 (effects! '(write display))
 (define-list-mode! *questions-mode*
@@ -375,7 +465,6 @@
     'selection-face "select"
     'selection-trim 1
     'rows questions--rows
-    'before-draw questions--sidebar-dues!
     'key (lambda (buf q) (plist-get q 'id))
     'markable? (lambda (buf q) #f)
     ;; group, the default, keeps this group's questions; all keeps every one
@@ -480,6 +569,22 @@
               (list 'segs (append (list (list "" (if (equal? (plist-get q 'client) "") "general" (plist-get q 'client))))
                                   (if (questions--blank? (plist-get q 'created)) '()
                                       (list '("c-sep" "  ·  ") (list "c-dim" (string-append "asked " (plist-get q 'created)))))
+                                  (let ((imp (plist-get q 'impact))
+                                        (note (plist-get q 'impact-note)))
+                                    (if imp
+                                        (list '("c-sep" "  ·  ")
+                                              (list (if (equal? imp "high") "c-strong" "c-dim")
+                                                    (string-append imp " impact"
+                                                                   (if (questions--blank? note) "" (string-append " (" note ")")))))
+                                        '()))
+                                  (if (and (plist-get q 'open) (equal? (plist-get q 'impact) "low")
+                                           (plist-get q 'auto-at) (questions--suggested-answer q))
+                                      (list '("c-sep" "  ·  ")
+                                            (list "c-dim"
+                                                  (string-append "auto-proceeds at "
+                                                                 (questions--auto-time-label (plist-get q 'auto-at) (cadr (questions--now))))))
+                                      '())
+                                  (if (plist-get q 'source) (list '("c-sep" "  ·  ") (list "c-dim" (plist-get q 'source))) '())
                                   (if (plist-get q 'about) (list '("c-sep" "  ·  ") (list "c-dim" (plist-get q 'about))) '()))))
             )
       ;; the answers are the page's only buttons; the verbs are in the keys bar, as on a todo's page
@@ -577,9 +682,8 @@
 (effects! '(write display external))
 (define (questions-show! q)
   "(questions-show! QUESTION) -- draw QUESTION's page and show it beside the listing; the focus stays"
-  (let ((at (and q (not (questions--live? q)) (plist-get q 'line) (questions--chat-buffer q)))
-        (here (selected-window)))
-    (questions--show-at! q at)
+  (let ((here (selected-window)))
+    (questions--show-at! q #f)
     (when (and here (window-exists? here) (not (equal? (selected-window) here))) (select-window! here))))
 
 (define (questions--show-page! buf)
@@ -601,27 +705,48 @@
 
 ;;; ------------------------------------------------------------- ask
 (effects! '(write))
-(define (questions--drop-stale-pages!)
+(define (questions--dismiss-page! id)
+  "dismiss question ID's detail page from any window showing it, and kill its buffer"
+  (let ((page (questions--page id)))
+    (when (buffer-known? page)
+      (let loop ()
+        (let ((win (window-showing page)))
+          (when (and win (window-unwind-or-close! win) (not (equal? (window-showing page) win)))
+            (loop))))
+      (when (and (buffer-known? page) (not (window-showing page)))
+        (buffer-kill! page)))))
+
+(define (questions--drop-stale-pages! &optional open-qs)
   "kill the page of each question that is no longer open, unless a window shows it: a hidden page would come back over a chat"
-  (let ((open (map (lambda (q) (questions--page (plist-get q 'id))) (questions-open))))
+  (let ((open (map (lambda (q) (questions--page (plist-get q 'id))) (or open-qs (questions-open)))))
     (for-each (lambda (p) (unless (or (member p open) (window-showing p)) (buffer-kill! p)))
               (filter (lambda (n) (string-prefix? "*questions:" n)) (buffer-list)))))
 
 (define (questions--redraw!)
-  (questions--drop-stale-pages!)
-  (for-each (lambda (b) (when (app-watching? b) (list-refresh! b)))
-            (filter buffer-exists? (buffer-find (list 'modes (list *questions-mode*)))))
-  (for-each (lambda (b)
-              (when (app-watching? b)
-                (let* ((id (buffer-local-value 'questions-id b))
-                       (q (and id (questions--page-record id))))
-                  (when q (questions--render! b q)))))
-            (filter buffer-exists? (buffer-find (list 'modes (list *questions-detail-mode*)))))
+  (let ((open (questions-open)))
+    (questions--drop-stale-pages! open)
+    (for-each (lambda (b) (when (app-watching? b) (list-refresh! b)))
+              (filter buffer-exists? (buffer-find (list 'modes (list *questions-mode*)))))
+    (for-each (lambda (b)
+                (when (app-watching? b)
+                  (if (buffer-shown? b)
+                      (let* ((id (buffer-local-value 'questions-id b))
+                             (q (and id (or (and (not (alist-get *questions-sending* id))
+                                                 (find (lambda (x) (equal? (plist-get x 'id) id)) open))
+                                            (questions--page-record id)))))
+                        (buffer-clear-dirty! b 'questions-page)
+                        (when q (questions--render! b q)))
+                      (buffer-when-shown! b 'questions-page
+                        (lambda ()
+                          (let* ((id (buffer-local-value 'questions-id b))
+                                 (q (and id (questions--page-record id))))
+                            (when q (questions--render! b q))))))))
+              (filter buffer-exists? (buffer-find (list 'modes (list *questions-detail-mode*)))))
   (when (boundp 'chats-question-index-invalidate!) (chats-question-index-invalidate!))
-  ;; a compos whose agents-restate! takes no argument runs this file too (the stable one, hot-patched)
-  (when (boundp 'agents-restate!)
-    (unless (ignore-errors (lambda () (agents-restate! #t) #t))
-      (ignore-errors (lambda () (agents-restate!))))))
+    ;; a compos whose agents-restate! takes no argument runs this file too (the stable one, hot-patched)
+    (when (boundp 'agents-restate!)
+      (unless (ignore-errors (lambda () (agents-restate! #t) #t))
+        (ignore-errors (lambda () (agents-restate!)))))))
 
 ;; a live question and a permission request have no page: their row goes to the chat
 (define (questions--live? q) (and (memq (plist-get q 'kind) '(live permission)) #t))
@@ -653,14 +778,20 @@
   "the corner shows Q until you open it or answer it"
   (let ((page (questions--page (plist-get q 'id))))
     (notifications-resolve! page)
-    (notify! "question" (plist-get q 'question)
-             (or (and (plist-get q 'suggest) (string-append "Suggestion: " (plist-get q 'suggest))) (plist-get q 'about) (plist-get q 'client))
+    (let* ((base (or (and (plist-get q 'suggest) (string-append "Suggestion: " (plist-get q 'suggest))) (plist-get q 'about) (plist-get q 'client) ""))
+           (imp (plist-get q 'impact))
+           (prefix (cond ((and (equal? imp "low") (plist-get q 'auto-at) (questions--suggested-answer q))
+                          (string-append "Low impact (auto at " (questions--auto-time-label (plist-get q 'auto-at) (cadr (questions--now))) ") -- "))
+                         ((equal? imp "high") "High impact -- ")
+                         (else ""))))
+      (notify! "question" (plist-get q 'question)
+               (string-append prefix base)
              (list 'buffer page 'question (plist-get q 'id) 'sticky #t
                    'actions (if (questions--live? q) '("Open chat")
                                 (let ((opts (questions--notice-options q)))
                                   (append (map (lambda (o) (questions--short (car o) 60)) opts)
                                           (if (questions--has-your-choice? (map car opts)) '() (list *questions-your-choice*))
-                                          '("Answer…"))))))))
+                                          '("Answer…")))))))))
 
 (define (questions--unique-id! id title)
   "two todos filed in one second can share an id: give this one its own, or an answer lands on the other"
@@ -671,8 +802,129 @@
           (todo--write-span! mine (todo--render (plist-put mine 'id new)))
           new))))
 
+(define (questions--buffer-modes buf)
+  "all modes active on BUF: major mode ancestry (root first), minor modes, source buffer modes, and chat-facets"
+  (let* ((chain (let loop ((m (buffer-local-value 'mode-name buf)) (acc '()))
+                  (if (and m (not (member m acc)))
+                      (loop (and (boundp 'mode-get) (mode-get m 'parent)) (cons m acc))
+                      acc)))
+         (src (and (boundp 'buffer-relation) (buffer-relation buf 'companion)))
+         (live-src-modes (if (and src (buffer-exists? src) (boundp 'chat-source-modes))
+                             (chat-source-modes src)
+                             '()))
+         (extra (append (or (buffer-local-value 'minor-modes buf) '())
+                        (or (buffer-local-value 'chat-source-modes buf) '())
+                        live-src-modes
+                        (or (buffer-local-value 'chat-facets buf) '()))))
+    (let loop ((xs (append chain extra)) (acc '()))
+      (cond ((null? xs) (reverse acc))
+            ((or (not (car xs)) (member (car xs) acc)) (loop (cdr xs) acc))
+            (else (loop (cdr xs) (cons (car xs) acc)))))))
+
+(define (questions-impact-context &optional buf)
+  "(questions-impact-context [BUF]) -- mode-specific impact decision context for BUF (major ancestry, minor modes, companion source modes, and buffer-local questions-impact-context), or #f"
+  (let* ((b (or buf (current-buffer)))
+         (parts (if (not (and b (buffer-exists? b))) '()
+                    (let ((from-modes
+                            (map (lambda (m)
+                                   (let ((spec (and (boundp 'mode-get) (mode-get m 'questions-impact))))
+                                     (cond ((string? spec) (string-trim spec))
+                                           ((procedure? spec)
+                                            (let ((v (ignore-errors (lambda () (spec b)))))
+                                              (and (string? v) (string-trim v))))
+                                           (else #f))))
+                                 (questions--buffer-modes b)))
+                          (local (buffer-local-value 'questions-impact-context b)))
+                      (filter (lambda (s) (and (string? s) (not (questions--blank? s))))
+                              (append from-modes (list (and (string? local) (string-trim local)))))))))
+    (and (pair? parts) (string-join parts "\n\n"))))
+
+(define (questions-impact-prompt &optional buf)
+  "(questions-impact-prompt [BUF]) -- full question impact prompt for BUF: the default non-mode rubric plus any mode-specific context"
+  (let ((base (and (string? questions-impact-default-prompt) (string-trim questions-impact-default-prompt)))
+        (extra (questions-impact-context buf)))
+    (cond ((and (not (questions--blank? base)) extra)
+           (string-append base "\n\n### Mode-specific impact rules\n\n" extra))
+          ((not (questions--blank? base)) base)
+          (extra (string-append "## Question impact context\n\n" extra))
+          (else #f))))
+
+(define (questions--sync-impact-prompt! buf)
+  (when (and buf (buffer-exists? buf) (boundp 'chat-buffer?) (chat-buffer? buf) (boundp 'prompt-part-set!))
+    (let ((text (questions-impact-prompt buf)))
+      (if text
+          (prompt-part-set! buf "questions-impact" text)
+          (when (boundp 'prompt-part-remove!) (prompt-part-remove! buf "questions-impact"))))))
+
+(define (mode-questions-impact! mode text-or-fn)
+  "(mode-questions-impact! MODE TEXT-OR-FN) -- attach optional impact decision context (string, (lambda (buf) ...), or #f to clear) to MODE; chats wearing MODE, a mode derived from it, a minor mode, or attached to a source buffer in MODE receive it automatically"
+  (mode-put! mode 'questions-impact text-or-fn)
+  (for-each (lambda (b)
+              (when (and (buffer-exists? b) (boundp 'chat-buffer?) (chat-buffer? b)
+                         (member mode (questions--buffer-modes b)))
+                (questions--sync-impact-prompt! b)))
+            (buffer-list))
+  text-or-fn)
+
+(define (mode-questions-impact-rule! mode fn)
+  "(mode-questions-impact-rule! MODE FN) -- attach a runtime policy function (FN QUESTION PROPS) to MODE (or #f to clear), run at questions-ask! time for chats wearing or attached to MODE"
+  (mode-put! mode 'questions-impact-rule fn)
+  fn)
+
+(define (questions--chat-impact-hook!)
+  (questions--sync-impact-prompt! (current-buffer)))
+(add-hook! 'chat-mode-hook 'questions--chat-impact-hook!)
+(define (questions--take-modes-hook! chat _src)
+  (questions--sync-impact-prompt! chat))
+(add-hook! 'chat-take-modes-hook 'questions--take-modes-hook!)
+
+(define (questions--resolve-impact question props &optional buf)
+  "run mode-questions-impact-rule! functions and questions-impact-functions hooks (local then global) to raise/supply impact and attach extra facts/reason"
+  (let* ((b (or buf (current-buffer)))
+         (mode-fns (if (and b (buffer-exists? b) (boundp 'mode-get))
+                       (filter (lambda (x) x)
+                               (map (lambda (m) (mode-get m 'questions-impact-rule)) (questions--buffer-modes b)))
+                       '()))
+         (hook-fns (if (boundp 'hook-functions) (hook-functions 'questions-impact-functions) '())))
+    (let loop ((fns (append mode-fns hook-fns))
+               (impact (questions--normalize-impact (plist-get props 'impact)))
+               (reasons (let ((r (plist-get props 'impact-note))) (if (questions--blank? r) '() (list r))))
+               (facts '()))
+      (if (null? fns)
+          (list 'impact impact
+                'impact-note (and (pair? reasons) (string-join (reverse reasons) "; "))
+                'facts (reverse facts))
+          (let* ((p (if (procedure? (car fns)) (car fns) (and (boundp 'hook--fn) (hook--fn (car fns)))))
+                 (res (and p (ignore-errors (lambda () (p question props)))))
+                 (hook-imp (cond ((not res) #f)
+                                 ((pair? res) (questions--normalize-impact (plist-get res 'impact)))
+                                 (else (questions--normalize-impact res))))
+                 (hook-reason (and (pair? res) (plist-get res 'reason)))
+                 (hook-facts (and (pair? res) (plist-get res 'facts)))
+                 (next-imp (if (and hook-imp (> (questions--impact-severity hook-imp) (questions--impact-severity impact)))
+                               hook-imp
+                               impact)))
+            (loop (cdr fns)
+                  next-imp
+                  (if (questions--blank? hook-reason) reasons (cons (questions--one-line hook-reason) reasons))
+                  (if (pair? hook-facts) (append (reverse hook-facts) facts) facts)))))))
+
+(define *questions-auto-failed* (if (boundp '*questions-auto-failed*) *questions-auto-failed* '()))
+(define (questions--auto-key id) (string-append "questions-auto:" id))
+(define (questions--cancel-auto! id)
+  (when (boundp 'debounce-cancel!) (debounce-cancel! (questions--auto-key id))))
+(define (questions--schedule-auto! q &optional wait-secs)
+  (let ((id (plist-get q 'id)))
+    (questions--cancel-auto! id)
+    (when (and (equal? (plist-get q 'impact) "low")
+               (plist-get q 'auto-at)
+               (questions--suggested-answer q)
+               (boundp 'debounce!))
+      (let ((ms (max 0 (* 1000 (or wait-secs (* 60 (max 0 questions-low-impact-wait-minutes)))))))
+        (debounce! (questions--auto-key id) ms (lambda (_id) (questions-sweep-low-impact!)) id)))))
+
 (define (questions-ask! question props)
-  "(questions-ask! QUESTION PROPS) -- file QUESTION for the user and show it in the corner; answers its id. PROPS: by (who asks), suggest (what you would do and why), options ((LABEL EFFECT) ...), facts (what the user must know, one string each), todos (ids of the tasks it is about), files, whatsapp (\"JID NAME\" ...), due (YYYY-MM-DD [HH:MM]), client, group and chat (the calling chat and its group by default). The same QUESTION again replaces its context"
+  "(questions-ask! QUESTION PROPS) -- file QUESTION for the user and show it in the corner; answers its id. PROPS: by (who asks), impact (\"low\", \"medium\", or \"high\"; low-impact questions auto-proceed with suggest after questions-low-impact-wait-minutes), suggest (what you would do and why), options ((LABEL EFFECT) ...), facts (what the user must know, one string each), todos (ids of the tasks it is about), files, whatsapp (\"JID NAME\" ...), due (YYYY-MM-DD [HH:MM]), client, group and chat (the calling chat and its group by default). The same QUESTION again replaces its context"
   (let* ((here (current-buffer))
          (chat (or (plist-get props 'chat) (and (chat-buffer? here) (chat-stable-id! here))))
          (group (or (plist-get props 'group) (buffer-group here)))
@@ -680,7 +932,28 @@
          (title (questions--one-line question))
          (line (and (chat-buffer? here) (equal? chat (chat-stable-id! here))
                     (number->string (length (string-split (buffer-text here) "\n")))))
-         (notes (questions--notes (plist-put (plist-put props 'chat chat) 'line line)))
+         (source (or (plist-get props 'source)
+                     (and (boundp 'buffer-relation) (buffer-relation here 'companion))))
+         (source-modes (questions--buffer-modes here))
+         (eval-props (let* ((p (plist-put props 'source-modes source-modes)))
+                       (if source (plist-put p 'source source) p)))
+         (resolved (questions--resolve-impact question eval-props here))
+         (impact (plist-get resolved 'impact))
+         (impact-note (plist-get resolved 'impact-note))
+         (extra-facts (plist-get resolved 'facts))
+         (wait-mins (or questions-low-impact-wait-minutes 0))
+         (has-action (or (not (questions--blank? (plist-get props 'suggest))) (pair? (plist-get props 'options))))
+         (auto-at (and (equal? impact "low")
+                       (or (plist-get props 'auto-at)
+                           (and has-action (> wait-mins 0)
+                                (format-time (+ (current-time) (* 60 wait-mins)) "%Y-%m-%d %H:%M:%S")))))
+         (props2 (let* ((p (plist-put (plist-put props 'chat chat) 'line line))
+                        (p (if source (plist-put p 'source source) p))
+                        (p (if impact (plist-put p 'impact impact) p))
+                        (p (if impact-note (plist-put p 'impact-note impact-note) p))
+                        (p (if (pair? extra-facts) (plist-put p 'facts (append (or (plist-get p 'facts) '()) extra-facts)) p)))
+                   (if auto-at (plist-put p 'auto-at auto-at) (plist-put p 'auto-at #f))))
+         (notes (questions--notes props2))
          (same (find (lambda (q) (and (eq? (plist-get q 'kind) 'filed) (equal? (plist-get q 'question) title)
                                       (equal? (plist-get q 'chat) chat)))
                      (questions--todo-questions)))
@@ -688,8 +961,11 @@
                  (begin (todo-update (plist-get same 'id) (list 'notes notes 'by by)) (plist-get same 'id))
                  (questions--unique-id!
                    (todo-create title (list 'group group 'state "blocked" 'tags '("question") 'notes notes 'by by))
-                   title))))
-    (unless same (questions--notify! (questions--record (todo-get id))))
+                   title)))
+         (rec (questions--record (todo-get id))))
+    (set! *questions-auto-failed* (alist-delete *questions-auto-failed* id))
+    (questions--schedule-auto! rec (and (equal? impact "low") (not (plist-get props 'auto-at)) (* 60 wait-mins)))
+    (unless same (questions--notify! rec))
     (if same (questions-chat-sync! chat) (questions--chat-asked! chat id))
     (questions--redraw!)
     id))
@@ -764,10 +1040,11 @@
         (alist-put *questions-recent-answers* id
           (plist-put (plist-put (plist-put q 'open #f) 'answer text)
                      'answered (format-time (current-time) "%Y-%m-%d %H:%M")))))
+    (questions--cancel-auto! id)
     (notifications-resolve! (questions--page id))
     (questions-chat-sync! (plist-get q 'chat))))
 
-(define (questions-answer! id text)
+(define (questions-answer! id text &optional keep-pane?)
   "(questions-answer! ID TEXT) -- the user's answer to question ID: kept with it and on its tasks, then given to the chat that asked; only the user answers"
   (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions--open-all))))
     (if (not q) "that question is already closed"
@@ -775,27 +1052,56 @@
           (questions--record-answer! q text)
           ;; a permission answer goes to the agent itself, which goes on with its turn
           (let ((r (if (eq? (plist-get q 'kind) 'permission) "the chat goes on" (questions--tell! q text))))
+            (unless keep-pane? (questions--dismiss-page! id))
             (questions--redraw!) r)))))
 
-(define (questions-answer-later! id text)
+(define (questions-answer-later! id text &optional keep-pane?)
   "(questions-answer-later! ID TEXT) -- like questions-answer!, but the question leaves the list now and its chat is woken in a task; when the chat cannot take the answer, nothing is kept and the question comes back"
   (let ((q (find (lambda (q) (equal? (plist-get q 'id) id)) (questions--open-all))))
     (cond ((not q) "that question is already closed")
           ((assoc id *questions-sending*) "sending to its chat")
-          ((eq? (plist-get q 'kind) 'permission) (questions-answer! id text))
+          ((eq? (plist-get q 'kind) 'permission) (questions-answer! id text keep-pane?))
           (else
+           (questions--cancel-auto! id)
            (set! *questions-sending* (alist-put *questions-sending* id text))
+           (notifications-resolve! (questions--page id))
+           (unless keep-pane? (questions--dismiss-page! id))
            (questions--redraw!)
            (task-spawn
              (lambda ()
                (let ((ok (ignore-errors (lambda () (equal? (questions--tell! q text) "its chat has it")))))
                  (when ok (ignore-errors (lambda () (questions--record-answer! q text))))
                  (set! *questions-sending* (alist-delete *questions-sending* id))
+                 (unless ok
+                   (when (equal? (plist-get q 'impact) "low")
+                     (set! *questions-auto-failed* (alist-put *questions-auto-failed* id #t)))
+                   (questions--notify! q))
                  (questions--redraw!)
                  (unless ok
                    (message (string-append "The chat could not take your answer; the question is back: "
                                            (questions--short (plist-get q 'question) 60)))))))
            "sending to its chat"))))
+
+(define (questions-sweep-low-impact!)
+  "(questions-sweep-low-impact!) -- auto-proceed any open low-impact question whose wait time has elapsed, using its suggested action; answers the list of ids acted on"
+  (let ((now (format-time (current-time) "%Y-%m-%d %H:%M:%S"))
+        (acted '()))
+    (for-each
+      (lambda (q)
+        (let ((id (plist-get q 'id))
+              (at (plist-get q 'auto-at))
+              (suggested (questions--suggested-answer q)))
+          (when (and (eq? (plist-get q 'kind) 'filed)
+                     (equal? (plist-get q 'impact) "low")
+                     (string? at)
+                     (not (string<? now at))
+                     suggested
+                     (plist-get q 'chat)
+                     (not (alist-get *questions-auto-failed* id)))
+            (questions-answer-later! id (string-append "Proceed with suggested action (auto, low impact): " suggested))
+            (set! acted (cons id acted)))))
+      (questions-open))
+    (reverse acted)))
 
 ;;; ------------------------------------------------------------- notices
 ;; What agents-goal-notify! asks: a chat came to wait on the user, or no
@@ -882,8 +1188,8 @@
   (cond ((and (questions--blocked? new) (not (questions--filed? new))) (questions--notify! (questions--record new)))
         ((equal? (plist-get old 'state) "blocked") (notifications-resolve! (questions--page (plist-get new 'id)))))
   (when (or (questions--filed? new) (questions--blocked? new) (equal? (plist-get old 'state) "blocked"))
-    (questions-chat-sync! (plist-get (questions--record new) 'chat)))
-  (questions--redraw!))
+    (questions-chat-sync! (plist-get (questions--record new) 'chat))
+    (questions--redraw!)))
 (add-hook! 'todo-state-functions 'questions--todo-moved!)
 
 ;;; ------------------------------------------------------------- commands
@@ -915,8 +1221,11 @@
   (read-string (string-append "Answer: " (questions--short (plist-get q 'question) 70) " ")
     (lambda (text)
       (if (questions--blank? text) (message "Nothing sent")
-          (let ((r (questions-answer-later! (plist-get q 'id) (string-trim text))))
-            (unless stay (questions--after!))
+          (let* ((id (plist-get q 'id))
+                 (r (questions-answer-later! id (string-trim text) (not stay))))
+            (unless stay
+              (questions--after!)
+              (questions--dismiss-page! id))
             (message (string-append "Answered: " r)))))
     'initial (or initial "")
     'anchor anchor))
@@ -1022,10 +1331,10 @@
                            (buffer-set-local! cb 'chat-goal-why "")
                            (run-hook-with-args 'chat-status-hook cb 'idle "")))
                        (questions--close! (plist-get q 'id) "No longer needed"))
+                   (questions--cancel-auto! (plist-get q 'id))
                    (notifications-resolve! (questions--page (plist-get q 'id)))
                    (questions--after!)
-                   (let ((page (questions--page (plist-get q 'id))))
-                     (when (buffer-known? page) (buffer-kill! page)))
+                   (questions--dismiss-page! (plist-get q 'id))
                    (message "Dropped"))
                  #f #t)))))))
 (define-command "questions-toggle-answered" "Show the questions you answered, or the open ones"
@@ -1080,16 +1389,30 @@
 (public! 'questions-answered "(questions-answered) -- every question that was answered or dropped, the newest first; read it before you ask something again")
 (public! 'questions-get "(questions-get ID) -- the question ID, open or answered, or #f")
 (public! 'questions-of-chat "(questions-of-chat CHAT-ID) -- the open questions that chat filed")
+(public! 'questions-impact-context "(questions-impact-context [BUF]) -- mode-specific impact decision context for BUF (major ancestry, minor modes, companion source modes, and buffer-local questions-impact-context), or #f")
+(public! 'questions-impact-prompt "(questions-impact-prompt [BUF]) -- full question impact prompt for BUF: the default non-mode rubric plus any mode-specific context")
 (effects! '(write))
 (public! 'questions-chat-sync! "(questions-chat-sync! CHAT-ID) -- the live chat CHAT-ID shows each question it asked in its history, answerable there; an answered one shows its answer")
 (public! 'questions-permission-changed! "(questions-permission-changed! BUF) -- chat BUF's agent asked for a permission, or had its answer: M-x questions reads again")
 (effects! '(read))
 (effects! '(write))
-(public! 'questions-ask! "(questions-ask! QUESTION PROPS) -- file a question for the user in M-x questions; PROPS: by suggest options ((LABEL EFFECT) ...) where LABEL is two or three words for a button; facts todos files whatsapp (\"JID NAME\") due client group chat; the same QUESTION again replaces its context; answers its id, and your chat is woken with the answer")
+(public! 'mode-questions-impact! "(mode-questions-impact! MODE TEXT-OR-FN) -- attach optional impact decision context (string, (lambda (buf) ...), or #f to clear) to MODE for chats wearing or attached to it")
+(public! 'mode-questions-impact-rule! "(mode-questions-impact-rule! MODE FN) -- attach an optional runtime policy hook (FN QUESTION PROPS) to MODE for chats wearing or attached to it")
+(public! 'questions-ask! "(questions-ask! QUESTION PROPS) -- file a question for the user in M-x questions; PROPS: by impact (\"low\", \"medium\", or \"high\"; low-impact questions auto-proceed with suggest after questions-low-impact-wait-minutes; modes may also inject rules via mode-questions-impact! and questions-impact-functions) suggest options ((LABEL EFFECT) ...) where LABEL is two or three words for a button; facts todos files whatsapp (\"JID NAME\") due client group chat; the same QUESTION again replaces its context; answers its id, and your chat is woken with the answer")
 (effects! '(write external spend))
 (public! 'questions-answer! "(questions-answer! ID TEXT) -- record the user's own answer to question ID and wake the chat that asked; only the user answers")
 (public! 'questions-answer-later! "(questions-answer-later! ID TEXT) -- like questions-answer!, but the question leaves the list now and its chat is woken in a task; it comes back when the chat cannot take the answer")
+(public! 'questions-sweep-low-impact! "(questions-sweep-low-impact!) -- auto-proceed any open low-impact question whose wait time has elapsed using its suggested action")
 (effects! '(write display external))
 (public! 'questions-visit! "(questions-visit! ID) -- open M-x questions with question ID's page")
+
+(when (boundp 'cron-define!)
+  (cron-define! "questions-auto" "* * * * *" 'call 'questions-sweep-low-impact! 'save #f))
+(when (boundp 'debounce!)
+  (debounce! 'questions-auto-boot 5000 (lambda (_) (questions-sweep-low-impact!)) #f))
+(for-each (lambda (b)
+            (when (and (buffer-exists? b) (boundp 'chat-buffer?) (chat-buffer? b))
+              (questions--sync-impact-prompt! b)))
+          (buffer-list))
 
 (provide 'questions)

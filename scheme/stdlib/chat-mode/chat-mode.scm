@@ -803,10 +803,13 @@
 
 ;; the chat's source modes, set up on CHAT; answers the modes that took part
 (define (chat-take-modes! chat src)
-  (let ((facets (filter (lambda (m) (mode-get m 'chat-setup)) (chat-source-modes src))))
+  (let* ((modes (chat-source-modes src))
+         (facets (filter (lambda (m) (mode-get m 'chat-setup)) modes)))
+    (buffer-set-local! chat 'chat-source-modes modes)
     (buffer-set-local! chat 'chat-facets facets)
     (prompt-part-set! chat "chat-source" (chat-source-prompt src))
     (for-each (lambda (m) ((mode-get m 'chat-setup) chat src)) facets)
+    (run-hook-with-args 'chat-take-modes-hook chat src)
     facets))
 
 ;; a restored chat takes its source's modes again
@@ -2125,7 +2128,7 @@ the chat."
     workspace-isolation-choice project-defaults-inherited
     ;; the chat's links (buffer-relations.scm): the document it works;
     ;; its inline link is runtime, and chat-clear-runtime! drops it
-    relations
+    relations chat-source-modes
     ;; the group whose group-on-chat hooks this chat already ran: a chat takes them
     ;; once, so the mark has to outlive a restart
     group-config-loaded))

@@ -48,7 +48,21 @@ defmodule Compos.Core.Agent.ACPHub do
         case GenServer.start(__MODULE__, {key, cmd, opts}, name: name) do
           {:ok, pid} -> pid
           {:error, {:already_started, pid}} -> pid
-          {:error, reason} -> raise "agent adapter #{cmd} did not start: #{inspect(reason)}"
+
+          {:error, reason} ->
+            # the launcher already says the human thing when the program is
+            # missing: its name, what installs it, and where compos looked.
+            # A start crash keeps the wrapper.
+            text =
+              reason
+              |> to_string()
+              |> String.replace("\"", "")
+
+            if String.contains?(text, "agent program not found") do
+              raise text
+            else
+              raise "agent adapter #{cmd} did not start: #{text}"
+            end
         end
 
       pid ->

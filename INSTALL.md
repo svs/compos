@@ -120,7 +120,7 @@ Check: `(package-installed)` names every package the person accepted. They can a
 
 ## 9. Hand over to the person
 
-Tell the person to run `M-x setup`. Step one shows the connector cards; the choice from step 4 is marked. Step two opens `M-x onboarding`: a guide chat beside a stage window. Setup also sets the window layout to `columns`.
+Tell the person to run `M-x setup`. Step one shows the connector cards; the choice from step 4 is marked. Step two opens `M-x onboarding`: the welcome page, the first minute. Setup also sets the window layout to `columns`.
 
 ## 10. Optional
 

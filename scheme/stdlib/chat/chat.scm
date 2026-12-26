@@ -1960,9 +1960,12 @@
   (let ((text (if (string? err) err (format "~a" err))))
     (when (buffer-known? buf)
       (buffer-set-local! buf 'chat-summary-error text))
-    (unless (equal? text *chat-summary-last-error*)
-      (set! *chat-summary-last-error* text)
-      (message (string-append "chat summary failed: " text) 'error))))
+    ;; a fresh home has no key yet: the summary waits for one, and that is
+    ;; not an error the first minute should shout about
+    (unless (re-match "no api key provided" text)
+      (unless (equal? text *chat-summary-last-error*)
+        (set! *chat-summary-last-error* text)
+        (message (string-append "chat summary failed: " text) 'error)))))
 
 (define (chat-summary-refresh! buf &optional force?)
   (when (buffer-known? buf)

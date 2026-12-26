@@ -36,7 +36,7 @@
                (theme (face-attribute (if mono? 'mono 'serif) 'family)))
           (if (and (string? theme) (> (string-length theme) 0))
               theme
-              (if mono? "'IBM Plex Mono',ui-monospace,Menlo,monospace" "Spectral,Georgia,serif"))))))
+              (if mono? "'DejaVu Sans Mono',ui-monospace,Menlo,monospace" "'Inter',Georgia,sans-serif"))))))
 
 (define (preview--refresh-family! . _)
   (set-face-attribute! 'preview 'family (preview--face-family preview-font-family)))

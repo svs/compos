@@ -77,7 +77,8 @@
                 (check-false! (equal? fg "#26356b")
                               (string-append theme " does not wear paper's navy on " (symbol->string face))))))
           '(org-level-1 org-level-2 org-level-3 org-level-4)))
-      '("paper" "compos" "paper-night" "compos-dark" "catppuccin-mocha" "tokyo-night"
+      '("paper" "compos" "paper-night" "compos-dark" "graphite" "graphite-light"
+        "catppuccin-mocha" "tokyo-night"
         "zenburn" "ascii" "crt" "paperized" "brut" "maharaja"))
     (theme-test-restore!)))
 
@@ -186,8 +187,21 @@
                        (string-append theme ": a search match is not a selection"))))
       ;; brut is light, and the same rule holds: a row under point that
       ;; does not stand off the sheet is a row you cannot find
-      '("compos" "paper-night" "compos-dark" "beginner" "catppuccin-mocha" "tokyo-night"
+      '("compos" "paper-night" "compos-dark" "graphite" "graphite-light" "beginner"
+        "catppuccin-mocha" "tokyo-night"
         "zenburn" "ascii" "crt" "brut" "maharaja"))
+    (theme-test-restore!)))
+
+(deftest 'the-default-family-is-graphite
+  "a fresh home boots graphite, and light-theme and dark-theme move inside the pair"
+  (lambda ()
+    (check-equal! (theme-variant "graphite" #f) "graphite-light" "the light variant of graphite")
+    (check-equal! (theme-variant "graphite-light" #t) "graphite" "the dark variant of graphite-light")
+    (check-equal! (theme-variant #f #t) "graphite" "a theme with no name answers the dark default")
+    (load-theme "graphite")
+    (check-true! (theme-dark?) "graphite is a dark theme")
+    (load-theme "graphite-light")
+    (check-false! (theme-dark?) "graphite-light is a light theme")
     (theme-test-restore!)))
 
 ;; a theme may carry a stylesheet as well as a palette. It goes on under
@@ -253,6 +267,7 @@
                              (theme-test-face-attr face 'inherit))
                          (string-append theme " colours " (symbol->string face))))
           theme-test-ansi-faces))
-      '("paper" "compos" "paper-night" "compos-dark" "catppuccin-mocha" "tokyo-night"
+      '("paper" "compos" "paper-night" "compos-dark" "graphite" "graphite-light"
+        "catppuccin-mocha" "tokyo-night"
         "zenburn" "ascii" "crt" "paperized" "brut" "maharaja"))
     (theme-test-restore!)))

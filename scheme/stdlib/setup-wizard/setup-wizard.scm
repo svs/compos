@@ -1,9 +1,11 @@
 ;;; setup-wizard.scm --- first-run setup as a wizard: M-x setup.
 ;;;
-;;; The wizard is a block view with two steps. Step one chooses the model:
+;;; The wizard is a block view with five steps. A machine with no ready
+;;; connector opens on the start step: open a folder and edit, with no
+;;; model and no key. A machine that runs one opens on the model step:
 ;;; one card per connector, with a button that uses it, installs it, or
-;;; asks for a key. Step two starts the guide (onboarding.scm): a chat that
-;;; sees the screen and teaches one step at a time, beside a stage window.
+;;; asks for a key. The later steps choose the embedding service, the
+;;; decision model, and the browser extension.
 ;;;
 ;;; The step lives in a buffer local, so a restored wizard comes back on
 ;;; the step the user left. The mode setup draws the blocks from it.
@@ -89,12 +91,18 @@
 (define *setup-wizard-buffer* "*Setup*")
 
 (define *setup-wizard-steps*
-  '(("model" "Model") ("search" "Embeddings")
+  '(("start" "Start") ("model" "Model") ("search" "Embeddings")
     ("decide" "Decision") ("browser" "Browser")))
 
+;; The step a first run opens on: the model, when this machine already
+;; runs a connector; otherwise the start step, which teaches the work a
+;; user can do before any model is chosen.
+(define (setup-wizard--first-step)
+  (if (pair? (setup-inference-available)) "model" "start"))
+
 (define (setup-wizard-step buf)
-  (or (buffer-local-value 'setup-wizard-step buf) "model"))
-(public! 'setup-wizard-step "(setup-wizard-step BUF) -- the setup step BUF shows: model, search, decide or browser" 'system)
+  (or (buffer-local-value 'setup-wizard-step buf) "start"))
+(public! 'setup-wizard-step "(setup-wizard-step BUF) -- the setup step BUF shows: start, model, search, decide or browser" 'system)
 
 ;; The model cards: one card for each connector, with one button that
 ;; uses it, installs it, or asks for its key. ROW is (NAME KIND READY?
@@ -443,6 +451,25 @@
          (there (max 0 (min (- (length names) 1) (+ here delta)))))
     (list-ref names there)))
 
+(define (setup-wizard--start-blocks)
+  ;; the step a machine with no ready connector opens on: the work comes
+  ;; before the model, and no key is needed to do it
+  (append
+    (list (list 'tag "div" 'class "wizard-lede"
+                'text "You can work before any model is chosen. Open a folder, edit, save. The next step connects a model."))
+    (list (component 'wizard/choice
+            (list 'title "Open a folder and edit"
+                  'detail "C-x C-f opens a file or a folder. The files list beside this page. C-x C-s saves. C-g stops anything."
+                  'badge "no key needed" 'tone "plain"
+                  'actions (list (list "wizard:start-open" "Open a folder"))))
+          (component 'wizard/choice
+            (list 'title "Choose a model when you want one"
+                  'detail "A chat beside the work asks the model. The next step chooses it, and a hosted key is one paste."
+                  'badge "next step" 'tone "plain"
+                  'actions '())))
+    (list (component 'wizard/nav
+            (list 'next (list "wizard:next" "Choose a model ->" "n"))))))
+
 (define (setup-wizard-blocks buf)
   (let ((step (setup-wizard-step buf)))
     (list (list 'tag "div" 'class "wizard"
@@ -450,6 +477,7 @@
                 (cond ((equal? step "browser") (setup-wizard--browser-blocks))
                       ((equal? step "decide") (setup-wizard--decide-blocks buf))
                       ((equal? step "search") (setup-wizard--search-blocks))
+                      ((equal? step "start") (setup-wizard--start-blocks))
                       (else (setup-wizard--model-blocks)))))))
 
 (define (setup-wizard--put node key val)
@@ -557,7 +585,7 @@
       (setup-wizard-redraw! buf))))
 
 (mode-doc! "setup-wizard-mode"
-  "First-run setup in four steps. Step one chooses the model that new chats use: click a card's button to use, install, or add a key. Step two chooses the embedding service, OpenRouter or OpenAI, that lets apropos search by meaning. Step three sets up the decision model that decide asks: start laya or add a key, and t tests it. Step four connects the Chrome extension, and its button starts the tutorial. The steps are tabs: click one, or press left and right, to look over the steps; a tab chooses nothing. Up and down (or C-n, C-p, j, k) move the cursor over the rows of a step's table; RET runs the row's first action and 2 to 9 its others, as the row shows. n and p go to the next and the previous step, l starts the tutorial. Next asks for a model when none is chosen.")
+  "First-run setup in five steps. Step one is the start page a machine with no ready connector opens on: open a folder and edit, with no model and no key; a machine that already runs a connector starts on step two instead. Step two chooses the model that new chats use: click a card's button to use, install, or add a key. Step three chooses the embedding service, OpenRouter or OpenAI, that lets apropos search by meaning. Step four sets up the decision model that decide asks: start laya or add a key, and t tests it. Step five connects the Chrome extension, and its button starts the tutorial. The steps are tabs: click one, or press left and right, to look over the steps; a tab chooses nothing. Up and down (or C-n, C-p, j, k) move the cursor over the rows of a step's table; RET runs the row's first action and 2 to 9 its others, as the row shows. n and p go to the next and the previous step, l starts the tutorial. Next asks for a model when none is chosen.")
 
 ;;; --- actions -------------------------------------------------------------------
 
@@ -928,6 +956,7 @@
                (setup-wizard-redraw-open!)))))
      #t)
     ((equal? id "wizard:learn") (setup-open-learning-space!) #t)
+    ((equal? id "wizard:start-open") (run-command "find-file") #t)
     ((equal? id "wizard:connectors") (run-command "setup-wizard-connectors") #t)
     ((equal? id "wizard:rescan") (when (featurep 'laya) (laya-rescan!)) (setup-wizard--ollama-check!) (setup-wizard-redraw! buf) (message "Setup: scanned again") #t)
     (else (setup-model-card-click! buf id))))
@@ -951,7 +980,8 @@
 
 (define (setup-wizard! &optional step)
   (setup-choose-columns!)
-  (let ((buf *setup-wizard-buffer*))
+  (let* ((buf *setup-wizard-buffer*)
+         (step (or step (setup-wizard--first-step))))
     (unless (buffer-exists? buf)
       (buffer-create buf)
       (buffer-append! buf "Setup\n"))
@@ -972,8 +1002,108 @@
   (let ((chosen (setup-chosen-connector)))
     (and chosen (member chosen (setup-inference-available)) #t)))
 
+(define (setup--window-shows-chat? w)
+  "W is a window id or one window-list entry, whose car is the id.
+   WINDOW-LIST answers entries as (id buffer); WINDOW-BUFFER wants the id."
+  (let ((b (window-buffer (if (pair? w) (car w) w))))
+    (and (string? b) (string-prefix? "*chat:" b))))
+
+(define *setup-rooms-making* #f)
+
+(define (setup--start-layout!)
+  "The welcome in the wide pane, a chat in the narrow one: the layouts menu's
+   two-pane (2/3 + 1/3). A chat is opened only when none shows."
+  (run-command "window-layout-two-pane")
+  (unless (any setup--window-shows-chat? (window-list))
+    (run-command "other-window")
+    (run-command "chat-new")
+    (run-command "other-window")))
+
+(define (setup-start-room!)
+  "The Start room: the page on the left, a chat in the narrow pane on the right.
+   The layout is two-chat, which the layouts menu already ships. On a home without
+   its rooms yet, the rooms are made first and the layout is laid after the way back,
+   because a group restores the layout it had when it was left."
+  (if (setup-rooms-needed?)
+      (setup-rooms!)
+      (setup--start-layout!)))
+
+(define (setup-rooms-marker-path)
+  (string-append (compos-state-dir) "/rooms-made"))
+
+(define (setup-rooms-needed?)
+  (not (file-exists? (setup-rooms-marker-path))))
+
+(define (setup-mark-rooms-made!)
+  (write-file! (setup-rooms-marker-path) "1\n"))
+
+;; A room is a saved group with a layout, Blender's workspaces on compos
+;; groups. The Start room is the group the welcome opened in. Media and
+;; Mail wait for their modes and are not made here.
+(define setup-rooms
+  '(("Write" . halves)
+    ("Code" . columns)
+    ("Review" . two-pane)
+    ("Agents" . two-chat)))
+
+(define (setup-rooms-missing)
+  (filter (lambda (room) (not (member (car room) (group-names-all)))) setup-rooms))
+
+(define (setup--name-the-start-group! start)
+  "The group the welcome opened in becomes Start; its id is returned.
+   START is an id or a name. The welcome joins the group, so the room
+   keeps its page through a switch."
+  (let* ((id (and start (not (pseudo-group-id? start)) (group-resolve-id start)))
+         (name (and id (group-name id))))
+    (cond ((not name) #f)
+          ((member "Start" (group-names-all)) id)
+          (else
+            (group-rename! id "Start")
+            (when (buffer-exists? "welcome")
+              (buffer-add-group! "welcome" (group-resolve-id "Start")))
+            (group-resolve-id "Start")))))
+
+(define (setup--make-missing-rooms!)
+  "Each room is created with its layout in its record: a frame command would land
+   on whichever group the frame is in when it runs, which is not always the new room."
+  (for-each
+    (lambda (room)
+      (unless (member (car room) (group-names-all))
+        (group-create-and-enter! (car room) '() (cdr room))))
+    (setup-rooms-missing)))
+
+(define (setup--start-group-id)
+  "The group the welcome's chat pane belongs to. FRAME-GROUP answers #f
+   while this runs: the frame-local current-group is not recalculated in
+   the same synchronous run, so the group is read from the chat window.
+   A window-list entry is (id buffer); WINDOW-BUFFER wants the id."
+  (let loop ((ws (window-list)))
+    (cond ((null? ws) #f)
+          ((setup--window-shows-chat? (car ws))
+           (let ((id (chat-group-id (window-buffer (car (car ws))))))
+             (and id (group-resolve-id id))))
+          (else (loop (cdr ws))))))
+
+(define (setup-rooms!)
+  "Once per home: name the current group Start and make the other rooms, each with its layout.
+   The Start layout is laid first, so a chat exists when the group is read from its window.
+   Entering an empty room can show this frame's home page again, so the making
+   is guarded, and the way back is by the Start group's record."
+  (when (and (setup-rooms-needed?) (not *setup-rooms-making*))
+    (set! *setup-rooms-making* #t)
+    (setup--start-layout!)
+    (let* ((start (setup--start-group-id))
+           (start-id (and start (setup--name-the-start-group! start))))
+      (when start-id (group-layout-save! start-id))
+      (setup--make-missing-rooms!)
+      (when start-id (switch-to-group! start-id))
+      (setup-mark-rooms-made!)
+      (set! *setup-rooms-making* #f)
+      (setup--start-layout!)
+      (when start-id (group-layout-save! start-id)))))
+
 (define (setup-welcome-here!)
-  (let ((buf *setup-buffer*))
+  (let ((buf "welcome"))
     (buffer-create buf)
     (buffer-set-read-only! buf #f)
     (setup--document-set! buf (setup-welcome-document))
@@ -982,6 +1112,7 @@
     (with-current-buffer buf (lambda () (set-mode! "help-mode")))
     (unless (minor-mode-on? buf "preview-mode")
       (enable-minor-mode! buf "preview-mode"))
+    (setup-start-room!)
     buf))
 
 ;; The page a frame shows when it has nothing else: no group is left.
@@ -989,7 +1120,7 @@
 (define (compos-home!)
   (if (setup-complete?)
       (setup-welcome-here!)
-      (setup-wizard! "model")))
+      (setup-wizard!)))
 
 ;; Start the onboarding over: the connector choice and the welcome marker
 ;; go, and the home page is the wizard again. Keys in secrets.scm stay:
@@ -1004,7 +1135,7 @@
     (delete-file-path! (setup-welcome-marker-path) #t))
   (setup-apply-default-connector!)
   (when (buffer-exists? *setup-wizard-buffer*)
-    (buffer-set-local! *setup-wizard-buffer* 'setup-wizard-step "model"))
+    (buffer-set-local! *setup-wizard-buffer* 'setup-wizard-step (setup-wizard--first-step)))
   (compos-home!)
   (message "Setup: reset. Choose a model to start again"))
 
@@ -1015,7 +1146,7 @@
   (lambda () (compos-home!)))
 
 (define-command "setup" "Set up Compos: choose a model and a search model, then learn with the guide"
-  (lambda () (setup-wizard! "model")))
+  (lambda () (setup-wizard!)))
 
 ;; The inference step is the wizard's first page: the scan as cards with
 ;; buttons, not a document to read.

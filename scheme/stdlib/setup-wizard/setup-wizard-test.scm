@@ -94,8 +94,19 @@
       (setup-reset!)
       (check-equal! setup-default-connector "" "the choice is gone")
       (check-equal! (current-buffer) *setup-wizard-buffer* "the wizard shows")
-      (check-equal! (setup-wizard-step *setup-wizard-buffer*) "model" "on its first step")
+      (check-equal! (setup-wizard-step *setup-wizard-buffer*) (setup-wizard--first-step)
+                    "on the first step this machine opens on")
       (customize-save! 'setup-default-connector saved))))
+
+(deftest 'the-wizard-opens-on-the-start-step-without-a-connector
+  "the model step leads only when a connector is ready; otherwise the start step does"
+  (lambda ()
+    (with-stub 'setup-inference-available (lambda () '())
+      (lambda ()
+        (check-equal! (setup-wizard--first-step) "start" "no connector: the start step")))
+    (with-stub 'setup-inference-available (lambda () '("zz-connector"))
+      (lambda ()
+        (check-equal! (setup-wizard--first-step) "model" "a connector: the model step")))))
 
 (deftest 'setup-chooses-the-columns-layout
   "opening the wizard puts the frame in the columns layout"
@@ -121,5 +132,57 @@
       (split-window! 'h 0.5)
       (desktop-clear--finish '() (list buf))
       (check-equal! (length (window-list)) 1 "one window")
-      (check-true! (member (current-buffer) (list *setup-wizard-buffer* *setup-buffer*))
+      (check-true! (member (current-buffer) (list *setup-wizard-buffer* "welcome" *setup-buffer*))
                    "the home page"))))
+
+(deftest 'the-start-room-lays-the-welcome-out-with-a-chat-beside-it
+  "the wide pane and a narrow one, with a chat open in the narrow pane.
+   The layout name is not checked here: in a test home the chat can land in
+   another group than the frame's, so the frame's own layout name says nothing
+   about the room. A fresh boot on a daemon is the proof for the name."
+  (lambda ()
+    (let ((making *setup-rooms-making*) (saved (current-buffer)))
+      (set! *setup-rooms-making* #t)
+      (setup--start-layout!)
+      (set! *setup-rooms-making* making)
+      (check-equal! (length (window-list)) 2 "two panes")
+      (check-true! (any setup--window-shows-chat? (window-list)) "a chat shows")
+      (switch-to-buffer! saved)
+      (unless (equal? saved "welcome")
+        (with-current-buffer saved (lambda () (run-command "window-layout-single")))))))
+
+
+(deftest 'the-rooms-are-saved-groups-with-their-layouts
+  "four rooms beside Start, each a group with its layout, and none made twice"
+  (lambda ()
+    (check-equal! (map car setup-rooms) '("Write" "Code" "Review" "Agents") "the rooms")
+    (setup--make-missing-rooms!)
+    (check-equal! (length (setup-rooms-missing)) 0 "every room exists now")
+    (for-each
+      (lambda (room)
+        (check-true! (member (car room) (group-names-all)) (string-append (car room) " is a group"))
+        (check-true! (pair? (group-layout (car room))) (string-append (car room) " carries a layout")))
+      setup-rooms)))
+
+(deftest 'the-rooms-are-made-once-per-home
+  "the marker in the state dir stops a second making"
+  (lambda ()
+    (let ((had (file-exists? (setup-rooms-marker-path))))
+      (when had (delete-file-path! (setup-rooms-marker-path) #t))
+      (check-true! (setup-rooms-needed?) "an unmarked home needs its rooms")
+      (setup-mark-rooms-made!)
+      (check-false! (setup-rooms-needed?) "the marker stops a second making")
+      (delete-file-path! (setup-rooms-marker-path) #t)
+      (when had (setup-mark-rooms-made!)))))
+
+(deftest 'the-first-minute-hides-the-menu-titles-and-shows-the-rooms
+  "the menu titles rest hidden until SPC arms the bar; the rooms show as tabs"
+  (lambda ()
+    (check-false! menubar-visible "the menu titles rest hidden")
+    (check-true! group-tabs-visible "the rooms show as tabs")))
+
+(deftest 'the-command-the-docs-name-opens-the-welcome
+  "M-x onboarding is on the catalog again: it opens the welcome page"
+  (lambda ()
+    (run-command "onboarding")
+    (check-true! (buffer-known? "welcome") "the welcome page opened")))

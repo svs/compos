@@ -316,16 +316,25 @@
             ((connector-model-id (car cs) m) (car cs))
             (else (loop (cdr cs)))))))
 
+;; The connector new chats use: the one the person chose in setup when it
+;; has the model, then the mode default. Stock hard-coded codex-app-server
+;; here, so a fresh home that chose the hosted model still rode an adapter
+;; it had never installed.
+(define (llm-connector-default)
+  (let ((chosen (and (boundp (quote setup-chosen-connector)) (setup-chosen-connector))))
+    (or (and (string? chosen) chosen) *llm-mode-connector*)))
+
 ;; The model names the lane. A model the default connector does not have must
 ;; reach the connector that does: Codex answers a model id it does not know
 ;; with a 400 on the first send, so a buffer holding an API model id — the
 ;; editor's own default model is one — got no answer and no reason for it.
 (define (llm-connector-for-model m)
-  (cond ((not (boundp (quote connector-models))) *llm-mode-connector*)
-        ((not m) *llm-mode-connector*)
-        ((connector-model-id *llm-mode-connector* m) *llm-mode-connector*)
-        ((llm--connector-owning m))
-        (else "api")))
+  (let ((d (llm-connector-default)))
+    (cond ((not (boundp (quote connector-models))) d)
+          ((not m) d)
+          ((connector-model-id d m) d)
+          ((llm--connector-owning m))
+          (else "api"))))
 
 (define (buffer-llm-connector buf)
   (or (buffer-local-value 'llm-connector buf)

@@ -254,7 +254,7 @@ You can also customize directly:
 | `C-h t` | Open or resume the interactive tutorial |
 | `C-h ?` | List all help commands |
 | `M-?` | Contextual help for the thing at point and current buffer |
-| `M-x onboarding` | Start a guided one-step-at-a-time chat beside a practice window |
+| `M-x onboarding` | Open the welcome page: open a folder, open its chat, ask |
 
 For per-mode keymaps and workflows across compos's main packages, see [docs/modes/README.md](docs/modes/README.md).
 

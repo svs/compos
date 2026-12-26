@@ -2566,6 +2566,543 @@ c-list.semantic-list { padding: 0 4px; }
 (define-theme-skin! "emacs" emacs-theme-skin)
 (define-theme-skin! "emacs-dark" emacs-theme-skin))
 
+;;; --- symbolics: the Lisp Machine workstation --------------------------------
+;;; Pure white panes, jet black ink, zero rounded corners, and crisp solid
+;;; rules. Active tabs and the bottom command-processor strip invert to white
+;;; on black. Serif titles sit above monospace body and boxed status controls,
+;;; with colour spent sparingly on status dots, links, and diffs.
+
+(define-theme "symbolics"
+  (list
+    ;; syntax: printed ink differentiated by weight, slant, and quiet tones
+    (list 'ts-keyword 'fg "#000000" 'weight "700")
+    (list 'ts-function 'fg "#000000" 'weight "600")
+    (list 'ts-string 'fg "#2b4c32")
+    (list 'ts-comment 'fg "#595959" 'style "italic")
+    (list 'ts-number 'fg "#1a3a6b")
+    (list 'ts-constant 'fg "#1a3a6b" 'weight "600")
+    (list 'ts-type 'fg "#000000" 'weight "600" 'style "italic")
+    (list 'ts-module 'fg "#1a3a6b" 'weight "600")
+    (list 'ts-operator 'fg "#000000")
+    (list 'ts-punctuation 'fg "#404040")
+    (list 'ts-tag 'fg "#000000" 'weight "700")
+    (list 'ts-attribute 'fg "#404040" 'style "italic")
+    (list 'ts-variable 'fg "#000000")
+    (list 'ts-property 'fg "#262626")
+    (list 'ts-escape 'fg "#8a2c20" 'weight "600")
+    ;; pure white sheet, pure black ink and rules
+    (list 'default 'bg "#ffffff" 'fg "#000000")
+    (list 'window 'bg "#ffffff")
+    (list 'paper 'bg "#ffffff")
+    (list 'window-inactive 'bg "#ffffff")
+    (list 'body 'fg "#000000")
+    (list 'border 'bg "#000000")
+    (list 'border-soft 'bg "#808080")
+    (list 'modeline 'bg "#ffffff" 'fg "#4d4d4d")
+    (list 'modeline-active 'bg "#ffffff" 'fg "#000000")
+    (list 'header-line 'bg "#ffffff" 'fg "#4d4d4d")
+    (list 'header-line-active 'bg "#ffffff" 'fg "#000000")
+    (list 'cursor 'bg "#000000")
+    ;; neutral monochrome row and selection highlights, steel-blue matches
+    (list 'hl-line 'bg "#e4e4e4")
+    (list 'region 'bg "#c8c8c8")
+    (list 'select 'bg "#cfe0f5")
+    (list 'linenum 'fg "#767676")
+    (list 'accent 'fg "#1a3a6b")
+    (list 'minibuffer-prompt 'fg "#000000" 'weight "700")
+    (list 'link 'fg "#1a3a6b" 'decoration "underline")
+    (list 'llm-response 'fg "#000000")
+    (list 'llm-prompt 'fg "#000000" 'weight "600")
+    (list 'agent-you 'bg "#f5f5f5" 'fg "#000000")
+    (list 'agent-code 'bg "#f7f7f7")
+    (list 'agent-card 'border "#000000")
+    (list 'diff-block 'fg "#000000" 'weight "600")
+    (list 'diff-block-source 'fg "#595959")
+    (list 'dim 'fg "#555555")
+    (list 'faint 'fg "#767676")
+    (list 'warn 'fg "#8a5000" 'weight "700")
+    (list 'ok 'fg "#1a6b2e" 'weight "700")
+    (list 'alert 'fg "#a82020" 'weight "700")
+    (list 'org-level-1 'fg "#000000" 'weight "700")
+    (list 'org-level-2 'fg "#1a3a6b" 'weight "700")
+    (list 'org-level-3 'fg "#2b4c32" 'weight "600")
+    (list 'org-level-4 'fg "#595959" 'weight "600" 'style "italic")
+    (list 'group-color-1 'fg "#000000")
+    (list 'group-color-2 'fg "#1a3a6b")
+    (list 'group-color-3 'fg "#1a6b2e")
+    (list 'group-color-4 'fg "#8f3f2a")
+    (list 'group-color-5 'fg "#5b2c6f")
+    (list 'group-color-6 'fg "#1f5c66")
+    (list 'org-todo 'fg "#a82020" 'weight "700")
+    (list 'org-done 'fg "#1a6b2e" 'decoration "line-through")
+    (list 'org-priority 'fg "#000000" 'weight "700")
+    (list 'org-date 'fg "#1a3a6b" 'decoration "underline")
+    (list 'org-tag 'fg "#000000" 'weight "600")
+    (list 'org-checkbox 'fg "#000000" 'weight "700")
+    (list 'org-cookie 'fg "#555555" 'weight "600")
+    (list 'org-meta 'fg "#595959")
+    (list 'fold-marker 'fg "#595959" 'weight "600")
+    (list 'nm-date 'fg "#555555")
+    (list 'nm-author 'fg "#000000" 'weight "600")
+    (list 'nm-tags 'fg "#1a6b2e")
+    (list 'nm-subject 'fg "#000000")
+    (list 'nm-marked 'fg "#a82020" 'weight "700")
+    (list 'nm-hdr 'fg "#000000" 'weight "700")
+    (list 'nm-sep 'fg "#595959")
+    (list 'diff-file 'fg "#000000" 'bg "#e4e4e4" 'weight "700")
+    (list 'diff-hunk 'fg "#1a3a6b" 'bg "#f2f2f2" 'weight "600")
+    (list 'diff-add 'fg "#0d4a1d" 'bg "#e6f4ea")
+    (list 'diff-del 'fg "#7a1616" 'bg "#fae6e6")
+    (list 'diff-add-word 'bg "#b7e4c4")
+    (list 'diff-del-word 'bg "#f2b8b8")
+    (list 'code-scope 'bg "#f2f2f2")
+    (list 'sans 'inherit 'mono)
+    (list 'chat 'family "var(--font-mono)")
+    (list 'chrome 'gap "0" 'radius "0" 'border "0"
+          'shadow "none" 'shadow-deep "none")))
+
+(define-theme-from "symbolics-dark" "symbolics"
+  (list
+    ;; syntax: crisp monochrome phosphor ink differentiated by weight, slant, and quiet tones
+    (list 'ts-keyword 'fg "#ffffff" 'weight "700")
+    (list 'ts-function 'fg "#f0f0f0" 'weight "600")
+    (list 'ts-string 'fg "#8fc79c")
+    (list 'ts-comment 'fg "#9a9a9a" 'style "italic")
+    (list 'ts-number 'fg "#8cb8f0")
+    (list 'ts-constant 'fg "#8cb8f0" 'weight "600")
+    (list 'ts-type 'fg "#f0f0f0" 'weight "600" 'style "italic")
+    (list 'ts-module 'fg "#8cb8f0" 'weight "600")
+    (list 'ts-operator 'fg "#f0f0f0")
+    (list 'ts-punctuation 'fg "#b8b8b8")
+    (list 'ts-tag 'fg "#ffffff" 'weight "700")
+    (list 'ts-attribute 'fg "#b8b8b8" 'style "italic")
+    (list 'ts-variable 'fg "#f0f0f0")
+    (list 'ts-property 'fg "#d8d8d8")
+    (list 'ts-escape 'fg "#e88a7d" 'weight "600")
+    ;; reverse-video workstation ground, near-white ink and crisp rules
+    (list 'default 'bg "#0a0a0a" 'fg "#f0f0f0")
+    (list 'window 'bg "#0a0a0a")
+    (list 'paper 'bg "#0a0a0a")
+    (list 'window-inactive 'bg "#0a0a0a")
+    (list 'body 'fg "#f0f0f0")
+    (list 'border 'bg "#d8d8d8")
+    (list 'border-soft 'bg "#6e6e6e")
+    (list 'modeline 'bg "#0a0a0a" 'fg "#a6a6a6")
+    (list 'modeline-active 'bg "#0a0a0a" 'fg "#f0f0f0")
+    (list 'header-line 'bg "#0a0a0a" 'fg "#a6a6a6")
+    (list 'header-line-active 'bg "#0a0a0a" 'fg "#f0f0f0")
+    (list 'cursor 'bg "#f0f0f0")
+    ;; neutral monochrome row and selection highlights, steel-blue matches
+    (list 'hl-line 'bg "#282828")
+    (list 'region 'bg "#404040")
+    (list 'select 'bg "#223b5e")
+    (list 'linenum 'fg "#7a7a7a")
+    (list 'accent 'fg "#8cb8f0")
+    (list 'minibuffer-prompt 'fg "#f0f0f0" 'weight "700")
+    (list 'link 'fg "#8cb8f0" 'decoration "underline")
+    (list 'llm-response 'fg "#f0f0f0")
+    (list 'llm-prompt 'fg "#ffffff" 'weight "600")
+    (list 'agent-you 'bg "#161616" 'fg "#f0f0f0")
+    (list 'agent-code 'bg "#141414")
+    (list 'agent-card 'border "#d8d8d8")
+    (list 'diff-block 'fg "#f0f0f0" 'weight "600")
+    (list 'diff-block-source 'fg "#9a9a9a")
+    (list 'dim 'fg "#a6a6a6")
+    (list 'faint 'fg "#858585")
+    (list 'warn 'fg "#e8a848" 'weight "700")
+    (list 'ok 'fg "#6fd188" 'weight "700")
+    (list 'alert 'fg "#f07070" 'weight "700")
+    (list 'org-level-1 'fg "#ffffff" 'weight "700")
+    (list 'org-level-2 'fg "#8cb8f0" 'weight "700")
+    (list 'org-level-3 'fg "#8fc79c" 'weight "600")
+    (list 'org-level-4 'fg "#a6a6a6" 'weight "600" 'style "italic")
+    (list 'group-color-1 'fg "#f0f0f0")
+    (list 'group-color-2 'fg "#8cb8f0")
+    (list 'group-color-3 'fg "#6fd188")
+    (list 'group-color-4 'fg "#e89878")
+    (list 'group-color-5 'fg "#c79ce8")
+    (list 'group-color-6 'fg "#7acbd4")
+    (list 'org-todo 'fg "#f07070" 'weight "700")
+    (list 'org-done 'fg "#6fd188" 'decoration "line-through")
+    (list 'org-priority 'fg "#ffffff" 'weight "700")
+    (list 'org-date 'fg "#8cb8f0" 'decoration "underline")
+    (list 'org-tag 'fg "#f0f0f0" 'weight "600")
+    (list 'org-checkbox 'fg "#ffffff" 'weight "700")
+    (list 'org-cookie 'fg "#a6a6a6" 'weight "600")
+    (list 'org-meta 'fg "#9a9a9a")
+    (list 'fold-marker 'fg "#9a9a9a" 'weight "600")
+    (list 'nm-date 'fg "#a6a6a6")
+    (list 'nm-author 'fg "#ffffff" 'weight "600")
+    (list 'nm-tags 'fg "#6fd188")
+    (list 'nm-subject 'fg "#f0f0f0")
+    (list 'nm-marked 'fg "#f07070" 'weight "700")
+    (list 'nm-hdr 'fg "#ffffff" 'weight "700")
+    (list 'nm-sep 'fg "#9a9a9a")
+    (list 'diff-file 'fg "#ffffff" 'bg "#282828" 'weight "700")
+    (list 'diff-hunk 'fg "#8cb8f0" 'bg "#181d26" 'weight "600")
+    (list 'diff-add 'fg "#9be3ae" 'bg "#122617")
+    (list 'diff-del 'fg "#f59d9d" 'bg "#2d1414")
+    (list 'diff-add-word 'bg "#1f4f2b")
+    (list 'diff-del-word 'bg "#5c2020")
+    (list 'code-scope 'bg "#161616")
+    (list 'chat 'family "var(--font-mono)")))
+
+(begin
+;; one form, so a hot reload that changes the CSS also installs it
+(define symbolics-theme-skin "
+/* UI controls and lists draw in mono; titles keep Spectral serif */
+:root:root {
+  --sans-family: var(--mono-family);
+  --font-sans: var(--font-mono);
+}
+
+/* panes touch along crisp solid black dividers, with no shadows or corners */
+.windows {
+  padding: 0;
+  background: var(--window-bg);
+  border: 2px solid var(--border-bg);
+}
+.split { gap: 0; }
+.split.h > .split-child + .split-child { border-left: 2px solid var(--border-bg); }
+.split.v > .split-child + .split-child { border-top: 2px solid var(--border-bg); }
+.window, .window.inactive, .window.active,
+.window.active:has(> .dash-top .dash-state-focus),
+.window.active:has(> .dash-top .dash-state-editing) {
+  border: 0; border-radius: 0; box-shadow: none; outline: 0;
+  --surface-pane: var(--window-bg);
+  --surface-chrome: var(--window-bg);
+  --surface-sunken: var(--window-bg);
+  --surface-raised: var(--window-bg);
+  --surface-select: var(--hl-line-bg);
+  --edge: var(--border-bg);
+  --edge-soft: var(--border-soft-bg);
+  background: var(--window-bg);
+}
+/* inactive panes stay crisp black ink on white, never washed out */
+.window.inactive {
+  --text-strong: var(--default-fg);
+  --text-body: var(--default-fg);
+  --text-soft: var(--dim-fg);
+  --accent: var(--accent-fg);
+}
+
+/* frame bar: white strip with a heavy bottom rule and boxed tabs */
+.echo-bar {
+  background: var(--window-bg);
+  color: var(--default-fg);
+  border-bottom: 2px solid var(--border-bg);
+  --text-faint: var(--default-fg);
+  --text-dim: var(--dim-fg);
+}
+.ml-tabs { gap: 4px; }
+.ml-tab {
+  border: 1px solid var(--border-bg);
+  background: var(--window-bg);
+  color: var(--default-fg);
+  padding: 2px 9px;
+  text-transform: none;
+  letter-spacing: 0;
+  font-weight: 500;
+}
+.ml-tab:hover { background: var(--hl-line-bg); color: var(--default-fg); }
+.ml-tab-on, .ml-tab-on:hover {
+  background: var(--default-fg);
+  color: var(--window-bg);
+  border-color: var(--default-fg);
+  font-weight: 600;
+}
+
+/* pane headers: serif italic titles over a crisp rule; thick rule on active */
+c-headerline, .dash-persistent, .window.active c-headerline.dash-persistent,
+.buffer-header, .dash-top {
+  background: var(--window-bg);
+  color: var(--default-fg);
+  border-top: 0; border-bottom: 0; box-shadow: none;
+  --dash-ink: var(--default-fg);
+}
+c-headerline, c-headerline.dash-persistent {
+  border-bottom: 1px solid var(--border-bg);
+}
+.window.inactive c-headerline, .window.inactive c-headerline.dash-persistent {
+  color: var(--dim-fg);
+  --dash-ink: var(--dim-fg);
+}
+.window.active c-headerline, .window.active c-headerline.dash-persistent {
+  border-top: 3px solid var(--border-bg);
+  border-bottom: 2px solid var(--border-bg);
+  color: var(--default-fg);
+  --dash-ink: var(--default-fg);
+}
+.dash-persistent .dseg-chat-title .dseg-v {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.dash-persistent .dseg-chat-title.dseg-title-mono .dseg-v {
+  font-family: var(--font-mono);
+  font-style: normal;
+  font-weight: 700;
+}
+.dash-persistent .dseg-chat-title::after {
+  border-radius: 0;
+  border: 1px solid var(--border-bg);
+  background: var(--window-bg);
+  color: var(--default-fg);
+}
+.buffer-header {
+  border-bottom: 1px solid var(--border-bg);
+  font-weight: 700;
+  letter-spacing: 0;
+}
+
+/* view tabs: white boxes with 1px black frame; active tab inverts to black */
+.c-tabs { gap: 4px; border-bottom: 1px solid var(--border-bg); }
+.c-tab {
+  border: 1px solid var(--border-bg);
+  background: var(--window-bg);
+  color: var(--default-fg);
+  padding: 2px 9px;
+  border-radius: 0;
+  font-weight: 500;
+}
+.c-tab:hover { background: var(--hl-line-bg); color: var(--default-fg); }
+.c-tab-on, .c-tab-on:hover {
+  background: var(--default-fg);
+  color: var(--window-bg);
+  border-color: var(--default-fg);
+  font-weight: 600;
+}
+.c-tab-on .c-tab-key { color: var(--window-bg); }
+.c-tab .c-badge {
+  border-radius: 0;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+}
+.dseg-tabs .c-tab {
+  border: 1px solid var(--border-bg);
+  padding: 1px 7px;
+}
+
+/* mode line: white bar ruled off the pane, with boxed status fields */
+.modeline, .window.active .modeline {
+  padding: 3px 8px;
+  gap: 8px;
+  background: var(--window-bg);
+  color: var(--default-fg);
+  border-top: 1px solid var(--border-bg);
+  letter-spacing: 0;
+}
+.window.inactive .modeline { color: var(--dim-fg); }
+.window.active .modeline {
+  border-top: 2px solid var(--border-bg);
+  color: var(--default-fg);
+}
+.modeline *, .window.active .modeline * { color: inherit; opacity: 1; }
+.modeline .ml-dot { background: currentColor; }
+.modeline .ml-dot.modified { background: var(--warn-fg); }
+.modeline .ml-pos, .modeline .ml-mode, .modeline .ml-fact {
+  border: 1px solid currentColor;
+  padding: 0 5px;
+  line-height: 1.4;
+}
+.window.active .modeline .ml-mode {
+  background: var(--default-fg);
+  color: var(--window-bg);
+  border-color: var(--default-fg);
+  font-weight: 600;
+}
+
+/* echo area: the Genera inverted command-processor bar */
+.echo-area {
+  background: var(--default-fg);
+  color: var(--window-bg);
+  border-top: 2px solid var(--border-bg);
+  border-bottom: 1px solid var(--border-bg);
+  --text-strong: var(--window-bg);
+  --text-body: var(--window-bg);
+  --text-faint: color-mix(in srgb, var(--window-bg) 82%, var(--default-fg));
+  --text-dim: color-mix(in srgb, var(--window-bg) 82%, var(--default-fg));
+  --accent: var(--window-bg);
+  --surface-sunken: var(--default-fg);
+}
+.echo-area .echo { background: var(--default-fg); color: var(--window-bg); }
+.echo-area c-action-key { color: var(--window-bg); font-weight: 700; }
+.echo-area .ml-do, .echo-area .echo-hint { color: color-mix(in srgb, var(--window-bg) 82%, var(--default-fg)); }
+
+/* buffer footer and lists */
+.buffer-footer {
+  background: var(--window-bg);
+  border-top: 1px solid var(--border-bg);
+  color: var(--default-fg);
+}
+.blocks-scroll:has(> .semantic-list, > .semantic-list-header, > .c-list-view, > .block-list-root > .semantic-list) {
+  padding: 0 0 4px;
+}
+c-list.semantic-list { padding: 0 4px; }
+.semantic-list-header {
+  padding: 2px 7px;
+  border-bottom: 1px solid var(--border-bg);
+  font-weight: 700;
+  color: var(--default-fg);
+}
+.semantic-item.selected {
+  background: var(--hl-line-bg);
+  border-left-color: var(--border-bg);
+}
+.semantic-item > [field='tags'] > * {
+  border-radius: 0;
+  border: 1px solid var(--border-bg);
+  background: var(--window-bg);
+  color: var(--default-fg);
+}
+
+/* chat transcript: clean rules, square buttons, inverted primary actions */
+.ag-user {
+  background: var(--window-bg);
+  border: 1px solid var(--border-bg);
+  border-left: 3px solid var(--border-bg);
+  border-radius: 0;
+}
+.ag-tool, .ag-thought, .ag-perm, .ag-question {
+  background: var(--window-bg);
+  border: 1px solid var(--border-bg) !important;
+  border-radius: 0;
+}
+.ag-dot { border-radius: 50%; }
+.ag-kind {
+  border: 1px solid var(--border-bg);
+  background: var(--window-bg);
+  color: var(--default-fg);
+  border-radius: 0;
+  font-weight: 600;
+}
+.ag-btn, .c-action {
+  border: 1px solid var(--border-bg);
+  background: var(--window-bg);
+  color: var(--default-fg);
+  border-radius: 0;
+}
+.ag-btn:hover, .c-action:hover, .ag-btn.allow {
+  background: var(--default-fg);
+  color: var(--window-bg);
+  border-color: var(--default-fg);
+}
+.ag-inputrow {
+  background: var(--window-bg);
+  border-top: 1px solid var(--border-bg);
+}
+.ag-prose code, .ag-prose pre {
+  border: 1px solid var(--border-bg);
+  background: var(--agent-code-bg);
+  border-radius: 0;
+}
+.ag-prose th, .ag-prose td { border-color: var(--border-bg); }
+.ag-prose img { border-radius: 0; border: 1px solid var(--border-bg); }
+
+/* prompts, menus, and transients: flat framed panels with inverted selection */
+.mb-panel, .app-menu, .app-submenu {
+  background: var(--window-bg);
+  border: 2px solid var(--border-bg);
+  border-radius: 0;
+  box-shadow: none;
+}
+.mb-panel.mb-geom-minibuffer,
+.mb-panel.mb-geom-panel,
+.mb-panel.mb-geom-window {
+  border: none;
+  border-top: 2px solid var(--border-bg);
+  border-radius: 0;
+  box-shadow: none;
+}
+.mb-head, .mb-sep, .transient-head, .transient-group-title {
+  border-color: var(--border-bg);
+}
+.mb-preview { border-left: 2px solid var(--border-bg); }
+.mb-label-row .mb-tabs .c-tab, .mb-head .mb-tabs .c-tab {
+  color: var(--default-fg);
+}
+.mb-label-row .mb-tabs .c-tab-on, .mb-head .mb-tabs .c-tab-on {
+  background: var(--default-fg);
+  color: var(--window-bg);
+  border-color: var(--default-fg);
+  box-shadow: none;
+  font-weight: 600;
+}
+.mb-panel:not(.palette) .mb-input-row,
+.mb-panel:not(.palette) .mb-input-row.selected {
+  background: var(--default-fg);
+  color: var(--window-bg);
+  border-top: 1px solid var(--border-bg);
+}
+.mb-panel:not(.palette) .prompt {
+  color: var(--window-bg);
+}
+.mb-panel:not(.palette) .mb-input-row .mb-input .cursor {
+  background: var(--window-bg);
+  color: var(--default-fg);
+}
+.mb-panel.palette .mb-input-row.selected {
+  background: var(--hl-line-bg);
+  color: var(--default-fg);
+}
+.mb-panel .mb-cand.selected,
+.mb-panel .mb-preview.mb-rail.focused .mb-rail-row.selected,
+.mb-panel .transient-item.selected {
+  background: var(--default-fg);
+  color: var(--window-bg);
+  border-left-color: var(--default-fg);
+}
+/* beat editor.css's :not([class*='f-group-color-']) and face classes on inverted rows */
+.mb-panel .mb-cand.selected .mb-label,
+.mb-panel .mb-cand.selected .mb-label:not([class*='f-group-color-']),
+.mb-panel .mb-cand.selected .mb-label[class*='f-'],
+.mb-panel .mb-preview.mb-rail.focused .mb-rail-row.selected .mb-rail-name,
+.mb-panel .transient-item.selected .transient-description,
+.mb-panel .transient-item.selected .transient-value {
+  color: var(--window-bg);
+}
+.mb-panel .mb-cand.selected .mb-hint,
+.mb-panel .mb-cand.selected .mb-hint *,
+.mb-panel .mb-preview.mb-rail.focused .mb-rail-row.selected .mb-rail-hint {
+  color: color-mix(in srgb, var(--window-bg) 82%, var(--default-fg));
+}
+/* unfocused column keeps a non-inverted highlight with readable ink */
+.mb-panel .mb-body.rail-focus .mb-cand.selected,
+.mb-panel .mb-rail:not(.focused) .mb-rail-row.selected {
+  background: var(--hl-line-bg);
+  color: var(--default-fg);
+  border-left-color: var(--border-bg);
+}
+.mb-panel .mb-body.rail-focus .mb-cand.selected .mb-label,
+.mb-panel .mb-body.rail-focus .mb-cand.selected .mb-label:not([class*='f-group-color-']),
+.mb-panel .mb-body.rail-focus .mb-cand.selected .mb-label[class*='f-'],
+.mb-panel .mb-rail:not(.focused) .mb-rail-row.selected .mb-rail-name {
+  color: var(--default-fg);
+}
+.mb-panel .mb-body.rail-focus .mb-cand.selected .mb-hint,
+.mb-panel .mb-body.rail-focus .mb-cand.selected .mb-hint *,
+.mb-panel .mb-rail:not(.focused) .mb-rail-row.selected .mb-rail-hint {
+  color: var(--dim-fg);
+}
+.transient-key, .transient-legend-key, .transient-chip {
+  border: 1px solid var(--border-bg);
+  background: var(--window-bg);
+  color: var(--default-fg);
+  border-radius: 0;
+  font-weight: 700;
+}
+.transient-item.selected .transient-key {
+  background: var(--window-bg);
+  color: var(--default-fg);
+  border-color: var(--window-bg);
+}
+")
+(define-theme-skin! "symbolics" symbolics-theme-skin)
+(define-theme-skin! "symbolics-dark" symbolics-theme-skin))
+
 (define (define-theme-pair! light dark)
   (set! *theme-pairs*
         (cons (cons light dark)
@@ -2577,6 +3114,7 @@ c-list.semantic-list { padding: 0 4px; }
 (define-theme-pair! "compos" "compos-dark")
 (define-theme-pair! "dos" "dos-dark")
 (define-theme-pair! "emacs" "emacs-dark")
+(define-theme-pair! "symbolics" "symbolics-dark")
 
 ;; the canonical light (DARK? #f) or dark (DARK? #t) theme of NAME: its
 ;; pair, else NAME itself when it already is that, else paper or paper-night

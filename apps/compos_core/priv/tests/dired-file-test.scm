@@ -102,3 +102,40 @@
             (buffer-kill! "zz-dired-from-a")
             (buffer-kill! "zz-dired-from-b")))))
     (t--dfile-remove!)))
+
+(deftest 'dired-shows-line-count-for-text-files-only
+  "text files show their line count; binaries and directories show a dash"
+  (lambda ()
+    (t--dfile-make!)
+    (let ((multi (string-append t--dfile-dir "/multi.txt"))
+          (empty (string-append t--dfile-dir "/empty.txt"))
+          (bin (string-append t--dfile-dir "/pic.bin"))
+          (sub (string-append t--dfile-dir "/sub")))
+      (write-file! multi "one\ntwo\nthree\n")
+      (write-file! empty "")
+      (make-directory! sub)
+      (shell-command->string
+        (string-append "printf '\\x89PNG\\r\\n\\x1a\\n\\000\\000' > " (sh-quote bin)))
+      (check-equal! (file-line-count multi) 3 "three lines with trailing newline")
+      (check-equal! (file-line-count empty) 0 "empty file has zero lines")
+      (check-equal! (file-line-count t--dfile-doc) 1 "single line")
+      (check-equal! (file-line-count bin) #f "binary file has no line count")
+      (check-equal! (file-line-count sub) #f "directory has no line count")
+      (check-equal! (file-line-count multi 4) #f "files above max bytes are skipped")
+      (let ((buf (dired-open t--dfile-dir)))
+        (check-equal! (plist-get (dired-info buf "multi.txt") 'lines) 3
+                      "dired records line count for text files")
+        (check-equal! (plist-get (dired-info buf "empty.txt") 'lines) 0
+                      "dired records zero lines for empty text files")
+        (check-false! (plist-get (dired-info buf "pic.bin") 'lines)
+                      "dired omits line count for binary files")
+        (check-false! (plist-get (dired-info buf "sub/") 'lines)
+                      "dired omits line count for directories")
+        (check-contains! (buffer-text buf) "LINES" "the header shows LINES")
+        (check-equal! (car (nth 3 (dired-cells buf "multi.txt"))) "3"
+                      "the lines cell renders the count")
+        (check-equal! (car (nth 3 (dired-cells buf "pic.bin"))) "—"
+                      "the lines cell renders a dash for binaries")
+        (check-equal! (car (nth 3 (dired-cells buf "sub/"))) "—"
+                      "the lines cell renders a dash for directories")))
+    (t--dfile-remove!)))

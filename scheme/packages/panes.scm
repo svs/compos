@@ -690,6 +690,55 @@
   (cond ((not (panes-window layout to)) layout)
         ((member buf (panes-window-buffers layout to)) (panes-show layout to buf))
         (else (panes-show (panes-drop-buffer layout buf) to buf))))
+
+(define (panes-pane-mode-window layout pane-id mode)
+  "The first window of MODE in pane PANE-ID, or #f."
+  (and mode
+       (find (lambda (k) (equal? (panes-window-mode layout k) mode))
+             (panes-pane-keys layout pane-id))))
+
+(define (panes-move-window-to-pane layout key pane-id)
+  "Window KEY moves to the front of PANE-ID; if PANE-ID already holds a
+   window of KEY's mode, KEY merges on top of that window. Answers
+   (LAYOUT RESULT-KEY)."
+  (let ((from (panes-pane-of layout key)))
+    (cond ((or (not from) (not (panes-pane layout pane-id))) (list layout key))
+          ((equal? from pane-id) (list (panes-move-window layout key pane-id 0) key))
+          (else
+            (let ((same (panes-pane-mode-window layout pane-id (panes-window-mode layout key))))
+              (if (and same (not (equal? same key)))
+                  (list (panes-merge-window layout key same) same)
+                  (list (panes-move-window layout key pane-id 0) key)))))))
+
+(define (panes--drop-buffer-from-window layout key buf)
+  "BUF leaves window KEY; KEY closes when left empty. An unknown KEY
+   changes nothing."
+  (let ((w (and key (panes-window layout key))))
+    (if (not w)
+        layout
+        (let* ((id (panes--id buf))
+               (bufs (or (plist-get w 'buffers) '()))
+               (left (filter (lambda (e) (not (panes--entry-is? e buf id))) bufs)))
+          (cond ((= (length left) (length bufs)) layout)
+                ((null? left) (panes-remove-window layout key))
+                (else (panes--update-window layout key (lambda (w) (panes--put w 'buffers left)))))))))
+
+(define (panes-move-buffer-to-pane layout buf mode pane-id &optional from)
+  "BUF moves from window FROM (when given) into PANE-ID, joining the
+   window of MODE in PANE-ID or opening a new window of MODE at the
+   front of PANE-ID. A source window left empty closes. Answers
+   (LAYOUT KEY), or (LAYOUT #f) when PANE-ID is unknown."
+  (if (not (panes-pane layout pane-id))
+      (list layout #f)
+      (let ((same (panes-pane-mode-window layout pane-id mode)))
+        (cond ((and same from (equal? same from))
+               (list (panes-show layout same buf) same))
+              (same
+               (let ((l (if from (panes--drop-buffer-from-window layout from buf) layout)))
+                 (list (panes-show l same buf) same)))
+              (else
+               (let ((l (if from (panes--drop-buffer-from-window layout from buf) layout)))
+                 (panes-add-window l pane-id buf mode)))))))
 (define (panes-split-off layout bufs from)
   "BUFS leave every window for a new window beside FROM, of FROM's mode.
    The new window goes in a new pane to the right of FROM's pane while
@@ -1345,6 +1394,12 @@
 (catalog-meta! 'function "panes-merge-window" 'effects '(pure))
 (public! 'panes-move-buffer "(panes-move-buffer LAYOUT BUF KEY) -> LAYOUT: BUF leaves its window for the front of window KEY; a window left empty closes")
 (catalog-meta! 'function "panes-move-buffer" 'effects '(read))
+(public! 'panes-pane-mode-window "(panes-pane-mode-window LAYOUT PANE MODE) -> KEY | #f: the first window of MODE in PANE")
+(catalog-meta! 'function "panes-pane-mode-window" 'effects '(read))
+(public! 'panes-move-window-to-pane "(panes-move-window-to-pane LAYOUT KEY PANE) -> (LAYOUT RESULT-KEY): move KEY to the front of PANE, merging on top of any same-mode window in PANE")
+(catalog-meta! 'function "panes-move-window-to-pane" 'effects '(read))
+(public! 'panes-move-buffer-to-pane "(panes-move-buffer-to-pane LAYOUT BUF MODE PANE [FROM]) -> (LAYOUT KEY): move BUF into PANE's window of MODE, or a new window of MODE at the front of PANE")
+(catalog-meta! 'function "panes-move-buffer-to-pane" 'effects '(read))
 (public! 'panes-focus "(panes-focus LAYOUT) -> ID: the focused pane; its front window is the focused window; pure")
 (catalog-meta! 'function "panes-focus" 'effects '(pure))
 (public! 'panes-set-focus "(panes-set-focus LAYOUT ID) -> LAYOUT: pane ID takes the focus; the draw selects it; pure")

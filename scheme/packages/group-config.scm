@@ -268,7 +268,9 @@
       ((not dir) #f)
       ((and (boundp 'chat-cwd-target?) (chat-cwd-target? buf))
        (car (chat-cwd-move! buf dir)))
-      (else (buffer-set-local! buf 'default-directory dir) 'set))))
+      (else (buffer-set-local! buf 'default-directory dir)
+            (when (boundp 'dashboard--sync!) (dashboard--sync! buf))
+            'set))))
 
 ;; every buffer in G that takes a directory -> how many took it
 (define (group-cwd-push! g)

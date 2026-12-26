@@ -2249,6 +2249,8 @@
     ;; what a re-stamp would read if this buffer is ever set up again
     (buffer-set-local! buf 'default-directory slash)
     (buffer-set-local! buf 'chat-directory slash)
+    ;; the modeline shows this directory: redraw it now, not at the next sync
+    (when (boundp 'dashboard--sync!) (dashboard--sync! buf))
     slash))
 
 (define (chat-cwd-move-runtime! buf)

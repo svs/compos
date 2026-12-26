@@ -78,7 +78,7 @@
                               (string-append theme " does not wear paper's navy on " (symbol->string face))))))
           '(org-level-1 org-level-2 org-level-3 org-level-4)))
       '("paper" "compos" "paper-night" "compos-dark" "catppuccin-mocha" "tokyo-night"
-        "zenburn" "ascii" "crt" "paperized" "brut" "maharaja"))
+        "zenburn" "ascii" "crt" "paperized" "brut" "maharaja" "symbolics" "symbolics-dark"))
     (theme-test-restore!)))
 
 (deftest 'a-theme-preview-shows-faces-and-writes-nothing
@@ -187,7 +187,7 @@
       ;; brut is light, and the same rule holds: a row under point that
       ;; does not stand off the sheet is a row you cannot find
       '("compos" "paper-night" "compos-dark" "beginner" "catppuccin-mocha" "tokyo-night"
-        "zenburn" "ascii" "crt" "brut" "maharaja"))
+        "zenburn" "ascii" "crt" "brut" "maharaja" "symbolics" "symbolics-dark"))
     (theme-test-restore!)))
 
 ;; a theme may carry a stylesheet as well as a palette. It goes on under
@@ -254,7 +254,7 @@
                          (string-append theme " colours " (symbol->string face))))
           theme-test-ansi-faces))
       '("paper" "compos" "paper-night" "compos-dark" "catppuccin-mocha" "tokyo-night"
-        "zenburn" "ascii" "crt" "paperized" "brut" "maharaja"))
+        "zenburn" "ascii" "crt" "paperized" "brut" "maharaja" "symbolics" "symbolics-dark"))
     (theme-test-restore!)))
 
 (deftest 'emacs-skin-scopes-zero-blocks-padding-to-lists
@@ -269,4 +269,36 @@
           (check-false! (string-contains? css ".blocks-scroll { padding: 0")
                         (string-append theme " does not strip padding from all block buffers"))))
       '("emacs" "emacs-dark"))
+    (theme-test-restore!)))
+
+(deftest 'symbolics-theme-ships-monochrome-palette-and-scoped-skin
+  "symbolics and symbolics-dark form a paired monochrome family with readable minibuffer highlights"
+  (lambda ()
+    (check-equal! (theme-variant "symbolics" #t) "symbolics-dark" "symbolics pairs with symbolics-dark")
+    (check-equal! (theme-variant "symbolics-dark" #f) "symbolics" "symbolics-dark pairs with symbolics")
+    (theme-apply! "symbolics")
+    (check-false! (theme-dark?) "symbolics is a light theme")
+    (check-equal! (theme-test-face-attr 'default 'bg) "#ffffff" "pure white ground")
+    (check-equal! (theme-test-face-attr 'default 'fg) "#000000" "pure black ink")
+    (check-equal! (theme-test-face-attr 'sans 'inherit) "mono" "UI chrome uses mono")
+    (check-equal! (theme-test-face-attr 'chat 'family) "var(--font-mono)" "chat prose uses mono")
+    (let ((light-css (style-css 'theme-skin)))
+      (check-contains! light-css "border-left: 2px solid var(--border-bg)" "thick pane dividers")
+      (check-contains! light-css ".echo-area {" "styled command-processor echo bar")
+      (check-contains! light-css ".mb-panel .mb-cand.selected .mb-label:not([class*='f-group-color-'])"
+                       "selected candidate label overrides editor.css accent color on inverted bar")
+      (check-contains! light-css ".mb-panel .mb-cand.selected .mb-label[class*='f-']"
+                       "selected candidate label overrides face classes on inverted bar")
+      (check-contains! light-css ".mb-panel .mb-body.rail-focus .mb-cand.selected"
+                       "unfocused candidate list keeps readable contrast when rail has focus")
+      (check-false! (string-contains? light-css "#d4d4d4") "echo bar uses theme variables, not a light-only literal")
+      (check-contains! light-css ".blocks-scroll:has(> .semantic-list" "list padding stays scoped to lists")
+      (check-false! (string-contains? light-css ".blocks-scroll { padding: 0") "detail page padding stays intact")
+      (theme-apply! "symbolics-dark")
+      (check-true! (theme-dark?) "symbolics-dark is a dark theme")
+      (check-equal! (theme-test-face-attr 'default 'bg) "#0a0a0a" "dark monochrome ground")
+      (check-equal! (theme-test-face-attr 'default 'fg) "#f0f0f0" "crisp light ink")
+      (check-equal! (theme-test-face-attr 'sans 'inherit) "mono" "dark UI chrome uses mono")
+      (check-equal! (theme-test-face-attr 'chat 'family) "var(--font-mono)" "dark chat prose uses mono")
+      (check-equal! (style-css 'theme-skin) light-css "symbolics-dark shares the symbolics skin"))
     (theme-test-restore!)))

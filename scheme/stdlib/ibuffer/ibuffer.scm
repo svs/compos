@@ -2108,7 +2108,8 @@
          (here (and l (panes--selected-pane l)))
          (k (and here (let ((ks (panes-windows-holding l buf))) (and (pair? ks) (car ks))))))
     (when (and k (not (equal? (panes-pane-of l k) here)))
-      (panes-apply! (panes-set-focus (panes-show (panes-move-window l k here) k buf) here)))))
+      (let ((moved (panes-move-window-to-pane l k here)))
+        (panes-apply! (panes-set-focus (panes-show (car moved) (cadr moved) buf) here))))))
 
 (define (ibuffer-open! scope &optional view mode picker? options)
   (let* ((from (active-window))

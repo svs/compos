@@ -1419,6 +1419,16 @@ defmodule Compos.Core.SchemeAPI do
             {:error, _} -> 0
           end
         end,
+      # Count lines in a regular UTF-8 text file up to max_bytes (default 2 MB).
+      # Uses lstat so directories, symlinks, FIFOs, and oversized files answer false
+      # without opening them. NUL bytes or invalid UTF-8 mark a file as binary.
+      {"file-line-count",
+       "(file-line-count PATH [MAX-BYTES]) — return the line count of a regular text file up to MAX-BYTES (default 2097152), or #f for directories, binaries, unreadable, or larger files."} =>
+        fn
+          [p] -> file_line_count(p, 2_097_152)
+          [p, max] when is_integer(max) and max >= 0 -> file_line_count(p, max)
+          [p, _] -> file_line_count(p, 2_097_152)
+        end,
       # one segment, so a file buffer's slashes survive the round trip
       {"url-encode", "(url-encode S) — percent-encode S as one URL path segment."} => fn [s] ->
         URI.encode(s, &URI.char_unreserved?/1)
@@ -3804,6 +3814,34 @@ defmodule Compos.Core.SchemeAPI do
 
     Opts.plist(entry, Enum.filter(@entry_keys, &Map.has_key?(entry, &1)))
   end
+
+  defp file_line_count(path, max_bytes) when is_binary(path) do
+    expanded = Path.expand(path)
+
+    case File.lstat(expanded) do
+      {:ok, %{type: :regular, size: 0}} ->
+        0
+
+      {:ok, %{type: :regular, size: size}} when size <= max_bytes ->
+        case File.read(expanded) do
+          {:ok, data} ->
+            if :binary.match(data, <<0>>) == :nomatch and String.valid?(data) do
+              newlines = length(:binary.matches(data, "\n"))
+              if :binary.last(data) == ?\n, do: newlines, else: newlines + 1
+            else
+              false
+            end
+
+          {:error, _} ->
+            false
+        end
+
+      _ ->
+        false
+    end
+  end
+
+  defp file_line_count(_, _), do: false
 
   defp file_error(reason, path) do
     detail = reason |> :file.format_error() |> List.to_string()

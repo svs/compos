@@ -79,3 +79,51 @@
       (minibuffer-cancel!)
       (check-true! (> moved 0) "the highlight moved point off the first line"))
     (buffer-kill! t--imenu-buf)))
+
+(deftest 'imenu-on-elixir-indexes-definitions-without-doc-attributes
+  "@doc, @moduledoc, @impl, and directives stay out; functions lead the tabs"
+  (lambda ()
+    (let ((buf "zzimenu-elixir.ex"))
+      (test-buffer! buf
+        (string-append
+          "defmodule ZzElixir do\n"
+          "  @moduledoc \"Demo module.\"\n"
+          "  alias Foo.Bar\n"
+          "  require Logger\n"
+          "  @limit 10\n"
+          "  @type item :: atom()\n"
+          "  @doc \"\"\"\n"
+          "  Compute one.\n"
+          "  \"\"\"\n"
+          "  @impl true\n"
+          "  def one(x), do: x + 1\n"
+          "  defp helper(x), do: x\n"
+          "  defstruct name: nil\n"
+          "end\n"))
+      (buffer-set-local! buf 'mode-name "elixir-mode")
+      (buffer-set-local! buf 'ts-lang "elixir")
+      (let* ((rows (imenu-rows buf))
+             (names (t--imenu-names rows)))
+        (check-false! (member "doc" names) "@doc is not an entry")
+        (check-false! (member "moduledoc" names) "@moduledoc is not an entry")
+        (check-false! (member "true" names) "@impl true is not an entry")
+        (check-false! (member "alias" names) "alias is not an entry")
+        (check-false! (member "require" names) "require is not an entry")
+        (check-true! (member '(11 "function" "one" "Compute one.") rows)
+                     "def has kind function and keeps its @doc")
+        (check-true! (member '(12 "function" "helper" "defp helper(x), do: x") rows)
+                     "defp has kind function")
+        (check-true! (member '(13 "module" "defstruct" "defstruct name: nil") rows)
+                     "defstruct has kind module")
+        (check-true! (member '(6 "type" "item" "@type item :: atom()") rows)
+                     "@type has kind type and its name")
+        (check-true! (member '(5 "attribute" "limit" "@limit 10") rows)
+                     "@limit has kind attribute"))
+      (switch-to-buffer! buf)
+      (buffer-goto! buf 0)
+      (with-current-buffer buf (lambda () (run-command "imenu")))
+      (check-true! (minibuffer-active?) "imenu opened")
+      (check-equal! (minibuffer-selected) "one"
+                    "imenu opens on the functions tab, not attributes or doc")
+      (minibuffer-cancel!)
+      (buffer-kill! buf))))

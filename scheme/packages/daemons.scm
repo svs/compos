@@ -294,17 +294,94 @@
                                    (plist-get entry 'workspace-name)))
     (message (daemon--context-label workspace))))
 
-(define-command "daemon-visit" "Switch this browser tab to the daemon at point"
+(define (daemon-switch-to! url)
+  (if (equal? url (editor-url))
+      (begin (message "this tab already uses that daemon") #f)
+      (let* ((entry (daemon--find url (daemon-registry-entries)))
+             (target (if entry (daemon--ensure-entry! entry) url)))
+        (navigate-url!
+          (string-append target
+            (if (string-contains? target "?") "&" "?")
+            "daemon-switch=1"))
+        #t)))
+
+(define (daemon-open-new-window! url)
+  (let* ((entry (daemon--find url (daemon-registry-entries)))
+         (target (if entry (daemon--ensure-entry! entry) url)))
+    (client-push! (selected-frame) "open-window" (json-encode (list 'url target)))
+    #t))
+
+(define (daemon--candidate-desc entry)
+  (let* ((name (plist-get entry 'name))
+         (loc (plist-get entry 'location))
+         (proj (plist-get entry 'workspace-project))
+         (wname (plist-get entry 'workspace-name))
+         (ws (cond ((and (string? proj) (not (equal? proj ""))
+                         (string? wname) (not (equal? wname "")))
+                    (string-append proj "/" wname))
+                   ((and (string? wname) (not (equal? wname ""))) wname)
+                   (else #f)))
+         (loc-part (and (string? loc)
+                        (not (equal? loc ""))
+                        (not (equal? loc name))
+                        (not (and ws (string-prefix? "/" loc)))
+                        loc))
+         (url (plist-get entry 'url))
+         (parts (filter (lambda (s) (and (string? s) (not (equal? s ""))))
+                        (list loc-part ws url))))
+    (string-join parts " · ")))
+
+(define (daemon--candidate-pairs entries)
+  (let ((name-counts
+          (fold (lambda (acc e)
+                  (let* ((n (plist-get e 'name))
+                         (row (assoc n acc)))
+                    (alist-put acc n (+ 1 (if row (cadr row) 0)))))
+                '() entries)))
+    (map (lambda (entry)
+           (let* ((name (plist-get entry 'name))
+                  (url (plist-get entry 'url))
+                  (count (let ((row (assoc name name-counts))) (if row (cadr row) 0)))
+                  (label (if (> count 1)
+                             (string-append name " (" url ")")
+                             name)))
+             (list label entry)))
+         entries)))
+
+(define (daemon--visit-prompt!)
+  (let* ((entries (daemon--without (editor-url) (daemon-registry-entries)))
+         (pairs (daemon--candidate-pairs entries)))
+    (if (null? pairs)
+        (message "No other daemons registered")
+        (let ((rows (map (lambda (p)
+                           (list (car p) (daemon--candidate-desc (cadr p))))
+                         pairs)))
+          (completing-read "Switch to daemon: " rows
+            (lambda (label)
+              (let ((hit (assoc label pairs)))
+                (when hit
+                  (daemon-switch-to! (plist-get (cadr hit) 'url)))))
+            'require-match #t
+            'default (car (car rows))
+            'history 'daemon-visit)))))
+
+(define-command "daemon-visit"
+  "Switch this browser tab to a daemon (at point in *daemons*, or pick from minibuffer)"
+  (lambda ()
+    (let* ((buf (current-buffer))
+           (entry (and (equal? (buffer-local buf 'mode-name) "daemons-mode")
+                       (list-current buf))))
+      (if entry
+          (daemon-switch-to! (plist-get entry 'url))
+          (daemon--visit-prompt!))))
+  'modes '()
+  'public #t)
+
+(define-command "daemon-open-new-window" "Open the daemon at point in a new window"
   (lambda ()
     (let ((entry (list-current (current-buffer))))
       (when entry
-        (if (equal? (plist-get entry 'url) (editor-url))
-            (message "this tab already uses that daemon")
-            (let ((url (daemon--ensure-entry! entry)))
-              (navigate-url!
-                (string-append url
-                  (if (string-contains? url "?") "&" "?")
-                  "daemon-switch=1")))))))
+        (daemon-open-new-window! (plist-get entry 'url)))))
   'modes '(daemons-mode))
 
 (define-command "daemons-refresh" "Refresh the daemon list"
@@ -362,12 +439,12 @@
     'total (lambda (buf) (length (daemon-registry-entries)))
     'no-marks #t
     'footer (lambda (buf)
-              '(("RET" "switch tab") ("a" "add remote") ("/" "filter")
+              '(("RET" "switch tab") ("o" "new window") ("a" "add remote") ("/" "filter")
                 ("g" "refresh") ("q" "quit")))
     'key (lambda (buf entry) (plist-get entry 'url))
     'noun "daemon"
-    'keys '(("RET" "daemon-visit") ("a" "daemon-connect") ("g" "daemons-refresh")
-            ("q" "quit-window"))))
+    'keys '(("RET" "daemon-visit") ("o" "daemon-open-new-window") ("a" "daemon-connect")
+            ("g" "daemons-refresh") ("q" "quit-window"))))
 
 (mode-icon! "sessions-mode" "")
 
@@ -401,14 +478,21 @@
 (define-key "ctl-x-map" "D" "daemons")
 
 (category! 'sessions)
-(effects! '(write external))
+(effects! '(read))
 
-(public! 'daemon-register!
-  "(daemon-register! NAME URL LOCATION) — add or update one known daemon")
 (public! 'daemon-registry-entries
   "(daemon-registry-entries) — read the shared daemon registry")
 (public! 'daemon-workspace-owner
   "(daemon-workspace-owner WORKSPACE) — the owning daemon entry, or #f")
+
+(effects! '(write external))
+
+(public! 'daemon-register!
+  "(daemon-register! NAME URL LOCATION) — add or update one known daemon")
+(public! 'daemon-switch-to!
+  "(daemon-switch-to! URL) — ensure the daemon at URL is running and switch this tab to it")
+(public! 'daemon-open-new-window!
+  "(daemon-open-new-window! URL) — ensure the daemon at URL is running and open it in a new window")
 (public! 'daemon-claim-workspace!
   "(daemon-claim-workspace! WORKSPACE) — assign WORKSPACE to this daemon")
 (public! 'daemon-release-workspace!

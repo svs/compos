@@ -226,6 +226,31 @@
      (compos-menu--switch-buffer! (substring id 5 (string-length id))))
     ((string-prefix? "group:" id)
      (when (boundp 'frame-tab!) (frame-tab! (substring id 6 (string-length id))) #t))
+    ((string-prefix? "daemon:" id)
+     (let ((url (substring id 7 (string-length id))))
+       (when (> (string-length url) 0)
+         (cond
+           ((boundp 'daemon-switch-to!)
+            (daemon-switch-to! url)
+            #t)
+           ((and (boundp 'editor-url) (equal? url (editor-url)))
+            (message "this tab already uses that daemon")
+            #t)
+           ((boundp 'navigate-url!)
+            (navigate-url!
+              (string-append url
+                (if (string-contains? url "?") "&" "?")
+                "daemon-switch=1"))
+            #t)
+           (else #f)))))
+    ((string-prefix? "daemon-window:" id)
+     (let ((url (substring id 14 (string-length id))))
+       (when (> (string-length url) 0)
+         (cond
+           ((boundp 'daemon-open-new-window!)
+            (daemon-open-new-window! url)
+            #t)
+           (else #f)))))
     ((string-prefix? "layout:" id)
      (let ((name (substring id 7 (string-length id))))
        (when (and (> (string-length name) 0) (boundp 'panes-choose-layout!))
@@ -273,7 +298,7 @@
 ;; arrow keys and RET walk it. SPC SPC opens File, as F10 does in Emacs.
 (define menu-bar-keys
   '(("groups" "g") ("file" "f") ("edit" "e") ("buffers" "b") ("chats" "c")
-    ("layouts" "l") ("tools" "t") ("help" "h") ("mode" "m")))
+    ("layouts" "l") ("daemons" "d") ("tools" "t") ("help" "h") ("mode" "m")))
 
 ;; the letter that opens the menu ID after SPC, or ""
 (define (menu-bar-key id)
@@ -295,25 +320,27 @@
 (define-command "menu-bar-open" "Open the first menu of the menu bar; the arrow keys and RET walk it"
   (lambda () (menu-bar-open! "file")))
 
-(for-each
-  (lambda (row)
-    (define-command (string-append "menu-bar-open-" (car row))
-      (string-append "Open the " (car row) " menu of the menu bar")
-      (lambda () (menu-bar-open! (car row)))))
-  menu-bar-keys)
+(define (menu-bar--register-keys!)
+  (for-each
+    (lambda (row)
+      (define-command (string-append "menu-bar-open-" (car row))
+        (string-append "Open the " (car row) " menu of the menu bar")
+        (lambda () (menu-bar-open! (car row)))))
+    menu-bar-keys)
+  (define-keymap! "menu-bar-leader-map")
+  (define-key "menu-bar-leader-map" "SPC" "menu-bar-open")
+  (for-each (lambda (row) (define-key "menu-bar-leader-map" (cadr row) (string-append "menu-bar-open-" (car row))))
+            menu-bar-keys)
+  (bind-prefix! "special-mode-map" "SPC" "menu-bar-leader-map")
+  ;; the movement state: SPC leads the menu bar in a window you land on,
+  ;; after C-g or ESC, and in every read-only buffer whose mode binds no SPC
+  (bind-prefix! "movement-state-map" "SPC" "menu-bar-leader-map")
+  ;; a menu opened from the movement state leaves the buffer in that state
+  (editing-neutral-commands! (cons "menu-bar-open" (map (lambda (row) (string-append "menu-bar-open-" (car row))) menu-bar-keys))))
 
-(define-keymap! "menu-bar-leader-map")
-(define-key "menu-bar-leader-map" "SPC" "menu-bar-open")
-(for-each (lambda (row) (define-key "menu-bar-leader-map" (cadr row) (string-append "menu-bar-open-" (car row))))
-          menu-bar-keys)
-(bind-prefix! "special-mode-map" "SPC" "menu-bar-leader-map")
-;; the movement state: SPC leads the menu bar in a window you land on,
-;; after C-g or ESC, and in every read-only buffer whose mode binds no SPC
-(bind-prefix! "movement-state-map" "SPC" "menu-bar-leader-map")
+(menu-bar--register-keys!)
 (define (menu-bar--editing-state-changed buf) (menu-bar-leader-changed!))
 (add-hook! 'editing-state-hook 'menu-bar--editing-state-changed)
-;; a menu opened from the movement state leaves the buffer in that state
-(editing-neutral-commands! (cons "menu-bar-open" (map (lambda (row) (string-append "menu-bar-open-" (car row))) menu-bar-keys)))
 
 (effects! '(read))
 
@@ -342,6 +369,50 @@
                                                 "All groups..."))
                             "sep"
                             (list "group-new" "New group"))))))
+
+(define (menu-bar--daemons)
+  (let* ((cur (and (boundp 'editor-url) (ignore-errors (lambda () (editor-url)))))
+         (entries (if (boundp 'daemon-registry-entries)
+                      (or (ignore-errors (lambda () (daemon-registry-entries))) '())
+                      '()))
+         (rows (map (lambda (e)
+                      (let* ((url (plist-get e 'url))
+                             (name (or (plist-get e 'name) url ""))
+                             (loc (or (plist-get e 'location) ""))
+                             (hint (if (and (string? loc) (not (equal? loc "")) (not (equal? loc name)))
+                                       loc
+                                       "")))
+                        (list "item"
+                              (string-append "daemon:" url)
+                              name
+                              ""
+                              (if (equal? url cur) #t #f)
+                              hint)))
+                    entries))
+         (win-rows (map (lambda (e)
+                          (let* ((url (plist-get e 'url))
+                                 (name (or (plist-get e 'name) url ""))
+                                 (loc (or (plist-get e 'location) ""))
+                                 (hint (if (and (string? loc) (not (equal? loc "")) (not (equal? loc name)))
+                                           loc
+                                           "")))
+                            (list "item"
+                                  (string-append "daemon-window:" url)
+                                  name
+                                  ""
+                                  #f
+                                  hint)))
+                        entries))
+         (win-sub (if (pair? win-rows)
+                      (list (list "submenu" "daemon-new-window" "New window" "" win-rows))
+                      '()))
+         (cmds (menu-bar--cmds '(("daemons" "All daemons...")
+                                 ("daemon-connect" "Connect remote daemon...")))))
+    (append rows
+            (if (and (pair? rows) (pair? win-sub)) (list (list "sep")) '())
+            win-sub
+            (if (and (or (pair? rows) (pair? win-sub)) (pair? cmds)) (list (list "sep")) '())
+            cmds)))
 
 ;; the major mode of BUF, or #f for a buffer in no mode
 (define (menu-bar--mode buf)
@@ -404,8 +475,9 @@
   (let ((mode (menu-bar--mode buf)))
     (map (lambda (row) (list (car row) (cadr row) (menu-bar-key (car row))))
          (append '(("groups" "Groups") ("file" "File") ("edit" "Edit") ("buffers" "Buffers")
-                   ("chats" "Chats") ("layouts" "Layouts") ("tools" "Tools") ("help" "Help"))
-                 (if (and mode (pair? (menu-bar--mode-items mode)))
+                   ("chats" "Chats") ("layouts" "Layouts") ("daemons" "Daemons")
+                   ("tools" "Tools") ("help" "Help"))
+                 (if (and mode (not (equal? mode "daemons-mode")) (pair? (menu-bar--mode-items mode)))
                      (list (list "mode" (menu-bar--mode-title mode)))
                      '())))))
 
@@ -427,6 +499,7 @@
       ((equal? id "chats") (nth 4 (compos-menu--chats-submenu mru active visible)))
       ((equal? id "groups") (menu-bar--groups))
       ((equal? id "layouts") (nth 4 (compos-menu--layouts-submenu)))
+      ((equal? id "daemons") (menu-bar--daemons))
       ((equal? id "tools")
        (menu-bar--cmds '(("command-palette" "Command palette...")
                          ("load-theme" "Theme...") "sep"

@@ -1904,7 +1904,7 @@ the focus; #f for a window or a buffer."
 (category! 'commands)
 (public! 'focus-default-keybindings "(focus-default-keybindings &optional MODIFIERS) — bind the arrows with MODIFIERS (shift control meta super; default shift) to previous-pane/next-pane and focus-up/down")
 (public! 'window-default-keybindings "(window-default-keybindings &optional MODIFIERS) — bind the arrows with MODIFIERS (default shift super) to window-previous-pane/next-pane; the window moves to the neighboring pane with its complete stack and focus follows")
-(public! 'buffer-default-keybindings "(buffer-default-keybindings &optional MODIFIERS) — bind the arrows with MODIFIERS (default shift super) to buffer-previous-pane/next-pane; the buffer moves to the neighboring pane's front window")
+(public! 'buffer-default-keybindings "(buffer-default-keybindings &optional MODIFIERS) -- bind the arrows with MODIFIERS (default shift super) to buffer-previous-pane/next-pane; the buffer moves to the neighboring pane's window of its mode")
 (public! 'arrow-chord "(arrow-chord MODIFIERS KEY) — the key spec for KEY under MODIFIERS, e.g. (arrow-chord '(meta shift) \"<left>\") is \"M-S-<left>\"")
 
 (domain! 'unknown)
@@ -1925,6 +1925,7 @@ the focus; #f for a window or a buffer."
 (public! 'window-work-buffer? "(window-work-buffer? BUF) — #t when BUF makes its window a work window")
 (public! 'window-outside-panes? "(window-outside-panes? WIN) — #t when WIN is the float or the sidebar, a window no pane holds")
 (public! 'frame-local "(frame-local KEY) — the selected frame's value for KEY, or #f")
+(public! 'frame-local-in "(frame-local-in FRAME KEY) — FRAME's value for KEY, or #f")
 (effects! '(write display))
 (public! 'show-in-other-work-window! "(show-in-other-work-window! NAME) — show NAME beside the listing, never on top of it")
 (public! 'window-show-buffer! "(window-show-buffer! WIN NAME) — show NAME in window WIN")

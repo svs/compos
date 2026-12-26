@@ -580,6 +580,8 @@ fn main() {
             web_go,
             web_set_cookies,
             shell::menu_set,
+            shell::window_open,
+            shell::daemon_switch,
             drive::web_eval,
             drive::web_popups,
             drive::web_eval_async,

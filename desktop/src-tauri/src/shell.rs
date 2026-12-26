@@ -25,7 +25,7 @@ use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
 pub const PAGE_COMMANDS: &[&str] = &[
     "web-show", "web-hide", "web-close", "web-reset", "web-go", "web-set-cookies", "web-eval",
     "web-popups", "web-eval-async", "web-navigate", "web-settle", "web-click", "web-keys",
-    "web-snapshot", "menu-set",
+    "web-snapshot", "menu-set", "window-open", "daemon-switch",
 ];
 
 /// A daemon the shell can show: its name, URL, whether it answers, its logo.
@@ -224,6 +224,7 @@ pub fn probe(app: &AppHandle) {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             let _ = rebuild_menu(&handle);
+            sync_window_titles(&handle);
             show_focused_daemon(&handle);
         });
     }
@@ -265,13 +266,31 @@ fn window_daemon(app: &AppHandle, label: &str) -> String {
     url.unwrap_or_else(|| shell.start.clone())
 }
 
-/// The title of an editor window: the daemon's name, then the page's title.
+/// The title of an editor window is its daemon's name. When the shell only
+/// knows host:port and the page announces a daemon name, use that name.
 fn window_title(name: &str, page: &str) -> String {
     let page = page.trim();
-    if page.is_empty() || page == "compos" || page == name {
-        name.to_string()
+    if name.contains(':') && !page.is_empty() && page != "compos" {
+        page.to_string()
     } else {
-        format!("{name} - {page}")
+        name.to_string()
+    }
+}
+
+/// Update every open editor window's title to match its daemon's name.
+fn sync_window_titles(app: &AppHandle) {
+    let windows: Vec<(String, String)> = app
+        .state::<Shell>()
+        .windows
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for (label, url) in windows {
+        if let Some(w) = app.get_window(&label) {
+            let _ = w.set_title(&daemon_name(app, &url));
+        }
     }
 }
 
@@ -412,16 +431,54 @@ pub fn window_closed(app: &AppHandle, label: &str) {
     crate::close_views_of(app, label);
 }
 
+/// Open a new editor window on URL in this process.
+#[tauri::command]
+pub fn window_open(app: AppHandle, url: String) -> Result<String, String> {
+    open_window(&app, Some(&url))
+}
+
+/// Move this editor window to the daemon at URL, updating title, menu, and Dock icon.
+#[tauri::command]
+pub fn daemon_switch(app: AppHandle, webview: tauri::Webview, url: String) {
+    let label = webview.window().label().to_string();
+    switch_daemon(&app, &label, &url);
+}
+
 /// The page of an editor window sends its menu bar.
 #[tauri::command]
 pub fn menu_set(app: AppHandle, webview: tauri::Webview, menus: Vec<PageMenu>) {
     let label = webview.window().label().to_string();
     let shell = app.state::<Shell>();
+    let mut daemon_changed = false;
+    if let Ok(url) = webview.url() {
+        let current = url.to_string();
+        if current.starts_with("http://") || current.starts_with("https://") {
+            let mut wins = shell.windows.lock().unwrap();
+            let prev = wins.get(&label).cloned();
+            if prev.as_deref().map(daemon_key) != Some(daemon_key(&current)) {
+                wins.insert(label.clone(), current);
+                daemon_changed = true;
+            }
+        }
+    }
     shell.menus.lock().unwrap().insert(label.clone(), menus);
-    if *shell.focused.lock().unwrap() == label {
+    let is_focused = *shell.focused.lock().unwrap() == label;
+    if is_focused || daemon_changed {
         let handle = app.clone();
+        let title_label = label.clone();
         let _ = app.run_on_main_thread(move || {
-            let _ = rebuild_menu(&handle);
+            if daemon_changed {
+                if let Some(w) = handle.get_window(&title_label) {
+                    let url = window_daemon(&handle, &title_label);
+                    let _ = w.set_title(&daemon_name(&handle, &url));
+                }
+            }
+            if is_focused {
+                let _ = rebuild_menu(&handle);
+                if daemon_changed {
+                    show_focused_daemon(&handle);
+                }
+            }
         });
     }
 }
@@ -517,7 +574,6 @@ pub fn rebuild_menu(app: &AppHandle) -> tauri::Result<()> {
     )?;
 
     let file = Submenu::new(app, "File", true)?;
-    file.append(&MenuItem::with_id(app, "shell:new-window", "New Window", true, Some("CmdOrCtrl+N"))?)?;
     file.append(&PredefinedMenuItem::close_window(app, None)?)?;
     add_page_menu(app, &file, &page, "file", &focused, &mut actions)?;
 
@@ -561,12 +617,27 @@ pub fn rebuild_menu(app: &AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::fullscreen(app, None)?,
         ],
     )?;
+    let new_window_on = Submenu::new(app, "New Window on", true)?;
+    for (i, d) in daemons.iter().enumerate() {
+        let (host, port) = crate::host_port(&d.url);
+        let state = if d.up { "" } else { "  (not running)" };
+        let label = format!("{}  {host}:{port}{state}", d.name);
+        let icon = d.icon.as_deref().and_then(|b| tauri::image::Image::from_bytes(b).ok());
+        let item = IconMenuItem::with_id(app, format!("new-window:{i}"), label, d.up, icon, None::<&str>)?;
+        new_window_on.append(&item)?;
+    }
     let window = Submenu::with_id_and_items(
         app,
         WINDOW_SUBMENU_ID,
         "Window",
         true,
-        &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?],
+        &[
+            &MenuItem::with_id(app, "shell:new-window", "New Window", true, Some("CmdOrCtrl+N"))?,
+            &new_window_on,
+            &sep()?,
+            &PredefinedMenuItem::minimize(app, None)?,
+            &PredefinedMenuItem::maximize(app, None)?,
+        ],
     )?;
     let help = Submenu::with_id(app, HELP_SUBMENU_ID, "Help", true)?;
     if let Some(m) = page.iter().find(|m| m.id == "help") {
@@ -616,6 +687,11 @@ pub fn on_menu(app: &AppHandle, id: &str) {
                 if let Some(url) = url {
                     switch_daemon(app, &focused, &url);
                 }
+            } else if let Some(i) = id.strip_prefix("new-window:").and_then(|n| n.parse::<usize>().ok()) {
+                let url = shell.daemons.lock().unwrap().get(i).map(|d| d.url.clone());
+                if let Some(url) = url {
+                    let _ = open_window(app, Some(&url));
+                }
             }
         }
     }
@@ -639,6 +715,14 @@ mod tests {
             daemon_registry_path_from(Some("  "), Some(""), "/Users/test"),
             "/Users/test/.local/state/compos/daemons.json"
         );
+    }
+
+    #[test]
+    fn window_title_uses_daemon_name() {
+        assert_eq!(window_title("dev", "compos"), "dev");
+        assert_eq!(window_title("vidura@vidura", "vidura"), "vidura@vidura");
+        assert_eq!(window_title("localhost:4104", "dev"), "dev");
+        assert_eq!(window_title("localhost:4104", "compos"), "localhost:4104");
     }
 
     #[test]

@@ -67,20 +67,25 @@
       (buffer-kill! buf))))
 
 (deftest 'the-doc-column-reads-an-at-doc-heredoc-above-a-definition
-  "@doc is the doc too"
+  "@doc feeds the doc column and stays out of the outline"
   (lambda ()
     (let ((buf (t--code-ts! "zz-code-heredoc"
                  (string-append
                    "defmodule Zd do\n"
+                   "  @moduledoc \"Module doc.\"\n"
                    "  @doc \"\"\"\n"
                    "  Adds two to x.\n"
                    "  \"\"\"\n"
+                   "  @impl true\n"
                    "  def two(x) do\n"
                    "    x + 2\n"
                    "  end\n"
                    "end\n"))))
-      (check-true! (member '(5 "call" "two" "Adds two to x.") (code-find buf "Adds two"))
-                   "the heredoc doc")
+      (let ((rows (code-outline buf)))
+        (check-equal! rows '((7 "call" "two" "Adds two to x."))
+                      "@moduledoc, @doc, and @impl stay out while @doc feeds def")
+        (check-true! (member '(7 "call" "two" "Adds two to x.") (code-find buf "Adds two"))
+                     "the heredoc doc"))
       (buffer-kill! buf))))
 
 (deftest 'code-read-returns-exactly-one-definition

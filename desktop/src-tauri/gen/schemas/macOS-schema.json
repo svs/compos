@@ -177,6 +177,12 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the daemon_switch command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-daemon-switch",
+          "markdownDescription": "Enables the daemon_switch command without any pre-configured scope."
+        },
+        {
           "description": "Enables the menu_set command without any pre-configured scope.",
           "type": "string",
           "const": "allow-menu-set",
@@ -267,6 +273,18 @@
           "markdownDescription": "Enables the web_snapshot command without any pre-configured scope."
         },
         {
+          "description": "Enables the window_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-open",
+          "markdownDescription": "Enables the window_open command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the daemon_switch command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-daemon-switch",
+          "markdownDescription": "Denies the daemon_switch command without any pre-configured scope."
+        },
+        {
           "description": "Denies the menu_set command without any pre-configured scope.",
           "type": "string",
           "const": "deny-menu-set",
@@ -355,6 +373,12 @@
           "type": "string",
           "const": "deny-web-snapshot",
           "markdownDescription": "Denies the web_snapshot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_open command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-open",
+          "markdownDescription": "Denies the window_open command without any pre-configured scope."
         },
         {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",

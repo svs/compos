@@ -2891,7 +2891,25 @@
         // aborts the controller and so removes them all at once
         this.listeners = new AbortController();
         const signal = this.listeners.signal;
-        this.handleEvent("navigate", ({url}) => window.location.assign(url));
+        this.handleEvent("navigate", ({url}) => {
+          const tauri = window.__TAURI__ && window.__TAURI__.core;
+          if (tauri && typeof url === "string" && url.includes("daemon-switch=1")) {
+            tauri.invoke("daemon_switch", { url }).catch(() => window.location.assign(url));
+          } else {
+            window.location.assign(url);
+          }
+        });
+        this.handleEvent("open-window", ({ json }) => {
+          let url = "";
+          try { url = JSON.parse(json).url || ""; } catch (_) {}
+          if (!url) return;
+          const tauri = window.__TAURI__ && window.__TAURI__.core;
+          if (tauri) {
+            tauri.invoke("window_open", { url }).catch(() => window.open(url, "_blank"));
+          } else {
+            window.open(url, "_blank");
+          }
+        });
         keysHook = this;
         // the release of Cmd ends a walk of a window's stack
         if (window.windowMotion) {
@@ -3300,7 +3318,7 @@
           const sink = this.inputSink;
           if (!sink) return;
           sink.addEventListener("compositionstart", () => {
-            this._chordComp = performance.now() - (this._chordAt || 0) < 300;
+            this._chordComp = !!(this._chordAt && performance.now() - this._chordAt < 300);
             this._chordAccent = null;
             this._composing = true;
           }, { signal });
@@ -3335,7 +3353,7 @@
             }
           }, { signal });
           sink.addEventListener("beforeinput", (e) => {
-            if (performance.now() - (this._chordAt || 0) < 200) {
+            if (this._chordAt && performance.now() - this._chordAt < 200) {
               e.preventDefault();
               sink.value = "";
             }
@@ -3345,10 +3363,11 @@
             let text = sink.value || "";
             sink.value = "";
             if (!text) return;
-            if (performance.now() - (this._chordAt || 0) < 200) return;
             if (deadAfterChord && text.length === 1) {
               deadAfterChord = false;
               text = stripAccent(text);
+            } else if (this._chordAt && performance.now() - this._chordAt < 200) {
+              return;
             }
             Telem.push(this, "intent", {
               win: activeWinId(), type: "insertText",

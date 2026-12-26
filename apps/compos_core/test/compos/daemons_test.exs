@@ -79,6 +79,53 @@ defmodule Compos.DaemonsTest do
     assert eval!(~s{(buffer-text "*daemons*")}) =~ "vidura@vidura"
   end
 
+  test "daemon-visit outside *daemons* offers a minibuffer selection and switches to the picked daemon" do
+    eval!(~s{(daemon-register! "alpha" "https://alpha.example.test" "server-a")})
+    eval!(~s{(daemon-register! "beta" "https://beta.example.test" "server-b")})
+    eval!(~s{(begin (buffer-create "*workspace-source*") (switch-to-buffer! "*workspace-source*"))})
+
+    assert eval!(~s{(command-applicable? "daemon-visit" "*workspace-source*")}) == "#t"
+
+    eval!(~s{(run-command "daemon-visit")})
+
+    mb = Editor.render_state().minibuffer
+    assert mb.prompt == "Switch to daemon: "
+    labels = Enum.map(mb.candidates, & &1.label)
+    assert "alpha" in labels
+    assert "beta" in labels
+    refute "compos" in labels
+
+    Editor.minibuffer_set_input("beta")
+    press("RET")
+
+    assert Editor.take_navigation("f-main") ==
+             "https://beta.example.test?daemon-switch=1"
+  end
+
+  test "daemon-visit disambiguates daemons that share a name and reports when none exist" do
+    eval!(~s{(begin (buffer-create "*workspace-source*") (switch-to-buffer! "*workspace-source*"))})
+
+    eval!(~s{(run-command "daemon-visit")})
+    assert Editor.render_state().minibuffer == nil
+    assert Editor.snapshot().echo =~ "No other daemons registered"
+
+    eval!(~s{(daemon-register! "work" "https://one.example.test" "host-1")})
+    eval!(~s{(daemon-register! "work" "https://two.example.test" "host-2")})
+
+    eval!(~s{(run-command "daemon-visit")})
+
+    mb = Editor.render_state().minibuffer
+    labels = Enum.map(mb.candidates, & &1.label)
+    assert "work (https://one.example.test)" in labels
+    assert "work (https://two.example.test)" in labels
+
+    Editor.minibuffer_set_input("work (https://two.example.test)")
+    press("RET")
+
+    assert Editor.take_navigation("f-main") ==
+             "https://two.example.test?daemon-switch=1"
+  end
+
   test "a stopped worktree daemon starts before the tab switches" do
     workspace =
       Path.join(System.tmp_dir!(), "daemon-switch-#{System.unique_integer([:positive])}")

@@ -89,6 +89,7 @@ defmodule Compos.Ui.EditorLive do
           wk_pending: [],
           wk_token: 0,
           boot_id: :persistent_term.get(:compos_boot_id, "dev"),
+          page_title: identity.name,
           instance_name: identity.name,
           instance_accent: identity.accent
         )

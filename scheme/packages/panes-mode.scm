@@ -326,7 +326,10 @@
               (let ((row (assoc choice rows)))
                 (when row
                   (let ((l (panes-layout)))
-                    (panes-apply! (panes-focus-window (panes-move-window l (cadr row) pid) (cadr row)))))))
+                    (if pane-shift-merge-same-mode
+                        (let ((res (panes-move-window-to-pane l (cadr row) pid)))
+                          (panes-apply! (panes-focus-window (car res) (cadr res))))
+                        (panes-apply! (panes-focus-window (panes-move-window l (cadr row) pid) (cadr row))))))))
             'require-match #t))))
   'modes '(pane-empty-mode))
 
@@ -1523,8 +1526,8 @@
         (begin (panes-apply! (panes-set-focus (panes-swap-panes l pid to) to)) #t)
         (begin (message "No pane that way") #f))))
 
-(defcustom 'pane-shift-merge-same-mode #f
-  "When on, S-<arrow> puts the moved window on top of a window of the same mode in the next pane, not as a new window in that pane."
+(defcustom 'pane-shift-merge-same-mode #t
+  "When on, moving a window to another pane puts it on top of any window of the same mode already in that pane, not as a second window in that pane."
   'group 'windows 'type 'boolean)
 
 (define (panes--shift-window! dir)
@@ -1548,25 +1551,23 @@
                 (when (boundp 'sidebar--raise-buffer!)
                   (sidebar--raise-buffer! buf))
                 (let* ((l2 (panes--ensure-layout!))
-                       (same (and pane-shift-merge-same-mode
-                                  (find (lambda (k) (equal? (panes-window-mode l2 k) mode))
-                                        (panes-pane-keys l2 to)))))
-                  (if same
-                      (panes-apply! (panes-focus-window (panes-show l2 same buf) same))
-                      (let ((made (panes-add-window l2 to buf mode)))
-                        (panes-apply!
-                          (panes-focus-window
-                            (panes--update-pane (car made) to (lambda (p) (panes--put p 'blank #f)))
-                            (cadr made))))))
+                       (res (if pane-shift-merge-same-mode
+                                (panes-move-buffer-to-pane l2 buf mode to)
+                                (panes-add-window l2 to buf mode))))
+                  (panes-apply!
+                    (panes-focus-window
+                      (panes--update-pane (car res) to (lambda (p) (panes--put p 'blank #f)))
+                      (cadr res))))
                 (message (string-append buf " moved out of the sidebar"))
                 #t)
               (begin (message "No pane that way") #f)))
         (let* ((key (panes-key-of-handle l (active-window)))
-               (to (and key (panes--pane-toward l dir)))
-               (mode (and to pane-shift-merge-same-mode (panes-window-mode l key)))
-               (same (and mode (find (lambda (k) (equal? (panes-window-mode l k) mode)) (panes-pane-keys l to)))))
+               (to (and key (panes--pane-toward l dir))))
           (cond ((not to) (message "No pane that way") #f)
-                (same (panes-apply! (panes-focus-window (panes-merge-window l key same) same)) #t)
+                (pane-shift-merge-same-mode
+                 (let ((res (panes-move-window-to-pane l key to)))
+                   (panes-apply! (panes-focus-window (car res) (cadr res)))
+                   #t))
                 (else (panes-apply! (panes-set-focus (panes-move-window l key to) to)) #t))))))
 
 ;;; --- motion between panes ------------------------------------------------------
@@ -1671,17 +1672,20 @@
         (begin (message (string-append "No window " (symbol->string dir))) #f))))
 
 (define (buffer-move! dir)
-  "This buffer goes to the front window of the pane DIR, which takes the
-   focus; in an empty pane it gets a window of its own."
+  "This buffer moves to the window of its mode in pane DIR (opening one
+   when that pane has none), which takes the focus. The buffer leaves its
+   current window, revealing its previous buffer or closing an empty
+   window."
   (let* ((l (panes--ensure-layout!))
+         (from (panes-key-of-handle l (active-window)))
          (buf (window-buffer (active-window)))
-         (to (panes--pane-toward l dir))
-         (ks (if to (panes-pane-keys l to) '())))
-    (cond ((not (and buf (panes-find l buf))) (message "Cannot move this buffer"))
-          ((pair? ks) (panes-apply! (panes-focus-window (panes-move-buffer l buf (car ks)) (car ks))))
-          (to (let ((made (panes-add-window (panes-drop-buffer l buf) to buf (panes--buffer-mode buf))))
-                (panes-apply! (panes-focus-window (car made) (cadr made)))))
-          (else (message "No neighboring pane")))))
+         (to (panes--pane-toward l dir)))
+    (cond ((not (and buf (or from (panes-find l buf)))) (message "Cannot move this buffer"))
+          ((not to) (message "No neighboring pane"))
+          (else
+            (let* ((src (or from (panes-find l buf)))
+                   (res (panes-move-buffer-to-pane l buf (panes--buffer-mode buf) to src)))
+              (panes-apply! (panes-focus-window (car res) (cadr res))))))))
 
 (define (window-eat! &optional dir)
   "The pane DIR (right, else left) goes, and its windows wait behind this

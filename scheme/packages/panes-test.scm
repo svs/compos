@@ -183,6 +183,23 @@
       (check-equal! (panes-pane-keys m "p2") (list ka kc) "the moved window is at the front of its new pane")
       (check-equal! (panes-window-buffers m ka) '("a2.scm" "a.scm") "with its stack"))))
 
+(deftest 'a-window-merges-into-one-of-its-mode
+  "a window that joins one of its mode leaves its stack on top of that one's and goes; the joined window comes to the front of its pane"
+  (lambda ()
+    (let* ((l (car (pt-open (pt-row "a.scm" "*chat*") "b.scm")))
+           (ka (pt-window l "scheme-mode"))
+           (split (panes-split-off l '("b.scm") ka))
+           (kb (cadr split))
+           (l (car split))
+           (pa (panes-pane-of l ka))
+           (m (panes-merge-window l kb ka)))
+      (check-equal! (panes-window m kb) #f "the moved window goes")
+      (check-equal! (panes-window-buffers m ka) '("b.scm" "a.scm") "its stack on top")
+      (check-equal! (car (panes-pane-keys m pa)) ka "the joined window is at the front")
+      (check-equal! (pt-window m "scheme-mode") ka "and is its mode's window")
+      (check-equal! (panes-pane-count m) (panes-pane-count l) "no pane goes")
+      (check-equal! (panes-merge-window m ka ka) m "a window does not merge into itself"))))
+
 (deftest 'widening-a-pane-keeps-the-shares-summing-to-one
   "a pane's width is a share of the row; widening one narrows the others"
   (lambda ()
@@ -320,3 +337,56 @@
       (check-equal! (panes-window-buffers c1 kl) '("*list*") "the list window keeps only the list")
       (check-equal! (where "*chat*") (where "*chat2*") "the chats share one window")
       (check-equal! (length (filter (lambda (k) (equal? (panes-window-mode c1 k) "chat-mode")) (panes-window-keys c1))) 1 "one chat window"))))
+
+(deftest 'moving-a-window-to-a-pane-merges-into-same-mode-window
+  "panes-move-window-to-pane merges onto an existing same-mode window in the target pane, even when hidden behind another mode"
+  (lambda ()
+    (let* ((l (pt-row "a.scm" "*chat*"))
+           (k1 (car (panes-pane-keys l "p1")))
+           (kc (car (panes-pane-keys l "p2")))
+           (added (panes-add-window l "p2" "b.scm" "scheme-mode" #t))
+           (l (car added))
+           (k2 (cadr added))
+           (res (panes-move-window-to-pane l k1 "p2"))
+           (m (car res))
+           (rk (cadr res)))
+      (check-equal! rk k2 "merged into p2's existing scheme window")
+      (check-false! (panes-window m k1) "source window closed after merge")
+      (check-equal! (panes-pane-keys m "p2") (list k2 kc) "merged window comes to front of p2")
+      (check-equal! (panes-window-buffers m k2) '("a.scm" "b.scm") "source stack goes on top of target stack")
+      (check-equal! (panes-window-buffers m kc) '("*chat*") "other mode window in p2 stays untouched"))))
+
+(deftest 'moving-a-buffer-to-a-pane-consolidates-by-mode
+  "panes-move-buffer-to-pane joins a same-mode window in the target pane, or opens a new window of its mode without mixing modes"
+  (lambda ()
+    (let* ((l (car (pt-open (pt-row "a.scm" "*chat*") "b.scm")))
+           (k1 (car (panes-pane-keys l "p1")))
+           (kc (car (panes-pane-keys l "p2")))
+           ;; p2 has no scheme-mode window yet: opens a new one without polluting *chat*
+           (r1 (panes-move-buffer-to-pane l "b.scm" "scheme-mode" "p2" k1))
+           (l1 (car r1))
+           (k2 (cadr r1)))
+      (check-true! (and (not (equal? k2 kc)) #t) "did not put b.scm into chat window")
+      (check-equal! (panes-window-mode l1 k2) "scheme-mode" "new window has b.scm's mode")
+      (check-equal! (panes-window-buffers l1 k1) '("a.scm") "p1 reveals previous buffer")
+      (check-equal! (panes-window-buffers l1 kc) '("*chat*") "chat window stays untouched")
+      ;; raise chat window in front of k2, then move a.scm: consolidates into hidden k2 and closes emptied k1
+      (let* ((l1b (panes-raise l1 kc))
+             (r2 (panes-move-buffer-to-pane l1b "a.scm" "scheme-mode" "p2" k1))
+             (l2 (car r2))
+             (rk (cadr r2)))
+        (check-equal! rk k2 "a.scm consolidated into hidden scheme window in p2")
+        (check-false! (panes-window l2 k1) "emptied source window closed")
+        (check-equal! (panes-pane-keys l2 "p2") (list k2 kc) "scheme window rose to front of p2")
+        (check-equal! (panes-window-buffers l2 k2) '("a.scm" "b.scm") "both scheme buffers share one window in p2")))
+    ;; shared buffer in both stacks still leaves source window
+    (let* ((l (car (pt-open (pt-row "a.scm" "*chat*") "b.scm")))
+           (k1 (car (panes-pane-keys l "p1")))
+           (added (panes-add-window l "p2" "b.scm" "scheme-mode"))
+           (l (panes-show (car added) (cadr added) "c.scm"))
+           (k2 (cadr added))
+           (r (panes-move-buffer-to-pane l "b.scm" "scheme-mode" "p2" k1))
+           (l2 (car r)))
+      (check-equal! (cadr r) k2 "joined k2")
+      (check-equal! (panes-window-buffers l2 k1) '("a.scm") "b.scm left source window even though k2 already held it")
+      (check-equal! (panes-window-buffers l2 k2) '("b.scm" "c.scm") "b.scm moved to front of k2"))))

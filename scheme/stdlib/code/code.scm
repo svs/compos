@@ -604,7 +604,9 @@
 (define code--name-keywords
   '("define-command" "define-mode" "define-tool!" "define-record" "define" "defun"
     "defmodule" "defmacrop" "defmacro" "defprotocol" "defimpl" "defcustom"
-    "defgroup" "defcomponent" "defp" "def" "defn-" "defn"
+    "defgroup" "defcomponent" "defguardp" "defguard" "defdelegate"
+    "defp" "def" "defn-" "defn"
+    "typep" "opaque" "callback" "macrocallback"
     "class" "interface" "trait" "struct" "enum" "impl" "type" "module"
     "function" "func" "fn" "sub" "proc" "method" "object"
     "public" "private" "protected" "static" "async" "export" "extern"
@@ -674,14 +676,25 @@
            (and below (string-trim below)))
           (else (loop (cdr ls) (car ls) (+ steps 1))))))
 
+;; Skip Elixir annotations (@impl, @spec, @deprecated, @since) between a
+;; docstring and its definition so @doc still reaches the doc column.
+(define (code--skip-doc-annotations above)
+  (let loop ((ls above) (steps 0))
+    (if (or (null? ls) (> steps 12))
+        ls
+        (if (re-match? "^[ \\t]*@(impl|spec|deprecated|since)([ \\t(]|$)" (car ls))
+            (loop (cdr ls) (+ steps 1))
+            ls))))
+
 (define (code--doc-above above)
-  (and (pair? above)
-       (let ((l (car above)))
-         (or (and (code--comment-doc l)
-                  (code--comment-block-top above))
-             (code--attr-doc l)
-             (and (re-match? "^[ \\t]*\"\"\"[ \\t]*$" l)
-                  (code--heredoc-doc (cdr above)))))))
+  (let ((above (code--skip-doc-annotations above)))
+    (and (pair? above)
+         (let ((l (car above)))
+           (or (and (code--comment-doc l)
+                    (code--comment-block-top above))
+               (code--attr-doc l)
+               (and (re-match? "^[ \\t]*\"\"\"[ \\t]*$" l)
+                    (code--heredoc-doc (cdr above))))))))
 
 ;; One pass over LINES for the sorted byte offsets STARTS ->
 ;; ((START LINE ABOVE) ...): the 1-based line START is on, and the lines
@@ -798,26 +811,47 @@
   (let ((row (code--anchor-row buf line)))
     (and row (>= (length row) 4) (nth 3 row))))
 
-(define (code--outline-rows buf)
+;; Context nodes are metadata for a definition, not definitions themselves:
+;; comments, Elixir @doc/@moduledoc/@typedoc/@impl/@spec annotations, and
+;; Rust #[...] attributes. They feed the doc column and stay out of the outline.
+(define (code--context-node? text n)
+  (let ((k (code--kind n)))
+    (cond ((string-index k "comment") #t)
+          ((equal? k "attribute_item") #t)
+          ((equal? k "unary_operator")
+           (if (re-match?
+                 "^@(doc|moduledoc|typedoc|impl|spec|deprecated|since|derive|enforce_keys|behaviour|compile|dialyzer|before_compile|after_compile|on_definition|external_resource|vsn|fallback_to_any)([ \\t(]|$)"
+                 (code--head-of text n))
+               #t #f))
+          (else #f))))
+
+(define (code--collect-outline buf kind-fn remember?)
   (let* ((text (buffer-text buf))
-         ;; a comment is context for a definition, not a definition: it
-         ;; feeds the doc column and stays out of the outline
-         (nodes (filter (lambda (n) (not (string-index (code--kind n) "comment")))
+         (nodes (filter (lambda (n) (not (code--context-node? text n)))
                         (code--fold-nodes buf)))
          (ctx (code--line-context (string-split text "\n")
                                   (sort (map code--start nodes))))
-         (rows (map (lambda (n)
-                      (let* ((c (assoc (code--start n) ctx))
-                             (head (code--head-of text n)))
-                        (list (cadr c)
-                              (code--kind n)
-                              (code--name head)
-                              (or (code--doc-above (caddr c))
-                                  (code--doc-inside-of text n)
-                                  head))))
-                    nodes)))
-    (code--remember-anchors! buf nodes rows)
+         (pairs (filter (lambda (p) p)
+                  (map (lambda (n)
+                         (let* ((c (assoc (code--start n) ctx))
+                                (head (code--head-of text n))
+                                (kind (kind-fn (code--kind n) head)))
+                           (and kind
+                                (list n
+                                      (list (cadr c)
+                                            kind
+                                            (code--name head)
+                                            (or (code--doc-above (caddr c))
+                                                (code--doc-inside-of text n)
+                                                head))))))
+                       nodes)))
+         (kept-nodes (map car pairs))
+         (rows (map cadr pairs)))
+    (when remember? (code--remember-anchors! buf kept-nodes rows))
     rows))
+
+(define (code--outline-rows buf)
+  (code--collect-outline buf (lambda (kind head) kind) #t))
 
 ;; Every entry point runs through here. The node questions read the CURRENT
 ;; buffer, and code--top-nodes reads the chosen backend from a local — so the
@@ -1558,6 +1592,28 @@
          (with-anchors (append base (imenu--anchor-rows buf base))))
     (append with-anchors (imenu--tab-rows buf with-anchors))))
 
+;; Classify an Elixir outline node for imenu. Directives (alias, require,
+;; import, use) answer #f so they stay out of the jump list.
+(define (imenu--elixir-kind kind head)
+  (cond
+    ((equal? kind "unary_operator")
+     (if (re-match? "^@(type|typep|opaque|callback|macrocallback)([ \\t(]|$)" head)
+         "type"
+         "attribute"))
+    ((re-match? "^(alias|require|import|use)([ \\t(]|$)" head) #f)
+    ((re-match? "^(def|defp|defmacro|defmacrop|defguard|defguardp|defdelegate)([ \\t(]|$)" head)
+     "function")
+    ((re-match? "^(defmodule|defprotocol|defimpl|defstruct|defexception)([ \\t(]|$)" head)
+     "module")
+    ((re-match? "^(test|describe|setup|setup_all)([ \\t(\"]|$)" head)
+     "test")
+    (else kind)))
+
+(define (imenu--elixir-rows buf)
+  (let ((rows (code--structurally buf
+                (lambda () (code--collect-outline buf imenu--elixir-kind #f)))))
+    (if (string? rows) '() rows)))
+
 (define (imenu--own-rows buf)
   ;; a mode can own the index: the buffer-local imenu-index-function names a
   ;; function from BUF to rows, the way Emacs's imenu-create-index-function does.
@@ -1578,6 +1634,9 @@
                           (string-trim (cadr e)) ""))
                   (filter (lambda (e) (equal? (morg-kind e) 'heading))
                           (morg-scan buf))))))
+        ((or (buffer-derived-mode? buf "elixir-mode")
+             (equal? (buffer-local-value 'ts-lang buf) "elixir"))
+         (imenu--elixir-rows buf))
         (else
          (let ((rows (code-outline buf)))
            (if (string? rows) '() rows)))))
@@ -1687,7 +1746,15 @@
                             (and (pair? on)
                                  (lambda () (when touched (for-each (lambda (r) ((nth 4 r))) on))))))))
            ;; tracks and albums, functions and modules: each kind is a tab, the arrows of the tab row step
-           (kinds (imenu--kinds all))
+           (kinds (let ((ks (imenu--kinds all)))
+                    (if (buffer-local-value 'imenu-tab source)
+                        ks
+                        (let ((primary (cond ((member "function" ks) "function")
+                                             ((member "test" ks) "test")
+                                             (else #f))))
+                          (if primary
+                              (cons primary (remove (lambda (k) (equal? k primary)) ks))
+                              ks)))))
            (tabbed? (> (length kinds) 1))
            ;; a page names the tab imenu opens on, its own, in 'imenu-tab
            (tab (mb-tab-recall (string-append "imenu:" source) kinds

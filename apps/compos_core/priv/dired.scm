@@ -14,11 +14,17 @@
 ;;;   / narrow (type; it matches the line and the mode beside it)
 ;;;   \ widen by one · . hide dotfiles
 ;;;
-;;; Columns:  <mark> <kind> <name> <bar> <size> <modified> <perms> <vc>
+;;; Columns:  <mark> <kind> <name> <bar> <lines> <size> <modified> <perms> <vc>
 
 (require 'tabulated-list)
 
 (domain! 'files)
+(effects! '(write))
+
+(defcustom 'dired-line-count-max-bytes 2097152
+  "Skip counting lines for files larger than this many bytes."
+  'group 'files 'type 'integer)
+
 (effects! '(read))
 
 ;; the buffer-local is the durable copy: locals ride desktop.etf, so a
@@ -74,7 +80,11 @@
         (begin (dired-lists-prime! buf) (dired-lists buf)))))
 
 (define (dired-info buf e)
-  (let ((found (assoc e (car (dired-lists buf)))))
+  ;; A read: with no copy yet it reads the buffer-local and leaves none
+  ;; behind, so eval-scheme-read can trust its stamp.
+  (let* ((entry (assoc buf *dired-lists*))
+         (rows (if entry (cadr entry) (or (buffer-local-value 'dired-info buf) '())))
+         (found (assoc e rows)))
     (if found (cadr found) #f)))
 
 ;;; --- sizes --------------------------------------------------------------------
@@ -105,6 +115,12 @@
         ((>= b 1048576) (string-append (number->string (quotient b 1048576)) " MB"))
         ((>= b 1024) (string-append (number->string (quotient b 1024)) " kB"))
         (else (string-append (number->string b) " B"))))
+
+(define (dired-lines-string n)
+  (cond ((not (number? n)) "—")
+        ((>= n 1000000) (string-append (number->string (quotient n 1000000)) "M"))
+        ((>= n 100000) (string-append (number->string (quotient n 1000)) "k"))
+        (else (number->string n))))
 
 ;; how big this file is against the biggest one here. The bar is five
 ;; cells, and a file that has any bytes at all fills one of them.
@@ -214,19 +230,23 @@
 
 (define (dired-cells buf e)
   (if (equal? e "..")
-      (list (list (mode-icon "Dired") "accent") (list ".." "accent") "" "" "" "" "")
+      (list (list (mode-icon "Dired") "accent") (list ".." "accent") "" "" "" "" "" "")
       (let* ((info (dired-info buf e))
              (st (dired-stat buf e))
              (kind (and info (plist-get info 'type)))
              (dir? (equal? kind "directory"))
              (link? (equal? kind "symlink"))
              (b (or (and info (plist-get info 'bytes)) 0))
+             (lines (and info (plist-get info 'lines)))
              (vc (dired-vc buf e)))
         ;; the icon says what the row opens in: a directory wears Dired's,
         ;; a file wears its own mode's
         (list (if dir? (list (mode-icon "Dired") "accent") (list (file-icon e) "faint"))
               (list e (cond (dir? "accent") (link? "warn") (else #f)))
               (if dir? "" (list (dired-bar b (dired-top-size buf)) "faint"))
+              (if (number? lines)
+                  (list (dired-lines-string lines) "dim")
+                  (list "—" "faint"))
               (if dir? (list "—" "faint") (list (or (and info (plist-get info 'size))
                                                        (cadr st)) "dim"))
               (list (caddr st) "dim")
@@ -254,6 +274,7 @@
       (if (null? cols) (reverse out)
         (let* ((name (car (car cols)))
                (tag (cond ((equal? name "name") "filename")
+                          ((equal? name "lines") "lines")
                           ((equal? name "size") "size")
                           ((equal? name "modified") "modified")
                           ((equal? name "perms") "permissions")
@@ -262,7 +283,10 @@
                           (else "size-bar"))))
           (loop (cdr cols) (+ i 1)
             (cons (list 'tag tag 'attrs
-              (cond ((equal? name "size")
+              (cond ((equal? name "lines")
+                     (let ((n (and info (plist-get info 'lines))))
+                       (if (number? n) (list (list "count" n)) '())))
+                    ((equal? name "size")
                      (list (list "bytes" (or (and info (plist-get info 'bytes)) 0))))
                     ((equal? name "modified")
                      (list (list "mtime" (or (and info (plist-get info 'mtime)) 0))))
@@ -282,13 +306,13 @@
 (define (dired-narrow-columns buf)
   (list (list "" 1) (list "name" #f) (list "vc" 9)))
 
-(define (dired-narrow-cells buf e) (dired-cells-pick buf e '(0 1 6)))
+(define (dired-narrow-cells buf e) (dired-cells-pick buf e '(0 1 7)))
 
 (define (dired-compact-columns buf)
-  (list (list "" 1) (list "name" #f) (list "size" 7 'right)
-        (list "modified" 12) (list "vc" 9)))
+  (list (list "" 1) (list "name" #f) (list "lines" 6 'right)
+        (list "size" 7 'right) (list "modified" 12) (list "vc" 9)))
 
-(define (dired-compact-cells buf e) (dired-cells-pick buf e '(0 1 3 4 6)))
+(define (dired-compact-cells buf e) (dired-cells-pick buf e '(0 1 3 4 5 7)))
 
 (define (dired-view-key buf)
   "the v entry of the key bar: what v shows next, when a package binds it (gallery-mode)"
@@ -393,6 +417,16 @@
 (define (ls &optional dir)
   (directory-entries (or dir (default-directory))))
 
+(define (dired--attach-lines dir info)
+  (if (and (not (remote-path? dir))
+           (equal? (plist-get info 'type) "regular")
+           (<= (or (plist-get info 'bytes) 0) dired-line-count-max-bytes)
+           (boundp 'file-line-count))
+      (let ((n (file-line-count (string-append dir "/" (plist-get info 'name))
+                                dired-line-count-max-bytes)))
+        (if (number? n) (append info (list 'lines n)) info))
+      info))
+
 (define (dired-read-directory! buf dir)
   (let ((entries (directory-entries dir)))
     (if (and (pair? entries) (equal? (car entries) 'error))
@@ -403,10 +437,10 @@
           (buffer-set-local! buf 'dired-total 0)
           (buffer-set-local! buf 'dired-top 1)
           (buffer-set-local! buf 'dired-used 0))
-        (begin
+        (let ((enriched (map (lambda (info) (dired--attach-lines dir info)) entries)))
           (buffer-set-local! buf 'dired-error #f)
           (buffer-set-local! buf 'dired-info
-            (map (lambda (info) (list (plist-get info 'name) info)) entries))
+            (map (lambda (info) (list (plist-get info 'name) info)) enriched))
           (buffer-set-local! buf 'dired-all (map (lambda (info) (plist-get info 'name)) entries))
           (buffer-set-local! buf 'dired-total (length entries))
     (buffer-set-local! buf 'dired-top
@@ -453,6 +487,7 @@
   (let* ((info (dired-info buf e))
          (field (dired-sort-field buf)))
     (cond ((equal? field "size") (or (and info (plist-get info 'bytes)) 0))
+          ((equal? field "lines") (or (and info (plist-get info 'lines)) -1))
           ((equal? field "modified") (or (and info (plist-get info 'mtime)) 0))
           ((equal? field "type") (or (and info (plist-get info 'type)) ""))
           ((equal? field "vc") (dired-vc buf e))
@@ -537,7 +572,7 @@
     'composml-record (lambda (buf entry) (dired-composml-record buf entry))
     'composml-fields (lambda (buf entry) (dired-composml-fields buf entry))
     'doc (string-append
-           "One directory as a table: name, size, modified, perms and what "
+           "One directory as a table: name, lines, size, modified, perms and what "
            "git says. Select files with `SPC` (or `m`) and the whole listing with `* s`; "
            "`x` trashes what you marked, and `d` flags a file for the same "
            "`x`. `D` flags permanent deletion. `RET` on a file opens it in the other window, "
@@ -578,6 +613,7 @@
                (list (list "" 1)
                      (list "name" #f)
                      (list "" 5)
+                     (list "lines" 6 'right)
                      (list "size" 7 'right)
                      (list "modified" 12)
                      (list "perms" 10)
@@ -816,12 +852,13 @@
 
 (define (dired-sort-next field)
   (cond ((equal? field "name") "size")
-        ((equal? field "size") "modified")
+        ((equal? field "size") "lines")
+        ((equal? field "lines") "modified")
         ((equal? field "modified") "type")
         ((equal? field "type") "vc")
         (else "name")))
 
-(define-command "dired-sort-cycle" "Sort by the next field: name, size, modified, type, or VC"
+(define-command "dired-sort-cycle" "Sort by the next field: name, size, lines, modified, type, or VC"
   (lambda ()
     (let* ((buf (current-buffer))
            (field (dired-sort-next (dired-sort-field buf))))
@@ -1353,6 +1390,7 @@
 (public! 'dired-dir "(dired-dir BUF) — the directory a Dired buffer is showing")
 (public! 'dired-visible "(dired-visible BUF DIR) — the entries a Dired buffer is showing, after its filters")
 (public! 'dired-marks "(dired-marks BUF) — the marked entries, as (name mark-char) pairs")
+(public! 'dired-info "(dired-info BUF ENTRY) — what a Dired buffer knows of ENTRY, a plist of name type bytes size date perms lines; #f when it does not list it")
 (public! 'ls "(ls [DIR]) — the files in DIR as (name type bytes mtime size date perms) plists; DIR defaults to this buffer's directory")
 (catalog-meta! 'function "ls" 'domain 'files 'effects '(read))
 (catalog-meta! 'function "dired-open" 'effects '(write))

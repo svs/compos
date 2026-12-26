@@ -1011,10 +1011,10 @@
 (define *setup-rooms-making* #f)
 
 (define (setup--start-layout!)
-  "Two equal panes and a narrow chat, with a chat open in the narrow pane when none shows."
-  (run-command "window-layout-two-chat")
+  "The welcome in the wide pane, a chat in the narrow one: the layouts menu's
+   two-pane (2/3 + 1/3). A chat is opened only when none shows."
+  (run-command "window-layout-two-pane")
   (unless (any setup--window-shows-chat? (window-list))
-    (run-command "other-window")
     (run-command "other-window")
     (run-command "chat-new")
     (run-command "other-window")))

@@ -11,7 +11,11 @@
 ;;;   3. Doppler secret JEV_API_KEY in jev-doppler-project / jev-doppler-config,
 ;;;      when both are set
 ;;;
-;;;   (jev-systemone STATE QUESTIONS [MODEL])  -> parsed reply plist, or #f
+;;; OpenRouter serves JEV and other decision models through the same request.
+;;; It answers when decide-backends puts openrouter before jev, or when jev
+;;; has no key.
+;;;
+;;;   (jev-systemone STATE QUESTIONS [MODEL PROVIDER])  -> parsed reply plist, or #f
 ;;;   (jev-noul INSTRUCTIONS [CRITERIA])       -> a yes/no question
 ;;;   (jev-choice INSTRUCTIONS CRITERIA)       -> a pick-one question
 ;;;   (jev-score INSTRUCTIONS CRITERIA)        -> a rated question
@@ -25,6 +29,13 @@
 
 (defcustom 'jev-model "jev-latest"
   "The JEV model to evaluate with." 'group 'jev)
+
+(defcustom 'jev-openrouter-url "https://openrouter.ai/api/v1/decisions"
+  "The OpenRouter Decisions endpoint." 'group 'jev)
+
+(defcustom 'jev-openrouter-model "~typesafe/jev-latest"
+  "The decision model to use through OpenRouter: any slug that its Decisions API serves."
+  'group 'jev)
 
 (defcustom 'jev-doppler-project ""
   "Doppler project holding JEV_API_KEY, used when no env key is set."
@@ -62,33 +73,52 @@
            (doppler-secret-get jev-doppler-project jev-doppler-config "JEV_API_KEY"))
       #f))
 
-(define (jev-systemone state questions &optional model)
-  (let ((key (jev-api-key)))
+;; doppler answers a miss as the text "no such secret: NAME", which is not a key
+(define (jev--provider-key provider)
+  (let ((key (if (eq? provider 'openrouter) (secret-value 'openrouter-api-key) (jev-api-key))))
+    (and (string? key) (not (equal? key "")) (not (string-prefix? "no such secret" key))
+         key)))
+
+(define (jev-provider-ready? provider)
+  (and (jev--provider-key provider) #t))
+
+;; decide-backends orders the two, so one setting moves every JEV caller.
+;; OpenRouter answers only when that list names it: a chat key alone must
+;; not start to send text to it.
+(define (jev-provider)
+  (or (find jev-provider-ready?
+            (filter (lambda (b) (memq b '(jev openrouter))) decide-backends))
+      'jev))
+
+;; the arguments of http-post for one evaluation, or #f without a key
+(define (jev--request state questions model provider)
+  (let* ((provider (or provider (jev-provider)))
+         (router? (eq? provider 'openrouter))
+         (key (jev--provider-key provider)))
     (and key
-         (let ((reply (http-post jev-api-url
-                                 (list 'state state
-                                       'model (or model jev-model)
-                                       'questions questions)
-                                 (list 'headers
-                                       (list 'authorization
-                                             (string-append "Bearer " key))))))
+         (list (if router? jev-openrouter-url jev-api-url)
+               (list 'state state
+                     'model (or model (if router? jev-openrouter-model jev-model))
+                     'questions questions)
+               (list 'headers (list 'authorization (string-append "Bearer " key)))))))
+
+(define (jev-systemone state questions &optional model provider)
+  (let ((request (jev--request state questions model provider)))
+    (and request
+         (let ((reply (apply http-post request)))
            (and (http-ok? reply) (http-json reply))))))
 
 ;; The async door. http-post with a callback runs off the lane, so a caller in
 ;; a command never freezes the editor while JEV thinks. K gets the parsed reply
 ;; plist, or #f when there is no key and when the call fails.
-(define (jev-ask state questions k &optional model)
-  (let ((key (jev-api-key)))
-    (if (not key)
+(define (jev-ask state questions k &optional model provider)
+  (let ((request (jev--request state questions model provider)))
+    (if (not request)
         (k #f)
-        (http-post jev-api-url
-                   (list 'state state
-                         'model (or model jev-model)
-                         'questions questions)
-                   (list 'headers
-                         (list 'authorization (string-append "Bearer " key)))
-                   (lambda (reply)
-                     (k (and (http-ok? reply) (http-json reply))))))))
+        (apply http-post
+               (append request
+                       (list (lambda (reply)
+                               (k (and (http-ok? reply) (http-json reply))))))))))
 
 ;; The answer to one question by its key, or #f. A reply that came back empty,
 ;; or came back without this question, answers #f rather than throwing.
@@ -131,8 +161,10 @@
 
 (effects! '(read external execute))
 (public! 'jev-api-key "(jev-api-key) — the JEV API key: the typesafe-api-key setting or $TYPESAFE_API_KEY, then $JEV_API_KEY, then Doppler")
-(public! 'jev-systemone "(jev-systemone STATE QUESTIONS [MODEL]) — evaluate STATE against QUESTIONS and return the parsed reply plist, or #f")
-(public! 'jev "M-x jev — ask JEV the quickstart question and echo the answers")(public! 'jev-ask "(jev-ask STATE QUESTIONS K [MODEL]) — evaluate asynchronously; K gets the parsed reply plist, or #f")
+(public! 'jev-systemone "(jev-systemone STATE QUESTIONS [MODEL PROVIDER]) -- evaluate STATE against QUESTIONS and return the parsed reply plist, or #f; PROVIDER is jev or openrouter, else jev-provider chooses")
+(public! 'jev-provider "(jev-provider) -- who answers JEV questions, jev or openrouter: the first of decide-backends with a key")
+(public! 'jev-provider-ready? "(jev-provider-ready? PROVIDER) -- #t when PROVIDER, jev or openrouter, has a key")
+(public! 'jev "M-x jev -- ask JEV the quickstart question and echo the answers")(public! 'jev-ask "(jev-ask STATE QUESTIONS K [MODEL PROVIDER]) -- evaluate asynchronously; K gets the parsed reply plist, or #f")
 
 (effects! '(pure))
 (public! 'jev-answer "(jev-answer REPLY QUESTION) — the answer plist for one question key, or #f")
@@ -258,7 +290,7 @@
   ;; mode's command does nothing outside its buffers. apropos runs its semantic pass, so a
   ;; sentence finds the commands that do it and not the docs that hold its
   ;; words. JEV may answer none.
-  (and (jev-api-key)
+  (and (jev-provider-ready? (jev-provider))
        (let* ((out (commands-out-of-scope (or buf (current-buffer))))
               (mine? (lambda (e) (and (jev-apropos--candidate? e) (not (member (plist-get e 'name) out)))))
               (hits (filter mine? (apropos query 'semantic #t 'kind "command")))

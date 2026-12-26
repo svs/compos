@@ -13,7 +13,7 @@
 
 (defcustom 'decide-backends
   '(jev laya haiku)
-  "Backends 'decide' tries in priority order. Set in ai-config.scm."
+  "Backends 'decide' tries in priority order: jev, openrouter, laya, haiku. Set in ai-config.scm."
   'group 'decide)
 
 (defcustom 'typesafe-api-key #f
@@ -60,11 +60,16 @@
          (timeout (or (plist-get opts 'timeout) 30))
          (effective-backend
           (cond ((equal? backend 'auto)
-                 (or (and (symbol? purpose-val) purpose-val)
+                 (or (and (symbol? purpose-val)
+                          ;; jev names the hosted model, whoever serves it
+                          (if (and (eq? purpose-val 'jev) (boundp 'jev-provider))
+                              (jev-provider)
+                              purpose-val))
                      (decide--first-live)))
                 (else backend)))
          (fn (assq effective-backend
                     (list (list 'jev decide--call-jev)
+                          (list 'openrouter decide--call-openrouter)
                           (list 'laya decide--call-laya)
                           (list 'haiku decide--call-haiku)))))
     (unless fn
@@ -97,12 +102,11 @@
 
 (define (decide-jev-ready?)
   "#t when the JEV package is loaded and a real key answers."
-  ;; doppler answers a miss as the text "no such secret: NAME", which is
-  ;; not a key
-  (and (boundp 'jev-systemone) (boundp 'jev-api-key)
-       (let ((key (jev-api-key)))
-         (and (string? key) (not (equal? key ""))
-              (not (string-prefix? "no such secret" key))))))
+  (and (boundp 'jev-provider-ready?) (jev-provider-ready? 'jev)))
+
+(define (decide-openrouter-ready?)
+  "#t when the JEV package is loaded and OpenRouter has a key."
+  (and (boundp 'jev-provider-ready?) (jev-provider-ready? 'openrouter)))
 
 (define (decide--first-live)
   (let loop ((bs decide-backends))
@@ -111,25 +115,34 @@
           ;; either, the next backend (laya) decides
           ((equal? (car bs) 'jev)
            (if (decide-jev-ready?) 'jev (loop (cdr bs))))
+          ((equal? (car bs) 'openrouter)
+           (if (decide-openrouter-ready?) 'openrouter (loop (cdr bs))))
           ((equal? (car bs) 'laya)
            (if (and (featurep 'laya) (laya-available?)) 'laya (loop (cdr bs))))
           ((equal? (car bs) 'haiku)
            (if (llm-key "anthropic") 'haiku (loop (cdr bs))))
           (else (loop (cdr bs))))))
 
-;; ── JEV backend ───────────────────────────────────────────
+;; ── JEV and OpenRouter backends ───────────────────────────
 
 (define (decide--call-jev state questions model timeout)
+  (decide--call-hosted state questions 'jev))
+
+(define (decide--call-openrouter state questions model timeout)
+  (decide--call-hosted state questions 'openrouter))
+
+;; the model decide carries is a chat model id, so it does not reach PROVIDER
+(define (decide--call-hosted state questions provider)
   (let* ((t0 (monotonic-ms))
-         (reply (jev-systemone state questions))
+         (reply (jev-systemone state questions #f provider))
          (ms (- (monotonic-ms) t0)))
     (if reply
         (let ((usage (or (plist-get reply 'usage) '(0 0))))
           (list 'answers (decide--answers-from-jev reply)
                 'usage (list (or (plist-get usage 'input_tokens) 0)
                              (or (plist-get usage 'output_tokens) 0)
-                             'jev ms)))
-        (list 'answers '() 'usage (list 0 0 'jev ms)))))
+                             provider ms)))
+        (list 'answers '() 'usage (list 0 0 provider ms)))))
 
 ;; JEV answers a plist too - (urgent (noul 0.92 ...) other (...)) - so the
 ;; same pairing the daemon's reply needs applies here. Reading it as an
@@ -177,11 +190,13 @@
 
 ;; The daemon answers JSON, so one question's answer is a plist pair and
 ;; not an alist cell: (KEY VALUE KEY VALUE ...) becomes ((KEY VALUE) ...).
+;; A model can refuse a question, and a refusal is no answer.
 (define (decide--rows plist)
-  (if (or (null? plist) (null? (cdr plist)))
-      '()
-      (cons (list (car plist) (decide--normalize (cadr plist)))
-            (decide--rows (cddr plist)))))
+  (cond ((or (null? plist) (null? (cdr plist))) '())
+        ((and (pair? (cadr plist)) (equal? (plist-get (cadr plist) 'type) "refusal"))
+         (decide--rows (cddr plist)))
+        (else (cons (list (car plist) (decide--normalize (cadr plist)))
+                    (decide--rows (cddr plist))))))
 
 ;; ── Haiku (LLM) backend ───────────────────────────────────
 
@@ -310,9 +325,11 @@ for 'noul use true or false.\n\nQuestions:\n" qlines "\n")))
 (effects! '(read external execute))
 
 (public! 'decide
-  "(decide STATE QUESTIONS [OPTS ...]) — typed decisions over JEV, Laya, or LLM. Returns (answers ((KEY VALUE) ...) usage (INPUT OUTPUT BACKEND ELAPSED-MS)).")
+  "(decide STATE QUESTIONS [OPTS ...]) -- typed decisions over JEV, OpenRouter, Laya, or LLM. Returns (answers ((KEY VALUE) ...) usage (INPUT OUTPUT BACKEND ELAPSED-MS)).")
 (public! 'decide-jev-ready?
   "(decide-jev-ready?) — #t when JEV is loaded and has a real API key")
+(public! 'decide-openrouter-ready?
+  "(decide-openrouter-ready?) -- #t when JEV is loaded and OpenRouter has a key")
 (public! 'decide-async
   "(decide-async STATE QUESTIONS K &rest OPTS) — decide, answering K the moment the backend does; never waits on the lane")
 (public! 'decide-config!

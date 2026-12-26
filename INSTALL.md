@@ -89,6 +89,7 @@ The editor asks the decision model short typed questions: yes or no, pick one, g
 
 - `laya`: the model on this machine. It needs Apple silicon, a python with the `laya_mlx` package, and a laya checkpoint.
 - `haiku`: a hosted model. It needs an Anthropic key, and it uses the `fast` preset.
+- `openrouter`: hosted decision models from many providers. It needs an OpenRouter key. `M-x setup`, step Decision, puts it in use. `jev-openrouter-model` holds the model slug, and the default is `~typesafe/jev-latest`.
 - `jev`: a user package. A fresh install does not have it. Remove it from the list.
 
 For laya:

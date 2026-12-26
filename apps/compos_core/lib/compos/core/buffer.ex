@@ -1545,16 +1545,25 @@ defmodule Compos.Core.Buffer do
     end
   end
 
-  defp on_call({:clear_overlays, :all}, _from, state),
-    do: {:reply, :ok, %{state | overlays: %{}, overlay_gen: state.overlay_gen + 1}}
+  defp on_call({:clear_overlays, :all}, _from, state) do
+    if map_size(state.overlays) == 0 do
+      {:reply, :ok, state}
+    else
+      {:reply, :ok, %{state | overlays: %{}, overlay_gen: state.overlay_gen + 1}}
+    end
+  end
 
   defp on_call({:clear_overlays, tag}, _from, state) do
-    {:reply, :ok,
-     %{
-       state
-       | overlays: Map.delete(state.overlays, tag),
-         overlay_gen: state.overlay_gen + 1
-     }}
+    if Map.has_key?(state.overlays, tag) do
+      {:reply, :ok,
+       %{
+         state
+         | overlays: Map.delete(state.overlays, tag),
+           overlay_gen: state.overlay_gen + 1
+       }}
+    else
+      {:reply, :ok, state}
+    end
   end
 
   defp on_call(:overlays, _from, state), do: {:reply, all_overlays(state), state}

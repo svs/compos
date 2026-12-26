@@ -143,6 +143,39 @@ defmodule Compos.Ui.TextDisplayTest do
     end
   end
 
+  test "scrolling a large buffer sends only the newly entered lines", %{conn: conn} do
+    {:ok, view, html} = live(conn, "/")
+    fid = frame(html)
+    win = Editor.render_state(fid).tree.id
+    view |> element("#editor") |> render_hook("scroll", %{"win" => win, "lines" => 100})
+
+    {_, _, proxy_pid} = view.proxy
+    :erlang.trace(view.pid, true, [:send])
+    on_exit(fn -> if Process.alive?(view.pid), do: :erlang.trace(view.pid, false, [:send]) end)
+
+    view |> element("#editor") |> render_hook("scroll", %{"win" => win, "lines" => 3})
+    :erlang.trace(view.pid, false, [:send])
+
+    diffs =
+      Stream.repeatedly(fn ->
+        receive do
+          {:trace, _, :send, %Phoenix.Socket.Message{payload: p}, ^proxy_pid} -> Jason.encode!(p)
+          {:trace, _, :send, %Phoenix.Socket.Reply{payload: p}, ^proxy_pid} -> Jason.encode!(p)
+        after
+          0 -> :done
+        end
+      end)
+      |> Enum.take_while(&(&1 != :done))
+
+    assert diffs != []
+    payload = Enum.join(diffs, "")
+    tree = Editor.render_state(fid).tree
+    last_row = tree.top + tree.rows + 6
+    # Only the 3 newly revealed lines appear in the diff; kept rows move by key.
+    assert payload =~ "row #{last_row} λ"
+    refute payload =~ "row #{tree.top + 5} λ"
+  end
+
   test "narrowing selects source lines before preparing them", %{conn: conn, name: name} do
     text = Buffer.text(name)
     {start, _} = :binary.match(text, "row 4200 λ")

@@ -27,6 +27,9 @@ defmodule Compos.Core.Buffer.Syntax do
 
   @debounce 25
   @max_faces 8
+  # Fontify a margin on both sides of the viewport so scrolling across
+  # hundreds of lines hits cached faces with no re-parse and no second render.
+  @scroll_margin 24_576
 
   # The buffer publishes this many edits. The worker moves its faces forward
   # at half of that, so a long run of edits does not lose them.
@@ -194,15 +197,20 @@ defmodule Compos.Core.Buffer.Syntax do
   end
 
   def handle_cast({:fontify, version, start, stop}, state) do
-    request = {version, start, stop}
+    size = Rope.byte_size(state.rope)
 
     done? =
       Enum.any?(state.faces, fn {v, s, e, _} -> v == version and s <= start and e >= stop end)
 
-    if version != state.version or stop > Rope.byte_size(state.rope) or done? or
-         request in state.pending do
+    queued? =
+      Enum.any?(state.pending, fn {v, s, e} -> v == version and s <= start and e >= stop end)
+
+    if version != state.version or stop > size or done? or queued? do
       {:noreply, state}
     else
+      padded_start = max(0, start - @scroll_margin)
+      padded_stop = min(size, stop + @scroll_margin)
+      request = {version, padded_start, padded_stop}
       pending = Enum.filter(state.pending, fn {v, _, _} -> v == version end) ++ [request]
       timer = state.timer || Process.send_after(self(), :fontify, @debounce)
       {:noreply, %{state | pending: pending, timer: timer}}

@@ -1389,7 +1389,37 @@ defmodule Compos.Ui.EditorLive do
         embed_generation: Compos.Ui.Oembed.generation()
       )
 
-    {leaf, Map.put(cache, leaf.id, entry)}
+    {lines, html_cache} = decorate_line_html(leaf.lines, leaf.id, leaf.buffer, Map.get(cache, {:html, leaf.id}, %{}))
+    leaf = %{leaf | lines: lines}
+    cache = cache |> Map.put(leaf.id, entry) |> Map.put({:html, leaf.id}, html_cache)
+    {leaf, cache}
+  end
+
+  defp decorate_line_html(lines, win_id, buf_name, prev) do
+    Enum.map_reduce(lines, %{}, fn ln, next ->
+      key = {ln.num, ln.segs}
+      sg_prefix = "sg-#{win_id}-#{ln.num}"
+
+      html =
+        case Map.fetch(prev, key) do
+          {:ok, cached} ->
+            cached
+
+          :error ->
+            if plain_segs?(ln.segs), do: render_plain_segs_html(sg_prefix, ln.segs), else: nil
+        end
+
+      ln =
+        Map.merge(ln, %{
+          dom_id: "ln-#{win_id}-#{ln.num}",
+          sg_prefix: sg_prefix,
+          html: html,
+          buf: buf_name,
+          win_id: win_id
+        })
+
+      {ln, Map.put(next, key, html)}
+    end)
   end
 
 
@@ -2607,7 +2637,7 @@ defmodule Compos.Ui.EditorLive do
       id={"win-#{@node.id}"}
       node={@node}
       active={@active}
-      completion={@completion}
+      completion={window_completion(@node, @active, @completion)}
       minibuffer={window_minibuffer(@window_mb, @node.id)}
     />
     """
@@ -2634,7 +2664,8 @@ defmodule Compos.Ui.EditorLive do
         dismissible?: Map.get(assigns.node, :dismissible, false),
         # the state the mode line draws, normalised: (KEY VALUE TONE RANK)
         facts: ml_facts(assigns.node),
-        active?: assigns.node.id == assigns.active
+        active?: assigns.node.id == assigns.active,
+        plain_buf?: plain_text_buf?(assigns.node)
       )
 
     ~M"""
@@ -2797,6 +2828,38 @@ defmodule Compos.Ui.EditorLive do
         ></iframe>
         </c-preview>
       <% else %>
+      <%= if @plain_buf? do %>
+      <%!-- Static root and keyed lines: scrolling diffs only newly entered
+           rows instead of re-sending the entire viewport on every tick. --%>
+      <c-buffer
+        class={"buf #{if Map.get(@node, :client_scroll?, false), do: "client-scroll"}"}
+        style={@node.style}
+        data-ctop={@node.ctop}
+        data-manual={to_string(@node.manual)}
+        data-scroll={scroll_request(@node)}
+        data-visual-lines={to_string(@node.visual_line_mode)}
+        data-hl-line={to_string(Map.get(@node, :hl_line, true))}
+        data-ws={to_string(Compos.Core.Display.whitespace?(@node))}
+        data-v={@node.version}
+        data-pt={@node.point}
+        data-mark={@node.mark}
+        data-editable={if @node.read_only, do: "false", else: "true"}
+      >
+        <c-line
+          :for={ln <- @lines}
+          :key={ln.num}
+          id={ln.dom_id}
+          class={"line #{ln.row} #{if ln.current, do: "hl-line"} #{if ln.selected, do: "selected-line"}"}
+          data-s={ln.start}
+        >
+          <c-linenum class="linenum" contenteditable="false">{ln.num}</c-linenum>
+          <c-line-content class="line-content"><%= if ln.html do %>{Phoenix.HTML.raw(ln.html)}<% else %><.seg :for={{{txt, cls}, sx} <- Enum.with_index(ln.segs)} id={"#{ln.sg_prefix}-#{sx}"} txt={txt} cls={cls} base={ln.buf} win={ln.win_id} /><% end %><br
+              :if={ln.segs == []}
+              class="empty-row"
+            /><.line_completion :if={@completion && ln.at_point} completion={@completion} /></c-line-content>
+        </c-line>
+      </c-buffer>
+      <% else %>
       <.dynamic_tag tag_name={block_root(Map.get(@node, :text_root)).tag}
         {block_root(Map.get(@node, :text_root)).attrs}
         class={"buf #{if Map.get(@node, :client_scroll?, false), do: "client-scroll"}"}
@@ -2823,6 +2886,7 @@ defmodule Compos.Ui.EditorLive do
         <.dynamic_tag tag_name={group.tag} class="semantic-record" style="display: contents" {group.attrs}>
         <c-line
           :for={ln <- group.lines}
+          :key={ln.num}
           id={"ln-#{@node.id}-#{ln.num}"}
           class={"line #{ln.row} #{if ln.current, do: "hl-line"} #{if ln.selected, do: "selected-line"}"}
           data-s={ln.start}
@@ -2831,26 +2895,13 @@ defmodule Compos.Ui.EditorLive do
           <c-line-content class="line-content"><.semantic_line id_prefix={"sg-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} /><br
               :if={ln.segs == []}
               class="empty-row"
-            /><%= if @active? && @completion && ln.at_point do %><c-completion-popup
-              class="cap-pop"
-              contenteditable="false"
-              style={"left: #{pop_col(@node.text, ln.start, @completion.start)}ch"}
-            ><c-headline class="cap-title">completion-at-point · {@completion.total}</c-headline><c-completion
-              :for={c <- @completion.candidates}
-              class={"cap-row #{if c.selected, do: "selected"}"}
-            ><c-label class="cap-label">{c.label}</c-label><c-hint class="cap-kind">{c.hint}</c-hint></c-completion><c-completion-doc
-              :for={c <- @completion.candidates}
-              :if={c.selected}
-              class="cap-doc"
-              popover="manual"
-              role="note"
-              aria-label="Completion documentation"
-            ><c-headline class="cap-doc-name">{c.label}</c-headline><c-message-body class="cap-doc-body">{completion_doc(c)}</c-message-body></c-completion-doc></c-completion-popup><% end %></c-line-content>
+            /><.line_completion :if={@completion && ln.at_point} completion={@completion} /></c-line-content>
         </c-line>
         </.dynamic_tag>
         <% else %>
         <c-line
           :for={ln <- group.lines}
+          :key={ln.num}
           id={"ln-#{@node.id}-#{ln.num}"}
           class={"line #{ln.row} #{if ln.current, do: "hl-line"} #{if ln.selected, do: "selected-line"}"}
           data-s={ln.start}
@@ -2859,26 +2910,13 @@ defmodule Compos.Ui.EditorLive do
           <c-line-content class="line-content"><.semantic_line id_prefix={"sg-#{@node.id}-#{ln.num}"} segs={ln.segs} start={ln.start} fields={group.fields} base={@node.buffer} win={@node.id} /><br
               :if={ln.segs == []}
               class="empty-row"
-            /><%= if @active? && @completion && ln.at_point do %><c-completion-popup
-              class="cap-pop"
-              contenteditable="false"
-              style={"left: #{pop_col(@node.text, ln.start, @completion.start)}ch"}
-            ><c-headline class="cap-title">completion-at-point · {@completion.total}</c-headline><c-completion
-              :for={c <- @completion.candidates}
-              class={"cap-row #{if c.selected, do: "selected"}"}
-            ><c-label class="cap-label">{c.label}</c-label><c-hint class="cap-kind">{c.hint}</c-hint></c-completion><c-completion-doc
-              :for={c <- @completion.candidates}
-              :if={c.selected}
-              class="cap-doc"
-              popover="manual"
-              role="note"
-              aria-label="Completion documentation"
-            ><c-headline class="cap-doc-name">{c.label}</c-headline><c-message-body class="cap-doc-body">{completion_doc(c)}</c-message-body></c-completion-doc></c-completion-popup><% end %></c-line-content>
+            /><.line_completion :if={@completion && ln.at_point} completion={@completion} /></c-line-content>
         </c-line>
         <% end %>
         <% end %>
         <% end %>
       </.dynamic_tag>
+      <% end %>
       <% end %>
       <% end %>
       <% end %>
@@ -3303,9 +3341,86 @@ defmodule Compos.Ui.EditorLive do
                   controls preload playsinline
                   author call verbosity aria-label aria-hidden rows-click)
 
+  defp plain_text_buf?(node) do
+    Map.get(node, :text_root) in [nil, false] and
+      Map.get(node, :semantic_records) in [nil, false, []]
+  end
+
+  defp window_completion(node, active, comp) when is_map(comp) and node.id == active do
+    at_line = Enum.find(Map.get(node, :lines, []), & &1.at_point)
+    col = if at_line, do: pop_col(node.text, at_line.start, comp.start), else: 0
+    Map.put(comp, :col, col)
+  end
+
+  defp window_completion(_node, _active, _comp), do: nil
+
+  defp line_completion(assigns) do
+    ~M"""
+    <c-completion-popup
+      class="cap-pop"
+      contenteditable="false"
+      style={"left: #{@completion.col}ch"}
+    ><c-headline class="cap-title">completion-at-point · {@completion.total}</c-headline><c-completion
+      :for={c <- @completion.candidates}
+      class={"cap-row #{if c.selected, do: "selected"}"}
+    ><c-label class="cap-label">{c.label}</c-label><c-hint class="cap-kind">{c.hint}</c-hint></c-completion><c-completion-doc
+      :for={c <- @completion.candidates}
+      :if={c.selected}
+      class="cap-doc"
+      popover="manual"
+      role="note"
+      aria-label="Completion documentation"
+    ><c-headline class="cap-doc-name">{c.label}</c-headline><c-message-body class="cap-doc-body">{completion_doc(c)}</c-message-body></c-completion-doc></c-completion-popup>
+    """
+  end
+
+  defp plain_line_segs(assigns) do
+    if plain_segs?(assigns.segs) do
+      assigns = assign(assigns, html: render_plain_segs_html(assigns.id_prefix, assigns.segs))
+      ~M|{Phoenix.HTML.raw(@html)}|
+    else
+      ~M"""
+      <.seg :for={{{txt, cls}, sx} <- Enum.with_index(@segs)} id={"#{@id_prefix}-#{sx}"} txt={txt} cls={cls} base={@base} win={@win} />
+      """
+    end
+  end
+
+  defp plain_segs?(segs) do
+    Enum.all?(segs, fn
+      {txt, cls} when is_binary(txt) and is_binary(cls) ->
+        not (String.starts_with?(cls, "chrome-seg") or
+               String.contains?(cls, "img-embed") or
+               String.contains?(cls, "x-embed") or
+               String.contains?(cls, "youtube-embed") or
+               String.contains?(cls, "link-to:"))
+
+      _ ->
+        false
+    end)
+  end
+
+  defp render_plain_segs_html(id_prefix, segs) do
+    segs
+    |> Enum.with_index()
+    |> Enum.map(fn {{txt, cls}, sx} ->
+      [
+        "<c-text id=\"",
+        id_prefix,
+        "-",
+        Integer.to_string(sx),
+        "\" class=\"",
+        elem(Phoenix.HTML.html_escape(cls), 1),
+        "\">",
+        elem(Phoenix.HTML.html_escape(txt), 1),
+        "</c-text>"
+      ]
+    end)
+    |> IO.iodata_to_binary()
+  end
+
   defp semantic_line(%{fields: []} = assigns) do
     ~M"""
-    <.seg :for={{{txt, cls}, sx} <- Enum.with_index(@segs)} id={"#{@id_prefix}-#{sx}"} txt={txt} cls={cls} base={@base} win={@win} />
+    <.plain_line_segs id_prefix={@id_prefix} segs={@segs} base={@base} win={@win} />
     """
   end
 

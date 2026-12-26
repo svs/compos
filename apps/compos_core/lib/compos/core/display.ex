@@ -98,11 +98,11 @@ defmodule Compos.Core.Display do
       leaf.total_lines <= @ship_all_max_lines ->
         max(leaf.total_lines, 1)
 
-      # over the bound the windowed path stays, because a whole large file
-      # is never built. Its bottom is reachable only while its lines do not
-      # wrap: the server would need the screen rows to do better.
+      # Over the bound the server owns vertical scrolling and `.buf` clips
+      # with overflow-y: hidden, so extra offscreen rows only waste render,
+      # diff, and DOM work. Keep a small margin for partial bottom rows.
       true ->
-        max(leaf.rows * 3 + 8, 1)
+        max(leaf.rows + 6, 1)
     end
   end
 
@@ -273,27 +273,30 @@ defmodule Compos.Core.Display do
         v == leaf.version and s <= start and e >= stop
       end)
 
-    case found do
-      {_, _, _, spans} ->
-        spans
+    spans =
+      case found do
+        {_, _, _, spans} ->
+          spans
 
-      nil ->
-        Compos.Core.Buffer.request_fontification(leaf.buffer, leaf.version, start, stop)
+        nil ->
+          Compos.Core.Buffer.request_fontification(leaf.buffer, leaf.version, start, stop)
 
-        # `Buffer.Syntax.faces/1` moved these through every edit. Keep them
-        # visible until fresh faces arrive, including when an edit exposes a
-        # little more text than the previous viewport covered.
-        provisional =
-          leaf
-          |> Map.get(:fontification, [])
-          |> Enum.filter(fn {_, s, e, _} -> s <= stop and e >= start end)
-          |> Enum.max_by(fn {v, s, e, _} -> {min(e, stop) - max(s, start), v} end, fn -> nil end)
+          # `Buffer.Syntax.faces/1` moved these through every edit. Keep them
+          # visible until fresh faces arrive, including when an edit exposes a
+          # little more text than the previous viewport covered.
+          provisional =
+            leaf
+            |> Map.get(:fontification, [])
+            |> Enum.filter(fn {_, s, e, _} -> s <= stop and e >= start end)
+            |> Enum.max_by(fn {v, s, e, _} -> {min(e, stop) - max(s, start), v} end, fn -> nil end)
 
-        case provisional do
-          {_, _, _, spans} -> spans
-          nil -> []
-        end
-    end
+          case provisional do
+            {_, _, _, spans} -> spans
+            nil -> []
+          end
+      end
+
+    Enum.filter(spans, fn {s, e, _} -> s < stop and e > start end)
   end
 
   # One chrome overlay -> {pos, side, class, text, click}. The face string

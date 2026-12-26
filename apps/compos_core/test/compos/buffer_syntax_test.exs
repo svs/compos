@@ -181,6 +181,27 @@ defmodule Compos.BufferSyntaxTest do
     assert fontify(new) != []
   end
 
+  test "fontification pads a mid-buffer request so nearby scrolling hits cache" do
+    big = "syntax-big-#{System.unique_integer([:positive])}"
+    body = String.duplicate("def f(x), do: x + 1\n", 4_000)
+    {:ok, _} = Compos.Core.create_buffer(big, text: body)
+    on_exit(fn -> if Compos.Core.Buffer.exists?(big), do: Compos.Core.kill_buffer(big) end)
+    Buffer.set_local(big, "ts-lang", "elixir")
+    Events.subscribe_display(big)
+    v = Buffer.version(big)
+
+    Buffer.request_fontification(big, v, 40_000, 42_000)
+    assert_receive {:buffer_display, ^big}, 5_000
+    [{^v, s, e, spans}] = BufferView.get(big, :fontification)
+    assert s < 40_000
+    assert e > 42_000
+    assert spans != []
+
+    # A nearby scroll inside the padded window triggers no second fontify.
+    Buffer.request_fontification(big, v, 42_000, 44_000)
+    refute_receive {:buffer_display, ^big}, 100
+  end
+
   test "faces stay through more edits than the buffer publishes", %{name: name} do
     Buffer.set_local(name, "ts-lang", "elixir")
     # a face that starts where text goes in grows; keep the first one clear

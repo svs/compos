@@ -23,8 +23,22 @@ defmodule Compos.DisplayTest do
     leaf = Compos.TestHelpers.rendered_window()
     {drawn, _entry} = Display.window(leaf, nil)
 
-    assert length(drawn.lines) <= leaf.rows * 3 + 8
+    assert length(drawn.lines) <= leaf.rows + 6
     refute drawn.client_scroll?
+  end
+
+  test "clearing an absent overlay tag keeps overlay_gen and reuses cached rows", %{name: name} do
+    leaf = Compos.TestHelpers.rendered_window()
+    gen0 = Buffer.overlay_gen(name)
+    {_, {key, visible, _, _} = entry} = Display.window(leaf, nil)
+
+    Buffer.clear_overlays(name, "paren")
+    Buffer.clear_overlays(name, :all)
+    assert Buffer.overlay_gen(name) == gen0
+
+    leaf2 = Compos.TestHelpers.rendered_window()
+    {_, {^key, again, _, _}} = Display.window(leaf2, entry)
+    assert :erts_debug.same(visible, again)
   end
 
   # The server owns the caret in every window (no browser contenteditable caret).

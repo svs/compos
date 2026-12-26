@@ -73,13 +73,18 @@ Find the platform with `uname -sm`. Each release at `https://github.com/svs/comp
 - `compos-VERSION-linux`: Linux on x86_64 (`Linux x86_64`).
 - `compos-VERSION-linux_arm`: Linux on arm64 (`Linux aarch64`).
 
-Other platforms have no binary yet; tell the person and stop. Ask the person before you install. With Homebrew, `brew install svs/compos/compos` takes the place of the download below. Link it where the next commands look:
+Other platforms have no binary yet; tell the person and stop. Ask the person before you install.
+
+With Homebrew on macOS (recommended), `brew install svs/compos/compos` installs the desktop shell as `compos` and the daemon binary beside it. Running `compos` starts the daemon through your login shell and opens the desktop window (closing the window leaves the daemon running):
 
 ```sh
 brew install svs/compos/compos
-mkdir -p ~/.local/bin ~/.local/state/compos
-ln -sf "$(brew --prefix)/bin/compos" ~/.local/bin/compos
+compos
 ```
+
+On macOS with Homebrew, skip the manual download, `nohup`, and Chrome `--app` steps below and wait for the daemon socket check (`http://localhost:4004`). Use `compos daemon` if you want to run only the daemon in the foreground.
+
+On Linux with Homebrew, `brew install svs/compos/compos` installs the daemon as `compos`; link it into `~/.local/bin/compos` and start it with the commands below.
 
 Without Homebrew, download the latest release binary into `~/.local/bin/compos` and make it executable:
 

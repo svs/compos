@@ -8,21 +8,27 @@ buffers — running.
 
 ## Run
 
+From the repository root:
+
 ```sh
-cd desktop/src-tauri
-cargo run
+./compos           # build the shell if needed, start the daemon, open compos
+./compos --dev     # target the dev daemon (port 4104, home ~/.compos-dev)
+./compos daemon    # run the checkout daemon in the foreground
 ```
 
-- `COMPOS_URL` — daemon to connect to (default `http://127.0.0.1:4004`).
-  A daemon is auto-spawned only for loopback hosts; point this at a remote
-  compos and the shell is a pure client.
-- `COMPOS_DIR` — checkout to start the daemon from (default: this repo,
-  resolved at compile time).
+On macOS via Homebrew (`brew install svs/compos/compos`), `compos` is this
+shell binary and starts the packaged `libexec/compos-daemon` binary through
+your login shell when no daemon listens on `COMPOS_URL`. Run `compos daemon`
+to start only the daemon in the foreground.
 
-## Not yet done
+- `COMPOS_URL` -- daemon to connect to (default `http://localhost:4004`, or
+  `http://localhost:<COMPOS_PORT>` when `COMPOS_PORT` is set). A daemon is
+  auto-spawned only for loopback hosts; point this at a remote compos and the
+  shell is a pure client.
+- `COMPOS_DIR` -- checkout to start the daemon from (default: this repo,
+  resolved at compile time when no packaged `compos-daemon` is beside the
+  executable).
+- `COMPOS_SPAWN` -- custom shell command to start the daemon.
 
-- Bundling (`bundle.active` is off; needs icons + signing config, and a
-  Burrito-packaged release so end users don't need Elixir installed).
-- Native menu entries for editor commands (M-x over the RPC socket).
-- The webview is a plain client: keybindings, rendering and reload-on-boot-id
-  behavior are identical to a browser tab.
+The webview is a plain client: keybindings, rendering, and reload-on-boot-id
+behavior match a browser tab.

@@ -1,0 +1,93 @@
+#!/bin/sh
+# Start the compos desktop shell against this checkout.
+# Builds the Tauri shell when missing or out of date, then launches it with
+# COMPOS_DIR pointing at this repository.
+set -eu
+
+SELF="$0"
+while [ -L "$SELF" ]; do
+  DIR=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
+  SELF=$(readlink -- "$SELF")
+  case "$SELF" in
+    /*) ;;
+    *) SELF="$DIR/$SELF" ;;
+  esac
+done
+ROOT=$(CDPATH= cd -- "$(dirname -- "$SELF")" && pwd)
+
+REBUILD=0
+DEV=0
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dev)
+      DEV=1
+      shift
+      ;;
+    --rebuild)
+      REBUILD=1
+      shift
+      ;;
+    -h|--help)
+      cat <<'EOF'
+Usage: ./compos [--dev] [--rebuild] [daemon | --version | --help]
+
+  ./compos            Build the Tauri shell if needed, start the daemon, and open compos.
+  ./compos --dev      Target the dev daemon (port 4104, home ~/.compos-dev).
+  ./compos --rebuild  Force a release rebuild of the Tauri shell before launch.
+  ./compos daemon     Run the checkout daemon in the foreground (mix run --no-halt).
+
+Environment:
+  COMPOS_URL          Daemon URL (default http://localhost:4004)
+  COMPOS_PORT         Daemon port when COMPOS_URL is unset
+  COMPOS_HOME         Config directory (default ~/.compos)
+  COMPOS_NAME         Daemon name shown in the shell title
+  COMPOS_SPAWN        Override the daemon launch command
+EOF
+      exit 0
+      ;;
+    daemon)
+      shift
+      if [ "$DEV" -eq 1 ]; then
+        export COMPOS_PORT="${COMPOS_PORT:-4104}"
+        export COMPOS_HOME="${COMPOS_HOME:-$HOME/.compos-dev}"
+        export COMPOS_NAME="${COMPOS_NAME:-dev}"
+      fi
+      cd "$ROOT"
+      exec mix run --no-halt "$@"
+      ;;
+    *)
+      break
+      ;;
+  esac
+done
+
+if [ "$DEV" -eq 1 ]; then
+  export COMPOS_PORT="${COMPOS_PORT:-4104}"
+  export COMPOS_HOME="${COMPOS_HOME:-$HOME/.compos-dev}"
+  export COMPOS_NAME="${COMPOS_NAME:-dev}"
+fi
+
+export COMPOS_DIR="${COMPOS_DIR:-$ROOT}"
+
+TAURI_DIR="$ROOT/desktop/src-tauri"
+BIN="$TAURI_DIR/target/release/compos-shell"
+
+needs_build() {
+  [ "$REBUILD" -eq 1 ] && return 0
+  [ ! -x "$BIN" ] && return 0
+  if [ -n "$(find "$TAURI_DIR/src" "$TAURI_DIR/ui" "$TAURI_DIR/Cargo.toml" "$TAURI_DIR/Cargo.lock" "$TAURI_DIR/build.rs" "$TAURI_DIR/tauri.conf.json" -newer "$BIN" -print -quit 2>/dev/null)" ]; then
+    return 0
+  fi
+  return 1
+}
+
+if needs_build; then
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "./compos: cargo not found; install Rust (https://rustup.rs) or run 'mix run --no-halt'" >&2
+    exit 1
+  fi
+  cargo build --release --manifest-path "$TAURI_DIR/Cargo.toml"
+fi
+
+exec "$BIN" "$@"

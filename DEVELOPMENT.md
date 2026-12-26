@@ -6,6 +6,13 @@ This file is for a person who works on the compos source. To build and run from 
 
 ```sh
 mix deps.get && mix test
+./compos                 # builds the Tauri shell if needed, starts the daemon, opens compos
+./compos --dev           # connects to or starts the dev daemon (port 4104, ~/.compos-dev)
+```
+
+To run only the daemon in the foreground and open a browser tab:
+
+```sh
 mix run --no-halt
 open -na "Google Chrome" --args --app=http://localhost:4004
 ```

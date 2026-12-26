@@ -207,8 +207,39 @@ jobs:
           name: compos-${{ matrix.target }}
           path: dist/*
 
+  build-shell:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            desktop/src-tauri/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: shell-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: shell-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}-
+
+      - name: Test and build shell
+        run: |
+          cargo test --manifest-path desktop/src-tauri/Cargo.toml
+          cargo build --release --manifest-path desktop/src-tauri/Cargo.toml
+          codesign --verify desktop/src-tauri/target/release/compos-shell \
+            || codesign --force --sign - desktop/src-tauri/target/release/compos-shell
+          ver="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          cp desktop/src-tauri/target/release/compos-shell "dist/compos-shell-${ver}-macos_arm"
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: compos-shell-macos_arm
+          path: dist/*
+
   release:
-    needs: build
+    needs: [build, build-shell]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -273,12 +304,16 @@ jobs:
           ver="${GITHUB_REF_NAME#v}"
           sha() {
             d=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
-                  --jq ".assets[] | select(.name == \"compos-$ver-$1\") | .digest")
-            [ -n "$d" ] || { echo "no digest for compos-$ver-$1" >&2; exit 1; }
+                  --jq ".assets[] | select(.name == \"$1\") | .digest")
+            [ -n "$d" ] || { echo "no digest for $1" >&2; exit 1; }
             echo "${d#sha256:}"
           }
-          mac=$(sha macos_arm); lin=$(sha linux); arm=$(sha linux_arm)
+          mac=$(sha "compos-$ver-macos_arm")
+          shell_mac=$(sha "compos-shell-$ver-macos_arm")
+          lin=$(sha "compos-$ver-linux")
+          arm=$(sha "compos-$ver-linux_arm")
           sed -e "s/@VERSION@/$ver/g" -e "s/@SHA_MACOS_ARM@/$mac/g" \
+              -e "s/@SHA_SHELL_MACOS_ARM@/$shell_mac/g" \
               -e "s/@SHA_LINUX@/$lin/g" -e "s/@SHA_LINUX_ARM@/$arm/g" \
               packaging/homebrew/compos.rb.in > compos.rb
           if grep -q @ compos.rb; then echo "unfilled placeholder"; exit 1; fi

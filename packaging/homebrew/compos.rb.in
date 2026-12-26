@@ -11,8 +11,13 @@ class Compos < Formula
     depends_on arch: :arm64
 
     on_arm do
-      url "https://github.com/svs/compos/releases/download/v#{version}/compos-#{version}-macos_arm"
-      sha256 "@SHA_MACOS_ARM@"
+      url "https://github.com/svs/compos/releases/download/v#{version}/compos-shell-#{version}-macos_arm"
+      sha256 "@SHA_SHELL_MACOS_ARM@"
+
+      resource "daemon" do
+        url "https://github.com/svs/compos/releases/download/v#{version}/compos-#{version}-macos_arm"
+        sha256 "@SHA_MACOS_ARM@"
+      end
     end
   end
 
@@ -29,23 +34,47 @@ class Compos < Formula
   end
 
   def install
-    bin.install Dir["compos-*"].first => "compos"
+    if OS.mac?
+      bin.install Dir["compos-shell-*"].first => "compos"
+      resource("daemon").stage do
+        libexec.install Dir["compos-*"].first => "compos-daemon"
+        chmod 0755, libexec/"compos-daemon"
+      end
+    else
+      bin.install Dir["compos-*"].first => "compos"
+    end
   end
 
   def caveats
-    <<~EOS
-      compos is a daemon. Start it through your login shell, so its agents
-      see your full PATH, then open http://localhost:4004:
+    if OS.mac?
+      <<~EOS
+        Run `compos` to start the daemon and open the desktop shell.
+        Closing the window leaves the daemon and your buffers running.
 
-        mkdir -p ~/.local/state/compos
-        nohup "${SHELL:-/bin/zsh}" -lc 'exec compos' >> ~/.local/state/compos/daemon.log 2>&1 </dev/null &
+        To run only the daemon in the foreground:
 
-      compos takes no flags: `compos --version` starts the daemon too.
-      The rest of setup: https://github.com/svs/compos/blob/main/SETUP.md
-    EOS
+          compos daemon
+
+        The rest of setup: https://github.com/svs/compos/blob/main/SETUP.md
+      EOS
+    else
+      <<~EOS
+        compos is a daemon on Linux. Start it through your login shell, so its
+        agents see your full PATH, then open http://localhost:4004:
+
+          mkdir -p ~/.local/state/compos
+          nohup "${SHELL:-/bin/sh}" -lc 'exec compos' >> ~/.local/state/compos/daemon.log 2>&1 </dev/null &
+
+        The rest of setup: https://github.com/svs/compos/blob/main/SETUP.md
+      EOS
+    end
   end
 
   test do
     assert_predicate bin/"compos", :executable?
+    if OS.mac?
+      assert_predicate libexec/"compos-daemon", :executable?
+      assert_match version.to_s, shell_output("#{bin}/compos --version")
+    end
   end
 end

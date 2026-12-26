@@ -5,17 +5,17 @@
 //! job is: make sure a daemon is running, then show a webview on it.
 //! Closing the shell leaves the daemon (and your buffers) running.
 //!
-//! COMPOS_URL points the shell at a daemon (default http://127.0.0.1:4004);
-//! a daemon is auto-spawned only for loopback hosts. COMPOS_DIR overrides
-//! the checkout the daemon is started from. COMPOS_SPAWN replaces the
-//! command that starts the daemon, so the shell can start a release build
-//! instead of the dev loop:
+//! COMPOS_URL points the shell at a daemon (default http://localhost:4004;
+//! COMPOS_PORT sets http://localhost:<port> when COMPOS_URL is unset).
+//! A daemon is auto-spawned only for loopback hosts.
 //!
-//!   COMPOS_URL=http://localhost:4014 \
-//!   COMPOS_SPAWN='COMPOS_HOME=~/.compos-rel COMPOS_PORT=4014 \
-//!     _build/prod/rel/compos/bin/compos daemon' cargo run
+//! When installed (for example by Homebrew), the shell spawns a sibling
+//! `compos-daemon` or `../libexec/compos-daemon` binary through the user's
+//! login shell so agents inherit PATH. Inside a checkout (or with COMPOS_DIR),
+//! it starts `mix run --no-halt`. COMPOS_SPAWN replaces the daemon command.
 //!
-//! COMPOS_HOME names the directory the shell writes daemon.log in.
+//! `compos daemon` runs the daemon directly in the foreground.
+//! COMPOS_HOME names the home whose state folder holds daemon.log.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -23,9 +23,12 @@ mod drive;
 mod shell;
 
 use std::collections::HashMap;
+use std::fs::OpenOptions;
 use std::net::{TcpStream, ToSocketAddrs};
-use std::path::PathBuf;
-use std::process::Command;
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -47,11 +50,28 @@ const HARD_RELOAD_JS: &str = r#"
 })();
 "#;
 
-fn daemon_url() -> String {
+fn non_empty_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.trim().is_empty())
+}
+
+fn daemon_url_from(url: Option<&str>, port: Option<&str>) -> String {
     // localhost, not 127.0.0.1: origin-checked sockets (the PTY channel)
     // compare the Origin header against the configured host, and the two
     // loopback spellings do not match each other.
-    std::env::var("COMPOS_URL").unwrap_or_else(|_| "http://localhost:4004".to_string())
+    if let Some(u) = url.map(str::trim).filter(|s| !s.is_empty()) {
+        return u.to_string();
+    }
+    if let Some(p) = port.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("http://localhost:{p}");
+    }
+    "http://localhost:4004".to_string()
+}
+
+fn daemon_url() -> String {
+    daemon_url_from(
+        non_empty_env("COMPOS_URL").as_deref(),
+        non_empty_env("COMPOS_PORT").as_deref(),
+    )
 }
 
 /// (host, port) out of an http URL — enough parsing for a health check.
@@ -80,33 +100,162 @@ fn daemon_up(host: &str, port: u16) -> bool {
 /// The umbrella checkout. COMPOS_DIR wins; the compile-time fallback (two
 /// levels up from this crate) covers dev builds from the repo.
 fn project_root() -> PathBuf {
-    match std::env::var("COMPOS_DIR") {
-        Ok(dir) => PathBuf::from(dir),
-        Err(_) => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
+    match non_empty_env("COMPOS_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
     }
 }
 
-/// The command that starts a daemon. COMPOS_SPAWN wins; the default is the
-/// dev loop, which runs in the foreground and so takes `exec`.
-fn spawn_command() -> String {
-    std::env::var("COMPOS_SPAWN").unwrap_or_else(|_| "exec mix run --no-halt".to_string())
+fn user_home() -> PathBuf {
+    non_empty_env("HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("/"))
+}
+
+fn expand_tilde(path: &str, home: &str) -> String {
+    if path == "~" {
+        home.to_string()
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        format!("{home}/{rest}")
+    } else {
+        path.to_string()
+    }
+}
+
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Choose a POSIX login shell so the daemon inherits PATH from the user's
+/// profile. Non-POSIX shells (such as fish) fall back to zsh on macOS or sh.
+fn login_shell(shell_env: Option<&str>) -> String {
+    if let Some(sh) = shell_env.map(str::trim).filter(|s| !s.is_empty()) {
+        if let Some(name) = Path::new(sh).file_name().and_then(|n| n.to_str()) {
+            if matches!(name, "zsh" | "bash" | "sh" | "ksh" | "dash") {
+                return sh.to_string();
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "/bin/zsh".to_string()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "/bin/sh".to_string()
+    }
+}
+
+/// Find a packaged `compos-daemon` binary beside EXE_PATH or in `../libexec`.
+fn bundled_daemon_for(exe_path: &Path) -> Option<PathBuf> {
+    let mut candidates = vec![exe_path.to_path_buf()];
+    if let Ok(canon) = std::fs::canonicalize(exe_path) {
+        if canon != exe_path {
+            candidates.push(canon);
+        }
+    }
+    for exe in candidates {
+        let Some(dir) = exe.parent() else { continue };
+        let sibling = dir.join("compos-daemon");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+        if let Some(prefix) = dir.parent() {
+            let libexec = prefix.join("libexec").join("compos-daemon");
+            if libexec.is_file() {
+                return Some(libexec);
+            }
+        }
+    }
+    None
+}
+
+fn find_bundled_daemon() -> Option<PathBuf> {
+    if let Some(bin) = non_empty_env("COMPOS_DAEMON_BIN") {
+        return Some(PathBuf::from(bin));
+    }
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| bundled_daemon_for(&exe))
+}
+
+/// Resolve the shell command and working directory used to start the daemon.
+fn resolve_spawn_from(
+    spawn_env: Option<&str>,
+    compos_dir: Option<&str>,
+    bundled_daemon: Option<&Path>,
+    compile_root: &Path,
+    home: &Path,
+) -> (String, PathBuf) {
+    let default_dir = if let Some(dir) = compos_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        PathBuf::from(dir)
+    } else if compile_root.is_dir() {
+        compile_root.to_path_buf()
+    } else {
+        home.to_path_buf()
+    };
+
+    if let Some(cmd) = spawn_env.map(str::trim).filter(|s| !s.is_empty()) {
+        return (cmd.to_string(), default_dir);
+    }
+    if let Some(dir) = compos_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        return ("exec mix run --no-halt".to_string(), PathBuf::from(dir));
+    }
+    if let Some(bin) = bundled_daemon {
+        let quoted = shell_quote(&bin.to_string_lossy());
+        let cmd = format!(
+            "ulimit -n 65536 2>/dev/null || ulimit -n 10240 2>/dev/null || true; exec {quoted}"
+        );
+        return (cmd, home.to_path_buf());
+    }
+    ("exec mix run --no-halt".to_string(), default_dir)
+}
+
+fn resolve_spawn() -> (String, PathBuf) {
+    let compile_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let bundled = find_bundled_daemon();
+    resolve_spawn_from(
+        non_empty_env("COMPOS_SPAWN").as_deref(),
+        non_empty_env("COMPOS_DIR").as_deref(),
+        bundled.as_deref(),
+        &compile_root,
+        &user_home(),
+    )
+}
+
+fn state_dir_from(
+    state_env: Option<&str>,
+    compos_home: Option<&str>,
+    xdg_state: Option<&str>,
+    home: &str,
+) -> String {
+    if let Some(dir) = state_env.map(str::trim).filter(|s| !s.is_empty()) {
+        return expand_tilde(dir, home);
+    }
+    let default = format!("{home}/.compos");
+    if let Some(ch) = compos_home.map(str::trim).filter(|s| !s.is_empty()) {
+        let expanded = expand_tilde(ch, home);
+        if expanded.trim_end_matches('/') != default {
+            return format!("{}/state", expanded.trim_end_matches('/'));
+        }
+    }
+    if let Some(xdg) = xdg_state.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!("{}/compos", expand_tilde(xdg, home).trim_end_matches('/'));
+    }
+    format!("{home}/.local/state/compos")
 }
 
 /// The directory the daemon log goes in: the state folder of the home the
 /// daemon uses (Compos.Core.default_state_dir).
 fn home_dir() -> String {
-    if let Ok(dir) = std::env::var("COMPOS_STATE_DIR") {
-        return dir;
-    }
-    let default = format!("{}/.compos", std::env::var("HOME").unwrap_or_default());
-    match std::env::var("COMPOS_HOME") {
-        Ok(home) if home.trim_end_matches('/') != "~/.compos" && home.trim_end_matches('/') != default => {
-            format!("{home}/state")
-        }
-        _ => std::env::var("XDG_STATE_HOME")
-            .map(|d| format!("{d}/compos"))
-            .unwrap_or_else(|_| "~/.local/state/compos".to_string()),
-    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    state_dir_from(
+        non_empty_env("COMPOS_STATE_DIR").as_deref(),
+        non_empty_env("COMPOS_HOME").as_deref(),
+        non_empty_env("XDG_STATE_HOME").as_deref(),
+        &home,
+    )
 }
 
 /// GET PATH from the daemon over plain HTTP/1.0: the body of a 200, else None.
@@ -144,22 +293,106 @@ fn set_dock_icon(png: &[u8]) {
 fn set_dock_icon(_png: &[u8]) {}
 
 fn spawn_daemon() {
-    let root = project_root();
-    let home = home_dir();
-    // same launch shape as the dev loop: log to the state folder's daemon.log, detach
-    let script = format!(
-        "mkdir -p {home} && {cmd} >> {home}/daemon.log 2>&1",
-        home = home,
-        cmd = spawn_command()
-    );
-    let spawned = Command::new("sh")
-        .arg("-c")
-        .arg(&script)
-        .current_dir(&root)
-        .spawn();
+    let (cmd_str, workdir) = resolve_spawn();
+    let state = PathBuf::from(home_dir());
+    let _ = std::fs::create_dir_all(&state);
+    let log_path = state.join("daemon.log");
 
-    if let Err(e) = spawned {
-        eprintln!("compos-shell: could not start daemon in {}: {e}", root.display());
+    let shell = login_shell(non_empty_env("SHELL").as_deref());
+    let script = format!("trap '' HUP; {cmd_str}");
+    let mut proc = Command::new(&shell);
+    proc.arg("-lc")
+        .arg(&script)
+        .current_dir(&workdir)
+        .stdin(Stdio::null());
+
+    if let Ok(log_out) = OpenOptions::new().create(true).append(true).open(&log_path) {
+        if let Ok(log_err) = log_out.try_clone() {
+            proc.stdout(Stdio::from(log_out))
+                .stderr(Stdio::from(log_err));
+        }
+    }
+
+    #[cfg(unix)]
+    proc.process_group(0);
+
+    if let Err(e) = proc.spawn() {
+        eprintln!(
+            "compos: could not start daemon in {}: {e}",
+            workdir.display()
+        );
+    }
+}
+
+fn print_usage() {
+    println!(
+        "Usage: compos [daemon | --version | --help]\n\n\
+         compos            Start the daemon if needed and open the desktop shell.\n\
+         compos daemon     Run the editor daemon in the foreground.\n\n\
+         Environment:\n\
+           COMPOS_URL       Daemon URL (default http://localhost:4004)\n\
+           COMPOS_PORT      Daemon port when COMPOS_URL is unset\n\
+           COMPOS_HOME      Config directory (default ~/.compos)\n\
+           COMPOS_DIR       Source checkout to run the daemon from\n\
+           COMPOS_SPAWN     Custom command to start the daemon"
+    );
+}
+
+fn run_daemon_foreground() -> ! {
+    let mut cmd = if non_empty_env("COMPOS_DIR").is_none() {
+        if let Some(bin) = find_bundled_daemon() {
+            let mut c = Command::new(bin);
+            c.current_dir(user_home());
+            c
+        } else {
+            let mut c = Command::new("mix");
+            c.args(["run", "--no-halt"]).current_dir(project_root());
+            c
+        }
+    } else {
+        let mut c = Command::new("mix");
+        c.args(["run", "--no-halt"]).current_dir(project_root());
+        c
+    };
+
+    #[cfg(unix)]
+    {
+        let err = cmd.exec();
+        eprintln!("compos: could not start daemon: {err}");
+        std::process::exit(1);
+    }
+    #[cfg(not(unix))]
+    {
+        match cmd.status() {
+            Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+            Err(err) => {
+                eprintln!("compos: could not start daemon: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+}
+
+fn handle_cli(args: &[String], version: &str) {
+    let rest = args.get(1..).unwrap_or(&[]);
+    match rest {
+        [] => {}
+        [arg] if arg == "--version" || arg == "-V" => {
+            println!("compos {version}");
+            std::process::exit(0);
+        }
+        [arg] if arg == "--help" || arg == "-h" => {
+            print_usage();
+            std::process::exit(0);
+        }
+        [arg] if arg == "daemon" => {
+            run_daemon_foreground();
+        }
+        _ => {
+            eprintln!("compos: unknown arguments: {}", rest.join(" "));
+            print_usage();
+            std::process::exit(2);
+        }
     }
 }
 
@@ -545,6 +778,10 @@ async fn web_set_cookies(caller: tauri::Webview, cookies: Vec<CookieIn>) -> Resu
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    let args: Vec<String> = std::env::args().collect();
+    handle_cli(&args, &context.package_info().version.to_string());
+
     let url = daemon_url();
     let (host, port) = host_port(&url);
     let loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]");
@@ -657,6 +894,111 @@ fn main() {
 
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running compos shell");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daemon_url_prefers_url_then_port_then_default() {
+        assert_eq!(
+            daemon_url_from(Some("http://localhost:4204"), Some("4104")),
+            "http://localhost:4204"
+        );
+        assert_eq!(
+            daemon_url_from(None, Some("4104")),
+            "http://localhost:4104"
+        );
+        assert_eq!(daemon_url_from(Some("  "), None), "http://localhost:4004");
+    }
+
+    #[test]
+    fn shell_quote_handles_spaces_and_single_quotes() {
+        assert_eq!(shell_quote("/opt/homebrew/bin/a b"), "'/opt/homebrew/bin/a b'");
+        assert_eq!(shell_quote("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn login_shell_accepts_posix_and_falls_back_for_fish() {
+        assert_eq!(login_shell(Some("/bin/zsh")), "/bin/zsh");
+        assert_eq!(login_shell(Some("/opt/homebrew/bin/bash")), "/opt/homebrew/bin/bash");
+        #[cfg(target_os = "macos")]
+        assert_eq!(login_shell(Some("/opt/homebrew/bin/fish")), "/bin/zsh");
+    }
+
+    #[test]
+    fn state_dir_expands_tilde_and_respects_overrides() {
+        assert_eq!(
+            state_dir_from(Some("~/state"), None, None, "/Users/test"),
+            "/Users/test/state"
+        );
+        assert_eq!(
+            state_dir_from(None, Some("~/.compos-dev"), None, "/Users/test"),
+            "/Users/test/.compos-dev/state"
+        );
+        assert_eq!(
+            state_dir_from(None, Some("~/.compos"), None, "/Users/test"),
+            "/Users/test/.local/state/compos"
+        );
+        assert_eq!(
+            state_dir_from(None, None, Some("/var/state"), "/Users/test"),
+            "/var/state/compos"
+        );
+    }
+
+    #[test]
+    fn bundled_daemon_finds_sibling_and_libexec() {
+        let base = std::env::temp_dir().join(format!("compos-shell-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let bin_dir = base.join("bin");
+        let libexec_dir = base.join("libexec");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(&libexec_dir).unwrap();
+
+        let exe = bin_dir.join("compos");
+        std::fs::write(&exe, b"").unwrap();
+        assert_eq!(bundled_daemon_for(&exe), None);
+
+        let libexec_daemon = libexec_dir.join("compos-daemon");
+        std::fs::write(&libexec_daemon, b"").unwrap();
+        assert_eq!(bundled_daemon_for(&exe), Some(libexec_daemon.clone()));
+
+        let sibling_daemon = bin_dir.join("compos-daemon");
+        std::fs::write(&sibling_daemon, b"").unwrap();
+        assert_eq!(bundled_daemon_for(&exe), Some(sibling_daemon));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_spawn_prefers_spawn_then_dir_then_bundled_then_dev() {
+        let home = Path::new("/Users/test");
+        let missing_root = Path::new("/nonexistent/compos/checkout");
+        let bundled = Path::new("/opt/homebrew/Cellar/compos/0.9.48/libexec/compos-daemon");
+
+        let (cmd, dir) = resolve_spawn_from(
+            Some("exec custom-daemon"),
+            Some("/tmp/repo"),
+            Some(bundled),
+            missing_root,
+            home,
+        );
+        assert_eq!(cmd, "exec custom-daemon");
+        assert_eq!(dir, Path::new("/tmp/repo"));
+
+        let (cmd, dir) = resolve_spawn_from(None, Some("/tmp/repo"), Some(bundled), missing_root, home);
+        assert_eq!(cmd, "exec mix run --no-halt");
+        assert_eq!(dir, Path::new("/tmp/repo"));
+
+        let (cmd, dir) = resolve_spawn_from(None, None, Some(bundled), missing_root, home);
+        assert!(cmd.contains("'/opt/homebrew/Cellar/compos/0.9.48/libexec/compos-daemon'"));
+        assert_eq!(dir, home);
+
+        let (cmd, dir) = resolve_spawn_from(None, None, None, missing_root, home);
+        assert_eq!(cmd, "exec mix run --no-halt");
+        assert_eq!(dir, home);
+    }
 }

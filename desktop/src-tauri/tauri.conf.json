@@ -23,6 +23,8 @@
     }
   },
   "bundle": {
-    "active": false
+    "active": true,
+    "targets": ["appimage", "deb", "dmg"],
+    "icon": ["icons/icon.png"]
   }
 }

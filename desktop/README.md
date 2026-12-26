@@ -21,8 +21,11 @@ cargo run
 
 ## Not yet done
 
-- Bundling (`bundle.active` is off; needs icons + signing config, and a
-  Burrito-packaged release so end users don't need Elixir installed).
-- Native menu entries for editor commands (M-x over the RPC socket).
+- Flatpak (an AppImage exists from `tauri build`; the Flatpak needs the
+  runtime manifest and store metadata).
+- Windows: the shell builds there, but the build job makes no Windows
+  daemon yet, so the shell has nothing to carry.
+- Signing and notarization (macOS) and native menu entries for editor
+  commands (M-x over the RPC socket).
 - The webview is a plain client: keybindings, rendering and reload-on-boot-id
   behavior are identical to a browser tab.

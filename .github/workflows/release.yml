@@ -293,3 +293,69 @@ jobs:
           if git diff --cached --quiet; then echo "the tap already has $ver"; exit 0; fi
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" commit -m "compos $ver"
           git push
+
+  # The desktop shell bundles the single-file daemon as a sidecar and ships
+  # an installer per system: AppImage and deb on Linux, dmg on macOS. Needs
+  # the `build` job's binaries, so it runs after the release exists. The
+  # shell's own build runs on the runner's default triple; the daemon binary
+  # is static (musl on Linux), so it runs on it unchanged. A Windows shell
+  # waits for a Windows daemon: the build job has none, and this job lies
+  # about nothing.
+  desktop:
+    needs: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            triple: x86_64-unknown-linux-gnu
+            asset: linux
+          - os: macos-15
+            triple: aarch64-apple-darwin
+            asset: macos_arm
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Rust and Node for the Tauri CLI
+        uses: dtolnay/rust-toolchain@stable
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Carry the daemon beside the shell
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver="${GITHUB_REF_NAME#v}"
+          mkdir -p desktop/src-tauri/binaries
+          url=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+                  --jq ".assets[] | select(.name == \"compos-$ver-${{ matrix.asset }}\") | .url")
+          [ -n "$url" ] || { echo "::error::no compos-$ver-${{ matrix.asset }} on the release"; exit 1; }
+          curl -sL -H "Authorization: token $GH_TOKEN" "$url" \
+            -o "desktop/src-tauri/binaries/compos-${{ matrix.triple }}"
+          chmod +x "desktop/src-tauri/binaries/compos-${{ matrix.triple }}"
+          # the shell carries the daemon only in a release build: a dev
+          # build from the repo has no binary beside it and needs none, so
+          # the sidecar enters the config here, not in the repo
+          cd desktop/src-tauri
+          jq '.bundle.externalBin = ["binaries/compos"]' tauri.conf.json > tauri.conf.tmp
+          mv tauri.conf.tmp tauri.conf.json
+
+      - name: Bundle the shell
+        shell: bash
+        working-directory: desktop/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build
+
+      - name: Attach the installers to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          files=$(ls desktop/src-tauri/target/release/bundle/appimage/*.AppImage \
+                    desktop/src-tauri/target/release/bundle/deb/*.deb \
+                    desktop/src-tauri/target/release/bundle/dmg/*.dmg 2>/dev/null || true)
+          [ -n "$files" ] || { echo "::error::no installers came out of the bundle"; exit 1; }
+          gh release upload "$GITHUB_REF_NAME" $files --clobber

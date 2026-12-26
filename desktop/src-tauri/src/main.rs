@@ -91,6 +91,23 @@ fn spawn_command() -> String {
     std::env::var("COMPOS_SPAWN").unwrap_or_else(|_| "exec mix run --no-halt".to_string())
 }
 
+/// A bundled daemon: the single-file Burrito binary the release carries
+/// beside the shell (externalBin `binaries/compos`, named per target triple
+/// at bundle time). None in a dev build from the repo.
+fn sidecar_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    for base in [dir.join("binaries"), dir.to_path_buf()] {
+        for name in ["compos", "compos.exe"] {
+            let p = base.join(name);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
 /// The directory the daemon log goes in: the state folder of the home the
 /// daemon uses (Compos.Core.default_state_dir).
 fn home_dir() -> String {
@@ -143,8 +160,21 @@ fn set_dock_icon(png: &[u8]) {
 fn set_dock_icon(_png: &[u8]) {}
 
 fn spawn_daemon() {
-    let root = project_root();
     let home = home_dir();
+    // a bundled daemon runs as it is: no checkout and no Elixir on the
+    // machine. If it will not start, fall through to the dev loop.
+    if let Some(side) = sidecar_path() {
+        match Command::new(&side)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+        {
+            Ok(_) => return,
+            Err(e) => eprintln!("compos-shell: bundled daemon {} did not start: {e}", side.display()),
+        }
+    }
+    let root = project_root();
     // same launch shape as the dev loop: log to the state folder's daemon.log, detach
     let script = format!(
         "mkdir -p {home} && {cmd} >> {home}/daemon.log 2>&1",

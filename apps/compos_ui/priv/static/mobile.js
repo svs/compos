@@ -339,13 +339,12 @@ const Hooks = {
 const csrf = document.querySelector("meta[name='csrf-token']").getAttribute("content");
 const liveSocket = new LiveView.LiveSocket("/live", Phoenix.Socket, {
   hooks: Hooks,
-  // The daemon restarts in a few seconds. The default wait between
-  // tries grows to 5 s, so the page came back seconds after the daemon
-  // did. A refused try on this machine costs nothing: try four times
-  // a second for the first minute, then every 2 s.
-  reconnectAfterMs: (tries) => (tries <= 240 ? 250 : 2000),
-  // a connection that died in silence shows in 10 s, not 30
-  heartbeatIntervalMs: 10000,
+  // Back off gently: over cellular and Tailscale a WebSocket handshake
+  // takes longer than localhost, and hammering every 250 ms thrashes it.
+  reconnectAfterMs: (tries) => ([250, 500, 1000, 2000, 5000][tries - 1] || 5000),
+  // Keep Phoenix's 30 s heartbeat so cellular/DERP jitter does not
+  // falsely declare the socket dead.
+  heartbeatIntervalMs: 30000,
   // LiveView answers some closes with one blind reload 5 to 10 s later. A
   // restart takes longer, so that reload finds no server and the page stays
   // dead. The watch below reloads when the server answers; this one waits.
@@ -362,28 +361,59 @@ liveSocket.connect();
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && !liveSocket.isConnected()) liveSocket.connect();
 });
+window.addEventListener("online", () => {
+  if (!liveSocket.isConnected()) liveSocket.connect();
+});
 // The page is alive when its view is joined. A page in sight that is not
-// alive says so, and after 5 s asks the server each second: the first answer
-// reloads it, whatever state the socket was left in.
+// alive says so and reconnects the socket. It only reloads the document
+// when the server's boot-id or assets changed, or after 20 s stuck with a
+// 60 s cooldown so cellular/Tailscale latency never causes a reload loop.
 const alive = () => {
   const main = document.querySelector("[data-phx-main]");
   return liveSocket.isConnected() && !!main && main.classList.contains("phx-connected");
 };
-let downSince = 0, asking = false;
+const metaAttr = (html, name) => {
+  const m = html.match(new RegExp('<meta\\s+name="' + name + '"\\s+content="([^"]*)"', "i"));
+  return m ? m[1] : null;
+};
+const reloadCooldownOk = () => {
+  try {
+    const last = Number(sessionStorage.getItem("compos-m-last-reload") || 0);
+    return Date.now() - last > 60000;
+  } catch (e) { return true; }
+};
+const markReload = () => {
+  try { sessionStorage.setItem("compos-m-last-reload", String(Date.now())); } catch (e) {}
+};
+let downSince = 0, asking = false, lastProbe = 0;
 const watch = async () => {
   const ok = document.hidden || alive();
-  if (ok) downSince = 0;
+  if (ok) { downSince = 0; lastProbe = 0; }
   else if (!downSince) downSince = Date.now();
   const down = ok ? 0 : Date.now() - downSince;
-  document.documentElement.classList.toggle("hh-offline", down >= 2000);
-  if (down < 5000 || asking) return;
+  document.documentElement.classList.toggle("hh-offline", down >= 3000);
+  if (down >= 5000 && !liveSocket.isConnected()) liveSocket.connect();
+  if (down < 15000 || asking || Date.now() - lastProbe < 5000) return;
   asking = true;
+  lastProbe = Date.now();
   const gone = new AbortController();
-  const timer = setTimeout(() => gone.abort(), 4000);
+  const timer = setTimeout(() => gone.abort(), 5000);
   try {
     const r = await fetch(window.location.href, { cache: "no-store", signal: gone.signal });
-    if (r.ok && !alive()) window.location.reload();
-  } catch (e) { /* no server yet: the next second asks again */ }
+    if (r.ok && !alive()) {
+      const html = await r.text();
+      const curBoot = document.querySelector('meta[name="boot-id"]')?.getAttribute("content");
+      const curAssets = document.querySelector('meta[name="assets"]')?.getAttribute("content");
+      const nextBoot = metaAttr(html, "boot-id");
+      const nextAssets = metaAttr(html, "assets");
+      const versionChanged = (curBoot && nextBoot && curBoot !== nextBoot) ||
+        (curAssets && nextAssets && curAssets !== nextAssets);
+      if (versionChanged || (down >= 20000 && reloadCooldownOk())) {
+        markReload();
+        window.location.reload();
+      }
+    }
+  } catch (e) { /* no server yet: try again on the next probe */ }
   clearTimeout(timer);
   asking = false;
 };

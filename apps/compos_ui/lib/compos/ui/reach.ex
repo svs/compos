@@ -30,13 +30,23 @@ defmodule Compos.Ui.Reach do
 
   @impl true
   def call(conn, _opts) do
-    if allowed_ip?(conn.remote_ip) do
+    if allowed_ip?(conn.remote_ip) or paired_token?(conn) do
       conn
     else
       conn
       |> send_resp(403, "this editor answers loopback and its trusted networks only")
       |> halt()
     end
+  end
+
+  defp paired_token?(conn) do
+    token =
+      case get_req_header(conn, "x-compos-token") do
+        [t | _] -> t
+        [] -> conn |> fetch_query_params() |> Map.get(:query_params, %{}) |> Map.get("token")
+      end
+
+    Compos.Core.Pairing.valid_token?(token)
   end
 
   @doc "True for loopback and for an address in the trusted networks."
@@ -99,6 +109,7 @@ defmodule Compos.Ui.Reach do
   the trusted networks.
   """
   def local_origin?(%URI{host: host}) when is_binary(host) do
+    host = String.downcase(host)
     name = hostname()
 
     cond do
@@ -124,9 +135,19 @@ defmodule Compos.Ui.Reach do
   # that resolves to a tailnet address does not pass.
   defp own_tailnet_name?(host) do
     with true <- not String.contains?(host, ".") or String.ends_with?(host, ".ts.net"),
-         {:ok, ip} <- :inet.getaddr(String.to_charlist(host), :inet),
          {:ok, ifs} <- :inet.getifaddrs() do
-      Enum.any?(ifs, fn {_, opts} -> {:addr, ip} in opts end)
+      addrs =
+        [:inet, :inet6]
+        |> Enum.flat_map(fn fam ->
+          case :inet.getaddr(String.to_charlist(host), fam) do
+            {:ok, ip} -> [ip]
+            _ -> []
+          end
+        end)
+
+      Enum.any?(addrs, fn ip ->
+        Enum.any?(ifs, fn {_, opts} -> {:addr, ip} in opts end)
+      end)
     else
       _ -> false
     end

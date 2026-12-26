@@ -46,6 +46,17 @@ defmodule Compos.Ui.Endpoint do
     longpoll: false
   )
 
+  # Native/mobile client wire: plain JSON over WebSocket, no LiveView.
+  # Reach checks peer_data in ClientSocket.connect/1 and Origin here.
+  socket("/client", Compos.Ui.ClientSocket,
+    websocket: [
+      check_origin: {Compos.Ui.ClientSocket, :origin_ok?, []},
+      connect_info: [:peer_data, :uri, :x_headers],
+      path: "/"
+    ],
+    longpoll: false
+  )
+
   # the port listens on every interface; this admits loopback and the
   # trusted networks and refuses the rest before anything else runs
   plug(Compos.Ui.Reach)

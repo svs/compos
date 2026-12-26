@@ -220,6 +220,9 @@ defmodule Compos.Ui.EditorLive do
              false <- is_integer(p["v"]) and p["v"] < Map.get(own, buf, 0),
              {:ok, point} <- reported_byte(buf, p["v"], point),
              {:ok, mark} <- reported_byte(buf, p["v"], p["mark"]) do
+          min_byte = input_min_byte(buf)
+          point = max(point, min_byte)
+          mark = if is_integer(mark), do: max(mark, min_byte), else: nil
           mark = if mark != point, do: mark, else: nil
           detail = if is_integer(p["detail"]), do: p["detail"], else: 1
 
@@ -227,6 +230,7 @@ defmodule Compos.Ui.EditorLive do
             cond do
               detail == 2 and mark == nil and p["extend"] != true ->
                 {ws, we} = word_bounds_at(Compos.Core.Buffer.text(buf), point)
+                ws = max(ws, min_byte)
                 if ws < we do
                   Compos.Core.Buffer.set_mark(buf, ws)
                   Compos.Core.Buffer.set_local(buf, "cua-transient-mark", true)
@@ -237,6 +241,7 @@ defmodule Compos.Ui.EditorLive do
 
               detail >= 3 and mark == nil and p["extend"] != true ->
                 {ls, le} = line_bounds_at(Compos.Core.Buffer.text(buf), point)
+                ls = max(ls, min_byte)
                 if ls < le do
                   Compos.Core.Buffer.set_mark(buf, ls)
                   Compos.Core.Buffer.set_local(buf, "cua-transient-mark", true)
@@ -3159,10 +3164,12 @@ defmodule Compos.Ui.EditorLive do
   # completion card opens upward, because the input sits at the foot.
   defp blk_node(%{b: %{input: true}} = assigns) do
     ~M"""
-    <c-input class={@b.class} {@b.attrs}><%= if @ctx[:input] do %>{@ctx.input.pre}<c-cursor
-        :if={@ctx.input.cur != "" && Map.get(@ctx, :cursor, true)}
-        class="cursor"
-      >{@ctx.input.cur}</c-cursor>{@ctx.input.post}<% end %></c-input><%= if @ctx[:completion] do %><c-completion-popup
+    <c-input
+      class={@b.class}
+      data-input-start={@ctx[:input] && @ctx.input.start}
+      data-v={@ctx[:input] && @ctx.input.v}
+      {@b.attrs}
+    ><%= if @ctx[:input] do %><%= for seg <- @ctx.input.segs do %><%= case seg do %><% {:text, t} -> %>{t}<% {:region, t} -> %><c-text class="region">{t}</c-text><% {:cursor, t, reg?, ph?} -> %><%= if t != "" && Map.get(@ctx, :cursor, true) do %><c-cursor class={if reg?, do: "region cursor", else: "cursor"} data-placeholder={if ph?, do: "1"}>{t}</c-cursor><% else %><%= if not ph? do %><%= if reg? do %><c-text class="region">{t}</c-text><% else %>{t}<% end %><% end %><% end %><% end %><% end %><% end %></c-input><%= if @ctx[:completion] do %><c-completion-popup
       class="cap-pop cap-pop-up"
       contenteditable="false"
     ><c-headline class="cap-title">completion-at-point · {@ctx.completion.total}</c-headline><c-completion
@@ -3493,7 +3500,8 @@ defmodule Compos.Ui.EditorLive do
     %{tag: if(block.tag == "div", do: "c-buffer", else: block.tag), attrs: block.attrs, class: block.class}
   end
 
-  defp block_view(pl) do
+  @doc "Normalize a Scheme block plist into the view map used by UI renderers."
+  def block_view(pl) do
     %{block_node(pl) | children: Enum.map(pget(pl, "children") || [], &block_view/1)}
   end
 
@@ -3846,8 +3854,18 @@ defmodule Compos.Ui.EditorLive do
   defp range_content(t, "html"), do: {:html, t}
   defp range_content(t, _), do: {:text, String.trim(t)}
 
+  defp input_min_byte(buf) do
+    with "blocks" <- Compos.Core.Buffer.get_local(buf, "render-mode"),
+         name when is_binary(name) <- Compos.Core.Buffer.get_local(buf, "render-input"),
+         n when is_integer(n) <- Compos.Core.Buffer.get_local(buf, name) do
+      max(n, 0)
+    else
+      _ -> 0
+    end
+  end
+
   # The caret input: the window's text from START to the end, split at
-  # point. A point before START draws the caret at the end.
+  # point and active region. A point before START draws the caret at the end.
   defp caret_input(_leaf, nil), do: nil
 
   defp caret_input(leaf, start) do
@@ -3855,19 +3873,97 @@ defmodule Compos.Ui.EditorLive do
     size = Map.get(leaf, :size) || source_size(source)
     start = start |> min(size) |> max(0)
     live = source_slice(source, start, size)
+    live_len = byte_size(live)
 
     rel =
       if leaf.point >= start do
-        (leaf.point - start) |> min(byte_size(live)) |> then(&Text.floor_utf8(live, &1))
+        (leaf.point - start) |> min(live_len) |> then(&Text.floor_utf8(live, &1))
       else
-        byte_size(live)
+        live_len
       end
 
-    rest = binary_part(live, rel, byte_size(live) - rel)
+    rest = binary_part(live, rel, live_len - rel)
 
-    case String.next_grapheme(rest) do
-      nil -> %{pre: live, cur: " ", post: ""}
-      {g, more} -> %{pre: binary_part(live, 0, rel), cur: g, post: more}
+    {pre, cur, post, cur_len, placeholder?} =
+      case String.next_grapheme(rest) do
+        nil -> {live, " ", "", 0, true}
+        {g, more} -> {binary_part(live, 0, rel), g, more, byte_size(g), false}
+      end
+
+    region = input_region_bounds(leaf, start, live, live_len)
+    segs = input_segments(live, live_len, rel, cur, cur_len, placeholder?, region)
+
+    %{
+      start: start,
+      v: Map.get(leaf, :version),
+      pre: pre,
+      cur: cur,
+      post: post,
+      segs: segs
+    }
+  end
+
+  defp input_region_bounds(leaf, start, live, live_len) do
+    raw =
+      cond do
+        is_integer(leaf.mark) and leaf.mark != leaf.point ->
+          {min(leaf.mark, leaf.point), max(leaf.mark, leaf.point)}
+
+        Map.get(leaf, :select_all) == true ->
+          {start, start + live_len}
+
+        ov =
+            Enum.find(Map.get(leaf, :overlays) || [], fn {_s, _e, face} ->
+              face == "cua-select-all"
+            end) ->
+          {s, e, _} = ov
+          {s, e}
+
+        true ->
+          nil
+      end
+
+    case raw do
+      {a, b} ->
+        rs = (a - start) |> max(0) |> min(live_len) |> then(&Text.floor_utf8(live, &1))
+        re = (b - start) |> max(0) |> min(live_len) |> then(&Text.floor_utf8(live, &1))
+        if rs < re, do: {rs, re}, else: nil
+
+      nil ->
+        nil
+    end
+  end
+
+  defp input_segments(live, live_len, rel, cur, cur_len, placeholder?, region) do
+    cur_reg? =
+      case region do
+        {rs, re} when not placeholder? -> rel >= rs and rel < re
+        _ -> false
+      end
+
+    pre_segs = input_slice_segs(live, 0, rel, region)
+    cur_seg = [{:cursor, cur, cur_reg?, placeholder?}]
+    post_segs = input_slice_segs(live, rel + cur_len, live_len, region)
+    pre_segs ++ cur_seg ++ post_segs
+  end
+
+  defp input_slice_segs(_live, from, to, _region) when from >= to, do: []
+
+  defp input_slice_segs(live, from, to, nil) do
+    [{:text, binary_part(live, from, to - from)}]
+  end
+
+  defp input_slice_segs(live, from, to, {rs, re}) do
+    ov_s = max(from, rs)
+    ov_e = min(to, re)
+
+    if ov_s >= ov_e do
+      [{:text, binary_part(live, from, to - from)}]
+    else
+      before = if from < ov_s, do: [{:text, binary_part(live, from, ov_s - from)}], else: []
+      mid = [{:region, binary_part(live, ov_s, ov_e - ov_s)}]
+      after_s = if ov_e < to, do: [{:text, binary_part(live, ov_e, to - ov_e)}], else: []
+      before ++ mid ++ after_s
     end
   end
 

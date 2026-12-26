@@ -37,6 +37,7 @@ defmodule Compos.Core.SchemeAPI do
     |> Map.merge(discovery_primitives())
     |> Map.merge(http_primitives())
     |> Map.merge(Compos.Core.Cron.primitives())
+    |> Map.merge(Compos.Core.Pairing.primitives())
     |> Compos.Core.SchemeRawNames.add()
   end
 

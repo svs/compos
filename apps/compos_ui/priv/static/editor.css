@@ -1625,6 +1625,8 @@ nav.app-menu, nav.app-menu .app-submenu { font-size: var(--fs-meta); line-height
    SPC pending inverts the leader key. */
 .ml-menubar .ml-menu-leader, .ml-menubar .ml-menu-key { color: var(--text-faint); font-weight: 400; }
 .ml-menubar.armed { background: var(--surface-select); }
+/* at rest the titles stay hidden until SPC arms the bar; the leader remains as the hint */
+.ml-menubar.ml-collapsed:not(.armed):not(.leading) > .ml-menu-title { display: none; }
 .ml-menubar.armed .ml-menu-leader, .ml-menubar.armed .ml-menu-key { color: var(--accent); font-weight: var(--fw-semi); }
 .ml-menubar.leading > .ml-menu-leader { background: var(--accent); color: var(--surface-raised); }
 /* the wordmark leads the bar: the emblem at cap height, the name

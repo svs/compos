@@ -428,6 +428,25 @@
 
 (logo-publish! compos-logo)
 
+;; The menu titles at rest. Off, the bar keeps its SPC leader and shows the
+;; titles when SPC arms it; the palette and the echo hints work either way.
+;; On, the titles show as they always did.
+(defcustom 'menubar-visible #f
+  "Show the menu titles in the top bar at rest. SPC arms the bar and shows them either way."
+  'group 'appearance
+  'set (lambda (v) (frame-chrome-set! "menubar-visible" (if v "#t" "#f"))))
+
+(frame-chrome-set! "menubar-visible" (if menubar-visible "#t" "#f"))
+
+;; The frame's groups as tabs. Stock shows them only while a walk steps
+;; through them; on, they stay, and a room is one click away.
+(defcustom 'group-tabs-visible #t
+  "Show the frame's groups as tabs in the top bar at all times, not only during a walk."
+  'group 'appearance
+  'set (lambda (v) (frame-chrome-set! "tabs-always" (if v "#t" "#f"))))
+
+(frame-chrome-set! "tabs-always" (if group-tabs-visible "#t" "#f"))
+
 (domain! 'unknown)
 (effects! '(unknown))
 

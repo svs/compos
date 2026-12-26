@@ -1671,7 +1671,7 @@ defmodule Compos.Ui.EditorLive do
         phx-value-id="groups"
       >{(Enum.find(@tabs.tabs, & &1.current) || %{label: ""}).label}<svg class="ml-wordmark-caret" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg></c-action>
       <c-text class="ml-divider"></c-text>
-      <c-menubar :if={@menu_titles != []} class={"ml-menubar #{if @menu_armed, do: "armed"} #{if @menu_leading, do: "leading"}"} role="menubar">
+      <c-menubar :if={@menu_titles != []} class={"ml-menubar #{if @menu_armed, do: "armed"} #{if @menu_leading, do: "leading"} #{if chrome(@state, "menubar-visible", "#t") != "#t", do: "ml-collapsed"}"} role="menubar">
         <c-action-key class="ml-menu-leader" title="SPC and a highlighted letter open that menu">SPC</c-action-key>
         <c-action
           :for={{id, label, key} <- @menu_titles}
@@ -1683,8 +1683,8 @@ defmodule Compos.Ui.EditorLive do
           phx-value-id={id}
         ><%= case menu_title_split(label, key) do %><% {k, rest} -> %><c-action-key class="ml-menu-key">{k}</c-action-key>{rest}<% nil -> %><c-action-key :if={key != ""} class="ml-menu-key ml-menu-key-apart">{key}</c-action-key>{String.downcase(label)}<% end %></c-action>
       </c-menubar>
-      <%!-- the groups as tabs show only while a walk steps through them --%>
-      <c-tabs :if={@tabs.tabs != [] and chrome(@state, "tabs-walk", "") != ""} class="ml-tabs" data-walk={chrome(@state, "tabs-walk", "") != ""}>
+      <%!-- the groups as tabs: during a walk, or always when the frame asks (rooms) --%>
+      <c-tabs :if={@tabs.tabs != [] and (chrome(@state, "tabs-walk", "") != "" or chrome(@state, "tabs-always", "#f") == "#t")} class="ml-tabs" data-walk={chrome(@state, "tabs-walk", "") != ""}>
         <c-tab
           :for={t <- @tabs.tabs}
           class={"ml-tab #{if t.current, do: "ml-tab-on"}"}

@@ -45,7 +45,13 @@
 (deftest 'the-boot-provides-its-files
   "the bootstrap files and the packages init.scm loads are features"
   (lambda ()
+    (check-true! (featurep 'catalog) "catalog.scm")
+    (check-true! (featurep 'runtime) "runtime.scm")
+    (check-true! (featurep 'keymap) "keymap.scm")
+    (check-true! (featurep 'modes) "modes.scm")
+    (check-true! (featurep 'workbench) "workbench.scm")
     (check-true! (featurep 'editor) "editor.scm")
+    (check-true! (featurep 'primitives) "primitives.scm")
     (check-true! (featurep 'init) "init.scm")
     (check-true! (featurep 'dired) "dired.scm, loaded by init.scm")
     (check-true! (featurep 'custom) "custom.scm, loaded by init.scm")

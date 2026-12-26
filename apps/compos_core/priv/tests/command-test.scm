@@ -243,3 +243,103 @@
     (undefine-command "zz-minor-only-cmd")
     (test-forget-catalog! "mode" "zz-parent-scope-mode")
     (test-forget-catalog! "mode" "zz-child-scope-mode")))
+
+(deftest 'defun-registers-public-functions-with-signature-and-scope
+  "defun defines a function, derives its signature, and registers it in the catalog under the active scope"
+  (lambda ()
+    (let ((dom *catalog-domain*) (eff *catalog-effects*))
+      (unwind-protect
+        (lambda ()
+          (domain! 'data)
+          (effects! '(pure))
+          (defun (zz-defun-pub a &optional b &rest more)
+            "Combine A, optional B, and MORE."
+            (list a b more))
+          (check-equal! (zz-defun-pub 1 2 3 4) '(1 2 (3 4)) "Scheme-style defun runs")
+          (let ((e (catalog-entry 'function "zz-defun-pub")))
+            (check-true! e "registered in catalog")
+            (check-equal! (plist-get e 'doc) "Combine A, optional B, and MORE." "docstring kept")
+            (check-equal! (plist-get e 'signature) "(zz-defun-pub A [B] MORE...)" "signature derived")
+            (check-equal! (plist-get e 'domain) "data" "active domain stamped")
+            (check-equal! (plist-get e 'effects) '("pure") "active effects stamped"))
+          (defun zz-defun-emacs (x)
+            "Double X."
+            (* x 2))
+          (check-equal! (zz-defun-emacs 21) 42 "Emacs-style defun runs")
+          (check-equal! (plist-get (catalog-entry 'function "zz-defun-emacs") 'signature)
+                        "(zz-defun-emacs X)" "Emacs-style signature derived")
+          (defun (zz-defun-decl x)
+            "Override domain and effects inline."
+            (declare (domain buffers) (effects read) (aliases "zz-alias"))
+            x)
+          (let ((e (catalog-entry 'function "zz-defun-decl")))
+            (check-equal! (plist-get e 'domain) "buffers" "inline declare domain")
+            (check-equal! (plist-get e 'effects) '("read") "inline declare effects")
+            (check-equal! (plist-get e 'aliases) "zz-alias" "inline declare aliases"))
+          (check-equal! *catalog-domain* 'data "declare did not leak domain")
+          (check-equal! *catalog-effects* '(pure) "declare did not leak effects"))
+        (lambda ()
+          (domain! dom)
+          (effects! eff)
+          (unbind-global! 'zz-defun-pub)
+          (unbind-global! 'zz-defun-emacs)
+          (test-forget-catalog! "function" "zz-defun-pub")
+          (unbind-global! 'zz-defun-decl)
+          (test-forget-catalog! "function" "zz-defun-emacs")
+          (test-forget-catalog! "function" "zz-defun-decl"))))))
+
+(deftest 'defun-with-interactive-registers-a-command-and-callable
+  "defun with (interactive ...) registers an M-x command and binds a callable with interactive defaults"
+  (lambda ()
+    (let ((dom *catalog-domain*) (eff *catalog-effects*) (acc 0))
+      (unwind-protect
+        (lambda ()
+          (domain! 'editing)
+          (effects! '(write))
+          (defun (zz-defun-cmd n)
+            "Add N to acc."
+            (interactive 'p)
+            (set! acc (+ acc n))
+            acc)
+          (check-true! (commandp "zz-defun-cmd") "registered as a command")
+          (check-equal! (command-doc "zz-defun-cmd") "Add N to acc." "command doc kept")
+          (check-equal! (zz-defun-cmd) 1 "calling from Scheme with 0 args uses 'p default 1")
+          (check-equal! (zz-defun-cmd 4) 5 "calling from Scheme with explicit arg passes it")
+          (run-command "zz-defun-cmd")
+          (check-equal! acc 6 "run-command invokes the command")
+          (check-equal! (plist-get (catalog-entry 'command "zz-defun-cmd") 'domain) "editing" "command domain")
+          (check-equal! (plist-get (catalog-entry 'command "zz-defun-cmd") 'effects) '("write") "command effects"))
+        (lambda ()
+          (domain! dom)
+          (effects! eff)
+          (undefine-command "zz-defun-cmd")
+          (test-forget-catalog! "command" "zz-defun-cmd"))))))
+
+(deftest 'defun-autoload-cookies-handle-public-and-interactive-forms
+  "autoload-install-form! creates a function autoload for plain defun and a command autoload for interactive defun"
+  (lambda ()
+    (let ((dir (string-append (compos-home) "/zz-defun-autoload")))
+      (shell-command->string (string-append "rm -rf " (sh-quote dir)))
+      (shell-command->string (string-append "mkdir -p " (sh-quote dir)))
+      (let ((file (string-append dir "/zz-da-mod.scm")))
+        (write-file! file
+          (string-append
+            ";;;###autoload\n"
+            "(defun (zz-da-fn x) \"Add one.\" (+ x 1))\n"
+            ";;;###autoload\n"
+            "(defun (zz-da-cmd) \"Run cmd.\" (interactive) 'ok)\n"))
+        (unwind-protect
+          (lambda ()
+            (autoload-harvest! (list dir))
+            (check-equal! (autoload-file 'zz-da-fn) file "plain defun gets function autoload")
+            (check-true! (command-fn "zz-da-cmd") "interactive defun gets command autoload")
+            (check-equal! (command-doc "zz-da-cmd") "Run cmd." "command autoload keeps doc")
+            (check-equal! (zz-da-fn 41) 42 "calling function autoload loads file and runs")
+            (check-equal! (command-call "zz-da-cmd") 'ok "interactive defun runs after load"))
+          (lambda ()
+            (unbind-global! 'zz-da-fn)
+            (undefine-command "zz-da-cmd")
+            (test-forget-catalog! "function" "zz-da-fn")
+            (test-forget-catalog! "command" "zz-da-cmd")
+            (set! *features* (remove (lambda (f) (equal? f 'zz-da-mod)) *features*))
+            (shell-command->string (string-append "rm -rf " (sh-quote dir)))))))))

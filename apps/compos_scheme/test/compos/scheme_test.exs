@@ -191,4 +191,65 @@ defmodule Compos.SchemeTest do
   test "printer round-trips" do
     assert Scheme.print(run("'(1 \"a\" foo #t)")) == ~s{(1 "a" foo #t)}
   end
+
+  test "defun supports Scheme and Emacs syntax, docstrings, and optional/rest params" do
+    assert run("""
+           (defun (add a b) "Add A and B." (+ a b))
+           (add 20 22)
+           """) == 42
+
+    assert run("""
+           (defun mul (a b) "Multiply A and B." (* a b))
+           (mul 6 7)
+           """) == 42
+
+    # a sole string body is the return value, not a docstring
+    assert run("""
+           (defun (greeting) "hello")
+           (greeting)
+           """) == "hello"
+
+    assert run("""
+           (defun (opt-rest a &optional b &rest more) "Opts." (list a b more))
+           (opt-rest 1 2 3 4)
+           """) == [1, 2, [3, 4]]
+
+    # interactive form passes through cleanly when defun--register! is absent
+    assert run("""
+           (defun (step n) "Step." (interactive 'p) (+ n 1))
+           (step 5)
+           """) == 6
+  end
+
+  test "defun delegates registration to defun--register! when bound" do
+    code = """
+    (define seen '())
+    (define (defun--register! name params doc spec fn &optional decl)
+      (set! seen (cons (list name params doc spec (fn 3) decl) seen))
+      name)
+    (define (interactive &rest codes) (cons 'interactive codes))
+    (defun (f a &optional b) "Doc f." (declare (domain data) (effects pure)) (+ a (if b b 0)))
+    (defun g (n) "Doc g." (declare (domain editing) (effects write)) (interactive 'p) (* n 2))
+    (reverse seen)
+    """
+
+    assert run(code) == [
+             [
+               {:sym, "f"},
+               [{:sym, "a"}, {:sym, "&optional"}, {:sym, "b"}],
+               "Doc f.",
+               false,
+               3,
+               [[{:sym, "domain"}, {:sym, "data"}], [{:sym, "effects"}, {:sym, "pure"}]]
+             ],
+             [
+               {:sym, "g"},
+               [{:sym, "n"}],
+               "Doc g.",
+               [{:sym, "interactive"}, {:sym, "p"}],
+               6,
+               [[{:sym, "domain"}, {:sym, "editing"}], [{:sym, "effects"}, {:sym, "write"}]]
+             ]
+           ]
+  end
 end

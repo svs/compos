@@ -26,7 +26,7 @@
 (define packages--source-cache #f)
 (define packages--defs '())
 ;; core by rule: priv/editor.scm, priv/core.scm and the manifest
-(define packages--kernel '("editor" "core" "init"))
+(define packages--kernel '("catalog" "runtime" "keymap" "modes" "workbench" "editor" "primitives" "core" "init"))
 (define packages--manifests '("init"))
 (define packages--doc "docs/FURTHER READING/internal/proposals/PACKAGES.md")
 (define packages--scan-cache #f)

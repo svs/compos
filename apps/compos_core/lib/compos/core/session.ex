@@ -88,7 +88,7 @@ defmodule Compos.Core.Session do
   # 30s, so a runaway predicate must give up first and answer #f.
   @wait_cap 10_000
 
-  @bootstrap_files ~w(editor.scm themes.scm init.scm)
+  @bootstrap_files ~w(catalog.scm runtime.scm keymap.scm modes.scm workbench.scm editor.scm primitives.scm themes.scm init.scm)
 
   @doc "The bootstrap files, in load order."
   def bootstrap_files, do: @bootstrap_files

@@ -127,7 +127,9 @@
 ;; LABELS, else DEFAULT
 (define *mb-tab-memory* '())
 
-(define (mb-tab-recall key labels default)
+(defun (mb-tab-recall key labels default)
+  "index in LABELS of the tab last remembered under KEY, else DEFAULT"
+  (declare (domain interaction) (effects read))
   (let ((want (assoc key *mb-tab-memory*)))
     (let loop ((ls labels) (i 0))
       (cond ((or (not want) (null? ls)) default)
@@ -860,7 +862,9 @@
         (list (list 'style #f))))))
 
 ;; the Emacs readers, each a completing-read of one kind
-(define (read-string prompt k &rest opts)
+(defun (read-string prompt k &rest opts)
+  "a line of text; K gets it"
+  (declare (domain commands) (effects write display))
   (apply completing-read (append (list prompt '() k) opts)))
 
 ;; the history ring: M-p walks back through what this prompt was answered

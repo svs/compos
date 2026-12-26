@@ -244,7 +244,7 @@
                         (if (pair? (cdr parts)) (string-join (cdr parts) "/") std)))
                  ((after "scheme/packages/") (after "scheme/packages/"))
                  ((after "scheme/apps/") (after "scheme/apps/"))
-                 (priv (and (not (member priv '("editor.scm" "init.scm" "core.scm")))
+                 (priv (and (not (member priv '("catalog.scm" "runtime.scm" "keymap.scm" "modes.scm" "workbench.scm" "editor.scm" "primitives.scm" "init.scm" "core.scm")))
                             (not (string-prefix? "tests/" priv))
                             priv))
                  (else #f))))))

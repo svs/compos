@@ -164,6 +164,15 @@ defmodule Compos.Scheme.Eval do
   defp comp([{:sym, "define"}, [{:sym, name} | params] | body], sc),
     do: {:define, name, compile([{:sym, "lambda"}, params | body], sc)}
 
+  # (defun (name args...) [doc] [(interactive ...)] body...)
+  # (defun name (args...) [doc] [(interactive ...)] body...)
+  defp comp([{:sym, "defun"}, [{:sym, name} | params] | rest], sc) when rest != [],
+    do: comp_defun(name, params, rest, sc)
+
+  defp comp([{:sym, "defun"}, {:sym, name}, params | rest], sc)
+       when (is_list(params) or is_tuple(params)) and rest != [],
+       do: comp_defun(name, params, rest, sc)
+
   defp comp([{:sym, "lambda"}, params | body], sc) do
     params = param_names!(params)
 
@@ -291,12 +300,51 @@ defmodule Compos.Scheme.Eval do
 
   defp defines?([{:sym, "quote"} | _]), do: false
   defp defines?([{:sym, "define"} | _]), do: true
+  defp defines?([{:sym, "defun"} | _]), do: true
   defp defines?(list) when is_list(list), do: any_defines?(list)
   defp defines?(_), do: false
 
   defp any_defines?([form | rest]), do: defines?(form) or any_defines?(rest)
   defp any_defines?([]), do: false
   defp any_defines?(_improper), do: true
+
+  defp comp_defun(name, params, rest, sc) do
+    {doc, rest} =
+      case rest do
+        [d | [_ | _] = more] when is_binary(d) -> {d, more}
+        _ -> {"", rest}
+      end
+
+    {declare, interactive, body} = defun_headers(rest, [], false)
+
+    sym = {:sym, name}
+    lambda = [{:sym, "lambda"}, params | body]
+    q_name = [{:sym, "quote"}, sym]
+    q_params = [{:sym, "quote"}, params]
+    q_decl = [{:sym, "quote"}, declare]
+
+    if interactive do
+      {:if, {:boundp, "defun--register!"},
+       comp([{:sym, "defun--register!"}, q_name, q_params, doc, interactive, lambda, q_decl], sc),
+       comp([{:sym, "begin"}, [{:sym, "define"}, sym, lambda], q_name], sc)}
+    else
+      {:begin,
+       [
+         comp([{:sym, "define"}, sym, lambda], sc),
+         {:if, {:boundp, "defun--register!"},
+          comp([{:sym, "defun--register!"}, q_name, q_params, doc, false, sym, q_decl], sc),
+          {:quote, sym}}
+       ]}
+    end
+  end
+
+  defp defun_headers([[{:sym, "declare"} | clauses] | [_ | _] = more], decl, inter),
+    do: defun_headers(more, decl ++ clauses, inter)
+
+  defp defun_headers([[{:sym, "interactive"} | _] = spec | [_ | _] = more], decl, false),
+    do: defun_headers(more, decl, spec)
+
+  defp defun_headers(body, decl, inter), do: {decl, inter, body}
 
   defp call_name({:sym, name}), do: name
   defp call_name(_), do: "(lambda)"
@@ -378,6 +426,7 @@ defmodule Compos.Scheme.Eval do
 
   # source forms and quoted data hold no compiled node
   defp resolve({:quote, _} = node, _table), do: node
+  defp resolve({:boundp, _} = node, _table), do: node
   defp resolve({:lcode, body, source, slots}, table), do: {:lcode, resolve(body, table), source, slots}
   defp resolve({:code, body, source}, table), do: {:code, resolve(body, table), source}
   defp resolve({:fail, _, _} = node, _table), do: node
@@ -434,6 +483,15 @@ defmodule Compos.Scheme.Eval do
   end
 
   defp run({:quote, form}, _env, store), do: {form, store}
+
+  defp run({:boundp, name}, env, store) do
+    ref = case env do
+      {:lex, _, r} -> r
+      r -> r
+    end
+
+    {match?({:ok, _}, Env.fetch(store, ref, name)), store}
+  end
   defp run({:lambda, params, code}, env, store), do: {{:closure, params, code, env}, store}
 
   # KEEP is the locals the body reads (see captured/2): the closure takes those

@@ -189,7 +189,7 @@
 ;; primitive table and in no catalog: without this list "defi" offered
 ;; every define-* there is and not `define' itself.
 (define *scheme-ide-syntax*
-  '("define" "define-syntax" "lambda" "let" "let*" "letrec" "named-lambda"
+  '("define" "defun" "define-syntax" "lambda" "let" "let*" "letrec" "named-lambda"
     "if" "cond" "case" "when" "unless" "and" "or" "not"
     "begin" "do" "quote" "quasiquote" "unquote" "set!"
     "else" "delay" "force" "apply" "error"))
@@ -202,6 +202,7 @@
 (define (scheme-ide--syntax-doc name)
   (cond
     ((equal? name "define") "(define NAME VALUE)\n(define (NAME ARG ...) BODY ...)\n\nBind a value or define a named function.")
+    ((equal? name "defun") "(defun (NAME ARG ...) [DOC] [(interactive ...)] BODY ...)\n(defun NAME (ARG ...) [DOC] [(interactive ...)] BODY ...)\n\nDefine a public function, or an interactive command when (interactive ...) is present.")
     ((equal? name "lambda") "(lambda (ARG ...) BODY ...)\n\nCreate an anonymous function.")
     ((equal? name "if") "(if TEST THEN ELSE)\n\nEvaluate THEN when TEST is true, otherwise ELSE.")
     ((equal? name "let") "(let ((NAME VALUE) ...) BODY ...)\n\nEvaluate BODY with local bindings.")

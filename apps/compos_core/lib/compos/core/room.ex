@@ -53,6 +53,7 @@ defmodule Compos.Core.Room do
     buffer-at-point-map! buffer-at-point-map
     advice--function! advice--find advice--replace! advice--dispatch advice--enabled-set!
     advice-add! advice-enable! advice-disable! advice-remove! advice-list advice-enabled?
+    defun--param-sig defun--signature defun--decl-get defun--register!
   )
 
   # shared side effects a room's copies must not have: the keys the browser

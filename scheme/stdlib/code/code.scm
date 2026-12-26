@@ -411,7 +411,7 @@
 
 ;; A definition line names the symbol after a defining word. The list is
 ;; short on purpose: it covers the languages the editor parses today.
-(define code--define-words '("def" "defp" "defmodule" "defmacro" "define"
+(define code--define-words '("def" "defp" "defmodule" "defmacro" "define" "defun"
                              "fn" "func" "function" "class" "struct" "type"
                              "let" "const" "var" "impl" "trait" "module"))
 
@@ -602,7 +602,7 @@
 ;; not a language table: strip leading punctuation, drop these, and the
 ;; next token is the name.
 (define code--name-keywords
-  '("define-command" "define-mode" "define-tool!" "define-record" "define"
+  '("define-command" "define-mode" "define-tool!" "define-record" "define" "defun"
     "defmodule" "defmacrop" "defmacro" "defprotocol" "defimpl" "defcustom"
     "defgroup" "defcomponent" "defp" "def" "defn-" "defn"
     "class" "interface" "trait" "struct" "enum" "impl" "type" "module"

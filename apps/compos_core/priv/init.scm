@@ -97,6 +97,9 @@
 ;; the standard preset a first run gets: C-s saves, C-z undoes, C-f finds,
 ;; C-o opens, C-k commands; it reprints the echo hints, so it follows keymaps
 (require 'standard-keys)
+;; depth by habit: the echo names the key of what you just did, once per
+;; command, and the counts keep the command's name only
+(require 'habit-hints)
 (require 'package)
 (require 'messages)
 ;; popups after popper.el; its keys take the backtick family from groups.scm

@@ -134,3 +134,44 @@
       (check-equal! (length (window-list)) 1 "one window")
       (check-true! (member (current-buffer) (list *setup-wizard-buffer* "welcome" *setup-buffer*))
                    "the home page"))))
+
+(deftest 'the-start-room-lays-the-welcome-out-with-a-chat-beside-it
+  "two equal panes and a narrow chat, with a chat open in the narrow pane.
+   The chat pane's group is read live on a daemon: a test home has no group for it."
+  (lambda ()
+    (let ((making *setup-rooms-making*) (saved (current-buffer)))
+      (set! *setup-rooms-making* #t)
+      (setup--start-layout!)
+      (set! *setup-rooms-making* making)
+      (check-equal! (panes-current-layout) 'two-chat "the layout")
+      (check-true! (any setup--window-shows-chat? (window-list)) "a chat shows")
+      (switch-to-buffer! saved))))
+
+(deftest 'the-rooms-are-saved-groups-with-their-layouts
+  "four rooms beside Start, each a group with its layout, and none made twice"
+  (lambda ()
+    (check-equal! (map car setup-rooms) '("Write" "Code" "Review" "Agents") "the rooms")
+    (setup--make-missing-rooms!)
+    (check-equal! (length (setup-rooms-missing)) 0 "every room exists now")
+    (for-each
+      (lambda (room)
+        (check-true! (member (car room) (group-names-all)) (string-append (car room) " is a group"))
+        (check-true! (pair? (group-layout (car room))) (string-append (car room) " carries a layout")))
+      setup-rooms)))
+
+(deftest 'the-rooms-are-made-once-per-home
+  "the marker in the state dir stops a second making"
+  (lambda ()
+    (let ((had (file-exists? (setup-rooms-marker-path))))
+      (when had (delete-file-path! (setup-rooms-marker-path) #t))
+      (check-true! (setup-rooms-needed?) "an unmarked home needs its rooms")
+      (setup-mark-rooms-made!)
+      (check-false! (setup-rooms-needed?) "the marker stops a second making")
+      (delete-file-path! (setup-rooms-marker-path) #t)
+      (when had (setup-mark-rooms-made!)))))
+
+(deftest 'the-first-minute-hides-the-menu-titles-and-shows-the-rooms
+  "the menu titles rest hidden until SPC arms the bar; the rooms show as tabs"
+  (lambda ()
+    (check-false! menubar-visible "the menu titles rest hidden")
+    (check-true! group-tabs-visible "the rooms show as tabs")))

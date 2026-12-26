@@ -676,7 +676,9 @@
 
 (define-command "setup-welcome" "Open the welcome page"
   (lambda ()
-    (setup--show-document! "Welcome to Compos" (setup-welcome-document) "welcome")))
+    (setup--show-document! "Welcome to Compos" (setup-welcome-document) "welcome")
+    ;; the Start room, when the wizard package that defines it is loaded
+    (if (boundp 'setup-start-room!) (setup-start-room!) #f)))
 
 (define-command "setup-ai-guide" "Read the first-run AI setup guide"
   (lambda ()

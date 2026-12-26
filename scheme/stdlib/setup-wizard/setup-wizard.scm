@@ -1002,6 +1002,106 @@
   (let ((chosen (setup-chosen-connector)))
     (and chosen (member chosen (setup-inference-available)) #t)))
 
+(define (setup--window-shows-chat? w)
+  "W is a window id or one window-list entry, whose car is the id.
+   WINDOW-LIST answers entries as (id buffer); WINDOW-BUFFER wants the id."
+  (let ((b (window-buffer (if (pair? w) (car w) w))))
+    (and (string? b) (string-prefix? "*chat:" b))))
+
+(define *setup-rooms-making* #f)
+
+(define (setup--start-layout!)
+  "Two equal panes and a narrow chat, with a chat open in the narrow pane when none shows."
+  (run-command "window-layout-two-chat")
+  (unless (any setup--window-shows-chat? (window-list))
+    (run-command "other-window")
+    (run-command "other-window")
+    (run-command "chat-new")
+    (run-command "other-window")))
+
+(define (setup-start-room!)
+  "The Start room: the page on the left, a chat in the narrow pane on the right.
+   The layout is two-chat, which the layouts menu already ships. On a home without
+   its rooms yet, the rooms are made first and the layout is laid after the way back,
+   because a group restores the layout it had when it was left."
+  (if (setup-rooms-needed?)
+      (setup-rooms!)
+      (setup--start-layout!)))
+
+(define (setup-rooms-marker-path)
+  (string-append (compos-state-dir) "/rooms-made"))
+
+(define (setup-rooms-needed?)
+  (not (file-exists? (setup-rooms-marker-path))))
+
+(define (setup-mark-rooms-made!)
+  (write-file! (setup-rooms-marker-path) "1\n"))
+
+;; A room is a saved group with a layout, Blender's workspaces on compos
+;; groups. The Start room is the group the welcome opened in. Media and
+;; Mail wait for their modes and are not made here.
+(define setup-rooms
+  '(("Write" . halves)
+    ("Code" . columns)
+    ("Review" . two-pane)
+    ("Agents" . two-chat)))
+
+(define (setup-rooms-missing)
+  (filter (lambda (room) (not (member (car room) (group-names-all)))) setup-rooms))
+
+(define (setup--name-the-start-group! start)
+  "The group the welcome opened in becomes Start; its id is returned.
+   START is an id or a name. The welcome joins the group, so the room
+   keeps its page through a switch."
+  (let* ((id (and start (not (pseudo-group-id? start)) (group-resolve-id start)))
+         (name (and id (group-name id))))
+    (cond ((not name) #f)
+          ((member "Start" (group-names-all)) id)
+          (else
+            (group-rename! id "Start")
+            (when (buffer-exists? "welcome")
+              (buffer-add-group! "welcome" (group-resolve-id "Start")))
+            (group-resolve-id "Start")))))
+
+(define (setup--make-missing-rooms!)
+  "Each room is created with its layout in its record: a frame command would land
+   on whichever group the frame is in when it runs, which is not always the new room."
+  (for-each
+    (lambda (room)
+      (unless (member (car room) (group-names-all))
+        (group-create-and-enter! (car room) '() (cdr room))))
+    (setup-rooms-missing)))
+
+(define (setup--start-group-id)
+  "The group the welcome's chat pane belongs to. FRAME-GROUP answers #f
+   while this runs: the frame-local current-group is not recalculated in
+   the same synchronous run, so the group is read from the chat window.
+   A window-list entry is (id buffer); WINDOW-BUFFER wants the id."
+  (let loop ((ws (window-list)))
+    (cond ((null? ws) #f)
+          ((setup--window-shows-chat? (car ws))
+           (let ((id (chat-group-id (window-buffer (car (car ws))))))
+             (and id (group-resolve-id id))))
+          (else (loop (cdr ws))))))
+
+(define (setup-rooms!)
+  "Once per home: name the current group Start and make the other rooms, each with its layout.
+   The Start layout is laid first, so a chat exists when the group is read from its window.
+   Entering an empty room can show this frame's home page again, so the making
+   is guarded, and the way back is by the Start group's record."
+  (when (and (setup-rooms-needed?) (not *setup-rooms-making*))
+    (set! *setup-rooms-making* #t)
+    (setup--start-layout!)
+    (let* ((start (setup--start-group-id))
+           (start-id (and start (setup--name-the-start-group! start))))
+      (when start-id (group-layout-save! start-id))
+      (setup--make-missing-rooms!)
+      (when start-id (switch-to-group! start-id))
+      (setup-mark-rooms-made!)
+      (set! *setup-rooms-making* #f)
+      (setup--start-layout!)
+      (when start-id (group-layout-save! start-id)))))
+
 (define (setup-welcome-here!)
   (let ((buf "welcome"))
     (buffer-create buf)
@@ -1012,6 +1112,7 @@
     (with-current-buffer buf (lambda () (set-mode! "help-mode")))
     (unless (minor-mode-on? buf "preview-mode")
       (enable-minor-mode! buf "preview-mode"))
+    (setup-start-room!)
     buf))
 
 ;; The page a frame shows when it has nothing else: no group is left.

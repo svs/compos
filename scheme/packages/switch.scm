@@ -1187,16 +1187,19 @@ the next row down. STEP is kept for the callers."
   (let* ((start (monotonic-ms))
          (chats? (eq? kind 'chat))
          (home (active-window))
+         (side? (and (not chats?) (boundp 'sidebar-window?) (sidebar-window? home)
+                     (boundp 'sidebar-buffer?)))
          (here (or (window-buffer home) (current-buffer)))
          (group (or (buffer-group here) (frame-local 'current-group)))
          (rows (filter (lambda (r) (and (ibuffer-workspace-path? (cadr r))
+                                        (or (not side?) (sidebar-buffer? (car r)))
                                         (or (not chats?) (derived-mode? (nth 3 r) "chat-mode"))))
                        (switch-prompt-rows here (active-window))))
          (names (map car rows))
          ;; Emacs names the buffer an empty RET takes: the window's history
          ;; leads the rows, so its first row is that default
          (dflt (switch-first-choice rows here))
-         (label (let ((what (if chats? "Chat" "Switch to")))
+         (label (let ((what (cond (chats? "Chat") (side? "Sidebar") (else "Switch to"))))
                   (if dflt
                       (string-append what " (default " dflt "): ")
                       (string-append what ": "))))
@@ -1216,7 +1219,9 @@ the next row down. STEP is kept for the callers."
     (let* ((want (cond (chats? *switch-last-chat-tab*)
                        ((eq? switch-buffer-initial-tab 'last) *switch-last-tab*)
                        (else switch-buffer-initial-tab)))
-           (tabs (if chats? *switch-chat-tabs* (switch-tab-list rows group)))
+           (tabs (cond (chats? *switch-chat-tabs*)
+                       (side? '((group "Group") (all "All")))
+                       (else (switch-tab-list rows group))))
            ;; never open on a tab that has nothing: with no current group the
            ;; Group tab is empty, so C-x b opened on a blank picker.
            (tab (let loop ((ks (let ((w (if (assoc want tabs) want 'group)))
@@ -1246,8 +1251,13 @@ the next row down. STEP is kept for the callers."
            (on-confirm (lambda (label)
                          (let* ((entry (assoc label choices)) (target (and entry (cadr entry))))
                            (restore!)
-                           (when target (ibuffer-pick! target (lambda () #f))
-                                        (group-current-recalculate!))
+                           (when target
+                             (if side?
+                                 (let ((w (sidebar-show! target)))
+                                   (when (and w (window-exists? w)) (select-window! w)))
+                                 (begin
+                                   (ibuffer-pick! target (lambda () #f))
+                                   (group-current-recalculate!))))
                            (sleep-woken! target)))))
       (minibuffer-read-preview label (tab-display tab)
         (lambda (label)

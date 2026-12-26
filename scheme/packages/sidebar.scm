@@ -53,7 +53,33 @@
 ;; Each group keeps its own sidebar: 'sidebars holds (GROUP BUFFER OPEN)
 ;; for every group that had one in this frame, the buffer it showed last
 ;; and whether it is open.
+(defvar '*sidebar-pending-state* '())
+
+(define (sidebar--apply-pending!)
+  (when (pair? *sidebar-pending-state*)
+    (let ((live (frame-list))
+          (applied #f)
+          (rest '()))
+      (for-each
+        (lambda (entry)
+          (if (and (pair? entry) (member (car entry) live) (>= (length entry) 4))
+              (let ((f (car entry))
+                    (w (list-ref entry 1))
+                    (g (list-ref entry 2))
+                    (sb (list-ref entry 3)))
+                (set-frame-local-in! f 'sidebar-window w)
+                (set-frame-local-in! f 'sidebar-group g)
+                (set-frame-local-in! f 'sidebars (or sb '()))
+                (set! applied #t))
+              (set! rest (cons entry rest))))
+        *sidebar-pending-state*)
+      (set! *sidebar-pending-state* (reverse rest))
+      (when applied (sidebar--sync-windows!)))))
+
+(add-hook! 'window-configuration-change-hook 'sidebar--apply-pending!)
+
 (define (sidebar--entry)
+  (when (pair? *sidebar-pending-state*) (sidebar--apply-pending!))
   (assoc (sidebar--group) (or (frame-local 'sidebars) '())))
 
 (define (sidebar--remember! buf open)
@@ -65,6 +91,7 @@
 
 ;; #t when WIN is the sidebar window of FRAME (default: WIN's frame or the selected frame).
 (define (sidebar-window? win &optional frame)
+  (when (pair? *sidebar-pending-state*) (sidebar--apply-pending!))
   (and win
        (let* ((f (or frame (and (boundp 'frame-of-window) (frame-of-window win)) (selected-frame)))
               (sw (and f (if (and (boundp 'frame-local-in) (not (equal? f (selected-frame))))
@@ -75,6 +102,7 @@
 ;; the sidebar window of this frame, while it is on screen for the group
 ;; the frame shows, else #f
 (define (sidebar-window)
+  (when (pair? *sidebar-pending-state*) (sidebar--apply-pending!))
   (let ((w (frame-local 'sidebar-window)))
     (and w (assoc w (window-list))
          (equal? (frame-local 'sidebar-group) (sidebar--group))
@@ -83,30 +111,40 @@
 ;; Persist per-frame sidebar state across restarts so (sidebar-window) still
 ;; recognizes a restored sidebar window and focus-left/right can reach it.
 (define (sidebar--state-save)
-  (map (lambda (frame)
-         (list frame
-               (frame-local-in frame 'sidebar-window)
-               (frame-local-in frame 'sidebar-group)
-               (or (frame-local-in frame 'sidebars) '())))
-       (frame-list)))
+  (let* ((live (frame-list))
+         (live-entries
+           (map (lambda (frame)
+                  (list frame
+                        (frame-local-in frame 'sidebar-window)
+                        (frame-local-in frame 'sidebar-group)
+                        (or (frame-local-in frame 'sidebars) '())))
+                live))
+         (pending (filter (lambda (e) (and (pair? e) (not (member (car e) live))))
+                          *sidebar-pending-state*)))
+    (append live-entries pending)))
 
 (define (sidebar--state-restore! saved)
+  (set! *sidebar-pending-state* '())
   (for-each (lambda (frame)
               (set-frame-local-in! frame 'sidebar-window #f)
               (set-frame-local-in! frame 'sidebar-group #f)
               (set-frame-local-in! frame 'sidebars '()))
             (frame-list))
-  (for-each (lambda (entry)
-              (when (and (pair? entry) (member (car entry) (frame-list))
-                         (>= (length entry) 4))
-                (let ((f (car entry))
-                      (w (list-ref entry 1))
-                      (g (list-ref entry 2))
-                      (sb (list-ref entry 3)))
-                  (set-frame-local-in! f 'sidebar-window w)
-                  (set-frame-local-in! f 'sidebar-group g)
-                  (set-frame-local-in! f 'sidebars (or sb '())))))
-            (or saved '())))
+  (let ((live (frame-list))
+        (pending '()))
+    (for-each (lambda (entry)
+                (cond ((and (pair? entry) (member (car entry) live) (>= (length entry) 4))
+                       (let ((f (car entry))
+                             (w (list-ref entry 1))
+                             (g (list-ref entry 2))
+                             (sb (list-ref entry 3)))
+                         (set-frame-local-in! f 'sidebar-window w)
+                         (set-frame-local-in! f 'sidebar-group g)
+                         (set-frame-local-in! f 'sidebars (or sb '()))))
+                      ((and (pair? entry) (>= (length entry) 4))
+                       (set! pending (cons entry pending)))))
+              (or saved '()))
+    (set! *sidebar-pending-state* (reverse pending))))
 
 (when (boundp 'persist-global!)
   (persist-global! 'sidebar-state sidebar--state-save sidebar--state-restore!))

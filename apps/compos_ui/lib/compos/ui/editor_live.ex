@@ -1662,7 +1662,7 @@ defmodule Compos.Ui.EditorLive do
         <svg class="ml-wordmark-caret" viewBox="0 0 10 10" width="9" height="9" aria-hidden="true"><path d="M2 3.5L5 6.5L8 3.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" /></svg>
       </c-action>
       <c-action
-        :if={@tabs.tabs != []}
+        :if={@tabs.tabs != [] and chrome(@state, "tabs-always", "#f") != "#t"}
         class={"ml-menu-title ml-group-name #{if @app_menu && @menu_open == "groups", do: "open"}"}
         title="the current group: every group, and a new one"
         role="button"

@@ -144,3 +144,9 @@
     (check-false! (editing-state? t--cua-buf) "read-only buffer stays unarmed")
     (buffer-set-read-only! t--cua-buf #f)
     (buffer-kill! t--cua-buf)))
+
+(deftest 'cua-select-all-face-sits-above-syntax-backgrounds
+  "cua-select-all carries high overlay priority so it wins over syntax and diff faces"
+  (lambda ()
+    (check-true! (>= (or (face-attribute 'cua-select-all 'priority) 0) 1000)
+                 "cua-select-all has high priority")))

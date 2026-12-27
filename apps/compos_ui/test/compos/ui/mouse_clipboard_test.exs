@@ -191,4 +191,58 @@ defmodule Compos.Ui.MouseClipboardTest do
     assert has_element?(view, "c-input.ag-input")
     assert has_element?(view, ".input-hint")
   end
+
+  test "chat input renders .region highlight for active mark and clamps triple-click to input", %{
+    conn: conn
+  } do
+    buf =
+      fresh_buffer(
+        "*chat: mc-reg-#{System.unique_integer([:positive])}*",
+        "transcript\n>>> you: hello world"
+      )
+
+    marker = "\n>>> you: "
+    input_start = byte_size("transcript") + byte_size(marker)
+    Buffer.set_local(buf, "render-mode", "blocks")
+    Buffer.set_local(buf, "agent-slug", "mc-reg")
+    Buffer.set_local(buf, "agent-saved-mark", input_start)
+    Buffer.set_local(buf, "agent-marker-bytes", 0)
+    Compos.Core.Session.call_named("chat-view-sync!", [buf])
+    Buffer.set_mark(buf, input_start + 1)
+    Buffer.goto(buf, input_start + 5)
+    {:ok, view, html} = live(conn, "/")
+
+    assert html =~ "data-input-start=\"#{input_start}\""
+    assert has_element?(view, "c-input.ag-input .region", "ello")
+
+    # Triple-click inside chat input selects the input line without crossing into >>> you:
+    view
+    |> element("#editor")
+    |> render_hook("sel", %{"win" => win_id(), "point" => input_start + 2, "detail" => 3})
+
+    assert Buffer.mark(buf) == input_start
+    assert Buffer.point(buf) == Buffer.byte_size(buf)
+    assert has_element?(view, "c-input.ag-input .region", "hello world")
+  end
+
+  test "chat input renders .region highlight when cua-select-all overlay is active", %{conn: conn} do
+    buf =
+      fresh_buffer(
+        "*chat: mc-all-#{System.unique_integer([:positive])}*",
+        "transcript\n>>> you: draft text"
+      )
+
+    marker = "\n>>> you: "
+    input_start = byte_size("transcript") + byte_size(marker)
+    Buffer.set_local(buf, "render-mode", "blocks")
+    Buffer.set_local(buf, "agent-slug", "mc-all")
+    Buffer.set_local(buf, "agent-saved-mark", input_start)
+    Buffer.set_local(buf, "agent-marker-bytes", 0)
+    Compos.Core.Session.call_named("chat-view-sync!", [buf])
+    Buffer.goto(buf, Buffer.byte_size(buf))
+    assert {:ok, _} = Session.eval(~s{(run-command "cua-select-all")})
+    {:ok, view, _html} = live(conn, "/")
+
+    assert has_element?(view, "c-input.ag-input .region", "draft text")
+  end
 end

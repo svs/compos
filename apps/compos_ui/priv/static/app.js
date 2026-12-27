@@ -1354,13 +1354,53 @@
           }
           return z;
         };
+        this.resolveColor = (raw, fallback) => {
+          const val = raw || fallback;
+          if (!val) return fallback;
+          if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(val) || /^rgba?\(/i.test(val)) return val;
+          const host = this.el.closest(".window") || document.body;
+          if (!this._colorProbe || !this._colorProbe.isConnected) {
+            this._colorProbe = document.createElement("span");
+            this._colorProbe.style.cssText =
+              "position:absolute;visibility:hidden;pointer-events:none;width:0;height:0";
+            host.appendChild(this._colorProbe);
+          }
+          this._colorProbe.style.color = "";
+          this._colorProbe.style.color = val;
+          const resolved = getComputedStyle(this._colorProbe).color;
+          return (resolved && /^rgba?\(/i.test(resolved)) ? resolved : fallback;
+        };
+        const contrastFg = (cssColor, fallback) => {
+          const m = cssColor && cssColor.match(/^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
+          let r, g, b;
+          if (m) { r = +m[1]; g = +m[2]; b = +m[3]; }
+          else if (cssColor && /^#[0-9a-f]{6}$/i.test(cssColor)) {
+            r = parseInt(cssColor.slice(1, 3), 16);
+            g = parseInt(cssColor.slice(3, 5), 16);
+            b = parseInt(cssColor.slice(5, 7), 16);
+          } else if (cssColor && /^#[0-9a-f]{3}$/i.test(cssColor)) {
+            r = parseInt(cssColor[1] + cssColor[1], 16);
+            g = parseInt(cssColor[2] + cssColor[2], 16);
+            b = parseInt(cssColor[3] + cssColor[3], 16);
+          } else return fallback;
+          const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+          return lum > 0.55 ? "#111111" : "#f5f5f5";
+        };
         this.look = () => {
           const zoom = this.zoom();
           this.el.style.zoom = 1 / zoom;
           const styles = getComputedStyle(this.el.closest(".window"));
           const v = (name, fallback) => styles.getPropertyValue(name).trim() || fallback;
-          const ansi = (name, fallback) => v("--ansi-color-" + name + "-fg", fallback);
-          const bg = v("--terminal-bg", "#111318");
+          const c = (name, fallback) => this.resolveColor(v(name, ""), fallback);
+          const ansi = (name, fallback) => c("--ansi-color-" + name + "-fg", fallback);
+          const bg = c("--terminal-bg", "#111318");
+          const fg = c("--terminal-fg", "#e6e1d8");
+          const selBg = this.resolveColor(
+            v("--terminal-select-bg", "") || v("--region-bg", ""),
+            "#36405a"
+          );
+          const selFgRaw = v("--terminal-select-fg", "");
+          const selFg = selFgRaw ? this.resolveColor(selFgRaw, fg) : contrastFg(selBg, fg);
           return {
             // the theme's font first, then fonts that carry the symbols
             // programs draw (Claude Code's arrows and boxes); without them a
@@ -1372,10 +1412,12 @@
             fontSize: (parseFloat(v("--terminal-size", "13px")) || 13) * zoom,
             theme: {
               background: bg,
-              foreground: v("--terminal-fg", "#e6e1d8"),
-              cursor: v("--terminal-cursor-bg", "#d6b95e"),
+              foreground: fg,
+              cursor: c("--terminal-cursor-bg", "#d6b95e"),
               cursorAccent: bg,
-              selectionBackground: v("--terminal-select-bg", "#36405a"),
+              selectionBackground: selBg,
+              selectionInactiveBackground: selBg,
+              selectionForeground: selFg,
               black: ansi("black", "#1c1c1c"),
               red: ansi("red", "#cd3131"),
               green: ansi("green", "#0dbc79"),
@@ -1420,6 +1462,7 @@
               // Option is Meta, as in Emacs: Option-f reaches the shell as
               // M-f, not as the character the layout composes (macOS)
               macOptionIsMeta: true,
+              macOptionClickForcesSelection: true,
               lineHeight: 1.15,
               ...this.look()
             });
@@ -1435,6 +1478,19 @@
           // counted a column more than fits and cut a character off every
           // wrap. Measure again once the font is in, and fit (which sizes
           // the block on the server too).
+          if (ghostty && this.term.canvas) {
+            const term = this.term;
+            term.canvas.addEventListener("mousedown", (e) => {
+              if (e.button === 0 && e.detail === 3 && term.renderer) {
+                const m = term.renderer.getMetrics();
+                const r = term.canvas.getBoundingClientRect();
+                const row = Math.max(0, Math.min(term.rows - 1, Math.floor((e.clientY - r.top) / m.height)));
+                term.selectLines(row, row);
+                const text = term.getSelection();
+                if (text) copyText(text);
+              }
+            });
+          }
           if (ghostty && document.fonts) {
             const term = this.term;
             const look = this.look();
@@ -1551,8 +1607,9 @@
         window.addEventListener("compos:keyboard-owner", this.keyboardOwnerH);
         // true: the terminal takes the key; false: the editor or the browser does
         this.keyH = (e) => {
-          if (e.metaKey && e.key.toLowerCase() === "c" && this.term.hasSelection()) {
-            copyText(this.term.getSelection());
+          if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c" && this.term.hasSelection()) {
+            e.preventDefault();
+            if (e.type === "keydown") copyText(this.term.getSelection());
             return false;
           }
 
@@ -1664,10 +1721,24 @@
         this.retheme = () => {
           if (!this.term) return;
           const look = this.look();
-          this.term.options.fontFamily = look.fontFamily;
-          this.term.options.fontSize = look.fontSize;
-          this.term.options.theme = look.theme;
-          this.fit();
+          let fontChanged = false;
+          if (this.term.options.fontFamily !== look.fontFamily) {
+            this.term.options.fontFamily = look.fontFamily;
+            fontChanged = true;
+          }
+          if (this.term.options.fontSize !== look.fontSize) {
+            this.term.options.fontSize = look.fontSize;
+            fontChanged = true;
+          }
+          if (this.kind === "ghostty" && this.term.renderer) {
+            this.term.renderer.theme = { ...this.term.renderer.theme, ...look.theme };
+            if (this.term.wasmTerm) {
+              this.term.renderer.render(this.term.wasmTerm, true, this.term.viewportY || 0, this.term, this.term.scrollbarOpacity);
+            }
+          } else {
+            this.term.options.theme = look.theme;
+          }
+          if (fontChanged) this.fit();
         };
         this.themeObserver = new MutationObserver(() => {
           cancelAnimationFrame(this.themeFrame);
@@ -1699,6 +1770,7 @@
         if (this.channel) this.channel.leave();
         if (this.socket) this.socket.disconnect();
         if (this.term) this.term.dispose();
+        if (this._colorProbe) { this._colorProbe.remove(); this._colorProbe = null; }
         cancelAnimationFrame(this.fitFrame);
       }
     },
@@ -3012,6 +3084,14 @@
             }
           });
         };
+        const hasNativeTextSelection = () => {
+          const s = window.getSelection();
+          if (!s || s.isCollapsed || !s.rangeCount) return false;
+          const n = s.focusNode || s.anchorNode;
+          const el = n && (n.nodeType === 1 ? n : n.parentElement);
+          if (!el) return false;
+          return !el.closest(".buf") && !el.closest("c-input[data-input-start]");
+        };
         this.syncKeyboardOwner = () => {
           const editorOpen = document.querySelector(
             ".mb-panel, .which-key, .transient-panel"
@@ -3032,10 +3112,25 @@
           const activeApp = active?.closest?.(".window.active .app-preview");
           const foreignInput = active && active !== this.inputSink &&
             (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
+          const keepNativeSel = hasNativeTextSelection();
           if (document.hasFocus() && !this._mouseDown && !terminal &&
-              (editorOpen || focusedTerminal || stalePreview || (!activeApp && !foreignInput))) {
+              (editorOpen || focusedTerminal || stalePreview || (!activeApp && !foreignInput && !keepNativeSel))) {
             if (active !== this.inputSink) this.inputSink?.focus({ preventScroll: true });
           }
+        };
+        const terminalSelection = () => {
+          const activeTerm = document.querySelector(".window.active .terminal-view");
+          if (activeTerm && activeTerm.__term && activeTerm.__term.hasSelection?.()) {
+            const t = activeTerm.__term.getSelection();
+            if (t) return t;
+          }
+          for (const el of document.querySelectorAll(".terminal-view")) {
+            if (el.__term && el.__term.hasSelection?.()) {
+              const t = el.__term.getSelection();
+              if (t) return t;
+            }
+          }
+          return "";
         };
         // a selection can live inside a same-origin preview iframe
         // (an .llm-response drag), where the focused parent's own
@@ -3138,14 +3233,15 @@
           const chordMod = e.altKey || e.ctrlKey || e.metaKey;
           if (!chordMod && (e.isComposing || e.key === "Process" || e.keyCode === 229 || e.key === "Dead")) return;
           const nsel = window.getSelection();
-          const selInBuf = !!(nsel && nsel.focusNode &&
-            (nsel.focusNode.nodeType === 1 ? nsel.focusNode : nsel.focusNode.parentElement)?.closest?.(".buf"));
+          const selNode = nsel && (nsel.focusNode || nsel.anchorNode);
+          const selEl = selNode && (selNode.nodeType === 1 ? selNode : selNode.parentElement);
+          const selInBuf = !!(selEl && (selEl.closest(".buf") || selEl.closest("c-input[data-input-start]")));
           // Cmd-C: copy a browser selection outside .buf (e.g. a chat transcript)
-          // natively; otherwise ask the server for the buffer region / kill top.
+          // natively; otherwise check terminal/preview selection, then the server region.
           if (e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === "c") {
             if (nsel && !nsel.isCollapsed && !selInBuf) return;
             e.preventDefault();
-            const text = previewSelection();
+            const text = terminalSelection() || previewSelection();
             if (text) copyText(text);
             else this.pushEvent("copy", {});
             return;
@@ -3166,7 +3262,8 @@
           }
           // Every key goes straight to the BEAM server. Visual-line motion
           // runs in Scheme against the measured wrap_map.
-          const sel = ((nsel && !nsel.isCollapsed && !selInBuf) ? nsel.toString() : "") || previewSelection();
+          const sel = ((nsel && !nsel.isCollapsed && !selInBuf) ? nsel.toString() : "") ||
+            terminalSelection() || previewSelection();
           const payload = { k: spec };
           if (sel) payload.sel = sel.slice(0, 20000);
           Telem.push(this, "key", payload);
@@ -3383,11 +3480,14 @@
               (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) return;
           if (e.type === "copy") {
             const nsel = window.getSelection();
-            const inBuf = !!(nsel && nsel.focusNode &&
-              (nsel.focusNode.nodeType === 1 ? nsel.focusNode : nsel.focusNode.parentElement)?.closest?.(".buf"));
+            const sNode = nsel && (nsel.focusNode || nsel.anchorNode);
+            const sEl = sNode && (sNode.nodeType === 1 ? sNode : sNode.parentElement);
+            const inBuf = !!(sEl && (sEl.closest(".buf") || sEl.closest("c-input[data-input-start]")));
             if (nsel && !nsel.isCollapsed && !inBuf) return;
             e.preventDefault();
-            this.pushEvent("copy", {});
+            const text = terminalSelection() || previewSelection();
+            if (text) copyText(text);
+            else this.pushEvent("copy", {});
             return;
           }
           if (e.type === "cut") {
@@ -3449,11 +3549,83 @@
           if (!found && !content.contains(node)) col = 0;
           return { line: parseInt(lineEl.dataset.line || numEl.textContent, 10), col };
         };
+        const inputEndByte = (inputEl) => {
+          const start = parseInt(inputEl.dataset.inputStart, 10);
+          if (isNaN(start)) return null;
+          let bytes = 0;
+          const walker = document.createTreeWalker(inputEl, NodeFilter.SHOW_TEXT);
+          let t;
+          while ((t = walker.nextNode())) {
+            const p = t.parentElement;
+            if (!p || p.closest(".cap-pop") || p.closest("[data-placeholder='1']")) continue;
+            bytes += utf8.encode(t.textContent).length;
+          }
+          return start + bytes;
+        };
+        const inputByte = (inputEl, node, offset) => {
+          const start = parseInt(inputEl.dataset.inputStart, 10);
+          if (isNaN(start) || !node) return null;
+          let target = node, at = offset, after = false;
+          if (node.nodeType === 1) {
+            const child = node.childNodes[offset];
+            if (child) { target = child; at = 0; }
+            else { target = node.lastChild; after = true; }
+          }
+          if (target && target !== inputEl && !inputEl.contains(target)) {
+            return after ? inputEndByte(inputEl) : start;
+          }
+          let bytes = 0;
+          const walker = document.createTreeWalker(inputEl, NodeFilter.SHOW_TEXT);
+          let t;
+          while ((t = walker.nextNode())) {
+            const p = t.parentElement;
+            if (!p || p.closest(".cap-pop")) continue;
+            const isPh = !!p.closest("[data-placeholder='1']");
+            const inside = target && (t === target || (t.contains && t.contains(target)) || (target.contains && target.contains(t)));
+            if (inside && !after) {
+              if (!isPh && t === target) bytes += utf8.encode(t.textContent.slice(0, at)).length;
+              return start + bytes;
+            }
+            if (!isPh) bytes += utf8.encode(t.textContent).length;
+            if (inside && after && t === target) return start + bytes;
+          }
+          return start + bytes;
+        };
+        const clampBufByte = (bufEl, node) => {
+          const lines = bufEl.querySelectorAll(":scope > .line, :scope > .semantic-record > .line");
+          if (!lines.length) return null;
+          const rel = bufEl.compareDocumentPosition(node);
+          return (rel & Node.DOCUMENT_POSITION_PRECEDING)
+            ? parseInt(lines[0].dataset.s, 10)
+            : lineEndByte(lines[lines.length - 1]);
+        };
+        const clearServerSurfaceSel = () => {
+          if (this._mouseDown) return;
+          const curSel = window.getSelection();
+          if (curSel && curSel.rangeCount) {
+            const n = curSel.focusNode || curSel.anchorNode;
+            const el = n && (n.nodeType === 1 ? n : n.parentElement);
+            if (el && (el.closest(".buf") || el.closest("c-input[data-input-start]"))) {
+              curSel.removeAllRanges();
+            }
+          }
+          this.inputSink?.focus({ preventScroll: true });
+        };
         this._mouseDown = false;
+        this._downPos = null;
+        this._downInTerminal = null;
         window.addEventListener("pointerdown", (e) => {
-          if (e.button === 0) this._mouseDown = true;
+          if (e.button === 0) {
+            this._mouseDown = true;
+            this._downPos = { x: e.clientX, y: e.clientY };
+            this._downInTerminal = (e.target && e.target.closest) ? e.target.closest(".terminal-view") : null;
+          }
         }, { capture: true, signal });
-        window.addEventListener("pointercancel", () => { this._mouseDown = false; }, { capture: true, signal });
+        window.addEventListener("pointercancel", () => {
+          this._mouseDown = false;
+          this._downPos = null;
+          this._downInTerminal = null;
+        }, { capture: true, signal });
         const caretAtPoint = (x, y) => {
           if (document.caretPositionFromPoint) {
             const cp = document.caretPositionFromPoint(x, y);
@@ -3465,42 +3637,73 @@
           return null;
         };
         this.mouseH = (e) => {
+          const downPos = this._downPos;
+          const downTerm = this._downInTerminal;
           this._mouseDown = false;
+          this._downPos = null;
+          this._downInTerminal = null;
           if (window.splitResize && window.splitResize.isBusy()) return;
           if (e.button !== 0) return;
-          if (e.target.closest && e.target.closest("button, [phx-click]")) return;
+          const termView = downTerm || (e.target.closest && e.target.closest(".terminal-view"));
+          if (termView) {
+            const tWinEl = termView.closest(".window[data-win-id]");
+            if (tWinEl && !tWinEl.classList.contains("active")) {
+              this.pushEvent("mouse", { win: parseInt(tWinEl.dataset.winId, 10) });
+            }
+            return;
+          }
+          const dragged = !!(downPos && (Math.abs(e.clientX - downPos.x) >= 4 || Math.abs(e.clientY - downPos.y) >= 4));
           const sel = window.getSelection();
           const anchorEl = sel && sel.anchorNode
             ? (sel.anchorNode.nodeType === 1 ? sel.anchorNode : sel.anchorNode.parentElement)
             : null;
-          const selBuf = anchorEl && anchorEl.closest(".buf");
-          // Handle a pointer drag anchored in .buf even when mouseup lands outside it.
-          if (sel && !sel.isCollapsed && selBuf && e.detail <= 1) {
+          const focusEl = sel && sel.focusNode
+            ? (sel.focusNode.nodeType === 1 ? sel.focusNode : sel.focusNode.parentElement)
+            : null;
+          const selBuf = (anchorEl && anchorEl.closest(".buf")) || (focusEl && focusEl.closest(".buf"));
+          // Handle a pointer drag in .buf even when mouseup lands outside it or over chrome.
+          if (sel && !sel.isCollapsed && selBuf && (e.detail <= 1 || dragged)) {
             const selWinEl = selBuf.closest(".window[data-win-id]");
             if (selWinEl) {
               const swin = parseInt(selWinEl.dataset.winId, 10);
               const sv = parseInt(selBuf.dataset.v, 10);
               const sver = Number.isFinite(sv) ? sv : null;
-              const a = domByte(sel.anchorNode, sel.anchorOffset);
-              let f = selBuf.contains(sel.focusNode) ? domByte(sel.focusNode, sel.focusOffset) : null;
-              if (f == null) {
-                const lines = selBuf.querySelectorAll(":scope > .line, :scope > .semantic-record > .line");
-                if (lines.length) {
-                  const rel = selBuf.compareDocumentPosition(sel.focusNode);
-                  f = (rel & Node.DOCUMENT_POSITION_PRECEDING)
-                    ? parseInt(lines[0].dataset.s, 10)
-                    : lineEndByte(lines[lines.length - 1]);
-                }
-              }
+              const a = selBuf.contains(sel.anchorNode)
+                ? domByte(sel.anchorNode, sel.anchorOffset)
+                : clampBufByte(selBuf, sel.anchorNode);
+              const f = selBuf.contains(sel.focusNode)
+                ? domByte(sel.focusNode, sel.focusOffset)
+                : clampBufByte(selBuf, sel.focusNode);
               if (a != null && f != null && a !== f) {
                 if (!selWinEl.classList.contains("active")) this.pushEvent("mouse", { win: swin });
-                this.pushEvent("sel", { win: swin, point: f, mark: a, keep: false, transient: true, v: sver });
-                sel.removeAllRanges();
-                this.inputSink?.focus({ preventScroll: true });
+                this.pushEvent("sel", { win: swin, point: f, mark: a, keep: false, transient: true, v: sver }, clearServerSurfaceSel);
                 return;
               }
             }
           }
+          const selInput = (anchorEl && anchorEl.closest("c-input[data-input-start]")) ||
+            (focusEl && focusEl.closest("c-input[data-input-start]"));
+          if (sel && !sel.isCollapsed && selInput && (e.detail <= 1 || dragged)) {
+            const selWinEl = selInput.closest(".window[data-win-id]");
+            if (selWinEl) {
+              const swin = parseInt(selWinEl.dataset.winId, 10);
+              const sv = parseInt(selInput.dataset.v, 10);
+              const sver = Number.isFinite(sv) ? sv : null;
+              const startByte = parseInt(selInput.dataset.inputStart, 10);
+              const a = selInput.contains(sel.anchorNode)
+                ? inputByte(selInput, sel.anchorNode, sel.anchorOffset)
+                : ((selInput.compareDocumentPosition(sel.anchorNode) & Node.DOCUMENT_POSITION_PRECEDING) ? startByte : inputEndByte(selInput));
+              const f = selInput.contains(sel.focusNode)
+                ? inputByte(selInput, sel.focusNode, sel.focusOffset)
+                : ((selInput.compareDocumentPosition(sel.focusNode) & Node.DOCUMENT_POSITION_PRECEDING) ? startByte : inputEndByte(selInput));
+              if (a != null && f != null && a !== f) {
+                if (!selWinEl.classList.contains("active")) this.pushEvent("mouse", { win: swin });
+                this.pushEvent("sel", { win: swin, point: f, mark: a, keep: false, transient: true, v: sver }, clearServerSurfaceSel);
+                return;
+              }
+            }
+          }
+          if (e.target.closest && e.target.closest("button, [phx-click]")) return;
           const winEl = e.target.closest && e.target.closest(".window[data-win-id]");
           if (!winEl) return;
           const win = parseInt(winEl.dataset.winId, 10);
@@ -3526,21 +3729,48 @@
                 win, point: pt, mark: null,
                 keep: !!e.shiftKey, extend: !!e.shiftKey,
                 detail, v: ver
-              });
+              }, clearServerSurfaceSel);
               if (detail <= 1 && !e.shiftKey) this.pushEvent("mouse_click", { win });
-              if (sel && sel.rangeCount && buf.contains(sel.focusNode)) sel.removeAllRanges();
-              this.inputSink?.focus({ preventScroll: true });
               return;
             }
           }
-          if (sel && !sel.isCollapsed &&
-              winEl.contains(sel.anchorNode) && winEl.contains(sel.focusNode)) {
-            const a = posIn(sel.anchorNode, sel.anchorOffset);
-            const f = posIn(sel.focusNode, sel.focusOffset);
-            if (a && f) {
-              this.pushEvent("mouse_sel", { win, al: a.line, ac: a.col, fl: f.line, fc: f.col });
+          const inputEl = e.target.closest && e.target.closest("c-input[data-input-start]");
+          if (inputEl) {
+            const v = parseInt(inputEl.dataset.v, 10);
+            const ver = Number.isFinite(v) ? v : null;
+            let pt = null;
+            const cp = caretAtPoint(e.clientX, e.clientY);
+            if (cp && inputEl.contains(cp.node)) pt = inputByte(inputEl, cp.node, cp.offset);
+            if (pt == null && sel && sel.rangeCount && inputEl.contains(sel.focusNode)) {
+              pt = inputByte(inputEl, sel.focusNode, sel.focusOffset);
+            }
+            if (pt == null) pt = inputEndByte(inputEl);
+            if (pt != null) {
+              if (!winEl.classList.contains("active")) this.pushEvent("mouse", { win });
+              const detail = e.detail >= 2 ? Math.min(3, e.detail) : 1;
+              this.pushEvent("sel", {
+                win, point: pt, mark: null,
+                keep: !!e.shiftKey, extend: !!e.shiftKey,
+                detail, v: ver
+              }, clearServerSurfaceSel);
               return;
             }
+          }
+          if (sel && !sel.isCollapsed) {
+            if (winEl.contains(sel.anchorNode) && winEl.contains(sel.focusNode)) {
+              const a = posIn(sel.anchorNode, sel.anchorOffset);
+              const f = posIn(sel.focusNode, sel.focusOffset);
+              if (a && f) {
+                this.pushEvent("mouse_sel", { win, al: a.line, ac: a.col, fl: f.line, fc: f.col });
+                return;
+              }
+            }
+            // Native text selection in chat/block views: preserve it even when mouseup lands past the pane edge.
+            const selWinEl = (anchorEl && anchorEl.closest(".window[data-win-id]")) || winEl;
+            if (selWinEl && !selWinEl.classList.contains("active")) {
+              this.pushEvent("mouse", { win: parseInt(selWinEl.dataset.winId, 10) });
+            }
+            return;
           }
           let pos = null;
           const cp = caretAtPoint(e.clientX, e.clientY);
@@ -3724,6 +3954,7 @@
         // Client-scrolled buffers (.buf.client-scroll) ship every line:
         // keep the active server cursor (or current row) in view unless
         // the reader pinned the window with a manual scroll.
+        if (this._mouseDown) return;
         document.querySelectorAll(".buf.client-scroll").forEach((container) => {
           if (container.dataset.manual === "true") return;
           const target = container.querySelector(".cursor") || container.querySelector(".line.hl-line");

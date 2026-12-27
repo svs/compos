@@ -671,6 +671,7 @@ body.split-resizing iframe { pointer-events: none !important; }
    the browser's own caret then blinked beside its canvas as a white line
    the height of the pane. The terminal draws its own cursor. */
 .terminal-view, .terminal-view textarea { caret-color: transparent; outline: none; }
+.terminal-view canvas { user-select: none; -webkit-user-select: none; }
 /* buffers under the ship-all threshold get every line at once
    (editor_live.ex) — the browser owns scroll position natively
    here, no server round-trip per scroll tick */
@@ -1093,10 +1094,18 @@ body.unfocused .window.active .cursor {
 .web-host { flex: 1; width: 100%; min-height: 0; display: flex; background: var(--app-canvas); }
 .web-host > .web-slot { flex: 1; display: flex; min-height: 0; }
 .web-preview { flex: 1; width: 100%; min-height: 0; border: 0; }
+/* Region sits above syntax and overlay backgrounds (FaceCSS loads after editor.css). */
+.window .buf .region,
+.window c-input .region,
 .region { background: var(--region-bg); }
+.window .buf .region.cursor,
+.window c-input .region.cursor,
 .region.cursor { background: var(--cursor-bg); color: var(--window-bg); }
+.window.inactive .buf .region.cursor,
+.window.inactive c-input .region.cursor,
 .window.inactive .region.cursor { background: var(--region-bg); color: inherit; box-shadow: inset 0 0 0 1px var(--cursor-bg); }
-.window.active[data-editing="false"] .buf .region.cursor { background: var(--region-bg); color: inherit; box-shadow: none; }
+.window.active[data-editing="false"] .buf .region.cursor,
+.window.active[data-editing="false"] c-input .region.cursor { background: var(--region-bg); color: inherit; box-shadow: none; }
 /* native drag-selection matches the editor region it becomes */
 ::selection { background: var(--region-bg); }
 /* --- block views -------------------------------------------------- */

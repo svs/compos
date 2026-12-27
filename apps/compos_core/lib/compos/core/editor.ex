@@ -3029,6 +3029,7 @@ defmodule Compos.Core.Editor do
       # a block tree's caret input and its reader place, both nil for a
       # tree that declares neither
       blocks_input: blocks_input(locals),
+      select_all: Map.get(locals, "select-all") == true,
       blocks_follow: blocks_follow(locals),
       blocks_root: Map.get(locals, "render-root"),
       text_root: Map.get(locals, "render-text-root"),

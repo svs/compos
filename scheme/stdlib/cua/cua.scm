@@ -105,7 +105,7 @@
                           (list (list 0 (buffer-size buf) "cua-select-all")))))
   'modes '(cua-mode))
 
-(defface! 'cua-select-all 'inherit 'region)
+(defface! 'cua-select-all 'inherit 'region 'priority 1000)
 
 (define (cua--select-all-on? buf)
   (and (buffer-exists? buf) (eq? (buffer-local-value 'select-all buf) #t)))
